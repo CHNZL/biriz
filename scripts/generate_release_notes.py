@@ -708,6 +708,17 @@ def main() -> None:
         fresh = get_fresh_json_release_notes(prev_tag, args.version_name, "release-notes.json")
         if fresh:
             title, items = fresh
+            # Birden fazla test güncellemesi biriktikten sonra tek seferde yayınlanıyorsa,
+            # önceki yayın etiketinden bu yana biriken diğer belirgin yenilikleri de otomatik ekle
+            if prev_tag:
+                commit_count_str = run_git(["rev-list", "--count", f"{prev_tag}..HEAD"])
+                if commit_count_str.isdigit() and int(commit_count_str) > 1:
+                    _, accumulated_items = infer_notes_from_git(prev_tag)
+                    if accumulated_items:
+                        merged = deduplicate_items(items + accumulated_items, limit=6)
+                        if len(merged) > len(items):
+                            items = merged
+                            title = "Yeni Özellikler ve İyileştirmeler"
 
     if not items:
         title, items = infer_notes_from_git(prev_tag)

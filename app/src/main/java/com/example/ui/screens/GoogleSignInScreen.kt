@@ -110,14 +110,19 @@ fun GoogleSignInScreen(
     var showTermsDialog by remember { mutableStateOf(false) }
     var showKvkkDialog by remember { mutableStateOf(false) }
 
-    // Giriş yapmadan önce arka planda yeni GitHub sürümünü kontrol et
+    val isPreviewBuild = remember { AppUpdateManager.isPreviewBuild() }
+    val isTestBuild = remember { AppUpdateManager.isTestChannelBuild() }
+
+    // Giriş yapmadan önce arka planda yeni GitHub sürümünü kontrol et (önizleme derlemesinde atla)
     LaunchedEffect(Unit) {
-        try {
-            val info = AppUpdateManager.checkForUpdates(context)
-            if (info?.isUpdateAvailable == true) {
-                hasUpdateAvailable = true
-            }
-        } catch (_: Exception) {}
+        if (!isPreviewBuild) {
+            try {
+                val info = AppUpdateManager.checkForUpdates(context)
+                if (info?.isUpdateAvailable == true) {
+                    hasUpdateAvailable = true
+                }
+            } catch (_: Exception) {}
+        }
     }
 
     val backgroundBrush = if (isDarkTheme) {
@@ -157,10 +162,12 @@ fun GoogleSignInScreen(
         ) {
             // Sürüm Rozeti ve Doğrudan Güncelleme Tuşu
             Surface(
-                onClick = { showUpdateDialog = true },
+                onClick = { if (!isPreviewBuild) showUpdateDialog = true },
                 shape = RoundedCornerShape(14.dp),
                 color = if (hasUpdateAvailable) {
                     BirizAmber.copy(alpha = 0.22f)
+                } else if (isTestBuild) {
+                    BirizTurquoise.copy(alpha = 0.18f)
                 } else if (isDarkTheme) {
                     Color(0x3528B8C2)
                 } else {
@@ -169,6 +176,7 @@ fun GoogleSignInScreen(
                 border = BorderStroke(
                     1.dp,
                     if (hasUpdateAvailable) BirizAmber
+                    else if (isTestBuild) BirizTurquoise
                     else if (isDarkTheme) Color(0x6028B8C2)
                     else Color(0x2513294B)
                 ),
@@ -181,15 +189,17 @@ fun GoogleSignInScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Default.SystemUpdate,
-                        contentDescription = "Uygulama Güncelle",
-                        tint = if (hasUpdateAvailable) BirizAmber else if (isDarkTheme) BirizTurquoise else BirizNavyPrimary,
+                        contentDescription = "Uygulama Sürümü",
+                        tint = if (hasUpdateAvailable) BirizAmber else if (isTestBuild || isDarkTheme) BirizTurquoise else BirizNavyPrimary,
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = "v${BuildConfig.VERSION_NAME}${if (hasUpdateAvailable) " • Güncelleme Var!" else " • Güncelle"}",
+                        text = AppUpdateManager.formatLoginVersionBadge(
+                            hasUpdateAvailable = hasUpdateAvailable
+                        ),
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        color = if (hasUpdateAvailable) BirizAmber else if (isDarkTheme) BirizTurquoise else BirizNavyPrimary,
+                        color = if (hasUpdateAvailable) BirizAmber else if (isTestBuild || isDarkTheme) BirizTurquoise else BirizNavyPrimary,
                         letterSpacing = 0.5.sp
                     )
                 }

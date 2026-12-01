@@ -35,6 +35,12 @@ android {
       ?: System.getenv("GITHUB_REPOSITORY") ?: ""
     buildConfigField("String", "GITHUB_REPOSITORY", "\"$repo\"")
 
+    val rawChannel = (project.findProperty("BUILD_CHANNEL") as? String)
+      ?: System.getenv("BUILD_CHANNEL")
+      ?: if (runNumber <= 1 && repo.isBlank()) "preview" else "release"
+    val buildChannel = rawChannel.trim().lowercase().ifBlank { "preview" }
+    buildConfigField("String", "BUILD_CHANNEL", "\"$buildChannel\"")
+
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 

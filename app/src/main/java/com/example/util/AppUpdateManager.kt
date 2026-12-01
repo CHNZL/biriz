@@ -80,19 +80,66 @@ object AppUpdateManager {
     }
 
     /**
+     * AI Studio önizleme/yerel geliştirme derlemesi mi?
+     * Bu derlemelerde GitHub sayaç numarası (GITHUB_RUN_NUMBER) olmadığı için sürüm kodu 1001'de kalır;
+     * bu nedenle GitHub'daki daha eski gerçek sürümlere karşı yanıltıcı "Güncelleme Var!" uyarısı engellenir.
+     */
+    fun isPreviewBuild(
+        buildChannel: String = BuildConfig.BUILD_CHANNEL,
+        versionCode: Int = BuildConfig.VERSION_CODE,
+        buildRepo: String = BuildConfig.GITHUB_REPOSITORY
+    ): Boolean {
+        val ch = buildChannel.trim().lowercase()
+        return ch == "preview" || (ch.isBlank() && versionCode <= 1001 && buildRepo.isBlank())
+    }
+
+    fun isTestChannelBuild(buildChannel: String = BuildConfig.BUILD_CHANNEL): Boolean {
+        return buildChannel.trim().lowercase() == "test"
+    }
+
+    fun formatLoginVersionBadge(
+        versionName: String = BuildConfig.VERSION_NAME,
+        buildChannel: String = BuildConfig.BUILD_CHANNEL,
+        hasUpdateAvailable: Boolean = false,
+        versionCode: Int = BuildConfig.VERSION_CODE,
+        buildRepo: String = BuildConfig.GITHUB_REPOSITORY
+    ): String {
+        if (isPreviewBuild(buildChannel, versionCode, buildRepo)) {
+            return "Önizleme Sürümü"
+        }
+        if (isTestChannelBuild(buildChannel)) {
+            return "v$versionName • Test"
+        }
+        return "v$versionName${if (hasUpdateAvailable) " • Güncelleme Var!" else " • Güncelle"}"
+    }
+
+    /**
      * GitHub Releases (doğrudan sürüm varlığı, etiket yönlendirmesi ve API) üzerinden en son sürümü denetler.
      * GitHub REST API saatlik 60 istek sınırına (HTTP 403 Rate Limit) takılmamak için
      * önce doğrudan Release Asset (releases/latest/download/version.json) ve Release Redirect
      * (releases/latest -> /releases/tag/v1.0.X) kanallarını kontrol eder ve en yüksek sürüm kodunu seçer.
      */
     suspend fun checkForUpdates(context: Context, customRepo: String? = null): UpdateInfo? = withContext(Dispatchers.IO) {
+        val currentVersionName = BuildConfig.VERSION_NAME
+        val currentVersionCode = BuildConfig.VERSION_CODE
+
+        // AI Studio önizleme simülatöründe sahte "v1.0.1 -> Güncelleme Var" uyarısını ve eski sürüme düşmeyi engelle
+        if (isPreviewBuild() && customRepo.isNullOrBlank()) {
+            return@withContext UpdateInfo(
+                isUpdateAvailable = false,
+                currentVersionName = currentVersionName,
+                currentVersionCode = currentVersionCode,
+                latestVersionName = currentVersionName,
+                latestVersionCode = currentVersionCode,
+                downloadUrl = "",
+                releaseNotes = "Geliştirme ve önizleme sürümü aktif."
+            )
+        }
+
         val repo = (customRepo ?: getGitHubRepo(context)).trim().trim('/')
         if (repo.isEmpty() || !repo.contains("/")) {
             return@withContext null
         }
-
-        val currentVersionName = BuildConfig.VERSION_NAME
-        val currentVersionCode = BuildConfig.VERSION_CODE
 
         val candidates = mutableListOf<UpdateInfo>()
 

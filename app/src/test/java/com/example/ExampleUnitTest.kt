@@ -5111,7 +5111,60 @@ class ExampleUnitTest {
       freshRegistrationRoute
     )
   }
+
+  @Test
+  fun testBuildChannelPreviewTestAndReleaseBadges() {
+    val manager = com.example.util.AppUpdateManager
+    assertTrue(manager.isPreviewBuild(buildChannel = "preview", versionCode = 1001, buildRepo = ""))
+    assertFalse(manager.isPreviewBuild(buildChannel = "test", versionCode = 1161, buildRepo = "CHNZL/biriz"))
+    assertFalse(manager.isPreviewBuild(buildChannel = "release", versionCode = 1162, buildRepo = "CHNZL/biriz"))
+
+    assertTrue(manager.isTestChannelBuild("test"))
+    assertFalse(manager.isTestChannelBuild("release"))
+
+    assertEquals(
+      "Önizleme Sürümü",
+      manager.formatLoginVersionBadge(
+        versionName = "1.0.1",
+        buildChannel = "preview",
+        hasUpdateAvailable = true,
+        versionCode = 1001,
+        buildRepo = ""
+      )
+    )
+    assertEquals(
+      "v1.01.61 • Test",
+      manager.formatLoginVersionBadge(
+        versionName = "1.01.61",
+        buildChannel = "test",
+        hasUpdateAvailable = false,
+        versionCode = 1161,
+        buildRepo = "CHNZL/biriz"
+      )
+    )
+    assertEquals(
+      "v1.01.62 • Güncelleme Var!",
+      manager.formatLoginVersionBadge(
+        versionName = "1.01.62",
+        buildChannel = "release",
+        hasUpdateAvailable = true,
+        versionCode = 1162,
+        buildRepo = "CHNZL/biriz"
+      )
+    )
+    assertEquals(
+      "v1.01.62 • Güncelle",
+      manager.formatLoginVersionBadge(
+        versionName = "1.01.62",
+        buildChannel = "release",
+        hasUpdateAvailable = false,
+        versionCode = 1162,
+        buildRepo = "CHNZL/biriz"
+      )
+    )
+  }
 }
+
 
 
 

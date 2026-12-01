@@ -1,4 +1,4 @@
-name: BİRİZ APK Otomatik Derleme ve Sürüm Dağıtımı
+name: BİRİZ APK Derleme ve Sürüm Dağıtımı
 
 on:
   push:
@@ -7,6 +7,14 @@ on:
       - master
   workflow_dispatch:
     inputs:
+      publish_mode:
+        description: 'Yayınlama Türü'
+        required: true
+        type: choice
+        default: 'Herkese Yayınla (Tüm Kullanıcılara Güncelleme Gider)'
+        options:
+          - 'Herkese Yayınla (Tüm Kullanıcılara Güncelleme Gider)'
+          - 'Sadece Test APK Üret (Kullanıcılara Bildirim Gitmez)'
       release_notes:
         description: 'İsteğe bağlı sürüm notları (Her satır: Başlık: Açıklama)'
         required: false
@@ -17,7 +25,7 @@ permissions:
 
 jobs:
   build-apk:
-    name: Biriz.apk Derleme ve GitHub Release
+    name: Biriz.apk Derleme (Test / Yayın)
     runs-on: ubuntu-latest
 
     steps:
@@ -25,6 +33,19 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      - name: Derleme Kanalını Belirle (Test veya Herkese Yayın)
+        id: channel
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ github.event.inputs.publish_mode }}" = "Herkese Yayınla (Tüm Kullanıcılara Güncelleme Gider)" ]; then
+            echo "is_public_release=true" >> "$GITHUB_OUTPUT"
+            echo "build_channel=release" >> "$GITHUB_OUTPUT"
+            echo "🚀 Mod: HERKESE YAYIN (Tüm kullanıcılar bu sürüme güncellenecek)"
+          else
+            echo "is_public_release=false" >> "$GITHUB_OUTPUT"
+            echo "build_channel=test" >> "$GITHUB_OUTPUT"
+            echo "🧪 Mod: SADECE TEST APK (Kullanıcılara güncelleme bildirimi GİTMEYECEK)"
+          fi
 
       - name: JDK 21 Kurulumu
         uses: actions/setup-java@v4
@@ -88,7 +109,11 @@ jobs:
 
       - name: Android APK'sını Derle (Biriz.apk)
         run: |
-          ./gradlew assembleDebug -PGITHUB_RUN_NUMBER=${{ github.run_number }} -PGITHUB_REPOSITORY=${{ github.repository }} --no-daemon
+          ./gradlew assembleDebug \
+            -PGITHUB_RUN_NUMBER=${{ github.run_number }} \
+            -PGITHUB_REPOSITORY=${{ github.repository }} \
+            -PBUILD_CHANNEL=${{ steps.channel.outputs.build_channel }} \
+            --no-daemon
 
       - name: Çıktı Dosyalarını ve Sürüm Bilgilerini Hazırla
         run: |
@@ -106,20 +131,24 @@ jobs:
           echo "VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
 
           mkdir -p release-output
-          cp app/build/outputs/apk/debug/app-debug.apk release-output/Biriz.apk
-          cp app/build/outputs/apk/debug/app-debug.apk "release-output/Biriz-v${VERSION_NAME}.apk"
+          if [ "${{ steps.channel.outputs.is_public_release }}" = "true" ]; then
+            cp app/build/outputs/apk/debug/app-debug.apk release-output/Biriz.apk
+            cp app/build/outputs/apk/debug/app-debug.apk "release-output/Biriz-v${VERSION_NAME}.apk"
+            python3 scripts/generate_release_notes.py \
+              --version-name "${VERSION_NAME}" \
+              --version-code "${VERSION_CODE}" \
+              --repo "${REPO}" \
+              --apk-url "https://github.com/${REPO}/releases/download/v${VERSION_NAME}/Biriz.apk" \
+              --output-dir "release-output" \
+              --notes-file "release-notes.md" \
+              --manual-notes "${{ github.event.inputs.release_notes }}"
+            cat release-output/version.json
+          else
+            cp app/build/outputs/apk/debug/app-debug.apk "release-output/Biriz-TEST-v${VERSION_NAME}.apk"
+          fi
 
-          python3 scripts/generate_release_notes.py \
-            --version-name "${VERSION_NAME}" \
-            --version-code "${VERSION_CODE}" \
-            --repo "${REPO}" \
-            --apk-url "https://github.com/${REPO}/releases/download/v${VERSION_NAME}/Biriz.apk" \
-            --output-dir "release-output" \
-            --notes-file "release-notes.md" \
-            --manual-notes "${{ github.event.inputs.release_notes }}"
-          cat release-output/version.json
-
-      - name: GitHub Sürümü (Release) Oluştur ve APK'yı Yükle
+      - name: GitHub Sürümü (Release) Oluştur ve Herkese Yayınla
+        if: steps.channel.outputs.is_public_release == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -130,9 +159,39 @@ jobs:
             --title "BİRİZ v${{ env.VERSION_NAME }}" \
             --notes-file release-notes.md
 
-      - name: APK Dosyasını Artifact Olarak Sakla
+      - name: Test APK Dosyasını İndirilebilir Artifact Olarak Sakla
+        if: steps.channel.outputs.is_public_release != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: "Biriz-TEST-APK-v${{ env.VERSION_NAME }}"
+          path: "release-output/Biriz-TEST-v${{ env.VERSION_NAME }}.apk"
+          retention-days: 30
+
+      - name: Yayın APK Dosyasını Artifact Olarak Sakla
+        if: steps.channel.outputs.is_public_release == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: "Biriz-APK-v${{ env.VERSION_NAME }}"
           path: release-output/Biriz.apk
           retention-days: 30
+
+      - name: İşlem Özetini Yazdır
+        run: |
+          if [ "${{ steps.channel.outputs.is_public_release }}" = "true" ]; then
+            {
+              echo "## 🚀 BİRİZ v${VERSION_NAME} Herkese Yayınlandı!"
+              echo ""
+              echo "- **Sürüm:** \`v${VERSION_NAME}\` (Yapı \`#${VERSION_CODE}\`)"
+              echo "- **Durum:** Tüm öğretmen ve veli cihazlarına yeni sürüm bildirimi açıldı."
+              echo "- **Release Sayfası:** https://github.com/${{ github.repository }}/releases/tag/v${VERSION_NAME}"
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            {
+              echo "## 🧪 BİRİZ Test APK Hazır — Kullanıcılara Bildirim GÖNDERİLMEDİ"
+              echo ""
+              echo "- **Test Sürümü:** \`v${VERSION_NAME}\` (Yapı \`#${VERSION_CODE}\`)"
+              echo "- **Nereden İndirilir?** Bu sayfanın en altındaki **Artifacts** bölümünden \`Biriz-TEST-APK-v${VERSION_NAME}\` dosyasını indirip telefonunuza kurabilirsiniz."
+              echo "- **Güvenli Kurulum:** Aynı imza kullanıldığı için mevcut BİRİZ verileriniz ve Google oturumunuz silinmeden üzerine kurulur (veya Samsung Güvenli Klasör'e ayrı kurabilirsiniz)."
+              echo "- **Herkese Yayınlamak İçin:** Testiniz bittiğinde **Actions → BİRİZ APK Derleme ve Sürüm Dağıtımı → Run workflow → Herkese Yayınla** seçeneğini çalıştırmanız yeterlidir; biriken tüm değişiklikler tek seferde en son sürüm olarak yayınlanır."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
