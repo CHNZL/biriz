@@ -5163,7 +5163,90 @@ class ExampleUnitTest {
       )
     )
   }
+
+  @Test
+  fun testTeacherMessageInboxSortingColorStatesAndPrimaryParentSelection() {
+    val helper = com.example.util.TeacherMessageInboxHelper
+
+    val parentA = com.example.data.model.LinkedParentAccount(email = "a@test.com", name = "Veli A", relationship = "Anne")
+    val parentB = com.example.data.model.LinkedParentAccount(email = "b@test.com", name = "Veli B", relationship = "Baba")
+    val parentC1 = com.example.data.model.LinkedParentAccount(email = "c1@test.com", name = "Veli C1", relationship = "Anne")
+    val parentC2 = com.example.data.model.LinkedParentAccount(email = "c2@test.com", name = "Veli C2", relationship = "Baba")
+    val parentD = com.example.data.model.LinkedParentAccount(email = "d@test.com", name = "Veli D", relationship = "Anne")
+
+    val s1 = com.example.data.model.Student(id = "s1", studentNumber = "1", fullName = "ALİ CAN", gender = "Erkek", parentEmail = "a@test.com", parentName = "Veli A", linkedParents = listOf(parentA))
+    val s2 = com.example.data.model.Student(id = "s2", studentNumber = "2", fullName = "BEREN SU", gender = "Kız", parentEmail = "b@test.com", parentName = "Veli B", linkedParents = listOf(parentB))
+    val s3 = com.example.data.model.Student(id = "s3", studentNumber = "3", fullName = "CEM KAYA", gender = "Erkek", parentEmail = "c1@test.com", parentName = "Veli C1", linkedParents = listOf(parentC1, parentC2))
+    val s4 = com.example.data.model.Student(id = "s4", studentNumber = "4", fullName = "DEFNE ARSLAN", gender = "Kız", parentEmail = "d@test.com", parentName = "Veli D", linkedParents = listOf(parentD))
+    val s5Passive = com.example.data.model.Student(id = "s5", studentNumber = "5", fullName = "EFE YILMAZ", gender = "Erkek")
+
+    val msgs = listOf(
+      // s1: Okunmuş mesaj -> READ_CONVERSATION (Sarı)
+      com.example.data.model.ChatMessage(
+        id = "m1", classId = "c1", studentId = "s1", studentName = "ALİ CAN", studentNumber = "1",
+        parentName = "Veli A", parentEmail = "a@test.com", isFromTeacher = false, senderName = "Veli A",
+        text = "Teşekkürler hocam", timestamp = 5_000L, status = com.example.data.model.MessageStatus.READ
+      ),
+      // s2: Yeni okunmamış mesaj (t = 2_000L) -> HAS_UNREAD (Yeşil), 2. sırada olmalı
+      com.example.data.model.ChatMessage(
+        id = "m2", classId = "c1", studentId = "s2", studentName = "BEREN SU", studentNumber = "2",
+        parentName = "Veli B", parentEmail = "b@test.com", isFromTeacher = false, senderName = "Veli B",
+        text = "Hocam yarın sınav var mı?", timestamp = 2_000L, status = com.example.data.model.MessageStatus.DELIVERED
+      ),
+      // s3: En eski okunmamış mesaj c2'den (t = 1_000L) -> HAS_UNREAD (Yeşil), EN ÜSTTE olmalı!
+      com.example.data.model.ChatMessage(
+        id = "m3_old", classId = "c1", studentId = "s3", studentName = "CEM KAYA", studentNumber = "3",
+        parentName = "Veli C2", parentEmail = "c2@test.com", isFromTeacher = false, senderName = "Veli C2",
+        text = "İlk yazan benim", timestamp = 1_000L, status = com.example.data.model.MessageStatus.SENT
+      ),
+      com.example.data.model.ChatMessage(
+        id = "m3_new", classId = "c1", studentId = "s3", studentName = "CEM KAYA", studentNumber = "3",
+        parentName = "Veli C1", parentEmail = "c1@test.com", isFromTeacher = false, senderName = "Veli C1",
+        text = "Ben de yazdım", timestamp = 4_000L, status = com.example.data.model.MessageStatus.SENT
+      ),
+      // s4: Yalnızca silinmiş/gizlenmiş mesaj var -> NO_MESSAGES (Standart renk!)
+      com.example.data.model.ChatMessage(
+        id = "m4_del", classId = "c1", studentId = "s4", studentName = "DEFNE ARSLAN", studentNumber = "4",
+        parentName = "Veli D", parentEmail = "d@test.com", isFromTeacher = false, senderName = "Veli D",
+        text = "Silinen mesaj", timestamp = 500L, status = com.example.data.model.MessageStatus.SENT,
+        isDeletedForEveryone = true
+      )
+    )
+
+    val sorted = helper.buildSortedInboxItems(
+      students = listOf(s5Passive, s4, s1, s2, s3),
+      chatMessages = msgs
+    )
+
+    // Sıralama: s3 (okunmamış t=1000 EN ESKİ) -> s2 (okunmamış t=2000) -> s1 (no 1, okunmuş) -> s4 (no 4, mesajsız) -> s5Passive (bağlı değil)
+    assertEquals(listOf("s3", "s2", "s1", "s4", "s5"), sorted.map { it.student.id })
+
+    // Renk durumları: Yeşil (HAS_UNREAD), Sarı (READ_CONVERSATION), Standart (NO_MESSAGES)
+    assertEquals(com.example.util.TeacherMessageInboxHelper.StudentChatVisualState.HAS_UNREAD, sorted[0].visualState)
+    assertEquals(2, sorted[0].unreadCount)
+    assertEquals(1_000L, sorted[0].oldestUnreadTimestamp)
+    assertEquals(com.example.util.TeacherMessageInboxHelper.StudentChatVisualState.HAS_UNREAD, sorted[1].visualState)
+    assertEquals(com.example.util.TeacherMessageInboxHelper.StudentChatVisualState.READ_CONVERSATION, sorted[2].visualState)
+    assertEquals(com.example.util.TeacherMessageInboxHelper.StudentChatVisualState.NO_MESSAGES, sorted[3].visualState)
+    assertEquals(com.example.util.TeacherMessageInboxHelper.StudentChatVisualState.NO_MESSAGES, sorted[4].visualState)
+
+    // Toplam okunmamış sayısı silinen mesajı saymamalı (s3: 2 + s2: 1 = 3)
+    assertEquals(3, helper.countTotalUnreadParentMessages(msgs))
+
+    // UNREAD_ONLY filtresi sadece s3 ve s2'yi döndürmeli
+    val unreadOnly = helper.buildSortedInboxItems(
+      students = listOf(s1, s2, s3, s4, s5Passive),
+      chatMessages = msgs,
+      filterMode = com.example.util.TeacherMessageInboxHelper.InboxFilterMode.UNREAD_ONLY
+    )
+    assertEquals(listOf("s3", "s2"), unreadOnly.map { it.student.id })
+
+    // Çift velili s3 kartına dokununca en eski okunmamış mesaja sahip Veli C2 açılmalı
+    val pickedParent = helper.pickPrimaryParentForCardTap(s3, sorted[0].visibleMessages)
+    assertEquals("c2@test.com", pickedParent?.email)
+  }
 }
+
 
 
 

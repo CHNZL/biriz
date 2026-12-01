@@ -55,6 +55,15 @@ SPECIFIC_DIFF_RULES = [
     ),
     # --- Veli Portalı ve İletişim ---
     (
+        "teacher_messages_inbox_priority_and_colors",
+        "communication",
+        False,
+        re.compile(r"(TeacherMessageInboxHelper|CommunicationSubScreen|TeacherDashboardScreen)", re.I),
+        re.compile(r"(TeacherMessageInboxHelper|StudentChatVisualState|HAS_UNREAD|READ_CONVERSATION|btn_communication_info_bubble|header_unread_queue)", re.I),
+        "Öğretmen Veli Mesajları Öncelik Sıralaması ve Renk Kodlaması",
+        "Okunmamış veli mesajları yeşil kartla en üstte (en eski mesaj başta), okunmuş sohbetler sarı ve yazışmasız öğrenciler standart renkte gösterildi; punto, bilgi baloncuğu ve arama/toplu mesaj satırı sadeleştirildi.",
+    ),
+    (
         "parent_chat_notification_privacy_isolation",
         "communication",
         False,

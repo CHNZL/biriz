@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -42,9 +43,11 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonRemove
 import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
 import com.example.ui.components.QrScannerDialog
 import androidx.compose.material3.Button
@@ -59,10 +62,13 @@ import com.example.ui.components.SmartBoardDailyNoteCard
 import com.example.ui.components.UserAvatarCircle
 import com.example.ui.components.UserProfileMenuDialog
 import com.example.ui.viewmodel.AuthenticatedUser
+import com.example.util.CommunicationPersistenceHelper
+import com.example.util.TeacherMessageInboxHelper
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -73,6 +79,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -258,6 +265,13 @@ fun TeacherDashboardScreen(
     var showDeleteRoleDialog by remember { mutableStateOf(false) }
     var showDeleteAccountDialog by remember { mutableStateOf(false) }
     var showProfileMenuDialog by remember { mutableStateOf(false) }
+    var showCommunicationInfoBubble by remember { mutableStateOf(false) }
+    var communicationFontOffset by remember {
+        mutableIntStateOf(CommunicationPersistenceHelper.loadFontOffset(context))
+    }
+    val unreadParentMessagesCount = remember(chatMessages) {
+        TeacherMessageInboxHelper.countTotalUnreadParentMessages(chatMessages)
+    }
 
     val hasStudents = students.isNotEmpty()
 
@@ -637,12 +651,18 @@ fun TeacherDashboardScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        activeCategorySubPages.forEach { subPage ->
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            activeCategorySubPages.forEach { subPage ->
                             val isSelected = currentSubPage == subPage
                             val isLocked = !hasStudents &&
                                     subPage != DashboardSubPage.ANA_SAYFA &&
@@ -706,7 +726,242 @@ fun TeacherDashboardScreen(
                                             )
                                         }
                                     }
+                                    if (subPage == DashboardSubPage.ILETISIM_MESAJLAR && unreadParentMessagesCount > 0) {
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = Color(0xFF10B981)
+                                        ) {
+                                            Text(
+                                                text = if (unreadParentMessagesCount > 99) "99+" else unreadParentMessagesCount.toString(),
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = Color.White,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
                                 }
+                            }
+                            }
+                        }
+
+                        // İletişim sekmesinde Duyurular/Mesajlar butonlarının hemen yanında:
+                        // Bilgi baloncuğu ikonu (ⓘ) + Kompakt Punto (A⁻ / A⁺) kontrolü
+                        if (selectedDockId == "ILETISIM") {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+
+                            // Güvenli İletişim Hattı ve Renk Rehberi Bilgi İkonu + Baloncuk
+                            Box {
+                                Surface(
+                                    onClick = { showCommunicationInfoBubble = true },
+                                    shape = CircleShape,
+                                    color = if (showCommunicationInfoBubble) {
+                                        Color(0xFF10B981).copy(alpha = 0.22f)
+                                    } else if (isDarkTheme) {
+                                        Color(0x350369A1)
+                                    } else {
+                                        Color(0xFFECFDF5)
+                                    },
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isDarkTheme) Color(0x7038BDF8) else Color(0xFF86EFAC)
+                                    ),
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .testTag("btn_communication_info_bubble")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Info,
+                                            contentDescription = "Güvenli İletişim Hattı ve Renk Rehberi",
+                                            tint = if (isDarkTheme) Color(0xFF38BDF8) else Color(0xFF059669),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+
+                                DropdownMenu(
+                                    expanded = showCommunicationInfoBubble,
+                                    onDismissRequest = { showCommunicationInfoBubble = false },
+                                    containerColor = if (isDarkTheme) Color(0xFF0F1D36) else Color.White,
+                                    shape = RoundedCornerShape(16.dp)
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .widthIn(min = 260.dp, max = 310.dp)
+                                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Security,
+                                                contentDescription = null,
+                                                tint = if (isDarkTheme) Color(0xFF34D399) else Color(0xFF059669),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = "Öğretmen ↔ Veli Güvenli Özel İletişim Hattı",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = if (isDarkTheme) BirizDarkTextPrimary else BirizNavyPrimary
+                                            )
+                                        }
+                                        Text(
+                                            text = "Öğrenci kartına veya veli ikonuna dokunarak doğrudan mesajlaşabilirsiniz. Veli ikonuna uzun basarak ad ve e-posta bilgisini görebilirsiniz.",
+                                            fontSize = 11.sp,
+                                            lineHeight = 15.sp,
+                                            color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (isDarkTheme) Color(0x281E293B) else Color(0xFFF8FAFC),
+                                            border = BorderStroke(1.dp, if (isDarkTheme) BirizDarkCardBorder else BirizBorder)
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(10.dp)
+                                                            .clip(CircleShape)
+                                                            .background(Color(0xFF10B981))
+                                                    )
+                                                    Spacer(modifier = Modifier.width(7.dp))
+                                                    Text(
+                                                        text = "Yeşil: Okunmamış yeni mesaj (en eski en üstte)",
+                                                        fontSize = 10.5.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = if (isDarkTheme) Color(0xFFA7F3D0) else Color(0xFF065F46)
+                                                    )
+                                                }
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(10.dp)
+                                                            .clip(CircleShape)
+                                                            .background(Color(0xFFF59E0B))
+                                                    )
+                                                    Spacer(modifier = Modifier.width(7.dp))
+                                                    Text(
+                                                        text = "Sarı: Okunmuş aktif veli sohbeti",
+                                                        fontSize = 10.5.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFF92400E)
+                                                    )
+                                                }
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(10.dp)
+                                                            .clip(CircleShape)
+                                                            .background(if (isDarkTheme) Color(0xFF64748B) else Color(0xFFCBD5E1))
+                                                    )
+                                                    Spacer(modifier = Modifier.width(7.dp))
+                                                    Text(
+                                                        text = "Standart: Henüz mesaj yok veya sohbet temizlendi",
+                                                        fontSize = 10.5.sp,
+                                                        color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Kompakt Punto (A⁻ / A⁺) Kontrol Kapsülü
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (isDarkTheme) Color(0x350F243E) else Color(0xFFF1F5F9),
+                                border = BorderStroke(1.dp, if (isDarkTheme) BirizDarkCardBorder else BirizBorder)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 3.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Surface(
+                                        onClick = {
+                                            if (communicationFontOffset > -2) {
+                                                val next = communicationFontOffset - 2
+                                                communicationFontOffset = next
+                                                CommunicationPersistenceHelper.saveFontOffset(context, next)
+                                            }
+                                        },
+                                        enabled = communicationFontOffset > -2,
+                                        shape = RoundedCornerShape(7.dp),
+                                        color = if (communicationFontOffset > -2) {
+                                            if (isDarkTheme) Color(0x551E293B) else Color.White
+                                        } else Color.Transparent,
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .testTag("btn_font_decrease")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = "A⁻",
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (communicationFontOffset > -2) {
+                                                    if (isDarkTheme) Color.White else BirizNavyPrimary
+                                                } else Color.Gray
+                                            )
+                                        }
+                                    }
+
+                                    Text(
+                                        text = when {
+                                            communicationFontOffset == 0 -> "A"
+                                            communicationFontOffset > 0 -> "+$communicationFontOffset"
+                                            else -> "$communicationFontOffset"
+                                        },
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (isDarkTheme) Color(0xFF38BDF8) else Color(0xFF0369A1),
+                                        modifier = Modifier
+                                            .padding(horizontal = 3.dp)
+                                            .testTag("badge_font_level")
+                                    )
+
+                                    Surface(
+                                        onClick = {
+                                            if (communicationFontOffset < 6) {
+                                                val next = communicationFontOffset + 2
+                                                communicationFontOffset = next
+                                                CommunicationPersistenceHelper.saveFontOffset(context, next)
+                                            }
+                                        },
+                                        enabled = communicationFontOffset < 6,
+                                        shape = RoundedCornerShape(7.dp),
+                                        color = if (communicationFontOffset < 6) {
+                                            if (isDarkTheme) Color(0x551E293B) else Color.White
+                                        } else Color.Transparent,
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .testTag("btn_font_increase")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = "A⁺",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Black,
+                                                color = if (communicationFontOffset < 6) {
+                                                    if (isDarkTheme) Color.White else BirizNavyPrimary
+                                                } else Color.Gray
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                             }
                         }
                     }
@@ -844,6 +1099,11 @@ fun TeacherDashboardScreen(
                             activeSubPageName = currentSubPage.name,
                             initialActiveStudentId = activeChatStudentId,
                             isDarkTheme = isDarkTheme,
+                            externalFontOffset = communicationFontOffset,
+                            onExternalFontOffsetChange = { next ->
+                                communicationFontOffset = next
+                                CommunicationPersistenceHelper.saveFontOffset(context, next)
+                            },
                             onSaveAnnouncement = onSaveAnnouncement,
                             onEditAnnouncement = onEditAnnouncement,
                             onDeleteAnnouncement = onDeleteAnnouncement,

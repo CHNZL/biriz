@@ -1,17 +1,17 @@
 {
-  "title": "Hızlı ve Kesintisiz Hesap Girişi İyileştirmesi",
+  "title": "Öğretmen Veli Mesajları Hızlı Takip ve Renkli Önceliklendirme",
   "items": [
     {
-      "title": "Girişte Zaman Aşımı ve Rol Doğrulama Takılmasının Giderilmesi",
-      "summary": "Hesap profili ve sınıf bilgileri artık paralel ve çok kanallı bağlantı üzerinden saniyeler içinde doğrulanır; yavaş ağ veya sunucu gecikmesi nedeniyle giriş ekranında takılma ve hata uyarısı tamamen giderildi."
+      "title": "Okunmamış Mesajların En Üstte ve Eskiden Yeniye Sıralanması",
+      "summary": "Okunmamış veli mesajı bulunan öğrenciler listenin en üstünde, en eski okunmamış mesaj en başta olacak şekilde otomatik sıralanır ve tek dokunuşla Okunmamış filtresiyle görüntülenebilir."
     },
     {
-      "title": "Kayıtlı Öğretmen ve Velilerde Anında Doğrudan Panel Açılışı",
-      "summary": "Önceden rolü tanımlı öğretmen ve veli hesapları çıkış yapıp yeniden giriş yaptıklarında bile rol seçim ekranına düşmeden ve kilitlenmeden doğrudan kendi panellerine güvenli biçimde açılır."
+      "title": "Renk Kodlu Sohbet Kartları (Yeşil, Sarı, Standart)",
+      "summary": "Okunmamış yeni mesajlar yeşil, mesajlaşılıp okunmuş sohbetler sarı, henüz yazışma olmayan veya sohbeti temizlenmiş öğrenciler standart renkte gösterilir; doğrudan öğrenci kartına dokunarak sohbet açılabilir."
     },
     {
-      "title": "Tek Dokunuşla Oturuma Devam Etme",
-      "summary": "Geçici internet kesintisi yaşansa bile açık Google oturumuyla hesap seçiciyi baştan açmadan tek dokunuşla yeniden bağlanma kolaylığı eklendi."
+      "title": "Sade ve Kompakt Üst Araç Çubuğu",
+      "summary": "Punto büyütme/küçültme ve güvenli iletişim bilgilendirme baloncuğu üstteki Duyurular/Mesajlar çubuğuna taşındı; arama kutusu ile Toplu Mesaj Gönder tuşu tek satırda birleştirilerek liste alanı genişletildi."
     }
   ]
 }

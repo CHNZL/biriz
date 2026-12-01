@@ -186,6 +186,7 @@ import com.example.ui.theme.BirizTurquoise
 import com.example.util.AnnouncementIdentityHelper
 import com.example.util.ChatVisibilityHelper
 import com.example.util.CommunicationPersistenceHelper
+import com.example.util.TeacherMessageInboxHelper
 import java.util.UUID
 
 @Composable
@@ -197,6 +198,8 @@ fun CommunicationSubScreen(
     activeSubPageName: String, // "ILETISIM_DUYURULAR" veya "ILETISIM_MESAJLAR"
     initialActiveStudentId: String? = null,
     isDarkTheme: Boolean,
+    externalFontOffset: Int? = null,
+    onExternalFontOffsetChange: ((Int) -> Unit)? = null,
     onSaveAnnouncement: (Announcement) -> Unit,
     onEditAnnouncement: (String, String, String, AnnouncementPoll?, AnnouncementTargetType, List<String>, List<String>) -> Unit,
     onDeleteAnnouncement: (String) -> Unit,
@@ -216,9 +219,19 @@ fun CommunicationSubScreen(
 ) {
     val context = LocalContext.current
 
-    // Punto Boyut Değişimi: SharedPreferences'tan yüklenir (-2, 0, +2, +4, +6)
-    var fontOffset by remember {
+    // Punto Boyut Değişimi: Üst başlık çubuğundan geliyorsa oradan senkronize edilir, yoksa yerel yüklenir
+    var internalFontOffset by remember {
         mutableIntStateOf(CommunicationPersistenceHelper.loadFontOffset(context))
+    }
+    val fontOffset = externalFontOffset ?: internalFontOffset
+    val updateFontOffset: (Int) -> Unit = { next ->
+        val clamped = next.coerceIn(-2, 6)
+        internalFontOffset = clamped
+        if (onExternalFontOffsetChange != null) {
+            onExternalFontOffsetChange(clamped)
+        } else {
+            CommunicationPersistenceHelper.saveFontOffset(context, clamped)
+        }
     }
 
     // 0 = Duyurular, 1 = Bireysel Mesajlar
@@ -293,24 +306,16 @@ fun CommunicationSubScreen(
                 .fillMaxSize()
                 .testTag("screen_communication")
         ) {
-            // --- 1. PUNTO (YAZI BOYUTU) KONTROL ÇUBUĞU ---
-            if (selectedChatTarget == null && !(activeTab == 0 && selectedAnnouncement != null)) {
+            // --- 1. PUNTO (YAZI BOYUTU) KONTROL ÇUBUĞU (Yalnızca üst çubukta yoksa göster) ---
+            if (externalFontOffset == null && selectedChatTarget == null && !(activeTab == 0 && selectedAnnouncement != null)) {
                 CommunicationPuntoBar(
                     fontOffset = fontOffset,
                     isDarkTheme = isDarkTheme,
                     onDecrease = {
-                        if (fontOffset > -2) {
-                            val next = fontOffset - 2
-                            fontOffset = next
-                            CommunicationPersistenceHelper.saveFontOffset(context, next)
-                        }
+                        if (fontOffset > -2) updateFontOffset(fontOffset - 2)
                     },
                     onIncrease = {
-                        if (fontOffset < 6) {
-                            val next = fontOffset + 2
-                            fontOffset = next
-                            CommunicationPersistenceHelper.saveFontOffset(context, next)
-                        }
+                        if (fontOffset < 6) updateFontOffset(fontOffset + 2)
                     }
                 )
             }
@@ -337,8 +342,7 @@ fun CommunicationSubScreen(
                     isDarkTheme = isDarkTheme,
                     fontOffset = fontOffset,
                     onFontOffsetChange = { next ->
-                        fontOffset = next
-                        CommunicationPersistenceHelper.saveFontOffset(context, next)
+                        updateFontOffset(next)
                     },
                     onBack = {
                         selectedChatTarget = null
@@ -425,8 +429,7 @@ fun CommunicationSubScreen(
             isDarkTheme = isDarkTheme,
             fontOffset = fontOffset,
             onFontOffsetChange = { next ->
-                fontOffset = next
-                CommunicationPersistenceHelper.saveFontOffset(context, next)
+                updateFontOffset(next)
             },
             onDismiss = { isCreateOrEditDialogOpen = false },
             onSave = { targetType, targetStudentIds, targetStudentNames, title, content, poll ->
@@ -2342,21 +2345,48 @@ private fun ParentMessagesListView(
     val activeCount = students.count { it.isParentLinked }
     val inactiveCount = students.count { !it.isParentLinked }
 
-    val filteredStudents = students.filter { student ->
-        val matchesSearch = searchQuery.isBlank() ||
-                student.fullName.contains(searchQuery, ignoreCase = true) ||
-                student.studentNumber.contains(searchQuery) ||
-                student.allLinkedParents.any {
-                    it.name.contains(searchQuery, ignoreCase = true) ||
-                            it.email.contains(searchQuery, ignoreCase = true)
-                }
-        val matchesFilter = when (selectedFilterIndex) {
-            1 -> student.isParentLinked
-            2 -> !student.isParentLinked
-            else -> true
-        }
-        matchesSearch && matchesFilter
-    }.sortedWith(compareBy({ !it.isParentLinked }, { it.studentNumber.toIntOrNull() ?: Int.MAX_VALUE }))
+    val allInboxSummaries = remember(students, chatMessages) {
+        TeacherMessageInboxHelper.buildSortedInboxItems(
+            students = students,
+            chatMessages = chatMessages,
+            searchQuery = "",
+            filterMode = TeacherMessageInboxHelper.InboxFilterMode.ALL
+        )
+    }
+    val unreadStudentsCount = remember(allInboxSummaries) {
+        allInboxSummaries.count { it.student.isParentLinked && it.unreadCount > 0 }
+    }
+    val totalUnreadMessagesCount = remember(allInboxSummaries) {
+        allInboxSummaries.sumOf { if (it.student.isParentLinked) it.unreadCount else 0 }
+    }
+
+    // 0 = Tümü, 1 = Okunmamış, 2 = Bağlı Veliler, 3 = Bağlı Olmayan
+    val activeFilterMode = when (selectedFilterIndex) {
+        1 -> TeacherMessageInboxHelper.InboxFilterMode.UNREAD_ONLY
+        2 -> TeacherMessageInboxHelper.InboxFilterMode.LINKED_ONLY
+        3 -> TeacherMessageInboxHelper.InboxFilterMode.UNLINKED_ONLY
+        else -> TeacherMessageInboxHelper.InboxFilterMode.ALL
+    }
+
+    val sortedInboxItems = remember(students, chatMessages, searchQuery, activeFilterMode) {
+        TeacherMessageInboxHelper.buildSortedInboxItems(
+            students = students,
+            chatMessages = chatMessages,
+            searchQuery = searchQuery,
+            filterMode = activeFilterMode
+        )
+    }
+
+    val unreadItems = remember(sortedInboxItems) {
+        sortedInboxItems.filter { it.student.isParentLinked && it.unreadCount > 0 }
+    }
+    val regularItems = remember(sortedInboxItems) {
+        sortedInboxItems.filterNot { it.student.isParentLinked && it.unreadCount > 0 }
+    }
+
+    val linkedRecipientCount = remember(students) {
+        BulkMessageHelper.collectAllLinkedRecipients(students).size
+    }
 
     Box(
         modifier = Modifier
@@ -2369,208 +2399,181 @@ private fun ParentMessagesListView(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 16.dp)
+                .padding(horizontal = 14.dp)
         ) {
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Güvenlik & Rol Bilgilendirme Kartı (Öğretmen - Veli Özel Hat)
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = if (isDarkTheme) Color(0x350369A1) else Color(0xFFF0FDF4),
-                border = BorderStroke(1.dp, if (isDarkTheme) Color(0x600284C7) else Color(0xFFBBF7D0)),
-                modifier = Modifier.fillMaxWidth()
+            // Tek Satırda: Arama Kutusu + Toplu Mesaj Gönder Butonu
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Security,
-                        contentDescription = null,
-                        tint = if (isDarkTheme) Color(0xFF38BDF8) else Color(0xFF16A34A),
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Column {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = {
                         Text(
-                            text = "Öğretmen ↔ Veli Güvenli Özel İletişim Hattı",
-                            fontSize = (11.5 + (fontOffset / 2)).sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isDarkTheme) BirizDarkTextPrimary else Color(0xFF14532D)
-                        )
-                        Text(
-                            text = "Veli ikonunun üzerine gelerek ad ve Gmail kullanıcı adını görebilir, dokunarak doğrudan mesajlaşabilirsiniz.",
-                            fontSize = (10 + (fontOffset / 2)).sp,
-                            color = if (isDarkTheme) BirizDarkTextSecondary else Color(0xFF166534),
-                            lineHeight = 13.sp
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Toplu Veli Mesajı Eylem Kartı
-            val linkedRecipientCount = remember(students) {
-                BulkMessageHelper.collectAllLinkedRecipients(students).size
-            }
-            Surface(
-                onClick = onOpenBulkMessage,
-                shape = RoundedCornerShape(14.dp),
-                color = if (isDarkTheme) Color(0xFF12263F) else Color(0xFFEFF6FF),
-                border = BorderStroke(
-                    1.dp,
-                    if (isDarkTheme) BirizTurquoise.copy(alpha = 0.45f) else BirizNavyPrimary.copy(alpha = 0.22f)
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 52.dp)
-                    .testTag("btn_open_bulk_message")
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary,
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Default.Groups,
-                                contentDescription = "Toplu Mesaj Gönder",
-                                tint = if (isDarkTheme) BirizNavyDark else Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Toplu Mesaj Gönder",
-                            fontSize = (13.5 + (fontOffset / 2)).sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = if (isDarkTheme) BirizDarkTextPrimary else BirizNavyPrimary
-                        )
-                        Text(
-                            text = if (linkedRecipientCount > 0) {
-                                "Tüm velilere veya seçili velilere gizli 1'e 1 ilet"
-                            } else {
-                                "Henüz bağlı veli yok — alıcı durumunu görüntüle"
-                            },
-                            fontSize = (11 + (fontOffset / 2)).sp,
-                            color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary,
+                            text = "Öğrenci veya veli ara...",
+                            fontSize = 12.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (isDarkTheme) Color(0x302DD4BF) else Color(0xFFDBEAFE)
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = "Ara",
+                            tint = BirizTurquoise,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    trailingIcon = if (searchQuery.isNotBlank()) {
+                        {
+                            IconButton(
+                                onClick = { searchQuery = "" },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Aramayı temizle",
+                                    tint = if (isDarkTheme) BirizDarkTextMuted else BirizTextMuted,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    } else null,
+                    singleLine = true,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("input_search_parent_messages"),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = BirizTurquoise,
+                        unfocusedBorderColor = if (isDarkTheme) BirizDarkCardBorder else BirizBorder,
+                        focusedContainerColor = if (isDarkTheme) Color(0x280B162C) else Color.White,
+                        unfocusedContainerColor = if (isDarkTheme) Color(0x1E0B162C) else Color.White
+                    ),
+                    shape = RoundedCornerShape(12.dp)
+                )
+
+                Surface(
+                    onClick = onOpenBulkMessage,
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary,
+                    shadowElevation = 2.dp,
+                    modifier = Modifier
+                        .heightIn(min = 52.dp)
+                        .testTag("btn_open_bulk_message")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                        Icon(
+                            imageVector = Icons.Default.Groups,
+                            contentDescription = "Toplu Mesaj Gönder",
+                            tint = if (isDarkTheme) BirizNavyDark else Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column(verticalArrangement = Arrangement.Center) {
+                            Text(
+                                text = "Toplu Mesaj",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (isDarkTheme) BirizNavyDark else Color.White,
+                                maxLines = 1
+                            )
                             Text(
                                 text = "$linkedRecipientCount Veli",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Send,
-                                contentDescription = null,
-                                tint = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary,
-                                modifier = Modifier.size(13.dp)
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isDarkTheme) BirizNavyDark.copy(alpha = 0.8f) else Color.White.copy(alpha = 0.82f),
+                                maxLines = 1
                             )
                         }
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Arama Çubuğu
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = { Text("Öğrenci adı, no veya veli e-postası ara...", fontSize = 12.sp) },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = null,
-                        tint = BirizTurquoise,
-                        modifier = Modifier.size(18.dp)
-                    )
-                },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = BirizTurquoise,
-                    unfocusedBorderColor = if (isDarkTheme) BirizDarkCardBorder else BirizBorder
-                ),
-                shape = RoundedCornerShape(12.dp)
-            )
-
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Filtre Sekmeleri (Tümü / Bağlı Veliler / Henüz Bağlanmayanlar)
+            // Filtre Sekmeleri (Tümü / Okunmamış / Bağlı Veliler / Bağlı Olmayan)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                listOf(
-                    "Tümü (${students.size})",
-                    "Bağlı Veliler ($activeCount)",
-                    "Bağlı Olmayan ($inactiveCount)"
-                ).forEachIndexed { index, label ->
+                val filterChips = listOf(
+                    Triple(0, "Tümü (${students.size})", false),
+                    Triple(1, "Okunmamış ($unreadStudentsCount)", true),
+                    Triple(2, "Bağlı Veliler ($activeCount)", false),
+                    Triple(3, "Bağlı Olmayan ($inactiveCount)", false)
+                )
+                filterChips.forEach { (index, label, isUnreadChip) ->
                     val isSelected = selectedFilterIndex == index
+                    val highlightGreen = isUnreadChip && unreadStudentsCount > 0
                     Surface(
                         onClick = { selectedFilterIndex = index },
                         shape = RoundedCornerShape(20.dp),
                         color = when {
+                            isSelected && isUnreadChip -> Color(0xFF059669)
                             isSelected -> if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
+                            highlightGreen -> if (isDarkTheme) Color(0x3510B981) else Color(0xFFECFDF5)
                             else -> if (isDarkTheme) Color(0x250B162C) else Color(0xFFF1F5F9)
                         },
                         border = BorderStroke(
                             1.dp,
-                            if (isSelected) (if (isDarkTheme) BirizTurquoise else BirizNavyPrimary) else (if (isDarkTheme) BirizDarkCardBorder else BirizBorder)
-                        )
+                            when {
+                                isSelected && isUnreadChip -> Color(0xFF10B981)
+                                isSelected -> if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
+                                highlightGreen -> Color(0xFF34D399)
+                                else -> if (isDarkTheme) BirizDarkCardBorder else BirizBorder
+                            }
+                        ),
+                        modifier = Modifier.testTag("filter_messages_chip_$index")
                     ) {
-                        Text(
-                            text = label,
-                            fontSize = 11.5.sp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = when {
-                                isSelected -> if (isDarkTheme) BirizNavyDark else Color.White
-                                else -> if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
-                            },
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            if (highlightGreen && !isSelected) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF10B981))
+                                )
+                            }
+                            Text(
+                                text = label,
+                                fontSize = 11.5.sp,
+                                fontWeight = if (isSelected || highlightGreen) FontWeight.Bold else FontWeight.Medium,
+                                color = when {
+                                    isSelected && isUnreadChip -> Color.White
+                                    isSelected -> if (isDarkTheme) BirizNavyDark else Color.White
+                                    highlightGreen -> if (isDarkTheme) Color(0xFF6EE7B7) else Color(0xFF047857)
+                                    else -> if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
+                                }
+                            )
+                        }
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
-            // Öğrenci & Veli İkonları Listesi (Açılır pencere yok — doğrudan etkileşimli ikonlar)
+            // Öğrenci & Veli Listesi (Önce okunmamışlar en eskiden yeniye, sonra sınıf sırası)
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 120.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (filteredStudents.isEmpty()) {
+                if (sortedInboxItems.isEmpty()) {
                     item {
                         Box(
                             modifier = Modifier
@@ -2579,16 +2582,145 @@ private fun ParentMessagesListView(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "Aramanıza uygun öğrenci veya veli hesabı bulunamadı.",
-                                fontSize = 12.sp,
+                                text = if (activeFilterMode == TeacherMessageInboxHelper.InboxFilterMode.UNREAD_ONLY) {
+                                    "Harika! Okunmamış veli mesajınız bulunmuyor."
+                                } else {
+                                    "Aramanıza uygun öğrenci veya veli hesabı bulunamadı."
+                                },
+                                fontSize = 12.5.sp,
                                 color = if (isDarkTheme) BirizDarkTextMuted else BirizTextMuted
                             )
                         }
                     }
                 } else {
-                    items(filteredStudents, key = { it.id }) { student ->
+                    if (unreadItems.isNotEmpty()) {
+                        item(key = "header_unread_queue") {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (isDarkTheme) Color(0x2810B981) else Color(0xFFD1FAE5),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isDarkTheme) Color(0x6034D399) else Color(0xFF6EE7B7)
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(8.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0xFF10B981))
+                                        )
+                                        Text(
+                                            text = "Okunmamış Mesajlar (${unreadItems.size} Öğrenci • $totalUnreadMessagesCount Mesaj)",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = if (isDarkTheme) Color(0xFFA7F3D0) else Color(0xFF065F46)
+                                        )
+                                    }
+                                    Text(
+                                        text = "En eski üstte",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isDarkTheme) Color(0xFF6EE7B7) else Color(0xFF047857)
+                                    )
+                                }
+                            }
+                        }
+
+                        items(unreadItems, key = { "unread_${it.student.id}" }) { summary ->
+                            val student = summary.student
+                            ActiveStudentChatCard(
+                                summary = summary,
+                                presenceClockMs = presenceClockMs,
+                                isDarkTheme = isDarkTheme,
+                                fontOffset = fontOffset,
+                                activeTooltipEmail = if (activeTooltip?.student?.id == student.id) {
+                                    activeTooltip?.parentAccount?.email
+                                } else null,
+                                onHoverParentIcon = { parentAccount, unread, lastMsg, hovered, anchorRect ->
+                                    if (hovered) {
+                                        isAnchorHovered = true
+                                        activeTooltip = HoveredParentTooltipState(
+                                            student = student,
+                                            parentAccount = parentAccount,
+                                            unreadCount = unread,
+                                            lastMessage = lastMsg,
+                                            anchorRectInWindow = anchorRect,
+                                            isPinned = false
+                                        )
+                                    } else {
+                                        if (activeTooltip?.student?.id == student.id &&
+                                            activeTooltip?.parentAccount?.email.equals(parentAccount.email, ignoreCase = true)
+                                        ) {
+                                            isAnchorHovered = false
+                                        }
+                                    }
+                                },
+                                onPinParentTooltip = { parentAccount, unread, lastMsg, anchorRect ->
+                                    isAnchorHovered = true
+                                    activeTooltip = HoveredParentTooltipState(
+                                        student = student,
+                                        parentAccount = parentAccount,
+                                        unreadCount = unread,
+                                        lastMessage = lastMsg,
+                                        anchorRectInWindow = anchorRect,
+                                        isPinned = true
+                                    )
+                                },
+                                onClearTooltip = {
+                                    isAnchorHovered = false
+                                    isBubbleHovered = false
+                                    activeTooltip = null
+                                },
+                                onSelectParent = { parentAccount ->
+                                    isAnchorHovered = false
+                                    isBubbleHovered = false
+                                    activeTooltip = null
+                                    onSelectParentChat(student, parentAccount)
+                                }
+                            )
+                        }
+                    }
+
+                    if (unreadItems.isNotEmpty() && regularItems.isNotEmpty()) {
+                        item(key = "divider_class_list") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp, bottom = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                HorizontalDivider(
+                                    modifier = Modifier.weight(1f),
+                                    color = if (isDarkTheme) BirizDarkCardBorder else BirizBorder
+                                )
+                                Text(
+                                    text = "Sınıf Listesi",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isDarkTheme) BirizDarkTextMuted else BirizTextMuted
+                                )
+                                HorizontalDivider(
+                                    modifier = Modifier.weight(1f),
+                                    color = if (isDarkTheme) BirizDarkCardBorder else BirizBorder
+                                )
+                            }
+                        }
+                    }
+
+                    items(regularItems, key = { it.student.id }) { summary ->
+                        val student = summary.student
                         if (!student.isParentLinked) {
-                            // PASİF ÖĞRENCİ (Bağlı Veli Yok)
                             InactiveStudentRowItem(
                                 student = student,
                                 isDarkTheme = isDarkTheme,
@@ -2596,14 +2728,8 @@ private fun ParentMessagesListView(
                                 onClick = { inactiveStudentForDialog = student }
                             )
                         } else {
-                            // AKTİF ÖĞRENCİ (Açılır pencere olmadan doğrudan bağlı veli ikonları)
-                            val studentMessages = chatMessages.filter { it.studentId == student.id }
-                            val totalUnread = studentMessages.count { !it.isFromTeacher && it.status != MessageStatus.READ }
-
                             ActiveStudentChatCard(
-                                student = student,
-                                studentMessages = studentMessages,
-                                totalUnread = totalUnread,
+                                summary = summary,
                                 presenceClockMs = presenceClockMs,
                                 isDarkTheme = isDarkTheme,
                                 fontOffset = fontOffset,
@@ -2858,9 +2984,7 @@ private fun InactiveStudentRowItem(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ActiveStudentChatCard(
-    student: Student,
-    studentMessages: List<ChatMessage>,
-    totalUnread: Int,
+    summary: TeacherMessageInboxHelper.StudentInboxSummary,
     presenceClockMs: Long,
     isDarkTheme: Boolean,
     fontOffset: Int,
@@ -2870,29 +2994,65 @@ private fun ActiveStudentChatCard(
     onClearTooltip: () -> Unit,
     onSelectParent: (LinkedParentAccount) -> Unit
 ) {
+    val student = summary.student
+    val studentMessages = summary.visibleMessages
+    val totalUnread = summary.unreadCount
+    val visualState = summary.visualState
     val isKiz = student.gender.equals("Kız", ignoreCase = true)
     val parents = student.allLinkedParents
-    val latestStudentMessage = remember(studentMessages) {
-        studentMessages.filter { !it.isDeletedForEveryone }.maxByOrNull { it.timestamp }
+    val latestStudentMessage = summary.latestMessage
+    val primaryParentForTap = remember(student, studentMessages) {
+        TeacherMessageInboxHelper.pickPrimaryParentForCardTap(student, studentMessages)
+    }
+
+    val cardContainerColor = when (visualState) {
+        TeacherMessageInboxHelper.StudentChatVisualState.HAS_UNREAD ->
+            if (isDarkTheme) Color(0xFF0D2E25) else Color(0xFFECFDF5)
+        TeacherMessageInboxHelper.StudentChatVisualState.READ_CONVERSATION ->
+            if (isDarkTheme) Color(0xFF2B230E) else Color(0xFFFEF7C3)
+        TeacherMessageInboxHelper.StudentChatVisualState.NO_MESSAGES ->
+            if (isDarkTheme) Color(0x250B162C) else Color.White
+    }
+
+    val cardBorderColor = when (visualState) {
+        TeacherMessageInboxHelper.StudentChatVisualState.HAS_UNREAD ->
+            if (isDarkTheme) Color(0xFF34D399) else Color(0xFF10B981)
+        TeacherMessageInboxHelper.StudentChatVisualState.READ_CONVERSATION ->
+            if (isDarkTheme) Color(0xAAF59E0B) else Color(0xFFEAB308)
+        TeacherMessageInboxHelper.StudentChatVisualState.NO_MESSAGES ->
+            if (isDarkTheme) BirizDarkCardBorder else BirizBorder
+    }
+
+    val cardBorderWidth = when (visualState) {
+        TeacherMessageInboxHelper.StudentChatVisualState.HAS_UNREAD -> 1.6.dp
+        TeacherMessageInboxHelper.StudentChatVisualState.READ_CONVERSATION -> 1.2.dp
+        TeacherMessageInboxHelper.StudentChatVisualState.NO_MESSAGES -> 1.dp
+    }
+
+    val timeTimestamp = when (visualState) {
+        TeacherMessageInboxHelper.StudentChatVisualState.HAS_UNREAD -> summary.oldestUnreadTimestamp ?: latestStudentMessage?.timestamp
+        TeacherMessageInboxHelper.StudentChatVisualState.READ_CONVERSATION -> latestStudentMessage?.timestamp
+        TeacherMessageInboxHelper.StudentChatVisualState.NO_MESSAGES -> null
+    }
+    val compactTimeLabel = remember(timeTimestamp, presenceClockMs) {
+        timeTimestamp?.let { TeacherMessageInboxHelper.formatCompactInboxTime(it, presenceClockMs) }.orEmpty()
     }
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = if (totalUnread > 0) {
-            if (isDarkTheme) Color(0x300F2746) else Color(0xFFF8FAFC)
-        } else {
-            if (isDarkTheme) Color(0x250B162C) else Color.White
+        onClick = {
+            primaryParentForTap?.let { onSelectParent(it) }
         },
-        border = BorderStroke(
-            1.2.dp,
-            if (totalUnread > 0) {
-                if (isDarkTheme) Color(0x8038BDF8) else Color(0xFF93C5FD)
-            } else {
-                if (isDarkTheme) BirizDarkCardBorder else BirizBorder
-            }
-        ),
-        shadowElevation = if (totalUnread > 0) 2.dp else 1.dp,
-        modifier = Modifier.fillMaxWidth()
+        shape = RoundedCornerShape(16.dp),
+        color = cardContainerColor,
+        border = BorderStroke(cardBorderWidth, cardBorderColor),
+        shadowElevation = when (visualState) {
+            TeacherMessageInboxHelper.StudentChatVisualState.HAS_UNREAD -> 3.dp
+            TeacherMessageInboxHelper.StudentChatVisualState.READ_CONVERSATION -> 1.5.dp
+            TeacherMessageInboxHelper.StudentChatVisualState.NO_MESSAGES -> 1.dp
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("student_chat_card_${student.id}")
     ) {
         Row(
             modifier = Modifier
@@ -2903,12 +3063,27 @@ private fun ActiveStudentChatCard(
             // Öğrenci Profil Numarası
             Surface(
                 shape = CircleShape,
-                color = if (isDarkTheme) {
-                    if (isKiz) Color(0x30DB2777) else Color(0x300284C7)
-                } else {
-                    if (isKiz) Color(0xFFFCE7F3) else Color(0xFFE0F2FE)
+                color = when (visualState) {
+                    TeacherMessageInboxHelper.StudentChatVisualState.HAS_UNREAD ->
+                        if (isDarkTheme) Color(0xFF065F46) else Color(0xFFD1FAE5)
+                    TeacherMessageInboxHelper.StudentChatVisualState.READ_CONVERSATION ->
+                        if (isDarkTheme) Color(0x45B45309) else Color(0xFFFDE68A)
+                    TeacherMessageInboxHelper.StudentChatVisualState.NO_MESSAGES ->
+                        if (isDarkTheme) {
+                            if (isKiz) Color(0x30DB2777) else Color(0x300284C7)
+                        } else {
+                            if (isKiz) Color(0xFFFCE7F3) else Color(0xFFE0F2FE)
+                        }
                 },
-                border = BorderStroke(1.dp, if (isKiz) Color(0xFFF472B6) else Color(0xFF38BDF8)),
+                border = BorderStroke(
+                    1.2.dp,
+                    when (visualState) {
+                        TeacherMessageInboxHelper.StudentChatVisualState.HAS_UNREAD -> Color(0xFF10B981)
+                        TeacherMessageInboxHelper.StudentChatVisualState.READ_CONVERSATION -> Color(0xFFD97706)
+                        TeacherMessageInboxHelper.StudentChatVisualState.NO_MESSAGES ->
+                            if (isKiz) Color(0xFFF472B6) else Color(0xFF38BDF8)
+                    }
+                ),
                 modifier = Modifier.size(38.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -2916,71 +3091,140 @@ private fun ActiveStudentChatCard(
                         text = student.studentNumber,
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.Black,
-                        color = if (isKiz) Color(0xFFDB2777) else Color(0xFF0284C7)
+                        color = when (visualState) {
+                            TeacherMessageInboxHelper.StudentChatVisualState.HAS_UNREAD ->
+                                if (isDarkTheme) Color(0xFFECFDF5) else Color(0xFF065F46)
+                            TeacherMessageInboxHelper.StudentChatVisualState.READ_CONVERSATION ->
+                                if (isDarkTheme) Color(0xFFFEF3C7) else Color(0xFF92400E)
+                            TeacherMessageInboxHelper.StudentChatVisualState.NO_MESSAGES ->
+                                if (isKiz) Color(0xFFDB2777) else Color(0xFF0284C7)
+                        }
                     )
                 }
             }
 
             Spacer(modifier = Modifier.width(10.dp))
 
-            // Öğrenci Adı + Altında Bağlı Veli Sayısı & Son Mesaj Özeti
+            // Öğrenci Adı + Zaman + Durum Rozeti & Son Mesaj Özeti
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = student.fullName,
-                    fontSize = (13.5 + (fontOffset / 2)).sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (isDarkTheme) BirizDarkTextPrimary else BirizNavyPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = student.fullName,
+                        fontSize = (13.5 + (fontOffset / 2)).sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = when (visualState) {
+                            TeacherMessageInboxHelper.StudentChatVisualState.HAS_UNREAD ->
+                                if (isDarkTheme) Color(0xFFECFDF5) else Color(0xFF064E3B)
+                            TeacherMessageInboxHelper.StudentChatVisualState.READ_CONVERSATION ->
+                                if (isDarkTheme) Color(0xFFFEF3C7) else Color(0xFF78350F)
+                            TeacherMessageInboxHelper.StudentChatVisualState.NO_MESSAGES ->
+                                if (isDarkTheme) BirizDarkTextPrimary else BirizNavyPrimary
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    if (compactTimeLabel.isNotBlank()) {
+                        Text(
+                            text = compactTimeLabel,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = when (visualState) {
+                                TeacherMessageInboxHelper.StudentChatVisualState.HAS_UNREAD ->
+                                    if (isDarkTheme) Color(0xFF6EE7B7) else Color(0xFF047857)
+                                TeacherMessageInboxHelper.StudentChatVisualState.READ_CONVERSATION ->
+                                    if (isDarkTheme) Color(0xFFFCD34D) else Color(0xFF92400E)
+                                TeacherMessageInboxHelper.StudentChatVisualState.NO_MESSAGES ->
+                                    if (isDarkTheme) BirizDarkTextMuted else BirizTextMuted
+                            }
+                        )
+                    }
+                }
 
                 Spacer(modifier = Modifier.height(3.dp))
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = if (isDarkTheme) Color(0x300284C7) else Color(0xFFE0F2FE)
-                    ) {
-                        Text(
-                            text = "${parents.size} Veli",
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-
                     if (totalUnread > 0) {
                         Surface(
                             shape = RoundedCornerShape(6.dp),
-                            color = BirizAmber
+                            color = if (isDarkTheme) Color(0xFF10B981) else Color(0xFF059669)
                         ) {
                             Text(
                                 text = "$totalUnread Yeni",
                                 fontSize = 9.5.sp,
                                 fontWeight = FontWeight.Black,
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                color = if (isDarkTheme) Color(0xFF022C22) else Color.White,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    } else if (visualState == TeacherMessageInboxHelper.StudentChatVisualState.READ_CONVERSATION) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = if (isDarkTheme) Color(0x40F59E0B) else Color(0xFFFDE68A)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.DoneAll,
+                                    contentDescription = "Okundu",
+                                    tint = if (isDarkTheme) Color(0xFFFCD34D) else Color(0xFF92400E),
+                                    modifier = Modifier.size(10.dp)
+                                )
+                                Text(
+                                    text = "Okundu",
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFF92400E)
+                                )
+                            }
+                        }
+                    } else {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = if (isDarkTheme) Color(0x300284C7) else Color(0xFFE0F2FE)
+                        ) {
+                            Text(
+                                text = "${parents.size} Veli",
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
                     }
 
                     Text(
-                        text = latestStudentMessage?.text ?: "Sohbet için veli ikonuna dokunun",
-                        fontSize = 10.5.sp,
-                        color = if (isDarkTheme) BirizDarkTextMuted else BirizTextMuted,
+                        text = latestStudentMessage?.text ?: "Sohbet başlatmak için dokunun",
+                        fontSize = (10.5 + (fontOffset / 2)).sp,
+                        fontWeight = if (totalUnread > 0) FontWeight.SemiBold else FontWeight.Normal,
+                        color = when (visualState) {
+                            TeacherMessageInboxHelper.StudentChatVisualState.HAS_UNREAD ->
+                                if (isDarkTheme) Color(0xFFA7F3D0) else Color(0xFF065F46)
+                            TeacherMessageInboxHelper.StudentChatVisualState.READ_CONVERSATION ->
+                                if (isDarkTheme) Color(0xFFFDE68A).copy(alpha = 0.88f) else Color(0xFF78350F)
+                            TeacherMessageInboxHelper.StudentChatVisualState.NO_MESSAGES ->
+                                if (isDarkTheme) BirizDarkTextMuted else BirizTextMuted
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(6.dp))
 
-            // Sağda: Bağlı Veli Sayısı Kadar İkon (Açılır pencere yok — hover ile Ad & Gmail kullanıcı adı baloncuğu)
+            // Sağda: Bağlı Veli Sayısı Kadar İkon (doğrudan o velinin sohbetini açar; uzun basma ile detay balonu)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -2992,9 +3236,9 @@ private fun ActiveStudentChatCard(
                             it.parentEmail.isBlank() ||
                             it.parentEmail.equals(parentAccount.email, ignoreCase = true)
                     }
-                    val parentLastMsg = parentMessages.filter { !it.isDeletedForEveryone }.maxByOrNull { it.timestamp }
+                    val parentLastMsg = parentMessages.maxByOrNull { it.timestamp }
                     val parentUnread = parentMessages.count {
-                        !it.isFromTeacher && !it.isDeletedForEveryone && it.status != MessageStatus.READ
+                        !it.isFromTeacher && it.status != MessageStatus.READ
                     }
                     val isThisTooltipOpen = activeTooltipEmail != null &&
                         activeTooltipEmail.equals(parentAccount.email, ignoreCase = true)
