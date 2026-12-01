@@ -152,7 +152,11 @@ import com.example.ui.components.MessageInfoDialog
 import com.example.ui.components.MessageLongPressActionDialog
 import com.example.ui.components.NotificationCenterDialog
 import com.example.ui.components.ReactionDetailsDialog
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.ui.components.ReplyComposerBanner
+import com.example.ui.components.UnreadAnnouncementEnvelopeOverlay
 import com.example.ui.components.UserAvatarCircle
 import com.example.ui.components.UserProfileMenuDialog
 import com.example.ui.components.WhatsAppChatBubble
@@ -188,6 +192,7 @@ import com.example.util.TournamentEngine
 import com.example.util.TournamentOutcomeHelper
 import com.example.util.TournamentPersistenceHelper
 import com.example.util.TurkishTextHelper
+import com.example.util.UnreadAnnouncementSpotlightHelper
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -268,6 +273,34 @@ fun ParentPortalSubScreen(
     var studentToUnlink by remember { mutableStateOf<Student?>(null) }
     var inviteCodeInput by remember { mutableStateOf("") }
     var chatInputText by remember { mutableStateOf("") }
+
+    // Okunmamış duyuru animasyonlu zarf oturum durumu:
+    // Uygulama her açıldığında (soğuk başlatma veya arka plandan geri dönüşte) sıfırlanır.
+    var dismissedAnnouncementKeysByStudent by remember {
+        mutableStateOf<Map<String, Set<String>>>(emptyMap())
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        var wasStopped = false
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> {
+                    wasStopped = true
+                }
+                Lifecycle.Event.ON_START -> {
+                    if (wasStopped) {
+                        dismissedAnnouncementKeysByStudent = emptyMap()
+                        wasStopped = false
+                    }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     // Dışarıdan (ör. bildirime dokunularak) belirli bir sekmeye geçiş istendiyse uygula
     LaunchedEffect(requestedTab, requestedCommIsChat) {
@@ -428,6 +461,28 @@ fun ParentPortalSubScreen(
             ann.targetStudentIds.contains(activeStudent.id)
         }
     }
+
+    // Aktif öğrenci için okunmamış duyuru zarfı özeti ve görünürlük kararı
+    val unreadAnnouncementSpotlight = remember(activeStudent, parentAnnouncements) {
+        UnreadAnnouncementSpotlightHelper.buildSpotlightState(
+            student = activeStudent,
+            announcements = parentAnnouncements
+        )
+    }
+    val activeStudentDismissedAnnouncementKeys = remember(activeStudent?.id, dismissedAnnouncementKeysByStudent) {
+        activeStudent?.id?.let { dismissedAnnouncementKeysByStudent[it] }.orEmpty()
+    }
+    val hasBlockingOverlay = isNotificationCenterOpen ||
+        showLinkCodeDialog ||
+        showProfileMenuDialog ||
+        studentToUnlink != null ||
+        requestedTab != null
+    val showUnreadAnnouncementEnvelope = UnreadAnnouncementSpotlightHelper.shouldShowSpotlight(
+        state = unreadAnnouncementSpotlight,
+        dismissedKeysForStudent = activeStudentDismissedAnnouncementKeys,
+        isHomeTab = activeTab == ParentPortalTab.HOME,
+        hasBlockingModal = hasBlockingOverlay
+    )
 
     // Bugünkü dersler (PZT, SAL, ÇAR, PER, CUM)
     val todayCode = remember {
@@ -645,6 +700,7 @@ fun ParentPortalSubScreen(
                                 activeTournamentMatches = if (selectedPortalTournament?.id == activeTournament?.id) tournamentMatches else emptyList(),
                                 allStudents = allStudents,
                                 lastAnnouncement = parentAnnouncements.firstOrNull(),
+                                unreadAnnouncementsCount = unreadAnnouncementSpotlight.unreadCount,
                                 lastChatMessage = chatMessages.filter { it.studentId == activeStudent.id }.lastOrNull(),
                                 isDarkTheme = isDarkTheme,
                                 onSelectActiveStudent = onSelectActiveStudent,
@@ -777,6 +833,7 @@ fun ParentPortalSubScreen(
                         )
                 }
             }
+            val totalUnreadCommunicationCount = activeStudentUnreadChatCount + unreadAnnouncementSpotlight.unreadCount
             if (!isImeVisible) {
                 Surface(
                     modifier = Modifier
@@ -814,7 +871,7 @@ fun ParentPortalSubScreen(
                                     selected = isSelected,
                                     onClick = { activeTab = tab },
                                     icon = {
-                                        if (tab == ParentPortalTab.COMMUNICATION && activeStudentUnreadChatCount > 0) {
+                                        if (tab == ParentPortalTab.COMMUNICATION && totalUnreadCommunicationCount > 0) {
                                             BadgedBox(
                                                 badge = {
                                                     Badge(
@@ -822,7 +879,7 @@ fun ParentPortalSubScreen(
                                                         contentColor = Color.White
                                                     ) {
                                                         Text(
-                                                            text = if (activeStudentUnreadChatCount > 9) "9+" else "$activeStudentUnreadChatCount",
+                                                            text = if (totalUnreadCommunicationCount > 9) "9+" else "$totalUnreadCommunicationCount",
                                                             fontSize = 9.sp,
                                                             fontWeight = FontWeight.Black
                                                         )
@@ -867,6 +924,35 @@ fun ParentPortalSubScreen(
                 }
             }
         }
+
+        // =========================================================================
+        // 4. ANİMASYONLU OKUNMAMIŞ DUYURU MEKTUP ZARFI (VELİ ANA EKRANI ORTASINDA)
+        // =========================================================================
+        UnreadAnnouncementEnvelopeOverlay(
+            visible = showUnreadAnnouncementEnvelope,
+            spotlightState = unreadAnnouncementSpotlight,
+            teacherName = classRoom?.teacherName.orEmpty(),
+            studentName = activeStudent?.fullName.orEmpty(),
+            isDarkTheme = isDarkTheme,
+            onOpenAnnouncements = {
+                val sid = activeStudent?.id
+                if (!sid.isNullOrBlank()) {
+                    val prev = dismissedAnnouncementKeysByStudent[sid].orEmpty()
+                    dismissedAnnouncementKeysByStudent =
+                        dismissedAnnouncementKeysByStudent + (sid to (prev + unreadAnnouncementSpotlight.unreadKeys))
+                }
+                isCommChatSubTabActive = false
+                activeTab = ParentPortalTab.COMMUNICATION
+            },
+            onDismiss = {
+                val sid = activeStudent?.id
+                if (!sid.isNullOrBlank()) {
+                    val prev = dismissedAnnouncementKeysByStudent[sid].orEmpty()
+                    dismissedAnnouncementKeysByStudent =
+                        dismissedAnnouncementKeysByStudent + (sid to (prev + unreadAnnouncementSpotlight.unreadKeys))
+                }
+            }
+        )
     }
 
     // =========================================================================
@@ -1123,6 +1209,7 @@ private fun ParentDashboardHomeView(
     activeTournamentMatches: List<TournamentMatch> = emptyList(),
     allStudents: List<Student> = emptyList(),
     lastAnnouncement: Announcement?,
+    unreadAnnouncementsCount: Int = 0,
     lastChatMessage: ChatMessage?,
     isDarkTheme: Boolean,
     onSelectActiveStudent: (String) -> Unit,
@@ -1539,7 +1626,11 @@ private fun ParentDashboardHomeView(
                     icon = "📢",
                     title = "Sınıf Duyuruları",
                     subtitle = lastAnnouncement?.let { "${it.title}: ${it.content}" } ?: "Henüz yeni bir duyuru bulunmuyor.",
-                    badgeText = if (lastAnnouncement?.poll?.options?.isNotEmpty() == true) "Anket Var 🗳️" else "Duyurular →",
+                    badgeText = when {
+                        unreadAnnouncementsCount > 0 -> "$unreadAnnouncementsCount Yeni Duyuru →"
+                        lastAnnouncement?.poll?.options?.isNotEmpty() == true -> "Anket Var 🗳️"
+                        else -> "Duyurular →"
+                    },
                     accentColor = Color(0xFFDB2777),
                     isDarkTheme = isDarkTheme,
                     onClick = { onNavigateToCommunication(false) }

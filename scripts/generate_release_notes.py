@@ -55,6 +55,15 @@ SPECIFIC_DIFF_RULES = [
     ),
     # --- Veli Portalı ve İletişim ---
     (
+        "parent_unread_announcement_envelope_spotlight",
+        "communication",
+        False,
+        re.compile(r"(UnreadAnnouncementEnvelopeOverlay|UnreadAnnouncementSpotlightHelper|ParentPortalSubScreen)", re.I),
+        re.compile(r"(UnreadAnnouncementEnvelopeOverlay|UnreadAnnouncementSpotlightHelper|envelope_unread_announcement_art|YENİ DUYURU)", re.I),
+        "Veli Ana Ekranında Animasyonlu Okunmamış Duyuru Zarfı",
+        "Okunmamış öğretmen duyuruları uygulamanın her açılışında veli ana ekranının ortasında açılan animasyonlu mektup zarfı ve okunmamış sayı rozetiyle gösterildi; dokunulduğunda doğrudan veli duyurular ekranı açılır.",
+    ),
+    (
         "teacher_messages_inbox_priority_and_colors",
         "communication",
         False,

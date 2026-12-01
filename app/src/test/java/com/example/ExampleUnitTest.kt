@@ -5245,6 +5245,93 @@ class ExampleUnitTest {
     val pickedParent = helper.pickPrimaryParentForCardTap(s3, sorted[0].visibleMessages)
     assertEquals("c2@test.com", pickedParent?.email)
   }
+
+  @Test
+  fun testUnreadAnnouncementSpotlightRulesAndReTriggers() {
+    val helper = com.example.util.UnreadAnnouncementSpotlightHelper
+
+    val student = com.example.data.model.Student(
+      id = "stu_10",
+      studentNumber = "10",
+      fullName = "ZEYNEP DEMİR",
+      gender = "Kız",
+      parentName = "Ayşe Demir",
+      parentEmail = "ayse@test.com"
+    )
+
+    val a1Read = com.example.data.model.Announcement(
+      id = "a1",
+      classId = "c1",
+      title = "Okunmuş Duyuru",
+      content = "İçerik 1",
+      createdAt = 1_000L,
+      updatedAt = 1_000L,
+      readReceipts = mapOf("Ayşe Demir" to 1_500L)
+    )
+    val a2UnreadAll = com.example.data.model.Announcement(
+      id = "a2",
+      classId = "c1",
+      title = "Veli Toplantısı",
+      content = "Cuma günü saat 15:00'te.",
+      createdAt = 2_000L,
+      updatedAt = 2_000L
+    )
+    val a3UnreadSpecific = com.example.data.model.Announcement(
+      id = "a3",
+      classId = "c1",
+      title = "Gezi İzni Anketi",
+      content = "Lütfen oylayın.",
+      targetType = com.example.data.model.AnnouncementTargetType.SPECIFIC_STUDENTS,
+      targetStudentIds = listOf("stu_10"),
+      poll = com.example.data.model.AnnouncementPoll(
+        id = "p1",
+        question = "Katılacak mı?",
+        options = listOf(com.example.data.model.PollOption("o1", "Evet"))
+      ),
+      createdAt = 3_000L,
+      updatedAt = 3_000L
+    )
+    val a4OtherStudent = com.example.data.model.Announcement(
+      id = "a4",
+      classId = "c1",
+      title = "Başka Öğrenciye Özel",
+      content = "Gizli",
+      targetType = com.example.data.model.AnnouncementTargetType.SPECIFIC_STUDENTS,
+      targetStudentIds = listOf("stu_99"),
+      createdAt = 4_000L,
+      updatedAt = 4_000L
+    )
+
+    // Tek okunmamış duyuruda rozet "YENİ DUYURU" olmalı
+    val singleState = helper.buildSpotlightState(student, listOf(a1Read, a2UnreadAll, a4OtherStudent))
+    assertEquals(1, singleState.unreadCount)
+    assertEquals("YENİ DUYURU", singleState.badgeLabel)
+    assertEquals("a2", singleState.latestUnread?.id)
+    assertFalse(singleState.hasPollInUnread)
+
+    // Çoklu okunmamış duyuruda rozet "YENİ 2 DUYURU" ve en güncel duyuru başta olmalı
+    val multiState = helper.buildSpotlightState(student, listOf(a1Read, a2UnreadAll, a3UnreadSpecific, a4OtherStudent))
+    assertEquals(2, multiState.unreadCount)
+    assertEquals("YENİ 2 DUYURU", multiState.badgeLabel)
+    assertEquals("a3", multiState.latestUnread?.id)
+    assertTrue(multiState.hasPollInUnread)
+
+    // Yeni açılışta (dismissed boş) ana ekranda zarf gösterilmeli, engelleyici modal varsa gizlenmeli
+    assertTrue(helper.shouldShowSpotlight(multiState, emptySet(), isHomeTab = true, hasBlockingModal = false))
+    assertFalse(helper.shouldShowSpotlight(multiState, emptySet(), isHomeTab = false, hasBlockingModal = false))
+    assertFalse(helper.shouldShowSpotlight(multiState, emptySet(), isHomeTab = true, hasBlockingModal = true))
+
+    // Aynı oturumda kapatıldığında tekrar gösterilmemeli
+    val dismissed = multiState.unreadKeys
+    assertFalse(helper.shouldShowSpotlight(multiState, dismissed, isHomeTab = true, hasBlockingModal = false))
+
+    // Öğretmen a2 duyurusunu düzenlediğinde (updatedAt değişir) yeni anahtar oluşur ve zarf yeniden açılır
+    val a2Edited = a2UnreadAll.copy(isEdited = true, updatedAt = 9_000L)
+    val editedState = helper.buildSpotlightState(student, listOf(a1Read, a2Edited, a3UnreadSpecific))
+    assertTrue(editedState.hasEditedInUnread)
+    assertEquals("a2", editedState.latestUnread?.id)
+    assertTrue(helper.shouldShowSpotlight(editedState, dismissed, isHomeTab = true, hasBlockingModal = false))
+  }
 }
 
 

@@ -1,17 +1,17 @@
 {
-  "title": "Öğretmen Veli Mesajları Hızlı Takip ve Renkli Önceliklendirme",
+  "title": "Animasyonlu Duyuru Zarfı ve İletişim İyileştirmeleri",
   "items": [
     {
-      "title": "Okunmamış Mesajların En Üstte ve Eskiden Yeniye Sıralanması",
-      "summary": "Okunmamış veli mesajı bulunan öğrenciler listenin en üstünde, en eski okunmamış mesaj en başta olacak şekilde otomatik sıralanır ve tek dokunuşla Okunmamış filtresiyle görüntülenebilir."
+      "title": "Veli Ana Ekranında Animasyonlu Okunmamış Duyuru Zarfı",
+      "summary": "Öğretmenin yayınladığı okunmamış duyurular artık uygulamanın her açılışında veli ana ekranının ortasında açılan animasyonlu mektup zarfı ve 'YENİ DUYURU' / 'YENİ X DUYURU' sayacıyla belirgin biçimde gösterilir; dokunulduğunda doğrudan veli duyurular ekranına gider."
     },
     {
-      "title": "Renk Kodlu Sohbet Kartları (Yeşil, Sarı, Standart)",
-      "summary": "Okunmamış yeni mesajlar yeşil, mesajlaşılıp okunmuş sohbetler sarı, henüz yazışma olmayan veya sohbeti temizlenmiş öğrenciler standart renkte gösterilir; doğrudan öğrenci kartına dokunarak sohbet açılabilir."
+      "title": "Düzenlenen Duyurulardaki Görünüm Boşluğunun Düzeltilmesi",
+      "summary": "Düzenlenen duyuru detaylarında etiket ve tarih çakışmasından kaynaklanan gereksiz üst/alt boşluk sorunu tamamen giderilerek temiz ve dengeli bir kart düzeni sağlandı."
     },
     {
-      "title": "Sade ve Kompakt Üst Araç Çubuğu",
-      "summary": "Punto büyütme/küçültme ve güvenli iletişim bilgilendirme baloncuğu üstteki Duyurular/Mesajlar çubuğuna taşındı; arama kutusu ile Toplu Mesaj Gönder tuşu tek satırda birleştirilerek liste alanı genişletildi."
+      "title": "Öğretmen Veli Mesajları Öncelik Sıralaması ve Renk Kodlaması",
+      "summary": "Okunmamış veli mesajları yeşil kartla en üstte (en eski mesaj başta), okunmuş sohbetler sarı ve yazışmasız öğrenciler standart renkte listelenir; punto ve bilgi baloncuğu üst çubuğa, arama ve Toplu Mesaj tek satıra alındı."
     }
   ]
 }
