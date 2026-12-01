@@ -1049,18 +1049,14 @@ private fun AnnouncementItemCard(
                 .fillMaxWidth()
                 .padding(16.dp)
         ) {
-            // 1. Üst Başlık & Rozetler
+            // 1. Üst Başlık: Hedef Rozeti + Tarih (Tek satırda hizalı, sıkışma veya dikey taşma olmaz)
+            val isAll = announcement.targetType == AnnouncementTargetType.ALL_CLASS
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    // Hedef Rozeti
-                    val isAll = announcement.targetType == AnnouncementTargetType.ALL_CLASS
+                Box(modifier = Modifier.weight(1f)) {
                     Surface(
                         shape = RoundedCornerShape(6.dp),
                         color = if (isAll) {
@@ -1088,24 +1084,9 @@ private fun AnnouncementItemCard(
                                 text = if (isAll) "Tüm Sınıf (${resolvedDeliveredCount} Veli)" else "Özel (${announcement.targetStudentNames.size} Öğrenci)",
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (isAll) Color(0xFF0284C7) else Color(0xFFD97706)
-                            )
-                        }
-                    }
-
-                    // Düzenlendi Rozeti
-                    if (announcement.isEdited) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = if (isDarkTheme) Color(0x30F97316) else Color(0xFFFFEDD5),
-                            border = BorderStroke(0.8.dp, Color(0xFFF97316))
-                        ) {
-                            Text(
-                                text = "✏️ Düzenlendi (Okuma Sıfırlandı)",
-                                fontSize = 9.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFFC2410C),
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                color = if (isAll) Color(0xFF0284C7) else Color(0xFFD97706),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -1114,8 +1095,30 @@ private fun AnnouncementItemCard(
                 Text(
                     text = CommunicationPersistenceHelper.formatDateTime(announcement.createdAt),
                     fontSize = 10.sp,
-                    color = if (isDarkTheme) BirizDarkTextMuted else BirizTextMuted
+                    color = if (isDarkTheme) BirizDarkTextMuted else BirizTextMuted,
+                    maxLines = 1,
+                    softWrap = false
                 )
+            }
+
+            // Düzenlendi Rozeti (Ayrı kompakt satır — tarihi sıkıştırmaz ve boşluk oluşturmaz)
+            if (announcement.isEdited) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = if (isDarkTheme) Color(0x30F97316) else Color(0xFFFFEDD5),
+                    border = BorderStroke(0.8.dp, Color(0xFFF97316))
+                ) {
+                    Text(
+                        text = "✏️ Düzenlendi (Okuma Sıfırlandı)",
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isDarkTheme) Color(0xFFFDBA74) else Color(0xFFC2410C),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                    )
+                }
             }
 
             // Özel Hedef Öğrenci İsimleri

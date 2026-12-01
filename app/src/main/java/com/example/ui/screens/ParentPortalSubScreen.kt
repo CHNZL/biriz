@@ -4391,13 +4391,14 @@ private fun ParentAnnouncementDetailView(
                         .fillMaxWidth()
                         .padding(16.dp)
                 ) {
-                    // 1. Rozetler & Tarih
+                    // 1. Rozetler & Tarih (Tek satırda hizalı, sıkışma veya dikey taşma olmaz)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
+                            modifier = Modifier.weight(1f),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
@@ -4418,6 +4419,8 @@ private fun ParentAnnouncementDetailView(
                                     fontSize = 10.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = if (isAll) Color(0xFF0284C7) else Color(0xFFD97706),
+                                    maxLines = 1,
+                                    softWrap = false,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                 )
                             }
@@ -4432,7 +4435,9 @@ private fun ParentAnnouncementDetailView(
                                         text = "✏️ Düzenlendi",
                                         fontSize = 9.5.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFFC2410C),
+                                        color = if (isDarkTheme) Color(0xFFFDBA74) else Color(0xFFC2410C),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                     )
                                 }
@@ -4442,7 +4447,9 @@ private fun ParentAnnouncementDetailView(
                         Text(
                             text = CommunicationPersistenceHelper.formatDateTime(announcement.createdAt),
                             fontSize = 10.5.sp,
-                            color = if (isDarkTheme) BirizDarkTextMuted else BirizTextMuted
+                            color = if (isDarkTheme) BirizDarkTextMuted else BirizTextMuted,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
 
