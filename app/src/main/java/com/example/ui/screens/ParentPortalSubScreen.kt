@@ -64,6 +64,7 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Poll
+import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
@@ -211,6 +212,7 @@ enum class ParentPortalTab(
 ) {
     HOME("Ana Sayfa", Icons.Default.Home, "🏠"),
     STARS("Yıldızlar", Icons.Default.Star, "⭐"),
+    DAILY_QUIZ("Günün Soruları", Icons.Default.Quiz, "🎯", showInBottomBar = false),
     READING("Kitaplık", Icons.Default.MenuBook, "📚"),
     SCHEDULE("Dersler", Icons.Default.Schedule, "📅"),
     SEATING("Sıra Düzeni", Icons.Default.EventSeat, "🪑", showInBottomBar = false),
@@ -267,6 +269,7 @@ fun ParentPortalSubScreen(
 ) {
     val context = LocalContext.current
     var activeTab by remember { mutableStateOf(ParentPortalTab.HOME) }
+    var dailyQuizInitialTab by remember { mutableIntStateOf(0) }
     var isCommChatSubTabActive by remember { mutableStateOf(true) }
     var showLinkCodeDialog by remember { mutableStateOf(false) }
     var showProfileMenuDialog by remember { mutableStateOf(false) }
@@ -380,6 +383,8 @@ fun ParentPortalSubScreen(
     var classLibraryRequests by remember { mutableStateOf(emptyList<com.example.data.model.LibraryBookRequest>()) }
     var classTournaments by remember { mutableStateOf(emptyList<Tournament>()) }
     var tournamentMatches by remember { mutableStateOf(emptyList<TournamentMatch>()) }
+    var classDailyQuizzes by remember { mutableStateOf(emptyList<com.example.data.model.DailyQuiz>()) }
+    var classDailyQuizSubmissions by remember { mutableStateOf(emptyList<com.example.data.model.DailyQuizSubmission>()) }
 
     DisposableEffect(classRoom?.id) {
         val cid = classRoom?.id
@@ -388,6 +393,8 @@ fun ParentPortalSubScreen(
             rawReadingRecords = LibraryPersistenceHelper.loadReadingRecords(context, cid)
             classLibraryRequests = com.example.util.LibraryRequestPersistenceHelper.loadRequests(context, cid)
             classTournaments = TournamentPersistenceHelper.loadTournaments(context, cid)
+            classDailyQuizzes = com.example.util.DailyQuizPersistenceHelper.loadQuizzes(context, cid)
+            classDailyQuizSubmissions = com.example.util.DailyQuizPersistenceHelper.loadSubmissions(context, cid)
 
             val booksListener = LibraryPersistenceHelper.observeFirestoreBooks(context, cid) { updated ->
                 classBooks = updated
@@ -401,17 +408,27 @@ fun ParentPortalSubScreen(
             val tourneysListener = TournamentPersistenceHelper.observeFirestoreTournaments(context, cid) { updated ->
                 classTournaments = updated
             }
+            val dailyQuizListener = com.example.util.DailyQuizPersistenceHelper.observeFirestoreQuizzes(context, cid) { updated ->
+                classDailyQuizzes = updated
+            }
+            val dailySubListener = com.example.util.DailyQuizPersistenceHelper.observeFirestoreSubmissions(context, cid) { updated ->
+                classDailyQuizSubmissions = updated
+            }
             onDispose {
                 booksListener?.remove()
                 recordsListener?.remove()
                 requestsListener?.remove()
                 tourneysListener?.remove()
+                dailyQuizListener?.remove()
+                dailySubListener?.remove()
             }
         } else {
             classBooks = emptyList()
             rawReadingRecords = emptyList()
             classLibraryRequests = emptyList()
             classTournaments = emptyList()
+            classDailyQuizzes = emptyList()
+            classDailyQuizSubmissions = emptyList()
             onDispose {}
         }
     }
@@ -702,15 +719,41 @@ fun ParentPortalSubScreen(
                                 lastAnnouncement = parentAnnouncements.firstOrNull(),
                                 unreadAnnouncementsCount = unreadAnnouncementSpotlight.unreadCount,
                                 lastChatMessage = chatMessages.filter { it.studentId == activeStudent.id }.lastOrNull(),
+                                dailyQuizzes = classDailyQuizzes,
+                                dailyQuizSubmissions = classDailyQuizSubmissions,
                                 isDarkTheme = isDarkTheme,
                                 onSelectActiveStudent = onSelectActiveStudent,
                                 onOpenLinkCodeDialog = { showLinkCodeDialog = true },
                                 onUnlinkStudent = { studentToUnlink = it },
                                 onNavigate = { activeTab = it },
+                                onOpenDailyQuiz = { tabIdx ->
+                                    dailyQuizInitialTab = tabIdx
+                                    activeTab = ParentPortalTab.DAILY_QUIZ
+                                },
                                 onNavigateToCommunication = { openChat ->
                                     isCommChatSubTabActive = openChat
                                     activeTab = ParentPortalTab.COMMUNICATION
                                 }
+                            )
+                        }
+
+                        ParentPortalTab.DAILY_QUIZ -> {
+                            ParentDailyQuizSubScreen(
+                                classId = classRoomId,
+                                student = activeStudent,
+                                parentEmail = currentUser.email,
+                                parentName = currentUser.fullName,
+                                quizzes = classDailyQuizzes,
+                                submissions = classDailyQuizSubmissions,
+                                isDarkTheme = isDarkTheme,
+                                initialTab = dailyQuizInitialTab,
+                                onSubmissionSaved = { newSub ->
+                                    classDailyQuizSubmissions = listOf(newSub) + classDailyQuizSubmissions.filterNot { it.id == newSub.id }
+                                    if (classRoomId.isNotBlank()) {
+                                        allClassStars = StarRewardPersistenceHelper.loadStarRecords(context, classRoomId)
+                                    }
+                                },
+                                onBack = { activeTab = ParentPortalTab.HOME }
                             )
                         }
 
@@ -1211,11 +1254,14 @@ private fun ParentDashboardHomeView(
     lastAnnouncement: Announcement?,
     unreadAnnouncementsCount: Int = 0,
     lastChatMessage: ChatMessage?,
+    dailyQuizzes: List<com.example.data.model.DailyQuiz> = emptyList(),
+    dailyQuizSubmissions: List<com.example.data.model.DailyQuizSubmission> = emptyList(),
     isDarkTheme: Boolean,
     onSelectActiveStudent: (String) -> Unit,
     onOpenLinkCodeDialog: () -> Unit,
     onUnlinkStudent: (Student) -> Unit,
     onNavigate: (ParentPortalTab) -> Unit,
+    onOpenDailyQuiz: (Int) -> Unit = { onNavigate(ParentPortalTab.DAILY_QUIZ) },
     onNavigateToCommunication: (Boolean) -> Unit = { onNavigate(ParentPortalTab.COMMUNICATION) }
 ) {
     val canvasBackground = if (isDarkTheme) Color(0xFF070E1B) else Color(0xFFEAF0F6)
@@ -1490,6 +1536,137 @@ private fun ParentDashboardHomeView(
                                     )
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+
+        // --- 1B. BENTO KART: GÜNÜN YILDIZLI SORULARI & BİRİKİMLİ GELİŞİM ---
+        item {
+            val todayKey = remember { com.example.util.DailyQuizAnalyticsHelper.todayDateKey() }
+            val activeTodayQuizzes = remember(dailyQuizzes, todayKey) {
+                com.example.util.DailyQuizAnalyticsHelper.findActiveTodayQuizzes(dailyQuizzes, todayKey)
+            }
+            val studentSubs = remember(dailyQuizSubmissions, student.id) {
+                dailyQuizSubmissions.filter { it.studentId == student.id }
+            }
+            val solvedQuizIds = remember(studentSubs) { studentSubs.map { it.quizId }.toSet() }
+            val unsolvedToday = activeTodayQuizzes.filterNot { it.id in solvedQuizIds }
+            val masterySummary = remember(student, studentSubs) {
+                com.example.util.DailyQuizAnalyticsHelper.computeStudentMastery(
+                    student = student,
+                    allSubmissions = studentSubs
+                )
+            }
+
+            val cardAccent = if (unsolvedToday.isNotEmpty()) Color(0xFF0EA5E9) else Color(0xFF10B981)
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = if (isDarkTheme) Color(0xFF0F2038) else Color.White,
+                shadowElevation = if (isDarkTheme) 0.dp else 3.dp,
+                border = BorderStroke(
+                    width = if (unsolvedToday.isNotEmpty()) 1.5.dp else 1.dp,
+                    color = cardAccent.copy(alpha = if (unsolvedToday.isNotEmpty()) 0.75f else 0.4f)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("parent_home_daily_quiz_card")
+                    .clickable { onOpenDailyQuiz(0) }
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 11.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(text = "🎯", fontSize = 22.sp)
+                            Column {
+                                Text(
+                                    text = "Günün Yıldızlı Soruları",
+                                    fontSize = 14.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (isDarkTheme) Color.White else BirizNavyPrimary
+                                )
+                                Text(
+                                    text = when {
+                                        unsolvedToday.isNotEmpty() -> {
+                                            val qCount = unsolvedToday.sumOf { it.questions.size }
+                                            val maxStars = unsolvedToday.sumOf { it.maxEarnableStars }
+                                            "Bugün $qCount soru seni bekliyor • Maks. +$maxStars ⭐"
+                                        }
+                                        activeTodayQuizzes.isNotEmpty() ->
+                                            "Bugünün soruları tamamlandı! Cevaplarını inceleyebilirsin ✅"
+                                        masterySummary.totalQuestions > 0 ->
+                                            "Genel Başarı: %${masterySummary.accuracyPercent} (${masterySummary.correctCount}/${masterySummary.totalQuestions} doğru)"
+                                        else ->
+                                            "Öğretmenin paylaştığı günlük sorular ve gelişim takibi"
+                                    },
+                                    fontSize = 12.sp,
+                                    color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
+                                )
+                            }
+                        }
+                        if (unsolvedToday.isNotEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color(0xFF0EA5E9)
+                            ) {
+                                Text(
+                                    text = "YENİ",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = { onOpenDailyQuiz(0) },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = cardAccent),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 38.dp)
+                                .testTag("parent_home_open_daily_quiz_button")
+                        ) {
+                            Text(
+                                text = if (unsolvedToday.isNotEmpty()) "Soruları Çöz ⭐" else "Günün Soruları",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { onOpenDailyQuiz(1) },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 38.dp)
+                                .testTag("parent_home_open_mastery_button")
+                        ) {
+                            Text(
+                                text = if (masterySummary.totalQuestions > 0) "Genel Başarı (%${masterySummary.accuracyPercent})" else "Genel Başarı",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }

@@ -119,6 +119,7 @@ enum class DashboardSubPage(val title: String, val category: String) {
     GRUP_OLUSTURMA("Grup Oluşturma", "DERS YÖNETİMİ"),
     SANSLI_OGRENCI("Şanslı Öğrenci", "DERS YÖNETİMİ"),
     YILDIZLAR_SINIFI("Yıldızlar Sınıfı", "DERS YÖNETİMİ"),
+    GUNUN_SORULARI("Günün Soruları", "DERS YÖNETİMİ"),
     ZAMANLAYICI("Zamanlayıcı", "DERS YÖNETİMİ"),
 
     // 3. İLETİŞİM (DUYURULAR & BİREYSEL MESAJLAR)

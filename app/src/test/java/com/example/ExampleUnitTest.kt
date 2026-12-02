@@ -5404,6 +5404,147 @@ class ExampleUnitTest {
     assertEquals(4_000L, legacyPlan.entriesToReturn.first().startDate)
     assertEquals("Rafta", legacyPlan.nextBookStatus)
   }
+
+  @Test
+  fun testDailyQuizGradingStarAwardsAndCumulativeMastery() {
+    val helper = com.example.util.DailyQuizAnalyticsHelper
+    val studentA = com.example.data.model.Student(id = "s1", studentNumber = "101", fullName = "ALİ YILMAZ", gender = "Erkek")
+    val studentB = com.example.data.model.Student(id = "s2", studentNumber = "102", fullName = "AYŞE KAYA", gender = "Kız")
+    val studentC = com.example.data.model.Student(id = "s3", studentNumber = "103", fullName = "MEHMET DEMİR", gender = "Erkek")
+
+    val q1 = com.example.data.model.DailyQuizQuestion(
+      id = "q1",
+      type = com.example.data.model.DailyQuestionType.MULTIPLE_CHOICE,
+      prompt = "7 x 8 kaç eder?",
+      options = listOf(
+        com.example.data.model.DailyQuizOption("o1", "54"),
+        com.example.data.model.DailyQuizOption("o2", "56")
+      ),
+      correctOptionId = "o2",
+      categoryId = "matematik",
+      starReward = 2
+    )
+    val q2 = com.example.data.model.DailyQuizQuestion(
+      id = "q2",
+      type = com.example.data.model.DailyQuestionType.SHORT_ANSWER,
+      prompt = "İstiklal Marşımızın şairi kimdir?",
+      correctTextAnswer = "Mehmet Akif Ersoy, Mehmet Akif",
+      categoryId = "turkce",
+      starReward = 3
+    )
+
+    val todayQuiz = com.example.data.model.DailyQuiz(
+      id = "quiz_today",
+      classId = "c1",
+      title = "Bugünün Soruları",
+      publishDateKey = "2026-12-01",
+      questions = listOf(q1, q2),
+      bonusEnabled = true,
+      bonusStars = 2,
+      bonusCategoryId = "ogretmen_ozel"
+    )
+    val futureQuiz = todayQuiz.copy(id = "quiz_future", publishDateKey = "2026-12-05")
+    val pastQuiz = todayQuiz.copy(id = "quiz_past", publishDateKey = "2026-11-30")
+
+    // 1. Tarih yayın durumu ve görünürlük (ileri tarihli velide gizli olmalı)
+    assertEquals(listOf("quiz_today"), helper.findActiveTodayQuizzes(listOf(todayQuiz, futureQuiz, pastQuiz), "2026-12-01").map { it.id })
+    assertEquals(listOf("quiz_past"), helper.findPastPublishedQuizzes(listOf(todayQuiz, futureQuiz, pastQuiz), "2026-12-01").map { it.id })
+    assertEquals(
+      com.example.util.DailyQuizAnalyticsHelper.QuizLifecycleStatus.SCHEDULED,
+      helper.getQuizLifecycleStatus("2026-12-05", "2026-12-01")
+    )
+
+    // 2. Türkçe kısa cevap + çoktan seçmeli değerlendirme
+    assertTrue(helper.evaluateQuestionAnswer(q1, "o2", ""))
+    assertFalse(helper.evaluateQuestionAnswer(q1, "o1", ""))
+    assertTrue(helper.evaluateQuestionAnswer(q2, null, "  MEHMET AKİF ERSOY! "))
+    assertTrue(helper.evaluateQuestionAnswer(q2, null, "mehmet akif"))
+    assertFalse(helper.evaluateQuestionAnswer(q2, null, "Namık Kemal"))
+
+    // 3. Tam puan yapan öğrencide her soru kendi kategorisine + bonus yıldız bonus kategorisine işlenmeli
+    val fullPlan = helper.buildSubmissionAndStarPlan(
+      quiz = todayQuiz,
+      student = studentA,
+      answers = listOf(
+        com.example.data.model.DailyQuestionAnswerRecord("q1", "matematik", selectedOptionId = "o2", isCorrect = true, earnedStars = 2),
+        com.example.data.model.DailyQuestionAnswerRecord("q2", "turkce", typedAnswer = "Mehmet Akif", isCorrect = true, earnedStars = 3)
+      ),
+      parentEmail = "veli1@example.com",
+      parentName = "Veli 1"
+    )
+    assertEquals("quiz_today_s1", fullPlan.submission.id)
+    assertEquals(2, fullPlan.submission.correctCount)
+    assertEquals(0, fullPlan.submission.wrongCount)
+    assertEquals(5, fullPlan.submission.questionStarsEarned)
+    assertEquals(2, fullPlan.submission.bonusStarsEarned)
+    assertEquals(7, fullPlan.submission.totalStarsEarned)
+    assertEquals(3, fullPlan.starRecords.size)
+    assertEquals(2, fullPlan.starRecords.first { it.categoryId == "matematik" }.starCount)
+    assertEquals(3, fullPlan.starRecords.first { it.categoryId == "turkce" }.starCount)
+    assertEquals(2, fullPlan.starRecords.first { it.categoryId == "ogretmen_ozel" && it.isLuckyBonus }.starCount)
+
+    // 4. Kısmi doğru yapan öğrencide bonus verilmemeli
+    val partialPlan = helper.buildSubmissionAndStarPlan(
+      quiz = todayQuiz,
+      student = studentB,
+      answers = listOf(
+        com.example.data.model.DailyQuestionAnswerRecord("q1", "matematik", selectedOptionId = "o1", isCorrect = false, earnedStars = 0),
+        com.example.data.model.DailyQuestionAnswerRecord("q2", "turkce", typedAnswer = "Mehmet Akif", isCorrect = true, earnedStars = 3)
+      ),
+      parentEmail = "veli2@example.com",
+      parentName = "Veli 2"
+    )
+    assertEquals(1, partialPlan.submission.correctCount)
+    assertEquals(1, partialPlan.submission.wrongCount)
+    assertEquals(0, partialPlan.submission.bonusStarsEarned)
+    assertEquals(3, partialPlan.submission.totalStarsEarned)
+    assertEquals(1, partialPlan.starRecords.size)
+
+    // 5. Birikimli kategori başarısı + Öğretmen tek sayfada sınıf sıralaması (SUPPORT_FIRST)
+    val pastSubB = com.example.data.model.DailyQuizSubmission(
+      id = "quiz_past_s2",
+      quizId = "quiz_past",
+      classId = "c1",
+      publishDateKey = "2026-11-30",
+      studentId = "s2",
+      studentName = studentB.fullName,
+      studentNumber = studentB.studentNumber,
+      answers = listOf(
+        com.example.data.model.DailyQuestionAnswerRecord("q1", "matematik", isCorrect = false, earnedStars = 0),
+        com.example.data.model.DailyQuestionAnswerRecord("q2", "turkce", isCorrect = true, earnedStars = 3)
+      ),
+      correctCount = 1,
+      wrongCount = 1,
+      totalQuestions = 2,
+      totalStarsEarned = 3
+    )
+
+    val allSubs = listOf(fullPlan.submission, partialPlan.submission, pastSubB)
+    val masteryB = helper.computeStudentMastery(studentB, allSubs)
+    assertEquals(4, masteryB.totalQuestions)
+    assertEquals(2, masteryB.correctCount)
+    assertEquals(2, masteryB.wrongCount)
+    assertEquals(50, masteryB.accuracyPercent)
+    assertEquals("turkce", masteryB.strongestCategory?.categoryId)
+    assertEquals(100, masteryB.strongestCategory?.accuracyPercent)
+    assertEquals("matematik", masteryB.supportNeededCategory?.categoryId)
+    assertEquals(0, masteryB.supportNeededCategory?.accuracyPercent)
+
+    // Matematik filtresi + SUPPORT_FIRST: studentB (%0) en üstte, sonra studentA (%100), sonra veri olmayan studentC
+    val classMathRows = helper.computeClassMastery(
+      students = listOf(studentA, studentB, studentC),
+      allSubmissions = allSubs,
+      categoryFilterId = "matematik",
+      sortMode = com.example.util.DailyQuizAnalyticsHelper.ClassMasterySortMode.SUPPORT_FIRST
+    )
+    assertEquals(listOf("s2", "s1", "s3"), classMathRows.map { it.student.id })
+    assertEquals(0, classMathRows[0].accuracyPercent)
+    assertEquals(100, classMathRows[1].accuracyPercent)
+    assertEquals(com.example.util.DailyQuizAnalyticsHelper.MasteryLevel.NO_DATA, classMathRows[2].level)
+
+    // 2 gün üst üste seri hesabı (2026-11-30 ve 2026-12-01)
+    assertEquals(2, helper.calculateStreakDays(listOf(partialPlan.submission, pastSubB), "2026-12-01"))
+  }
 }
 
 

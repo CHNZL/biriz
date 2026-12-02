@@ -1,17 +1,17 @@
 {
-  "title": "Toplu Kitap İade Alma, Tıklanabilir İstek Kutuları ve Animasyonlu Duyuru Zarfı",
+  "title": "Günün Yıldızlı Soruları, Sesli/Görselli Soru Hazırlama ve Birikimli Başarı Takibi",
   "items": [
     {
-      "title": "Toplu ve Çoklu Kitap İade Alma",
-      "summary": "Kitap İade Al penceresinde artık ödünç vermede olduğu gibi birden fazla öğrenciyi veya tek dokunuşla tüm okuyan öğrencileri seçip aynı iade tarihiyle topluca iade alabilir, her öğrenciye kendi okuma başlangıç tarihi korunarak yıldız ödülünü tek seferde dağıtabilirsiniz."
+      "title": "Günün Yıldızlı Soruları & İleri Tarihli Planlama",
+      "summary": "Öğretmenler Ders bölümünden sınırsız sayıda günlük soru hazırlayabilir, her soru için ayrı veya toplu yıldız kategorisi ve ödül puanı seçebilir, hepsini doğru bilene bonus yıldız tanımlayabilir ve soruları bugün veya ileri bir tarihte otomatik yayınlanacak şekilde planlayabilir."
     },
     {
-      "title": "Veli Kitap İsteklerinde Tıklanabilir Durum Filtre Kutuları",
-      "summary": "Bekleyen, Onaylanan ve Reddedilen özet kutuları doğrudan tıklanabilir filtreye dönüştürüldü; bir kutuya dokununca o durum filtrelenir, seçili kutuya tekrar dokununca tüm talepler listelenir."
+      "title": "Fotoğraflı ve Sesli Soru/Şık Desteği ile Pedagojik Cevaplama",
+      "summary": "Hem sorulara hem de şıklara fotoğraf veya ses kaydı eklenebilir. Öğrenciler veli sayfasından şıkkı seçip Cevapla tuşuna bastığında doğru/yanlış rengini ve gerçek doğru cevabı görür, cevabını inceledikten sonra Sonraki Soru tuşuyla kendi hızında ilerler ve yıldızları ilgili kategorilere otomatik işlenir."
     },
     {
-      "title": "Veli Ana Ekranında Animasyonlu Okunmamış Duyuru Zarfı",
-      "summary": "Okunmamış öğretmen duyuruları uygulamanın her açılışında veli ana ekranının ortasında animasyonlu mektup zarfı ve 'YENİ DUYURU' / 'YENİ X DUYURU' sayacıyla gösterilir; dokunulduğunda doğrudan duyurular ekranına gider."
+      "title": "Sınıf ve Öğrenci Bazlı Birikimli Kategori Başarı Raporları",
+      "summary": "Öğretmenler tek sayfada tüm sınıfın kategori bazlı toplam çözülen, doğru, yanlış ve yüzde başarısını destek gereken öğrencileri öne çıkararak takip edebilir; veliler ise kendi öğrencisinin güçlü ve desteklenmesi gereken alanlarını kıyaslamasız gelişim ekranında görebilir."
     }
   ]
 }

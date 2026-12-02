@@ -302,6 +302,7 @@ fun TeacherDashboardScreen(
         DashboardSubPage.GRUP_OLUSTURMA,
         DashboardSubPage.SANSLI_OGRENCI,
         DashboardSubPage.YILDIZLAR_SINIFI,
+        DashboardSubPage.GUNUN_SORULARI,
         DashboardSubPage.ZAMANLAYICI -> "DERS"
 
         DashboardSubPage.ILETISIM_DUYURULAR,
@@ -616,6 +617,7 @@ fun TeacherDashboardScreen(
                     DashboardSubPage.GRUP_OLUSTURMA,
                     DashboardSubPage.SANSLI_OGRENCI,
                     DashboardSubPage.YILDIZLAR_SINIFI,
+                    DashboardSubPage.GUNUN_SORULARI,
                     DashboardSubPage.ZAMANLAYICI
                 )
                 "ILETISIM" -> listOf(
@@ -1086,6 +1088,15 @@ fun TeacherDashboardScreen(
                             students = students,
                             isDarkTheme = isDarkTheme,
                             onBackToClassList = { onSelectSubPage(DashboardSubPage.SINIF_LISTESI) }
+                        )
+                    }
+
+                    DashboardSubPage.GUNUN_SORULARI -> {
+                        TeacherDailyQuizSubScreen(
+                            classId = classRoom.id,
+                            teacherName = classRoom.teacherName.ifBlank { currentUser.fullName },
+                            students = students,
+                            isDarkTheme = isDarkTheme
                         )
                     }
 

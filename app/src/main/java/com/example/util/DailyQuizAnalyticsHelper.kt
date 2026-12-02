@@ -1,0 +1,588 @@
+package com.example.util
+
+import com.example.data.model.DailyQuestionAnswerRecord
+import com.example.data.model.DailyQuestionType
+import com.example.data.model.DailyQuiz
+import com.example.data.model.DailyQuizQuestion
+import com.example.data.model.DailyQuizSubmission
+import com.example.data.model.StarCategory
+import com.example.data.model.StarRewardRecord
+import com.example.data.model.Student
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
+import kotlin.math.roundToInt
+
+/**
+ * Günün Yıldızlı Soruları puanlama, tarih yayın durumu, yıldız ödül planlama ve
+ * birikimli (kümülatif) kategori başarı analizi saf iş mantığı motoru.
+ */
+object DailyQuizAnalyticsHelper {
+
+    enum class QuizLifecycleStatus(val label: String) {
+        ACTIVE_TODAY("Bugün Yayında"),
+        SCHEDULED("İleri Tarihe Planlandı"),
+        PAST("Tamamlandı / Geçmiş")
+    }
+
+    enum class MasteryPeriod(val label: String) {
+        WEEK("Bu Hafta"),
+        MONTH("Bu Ay"),
+        ALL("Tüm Zamanlar")
+    }
+
+    enum class MasteryLevel(val label: String) {
+        STRONG("Güçlü"),
+        DEVELOPING("Gelişiyor"),
+        NEEDS_SUPPORT("Desteklenmeli"),
+        NO_DATA("Henüz Veri Yok")
+    }
+
+    enum class ClassMasterySortMode(val label: String) {
+        SUPPORT_FIRST("Destek Gerekenler Üstte"),
+        STUDENT_NUMBER("Öğrenci No"),
+        ACCURACY_DESC("Başarı % (Yüksekten)")
+    }
+
+    data class CategoryMasteryStat(
+        val categoryId: String,
+        val categoryName: String,
+        val totalQuestions: Int,
+        val correctCount: Int,
+        val wrongCount: Int,
+        val accuracyPercent: Int,
+        val totalStarsEarned: Int,
+        val level: MasteryLevel
+    )
+
+    data class StudentMasterySummary(
+        val student: Student,
+        val totalQuestions: Int,
+        val correctCount: Int,
+        val wrongCount: Int,
+        val accuracyPercent: Int,
+        val completedQuizCount: Int,
+        val totalStarsEarned: Int,
+        val streakDays: Int,
+        val categoryStats: List<CategoryMasteryStat>,
+        val strongestCategory: CategoryMasteryStat?,
+        val supportNeededCategory: CategoryMasteryStat?,
+        val level: MasteryLevel
+    )
+
+    data class QuestionDifficultyStat(
+        val questionIndex: Int,
+        val question: DailyQuizQuestion,
+        val totalAnswered: Int,
+        val correctCount: Int,
+        val wrongCount: Int,
+        val accuracyPercent: Int
+    )
+
+    data class DailyQuizReportSummary(
+        val quiz: DailyQuiz,
+        val solvedSubmissions: List<DailyQuizSubmission>,
+        val unsolvedStudents: List<Student>,
+        val totalStudents: Int,
+        val participationPercent: Int,
+        val averageAccuracyPercent: Int,
+        val totalStarsDistributed: Int,
+        val fullScoreCount: Int,
+        val questionStats: List<QuestionDifficultyStat>
+    )
+
+    data class SubmissionAwardPlan(
+        val submission: DailyQuizSubmission,
+        val starRecords: List<StarRewardRecord>
+    )
+
+    fun todayDateKey(nowMs: Long = System.currentTimeMillis()): String {
+        return SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date(nowMs))
+    }
+
+    fun formatDateKeyForDisplay(dateKey: String): String {
+        return try {
+            val parsed = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).parse(dateKey)
+            if (parsed != null) {
+                SimpleDateFormat("dd.MM.yyyy", Locale.forLanguageTag("tr")).format(parsed)
+            } else dateKey
+        } catch (_: Exception) {
+            dateKey
+        }
+    }
+
+    fun formatDateKeyWithDayName(dateKey: String): String {
+        return try {
+            val parsed = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).parse(dateKey)
+            if (parsed != null) {
+                SimpleDateFormat("d MMMM EEEE", Locale.forLanguageTag("tr")).format(parsed)
+            } else dateKey
+        } catch (_: Exception) {
+            dateKey
+        }
+    }
+
+    fun parseDisplayDateToDateKey(displayDate: String, fallbackNowMs: Long = System.currentTimeMillis()): String {
+        return try {
+            val parsed = SimpleDateFormat("dd.MM.yyyy", Locale.forLanguageTag("tr")).parse(displayDate.trim())
+            if (parsed != null) {
+                SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(parsed)
+            } else todayDateKey(fallbackNowMs)
+        } catch (_: Exception) {
+            todayDateKey(fallbackNowMs)
+        }
+    }
+
+    fun getQuizLifecycleStatus(publishDateKey: String, todayKey: String = todayDateKey()): QuizLifecycleStatus {
+        return when {
+            publishDateKey == todayKey -> QuizLifecycleStatus.ACTIVE_TODAY
+            publishDateKey > todayKey -> QuizLifecycleStatus.SCHEDULED
+            else -> QuizLifecycleStatus.PAST
+        }
+    }
+
+    /**
+     * Veli ekranında bugün aktif olan görevleri döndürür (ileri tarihli planlanmışlar gizlenir).
+     */
+    fun findActiveTodayQuizzes(
+        quizzes: List<DailyQuiz>,
+        todayKey: String = todayDateKey()
+    ): List<DailyQuiz> {
+        return quizzes
+            .filter { it.publishDateKey == todayKey && it.questions.isNotEmpty() }
+            .sortedByDescending { it.updatedAt }
+    }
+
+    /**
+     * Veli arşivinde geçmişte yayınlanmış (bugünden önceki) görevleri döndürür.
+     */
+    fun findPastPublishedQuizzes(
+        quizzes: List<DailyQuiz>,
+        todayKey: String = todayDateKey()
+    ): List<DailyQuiz> {
+        return quizzes
+            .filter { it.publishDateKey < todayKey && it.questions.isNotEmpty() }
+            .sortedWith(compareByDescending<DailyQuiz> { it.publishDateKey }.thenByDescending { it.updatedAt })
+    }
+
+    /**
+     * Metin tabanlı kısa cevabı Türkçe duyarlı biçimde normalize eder.
+     */
+    fun normalizeShortAnswer(raw: String): String {
+        return raw.trim()
+            .lowercase(Locale.forLanguageTag("tr"))
+            .replace(Regex("[.,;:!?\"'()\\[\\]{}]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
+    /**
+     * Tek bir soru için öğrencinin cevabının doğru olup olmadığını değerlendirir.
+     * Kısa cevaplarda öğretmen virgül veya noktalı virgülle birden fazla geçerli yanıt tanımlayabilir
+     * (örn. "56" veya "Mehmet Akif Ersoy, Mehmet Akif").
+     */
+    fun evaluateQuestionAnswer(
+        question: DailyQuizQuestion,
+        selectedOptionId: String?,
+        typedAnswer: String
+    ): Boolean {
+        return when (question.type) {
+            DailyQuestionType.MULTIPLE_CHOICE,
+            DailyQuestionType.TRUE_FALSE -> {
+                !selectedOptionId.isNullOrBlank() && selectedOptionId == question.correctOptionId
+            }
+            DailyQuestionType.SHORT_ANSWER -> {
+                val studentNorm = normalizeShortAnswer(typedAnswer)
+                if (studentNorm.isBlank()) return false
+                val accepted = question.correctTextAnswer
+                    .split(",", ";", "|")
+                    .map { normalizeShortAnswer(it) }
+                    .filter { it.isNotBlank() }
+                accepted.any { it == studentNorm }
+            }
+        }
+    }
+
+    /**
+     * Tamamlanan bir quizin cevap listesinden Submission kaydını ve her sorunun kendi
+     * kategorisine (+ tam puan bonusu varsa bonus kategorisine) işlenecek StarRewardRecord
+     * listesini tek seferde oluşturur.
+     */
+    fun buildSubmissionAndStarPlan(
+        quiz: DailyQuiz,
+        student: Student,
+        answers: List<DailyQuestionAnswerRecord>,
+        parentEmail: String,
+        parentName: String,
+        completedAt: Long = System.currentTimeMillis()
+    ): SubmissionAwardPlan {
+        val questionById = quiz.questions.associateBy { it.id }
+        val normalizedAnswers = answers.distinctBy { it.questionId }.map { rec ->
+            val q = questionById[rec.questionId]
+            val stars = if (rec.isCorrect) (q?.starReward ?: rec.earnedStars).coerceAtLeast(1) else 0
+            rec.copy(
+                categoryId = q?.categoryId ?: rec.categoryId,
+                earnedStars = stars
+            )
+        }
+
+        val totalQuestions = quiz.questions.size
+        val correctCount = normalizedAnswers.count { it.isCorrect }
+        val wrongCount = (totalQuestions - correctCount).coerceAtLeast(0)
+        val questionStarsEarned = normalizedAnswers.sumOf { it.earnedStars }
+        val earnedFullBonus = quiz.bonusEnabled &&
+            quiz.bonusStars > 0 &&
+            totalQuestions > 0 &&
+            correctCount == totalQuestions
+        val bonusStarsEarned = if (earnedFullBonus) quiz.bonusStars else 0
+        val totalStarsEarned = questionStarsEarned + bonusStarsEarned
+
+        val submissionId = "${quiz.id}_${student.id}"
+        val submission = DailyQuizSubmission(
+            id = submissionId,
+            quizId = quiz.id,
+            classId = quiz.classId,
+            publishDateKey = quiz.publishDateKey,
+            studentId = student.id,
+            studentName = student.fullName,
+            studentNumber = student.studentNumber,
+            submittedByParentEmail = parentEmail.trim().lowercase(Locale.ROOT),
+            submittedByParentName = parentName.trim(),
+            answers = normalizedAnswers,
+            correctCount = correctCount,
+            wrongCount = wrongCount,
+            totalQuestions = totalQuestions,
+            questionStarsEarned = questionStarsEarned,
+            bonusStarsEarned = bonusStarsEarned,
+            totalStarsEarned = totalStarsEarned,
+            completedAt = completedAt
+        )
+
+        val starRecords = mutableListOf<StarRewardRecord>()
+        val displayDate = formatDateKeyForDisplay(quiz.publishDateKey)
+
+        // Her soru kategorisinden kazanılan yıldızları ilgili kategoriye ayrı ayrı işle
+        normalizedAnswers
+            .filter { it.isCorrect && it.earnedStars > 0 }
+            .groupBy { it.categoryId }
+            .forEach { (categoryId, catAnswers) ->
+                val cat = StarCategory.findById(categoryId)
+                val catStars = catAnswers.sumOf { it.earnedStars }
+                starRecords.add(
+                    StarRewardRecord(
+                        id = "dqstar_${quiz.id}_${student.id}_${cat.id}",
+                        classId = quiz.classId,
+                        studentId = student.id,
+                        studentName = student.fullName,
+                        studentNumber = student.studentNumber,
+                        categoryId = cat.id,
+                        categoryName = cat.name,
+                        starCount = catStars,
+                        note = "Günün Soruları ($displayDate • ${catAnswers.size} doğru)",
+                        isLuckyBonus = false,
+                        timestamp = completedAt
+                    )
+                )
+            }
+
+        // Tam Puan Bonus Yıldızı
+        if (bonusStarsEarned > 0) {
+            val bonusCat = StarCategory.findById(quiz.bonusCategoryId)
+            starRecords.add(
+                StarRewardRecord(
+                    id = "dqbonus_${quiz.id}_${student.id}",
+                    classId = quiz.classId,
+                    studentId = student.id,
+                    studentName = student.fullName,
+                    studentNumber = student.studentNumber,
+                    categoryId = bonusCat.id,
+                    categoryName = bonusCat.name,
+                    starCount = bonusStarsEarned,
+                    note = "Günün Soruları Tam Puan Bonusu ($displayDate • $correctCount/$totalQuestions)",
+                    isLuckyBonus = true,
+                    timestamp = completedAt + 1L
+                )
+            )
+        }
+
+        return SubmissionAwardPlan(submission = submission, starRecords = starRecords)
+    }
+
+    fun classifyMasteryLevel(accuracyPercent: Int, totalQuestions: Int): MasteryLevel {
+        if (totalQuestions <= 0) return MasteryLevel.NO_DATA
+        return when {
+            accuracyPercent >= 85 -> MasteryLevel.STRONG
+            accuracyPercent >= 65 -> MasteryLevel.DEVELOPING
+            else -> MasteryLevel.NEEDS_SUPPORT
+        }
+    }
+
+    private fun filterSubmissionsByPeriod(
+        submissions: List<DailyQuizSubmission>,
+        period: MasteryPeriod,
+        nowMs: Long
+    ): List<DailyQuizSubmission> {
+        if (period == MasteryPeriod.ALL) return submissions
+        val cal = Calendar.getInstance().apply {
+            timeInMillis = nowMs
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            when (period) {
+                MasteryPeriod.WEEK -> add(Calendar.DAY_OF_YEAR, -6)
+                MasteryPeriod.MONTH -> add(Calendar.DAY_OF_YEAR, -29)
+                MasteryPeriod.ALL -> Unit
+            }
+        }
+        val cutoffKey = todayDateKey(cal.timeInMillis)
+        return submissions.filter { sub ->
+            if (sub.publishDateKey.isNotBlank()) sub.publishDateKey >= cutoffKey
+            else sub.completedAt >= cal.timeInMillis
+        }
+    }
+
+    /**
+     * Bir öğrencinin tüm çözümleri üzerinden kaç gün üst üste Günün Sorusu çözdüğünü hesaplar.
+     */
+    fun calculateStreakDays(
+        studentSubmissions: List<DailyQuizSubmission>,
+        todayKey: String = todayDateKey()
+    ): Int {
+        val dateKeys = studentSubmissions
+            .mapNotNull { it.publishDateKey.takeIf { k -> k.length == 10 } }
+            .distinct()
+            .sortedDescending()
+        if (dateKeys.isEmpty()) return 0
+
+        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT)
+        val dates = dateKeys.mapNotNull {
+            try { sdf.parse(it)?.time } catch (_: Exception) { null }
+        }
+        if (dates.isEmpty()) return 0
+
+        val todayMs = try { sdf.parse(todayKey)?.time ?: return 0 } catch (_: Exception) { return 0 }
+        val dayMs = 86_400_000L
+        val latestDiffDays = ((todayMs - dates.first()) / dayMs).toInt()
+        if (latestDiffDays > 1) return 0
+
+        var streak = 1
+        for (i in 1 until dates.size) {
+            val diff = ((dates[i - 1] - dates[i]) / dayMs).toInt()
+            if (diff == 1) {
+                streak++
+            } else if (diff > 1) {
+                break
+            }
+        }
+        return streak
+    }
+
+    /**
+     * Tek bir öğrencinin birikimli kategori başarı karnesini hesaplar.
+     */
+    fun computeStudentMastery(
+        student: Student,
+        allSubmissions: List<DailyQuizSubmission>,
+        period: MasteryPeriod = MasteryPeriod.ALL,
+        nowMs: Long = System.currentTimeMillis()
+    ): StudentMasterySummary {
+        val studentAllSubs = allSubmissions.filter { it.studentId == student.id }
+        val periodSubs = filterSubmissionsByPeriod(studentAllSubs, period, nowMs)
+        val allAnswers = periodSubs.flatMap { it.answers }
+
+        val categoryStats = allAnswers
+            .groupBy { StarCategory.findById(it.categoryId).id }
+            .map { (catId, catAnswers) ->
+                val cat = StarCategory.findById(catId)
+                val total = catAnswers.size
+                val correct = catAnswers.count { it.isCorrect }
+                val wrong = total - correct
+                val pct = if (total > 0) ((correct * 100.0) / total).roundToInt() else 0
+                CategoryMasteryStat(
+                    categoryId = cat.id,
+                    categoryName = cat.name,
+                    totalQuestions = total,
+                    correctCount = correct,
+                    wrongCount = wrong,
+                    accuracyPercent = pct,
+                    totalStarsEarned = catAnswers.sumOf { it.earnedStars },
+                    level = classifyMasteryLevel(pct, total)
+                )
+            }
+            .sortedWith(
+                compareByDescending<CategoryMasteryStat> { it.totalQuestions }
+                    .thenByDescending { it.accuracyPercent }
+            )
+
+        val totalQ = allAnswers.size
+        val correctQ = allAnswers.count { it.isCorrect }
+        val wrongQ = totalQ - correctQ
+        val overallPct = if (totalQ > 0) ((correctQ * 100.0) / totalQ).roundToInt() else 0
+        val totalStars = periodSubs.sumOf { it.totalStarsEarned }
+
+        val strongest = categoryStats
+            .filter { it.totalQuestions > 0 }
+            .maxWithOrNull(compareBy<CategoryMasteryStat> { it.accuracyPercent }.thenBy { it.totalQuestions })
+
+        val supportNeeded = categoryStats
+            .filter { it.totalQuestions > 0 && it.accuracyPercent < 80 }
+            .minWithOrNull(compareBy<CategoryMasteryStat> { it.accuracyPercent }.thenByDescending { it.wrongCount })
+
+        return StudentMasterySummary(
+            student = student,
+            totalQuestions = totalQ,
+            correctCount = correctQ,
+            wrongCount = wrongQ,
+            accuracyPercent = overallPct,
+            completedQuizCount = periodSubs.size,
+            totalStarsEarned = totalStars,
+            streakDays = calculateStreakDays(studentAllSubs, todayDateKey(nowMs)),
+            categoryStats = categoryStats,
+            strongestCategory = strongest,
+            supportNeededCategory = supportNeeded,
+            level = classifyMasteryLevel(overallPct, totalQ)
+        )
+    }
+
+    /**
+     * Öğretmen için tüm sınıfın tek sayfada birikimli kategori başarı tablosunu üretir.
+     * [categoryFilterId] null ise öğrencinin tüm kategorilerdeki genel başarısı,
+     * belirli bir kategori kimliği ise yalnızca o kategorideki birikimli başarısı hesaplanır.
+     */
+    fun computeClassMastery(
+        students: List<Student>,
+        allSubmissions: List<DailyQuizSubmission>,
+        period: MasteryPeriod = MasteryPeriod.ALL,
+        categoryFilterId: String? = null,
+        sortMode: ClassMasterySortMode = ClassMasterySortMode.SUPPORT_FIRST,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<StudentMasterySummary> {
+        val summaries = students.map { student ->
+            val fullSummary = computeStudentMastery(student, allSubmissions, period, nowMs)
+            if (categoryFilterId.isNullOrBlank()) {
+                fullSummary
+            } else {
+                val catStat = fullSummary.categoryStats.firstOrNull { it.categoryId == categoryFilterId }
+                if (catStat != null) {
+                    fullSummary.copy(
+                        totalQuestions = catStat.totalQuestions,
+                        correctCount = catStat.correctCount,
+                        wrongCount = catStat.wrongCount,
+                        accuracyPercent = catStat.accuracyPercent,
+                        totalStarsEarned = catStat.totalStarsEarned,
+                        level = catStat.level
+                    )
+                } else {
+                    fullSummary.copy(
+                        totalQuestions = 0,
+                        correctCount = 0,
+                        wrongCount = 0,
+                        accuracyPercent = 0,
+                        totalStarsEarned = 0,
+                        level = MasteryLevel.NO_DATA
+                    )
+                }
+            }
+        }
+
+        val studentNoComparator = compareBy<StudentMasterySummary>(
+            { it.student.studentNumber.trim().toIntOrNull() ?: Int.MAX_VALUE },
+            { it.student.fullName.lowercase(Locale.forLanguageTag("tr")) }
+        )
+
+        return when (sortMode) {
+            ClassMasterySortMode.STUDENT_NUMBER -> summaries.sortedWith(studentNoComparator)
+            ClassMasterySortMode.ACCURACY_DESC -> summaries.sortedWith(
+                compareBy<StudentMasterySummary> { it.totalQuestions == 0 }
+                    .thenByDescending { it.accuracyPercent }
+                    .thenByDescending { it.totalQuestions }
+                    .then(studentNoComparator)
+            )
+            ClassMasterySortMode.SUPPORT_FIRST -> summaries.sortedWith(
+                compareBy<StudentMasterySummary> { it.totalQuestions == 0 }
+                    .thenBy { it.accuracyPercent }
+                    .thenByDescending { it.wrongCount }
+                    .then(studentNoComparator)
+            )
+        }
+    }
+
+    /**
+     * Tek bir Günün Sorusu görevi için katılım, çözmeyenler ve soru bazlı zorlanma raporu üretir.
+     */
+    fun computeDailyQuizReport(
+        quiz: DailyQuiz,
+        students: List<Student>,
+        allSubmissions: List<DailyQuizSubmission>
+    ): DailyQuizReportSummary {
+        val quizSubs = allSubmissions
+            .filter { it.quizId == quiz.id }
+            .distinctBy { it.studentId }
+            .sortedByDescending { it.completedAt }
+        val solvedIds = quizSubs.map { it.studentId }.toSet()
+        val unsolved = students
+            .filterNot { it.id in solvedIds }
+            .sortedWith(
+                compareBy(
+                    { it.studentNumber.trim().toIntOrNull() ?: Int.MAX_VALUE },
+                    { it.fullName.lowercase(Locale.forLanguageTag("tr")) }
+                )
+            )
+
+        val totalStudents = students.size
+        val participationPct = if (totalStudents > 0) ((quizSubs.size * 100.0) / totalStudents).roundToInt() else 0
+        val avgAccuracy = if (quizSubs.isNotEmpty()) {
+            quizSubs.map { it.accuracyPercent }.average().roundToInt()
+        } else 0
+        val totalStars = quizSubs.sumOf { it.totalStarsEarned }
+        val fullScoreCount = quizSubs.count { it.totalQuestions > 0 && it.correctCount == it.totalQuestions }
+
+        val questionStats = quiz.questions.mapIndexed { idx, q ->
+            val qAnswers = quizSubs.mapNotNull { sub -> sub.answers.firstOrNull { it.questionId == q.id } }
+            val totalAns = qAnswers.size
+            val correctAns = qAnswers.count { it.isCorrect }
+            val wrongAns = totalAns - correctAns
+            val pct = if (totalAns > 0) ((correctAns * 100.0) / totalAns).roundToInt() else 0
+            QuestionDifficultyStat(
+                questionIndex = idx,
+                question = q,
+                totalAnswered = totalAns,
+                correctCount = correctAns,
+                wrongCount = wrongAns,
+                accuracyPercent = pct
+            )
+        }
+
+        return DailyQuizReportSummary(
+            quiz = quiz,
+            solvedSubmissions = quizSubs,
+            unsolvedStudents = unsolved,
+            totalStudents = totalStudents,
+            participationPercent = participationPct,
+            averageAccuracyPercent = avgAccuracy,
+            totalStarsDistributed = totalStars,
+            fullScoreCount = fullScoreCount,
+            questionStats = questionStats
+        )
+    }
+
+    /**
+     * Birikimli verilerde adı geçen tüm kategorileri (öğretmen filtre çubuğu için) döndürür.
+     */
+    fun collectAvailableCategories(
+        quizzes: List<DailyQuiz>,
+        submissions: List<DailyQuizSubmission>
+    ): List<StarCategory> {
+        val ids = LinkedHashSet<String>()
+        submissions.forEach { sub ->
+            sub.answers.forEach { ans -> ids.add(StarCategory.findById(ans.categoryId).id) }
+        }
+        quizzes.forEach { quiz ->
+            quiz.questions.forEach { q -> ids.add(StarCategory.findById(q.categoryId).id) }
+        }
+        return ids.map { StarCategory.findById(it) }
+    }
+}

@@ -16,6 +16,16 @@ from pathlib import Path
 # Önemli: İnce taneli kurallar (genis_yedek_mi=False) önce değerlendirilir; aynı alan grubunda
 # spesifik bir kural eşleştiyse o alanın genel/yedek kuralı tekrar üretilmez.
 SPECIFIC_DIFF_RULES = [
+    # --- Günün Yıldızlı Soruları & Birikimli Başarı ---
+    (
+        "daily_quiz_and_cumulative_mastery",
+        "daily_quiz",
+        False,
+        re.compile(r"(DailyQuizModels|DailyQuizAnalyticsHelper|DailyQuizPersistenceHelper|QuizMediaHelper|QuizMediaComponents|TeacherDailyQuizSubScreen|TeacherDailyQuizEditorDialog|ParentDailyQuizSubScreen)", re.I),
+        re.compile(r"(DailyQuiz|GUNUN_SORULARI|TeacherDailyQuizSubScreen|ParentDailyQuizSubScreen|computeClassMastery|computeStudentMastery)", re.I),
+        "Günün Yıldızlı Soruları, Sesli/Görselli Soru Hazırlama ve Birikimli Başarı Takibi",
+        "Öğretmenlerin sınırsız, fotoğraflı ve sesli günlük sorular hazırlayıp ileri tarihe planlayabilmesi, öğrencilerin adım adım cevaplayıp ders kategorilerine otomatik yıldız kazanması ve öğretmen/veli birikimli kategori başarı raporları eklendi.",
+    ),
     # --- Kitaplık ve Okuma İstatistikleri ---
     (
         "library_parent_requests_and_quick_assign",
