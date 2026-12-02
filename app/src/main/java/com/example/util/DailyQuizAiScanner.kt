@@ -412,9 +412,17 @@ class DailyQuizScannerViewModel : ViewModel() {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Test sayfası yapay zeka taraması başarısız", e)
-            _scanState.value = QuizScanUiState.Error(
-                "Tarama sırasında hata oluştu: ${e.localizedMessage ?: "Bilinmeyen hata"}"
-            )
+            val rawMsg = e.localizedMessage?.takeIf { it.isNotBlank() } ?: "Bilinmeyen hata"
+            val lower = rawMsg.lowercase()
+            val friendlyMessage = when {
+                lower.contains("app check") || lower.contains("attestation") || lower.contains("token") || lower.contains("403") ->
+                    "Güvenlik doğrulaması (App Check) tamamlanamadı. İnternet bağlantınızı ve Google Play Hizmetleri'ni kontrol edip tekrar deneyin.\n\nTeknik detay: $rawMsg"
+                lower.contains("network") || lower.contains("unable to resolve host") || lower.contains("connection") ->
+                    "İnternet bağlantısı kurulamadı. Bağlantınızı kontrol edip tekrar deneyin.\n\nTeknik detay: $rawMsg"
+                else ->
+                    "Tarama sırasında hata oluştu: $rawMsg"
+            }
+            _scanState.value = QuizScanUiState.Error(friendlyMessage)
         }
     }
 }

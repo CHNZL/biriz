@@ -178,6 +178,9 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (intent.hasExtra(com.example.util.APP_CHECK_DEBUG_TOKEN_EXTRA)) {
+            configureAppCheck(this, intent)
+        }
         handleNotificationIntents(intent)
     }
 

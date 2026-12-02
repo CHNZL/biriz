@@ -12,10 +12,52 @@ import com.google.firebase.appcheck.recaptcha.RecaptchaAppCheckProviderFactory
 private const val TAG = "AppCheckInit"
 
 // Firebase SDK ve test ortamı sözleşme anahtarları — değiştirilmemelidir.
-private const val DEBUG_TOKEN_EXTRA = "FIREBASE_APPCHECK_DEBUG_TOKEN"
+const val APP_CHECK_DEBUG_TOKEN_EXTRA = "FIREBASE_APPCHECK_DEBUG_TOKEN"
 private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store."
 private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
 private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
+
+// Test/emülatör ortamından geçerli debug token enjekte edilip edilmediğini ayırt eder.
+private const val META_PREFS_NAME = "biriz_appcheck_meta"
+private const val KEY_HARNESS_TOKEN_INJECTED = "harness_debug_token_injected"
+
+internal enum class AppCheckProviderMode {
+    DEBUG_WITH_INTENT_TOKEN,
+    DEBUG_REUSE_HARNESS_TOKEN,
+    RECAPTCHA,
+    DEBUG_FALLBACK,
+    NONE
+}
+
+internal fun resolveAppCheckProviderMode(
+    isDebugBuild: Boolean,
+    debugTokenFromIntent: String?,
+    hadHarnessTokenPreviously: Boolean,
+    recaptchaSiteKey: String?
+): AppCheckProviderMode {
+    val hasIntentToken = !debugTokenFromIntent.isNullOrBlank()
+    val hasRecaptchaKey = !recaptchaSiteKey.isNullOrBlank()
+
+    if (isDebugBuild) {
+        return when {
+            hasIntentToken -> AppCheckProviderMode.DEBUG_WITH_INTENT_TOKEN
+            hadHarnessTokenPreviously -> AppCheckProviderMode.DEBUG_REUSE_HARNESS_TOKEN
+            // Gerçek cihazlara kurulan debug/test APK'larında launch Intent'te debug token yoktur.
+            // Kayıtsız rastgele debug token HTTP 403 / App Check token hatası vereceğinden
+            // provisioned reCAPTCHA Enterprise sağlayıcısı kullanılır.
+            hasRecaptchaKey -> AppCheckProviderMode.RECAPTCHA
+            else -> AppCheckProviderMode.DEBUG_FALLBACK
+        }
+    }
+
+    return if (hasRecaptchaKey) AppCheckProviderMode.RECAPTCHA else AppCheckProviderMode.NONE
+}
+
+private fun resolveRecaptchaSiteKey(context: Context): String? {
+    val resId = context.resources.getIdentifier(RECAPTCHA_SITE_KEY_RES, "string", context.packageName)
+    if (resId == 0) return null
+    return context.getString(resId).trim().takeIf { it.isNotEmpty() }
+}
 
 /**
  * Firebase AI Logic çağrıları için zorunlu App Check yapılandırması.
@@ -27,9 +69,20 @@ fun configureAppCheck(context: Context, intent: Intent?) {
             FirebaseApp.initializeApp(context)
         }
 
-        if (BuildConfig.DEBUG) {
-            val debugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)
-            if (!debugToken.isNullOrEmpty()) {
+        val debugToken = intent?.getStringExtra(APP_CHECK_DEBUG_TOKEN_EXTRA)?.trim()
+        val recaptchaSiteKey = resolveRecaptchaSiteKey(context)
+        val metaPrefs = context.getSharedPreferences(META_PREFS_NAME, Context.MODE_PRIVATE)
+        val hadHarnessToken = metaPrefs.getBoolean(KEY_HARNESS_TOKEN_INJECTED, false)
+
+        when (
+            resolveAppCheckProviderMode(
+                isDebugBuild = BuildConfig.DEBUG,
+                debugTokenFromIntent = debugToken,
+                hadHarnessTokenPreviously = hadHarnessToken,
+                recaptchaSiteKey = recaptchaSiteKey
+            )
+        ) {
+            AppCheckProviderMode.DEBUG_WITH_INTENT_TOKEN -> {
                 val persistenceKey = FirebaseApp.getInstance().persistenceKey
                 val prefs = context.getSharedPreferences(
                     "$DEBUG_STORE_PREFIX$persistenceKey",
@@ -39,29 +92,39 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                 prefs.edit()
                     .putString(DEBUG_SECRET_KEY, debugToken)
                     .commit()
-                Log.d(TAG, "App Check debug secret configured successfully.")
-            } else {
-                Log.w(TAG, "No debug token found in Intent extra.")
+                metaPrefs.edit()
+                    .putBoolean(KEY_HARNESS_TOKEN_INJECTED, true)
+                    .commit()
+                FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+                    DebugAppCheckProviderFactory.getInstance()
+                )
+                Log.d(TAG, "App Check debug secret configured from Intent; DebugAppCheckProviderFactory installed.")
             }
 
-            FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-                DebugAppCheckProviderFactory.getInstance()
-            )
-            Log.d(TAG, "DebugAppCheckProviderFactory installed.")
-        } else {
-            val resId = context.resources.getIdentifier(RECAPTCHA_SITE_KEY_RES, "string", context.packageName)
-            if (resId != 0) {
-                val siteKey = context.getString(resId)
-                if (siteKey.isNotBlank()) {
-                    FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-                        RecaptchaAppCheckProviderFactory.getInstance(siteKey)
-                    )
-                    Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
-                } else {
-                    Log.e(TAG, "recaptcha_site_key resource string is blank.")
-                }
-            } else {
-                Log.e(TAG, "recaptcha_site_key string resource not found in package.")
+            AppCheckProviderMode.DEBUG_REUSE_HARNESS_TOKEN -> {
+                FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+                    DebugAppCheckProviderFactory.getInstance()
+                )
+                Log.d(TAG, "Reusing persisted harness debug token; DebugAppCheckProviderFactory installed.")
+            }
+
+            AppCheckProviderMode.RECAPTCHA -> {
+                val siteKey = recaptchaSiteKey ?: return
+                FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+                    RecaptchaAppCheckProviderFactory.getInstance(siteKey)
+                )
+                Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
+            }
+
+            AppCheckProviderMode.DEBUG_FALLBACK -> {
+                FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+                    DebugAppCheckProviderFactory.getInstance()
+                )
+                Log.w(TAG, "No debug token and no recaptcha_site_key found; falling back to DebugAppCheckProviderFactory.")
+            }
+
+            AppCheckProviderMode.NONE -> {
+                Log.e(TAG, "recaptcha_site_key string resource is missing or blank.")
             }
         }
     } catch (e: Exception) {

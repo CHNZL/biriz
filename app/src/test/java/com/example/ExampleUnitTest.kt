@@ -5603,6 +5603,53 @@ class ExampleUnitTest {
     assertNull(mappedSa.correctOptionId)
     assertEquals("Ankara", mappedSa.correctTextAnswer)
   }
+
+  @Test
+  fun testAppCheckProviderSelectionForEmulatorAndRealDevices() {
+    // 1. Emülatör / test ortamı Intent üzerinden debug token gönderdiğinde -> Debug provider
+    assertEquals(
+      com.example.util.AppCheckProviderMode.DEBUG_WITH_INTENT_TOKEN,
+      com.example.util.resolveAppCheckProviderMode(
+        isDebugBuild = true,
+        debugTokenFromIntent = "11111111-2222-3333-4444-555555555555",
+        hadHarnessTokenPreviously = false,
+        recaptchaSiteKey = "6Lfo-test-key"
+      )
+    )
+
+    // 2. Emülatör aynı kurulumda yeniden açıldığında (önceden enjekte edilmiş token var) -> Debug provider
+    assertEquals(
+      com.example.util.AppCheckProviderMode.DEBUG_REUSE_HARNESS_TOKEN,
+      com.example.util.resolveAppCheckProviderMode(
+        isDebugBuild = true,
+        debugTokenFromIntent = null,
+        hadHarnessTokenPreviously = true,
+        recaptchaSiteKey = "6Lfo-test-key"
+      )
+    )
+
+    // 3. Gerçek telefona kurulan debug/test APK (Intent'te token yok, daha önce harness yok) -> reCAPTCHA
+    assertEquals(
+      com.example.util.AppCheckProviderMode.RECAPTCHA,
+      com.example.util.resolveAppCheckProviderMode(
+        isDebugBuild = true,
+        debugTokenFromIntent = null,
+        hadHarnessTokenPreviously = false,
+        recaptchaSiteKey = "6Lfo-test-key"
+      )
+    )
+
+    // 4. Release derleme -> reCAPTCHA
+    assertEquals(
+      com.example.util.AppCheckProviderMode.RECAPTCHA,
+      com.example.util.resolveAppCheckProviderMode(
+        isDebugBuild = false,
+        debugTokenFromIntent = null,
+        hadHarnessTokenPreviously = false,
+        recaptchaSiteKey = "6Lfo-test-key"
+      )
+    )
+  }
 }
 
 
