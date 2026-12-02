@@ -34,7 +34,6 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Coffee
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Lock
@@ -288,14 +287,13 @@ fun TeacherDashboardScreen(
         Toast.makeText(context, "Kod kopyalandı: $code", Toast.LENGTH_SHORT).show()
     }
 
-    // 6 Ana Dock Öğesi
+    // 5 Ana Dock Öğesi
     val dockItems = remember(totalTeacherCommUnreadCount) {
         listOf(
             DockNavItem("SINIF", "Sınıf", Icons.Default.School, "dock_item_sinif"),
             DockNavItem("DERS", "Ders", Icons.Default.AutoAwesome, "dock_item_ders"),
             DockNavItem("KITAPLIK", "Kitaplık", Icons.Default.MenuBook, "dock_item_kitaplik"),
             DockNavItem("TURNUVA", "Turnuva", Icons.Default.EmojiEvents, "dock_item_turnuva"),
-            DockNavItem("OGRETMEN_ODASI", "Öğretmen Odası", Icons.Default.Coffee, "dock_item_ogretmen_odasi"),
             DockNavItem(
                 id = "ILETISIM",
                 title = "İletişim",
@@ -329,13 +327,9 @@ fun TeacherDashboardScreen(
         DashboardSubPage.TURNUVA_DEVAM_EDENLER,
         DashboardSubPage.TURNUVA_TAMAMLANANLAR -> "TURNUVA"
 
-        DashboardSubPage.OGRETMEN_ODASI_ZUMRE,
-        DashboardSubPage.OGRETMEN_ODASI_VELI,
-        DashboardSubPage.OGRETMEN_ODASI_KULUP,
-        DashboardSubPage.OGRETMEN_ODASI_GEZI,
-        DashboardSubPage.OGRETMEN_ODASI_DILEKCE -> "OGRETMEN_ODASI"
-
         DashboardSubPage.PROFIL_AYARLARI -> "PROFIL"
+
+        else -> "SINIF"
     }
 
     val backgroundBrush = if (isDarkTheme) {
@@ -647,43 +641,34 @@ fun TeacherDashboardScreen(
                     DashboardSubPage.TURNUVA_DEVAM_EDENLER,
                     DashboardSubPage.TURNUVA_TAMAMLANANLAR
                 )
-                "OGRETMEN_ODASI" -> listOf(
-                    DashboardSubPage.OGRETMEN_ODASI_ZUMRE,
-                    DashboardSubPage.OGRETMEN_ODASI_VELI,
-                    DashboardSubPage.OGRETMEN_ODASI_KULUP,
-                    DashboardSubPage.OGRETMEN_ODASI_GEZI,
-                    DashboardSubPage.OGRETMEN_ODASI_DILEKCE
-                )
                 else -> listOf(DashboardSubPage.PROFIL_AYARLARI)
             }
 
-            if (selectedDockId != "OGRETMEN_ODASI") {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    color = if (isDarkTheme) Color(0x800B162C) else Color(0xCCFFFFFF),
-                    border = BorderStroke(1.dp, if (isDarkTheme) BirizDarkCardBorder else BirizBorder)
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = if (isDarkTheme) Color(0x800B162C) else Color(0xCCFFFFFF),
+                border = BorderStroke(1.dp, if (isDarkTheme) BirizDarkCardBorder else BirizBorder)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            activeCategorySubPages.forEach { subPage ->
+                        activeCategorySubPages.forEach { subPage ->
                             val isSelected = currentSubPage == subPage
                             val isLocked = !hasStudents &&
                                     subPage != DashboardSubPage.ANA_SAYFA &&
                                     subPage != DashboardSubPage.SINIF_LISTESI &&
-                                    subPage != DashboardSubPage.PROFIL_AYARLARI &&
-                                    subPage.category != "ÖĞRETMEN ODASI"
+                                    subPage != DashboardSubPage.PROFIL_AYARLARI
 
                             Surface(
                                 onClick = { onSelectSubPage(subPage) },
@@ -996,7 +981,6 @@ fun TeacherDashboardScreen(
                         }
                     }
                 }
-            }
 
             // --- 3. ANA İÇERİK ALANI (Modüler Sayfalar) ---
             Box(
@@ -1162,21 +1146,6 @@ fun TeacherDashboardScreen(
                         )
                     }
 
-                    DashboardSubPage.OGRETMEN_ODASI_ZUMRE,
-                    DashboardSubPage.OGRETMEN_ODASI_VELI,
-                    DashboardSubPage.OGRETMEN_ODASI_KULUP,
-                    DashboardSubPage.OGRETMEN_ODASI_GEZI,
-                    DashboardSubPage.OGRETMEN_ODASI_DILEKCE -> {
-                        TeacherRoomSubScreen(
-                            classRoom = classRoom,
-                            students = students,
-                            currentSubPage = currentSubPage,
-                            isDarkTheme = isDarkTheme,
-                            onSelectSubPage = onSelectSubPage,
-                            onBackToClassList = { onSelectSubPage(DashboardSubPage.SINIF_LISTESI) }
-                        )
-                    }
-
                     DashboardSubPage.PROFIL_AYARLARI -> {
                         ProfileSettingsSubScreen(
                             classRoom = classRoom,
@@ -1265,7 +1234,6 @@ fun TeacherDashboardScreen(
                                 )
                                 "KITAPLIK" -> onSelectSubPage(DashboardSubPage.KITAPLIK_LISTE)
                                 "TURNUVA" -> onSelectSubPage(DashboardSubPage.TURNUVA_DEVAM_EDENLER)
-                                "OGRETMEN_ODASI" -> onSelectSubPage(DashboardSubPage.OGRETMEN_ODASI_ZUMRE)
                                 "PROFIL" -> onSelectSubPage(DashboardSubPage.PROFIL_AYARLARI)
                             }
                         },

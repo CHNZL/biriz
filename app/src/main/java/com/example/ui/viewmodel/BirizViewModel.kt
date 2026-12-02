@@ -5141,10 +5141,18 @@ class BirizViewModel(
             null
         }
 
+        if (subPage.category == "ÖĞRETMEN ODASI") {
+            _uiState.value = _uiState.value.copy(
+                currentSubPage = DashboardSubPage.ANA_SAYFA,
+                activeChatStudentId = null
+            )
+            triggerSmartBoardSync(subPage = DashboardSubPage.ANA_SAYFA)
+            return
+        }
+
         if (subPage == DashboardSubPage.ANA_SAYFA ||
             subPage == DashboardSubPage.SINIF_LISTESI ||
-            subPage == DashboardSubPage.PROFIL_AYARLARI ||
-            subPage.category == "ÖĞRETMEN ODASI"
+            subPage == DashboardSubPage.PROFIL_AYARLARI
         ) {
             _uiState.value = _uiState.value.copy(
                 currentSubPage = subPage,

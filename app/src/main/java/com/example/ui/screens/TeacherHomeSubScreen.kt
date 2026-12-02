@@ -1113,62 +1113,6 @@ fun TeacherHomeSubScreen(
                 }
             }
         }
-
-        // --- 6. ÖĞRETMENLER ODASI (HAZIRLIK AŞAMASINDA) ---
-        item {
-            val roomAccent = Color(0xFFD97706)
-            DistinctTeacherCard(
-                accentColor = roomAccent,
-                isDark = isDarkTheme,
-                onClick = { onSelectSubPage(DashboardSubPage.OGRETMEN_ODASI_ZUMRE) },
-                testTag = "teacher_home_teacher_room_card"
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = roomAccent.copy(alpha = if (isDarkTheme) 0.28f else 0.14f),
-                        border = BorderStroke(1.dp, roomAccent.copy(alpha = 0.45f)),
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(text = "☕", fontSize = 18.sp)
-                        }
-                    }
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Öğretmenler Odası",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = if (isDarkTheme) BirizDarkTextPrimary else BirizNavyPrimary
-                        )
-                        Text(
-                            text = "Evrak ve tutanak araçları yakında burada",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (isDarkTheme) Color(0x35F59E0B) else Color(0xFFFEF3C7),
-                        border = BorderStroke(1.dp, roomAccent.copy(alpha = 0.55f))
-                    ) {
-                        Text(
-                            text = "Hazırlık Aşamasında",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFFB45309),
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-            }
-        }
     }
 }
 
