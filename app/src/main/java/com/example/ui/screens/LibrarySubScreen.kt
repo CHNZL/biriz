@@ -546,32 +546,46 @@ fun LibrarySubScreen(
             )
         }
 
-        // 3. Kitap İade Alma ve Motivasyon Yıldızı Diyaloğu
+        // 3. Kitap İade Alma ve Motivasyon Yıldızı Diyaloğu (Tekli veya Toplu Çoklu Seçim)
         if (showReturnDialog && bookToReturn != null) {
             ReturnBookDialog(
                 book = bookToReturn!!,
+                students = students,
                 isDarkTheme = isDarkTheme,
                 onDismiss = {
                     showReturnDialog = false
                     bookToReturn = null
                 },
-                onConfirm = { studentId, studentName, startDate, returnDateStr ->
+                onConfirm = { selectedStudentIds, returnDateStr ->
                     val returnDateMs = try {
                         SimpleDateFormat("dd.MM.yyyy", Locale("tr")).parse(returnDateStr)?.time ?: System.currentTimeMillis()
-                    } catch (e: Exception) { System.currentTimeMillis() }
-                    val earnedStars = LibraryPersistenceHelper.returnBook(
+                    } catch (_: Exception) { System.currentTimeMillis() }
+                    val result = LibraryPersistenceHelper.returnBookForStudents(
                         context = context,
                         classRoomId = classRoom.id,
                         bookId = bookToReturn!!.id,
-                        studentId = studentId,
-                        studentName = studentName,
-                        startDate = startDate,
+                        selectedStudentIds = selectedStudentIds,
+                        students = students,
                         returnDate = returnDateMs
                     )
                     refreshData()
                     showReturnDialog = false
                     bookToReturn = null
-                    Toast.makeText(context, "🎉 Kitap iade alındı! $studentName +$earnedStars ⭐ kazandı!", Toast.LENGTH_LONG).show()
+                    if (result.returnedCount == 1) {
+                        val name = result.returnedStudentNames.firstOrNull() ?: "Öğrenci"
+                        Toast.makeText(
+                            context,
+                            "🎉 Kitap iade alındı! $name +${result.starsPerStudent} ⭐ kazandı!",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    } else if (result.returnedCount > 1) {
+                        val shelfNote = if (result.remainingReaderCount == 0) " (Kitap rafa döndü)" else ""
+                        Toast.makeText(
+                            context,
+                            "🎉 ${result.returnedCount} öğrenciden iade alındı! Her biri +${result.starsPerStudent} ⭐ (Toplam +${result.totalStarsAwarded} ⭐)$shelfNote",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
                 }
             )
         }
@@ -4046,26 +4060,47 @@ private fun BorrowBookDialog(
 }
 
 // -------------------------------------------------------------
-// DİYALOG: KİTAP İADE ALMA VE YILDIZ KAZANDIRMA
+// DİYALOG: KİTAP İADE ALMA (TEKLİ & TOPLU ÇOKLU SEÇİM) VE YILDIZ KAZANDIRMA
 // -------------------------------------------------------------
 @Composable
 private fun ReturnBookDialog(
     book: Book,
+    students: List<Student>,
     isDarkTheme: Boolean,
     onDismiss: () -> Unit,
-    onConfirm: (studentId: String, studentName: String, startDate: Long, returnDate: String) -> Unit
+    onConfirm: (selectedStudentIds: Set<String>, returnDate: String) -> Unit
 ) {
-    val activeList = book.activeAssignments
-    var selectedStudentId by remember {
-        mutableStateOf(activeList.firstOrNull()?.studentId ?: book.currentStudentId.orEmpty())
+    val studentsById = remember(students) { students.associateBy { it.id } }
+    val activeList = remember(book, studentsById) {
+        val raw = when {
+            book.activeAssignments.isNotEmpty() -> book.activeAssignments
+            !book.currentStudentId.isNullOrBlank() -> listOf(
+                ActiveAssignment(
+                    studentId = book.currentStudentId,
+                    studentName = book.currentStudentName ?: studentsById[book.currentStudentId]?.fullName ?: "Öğrenci",
+                    assignmentDate = book.assignmentDate ?: System.currentTimeMillis()
+                )
+            )
+            else -> emptyList()
+        }
+        raw.distinctBy { it.studentId }.sortedWith(
+            compareBy<ActiveAssignment>(
+                { studentsById[it.studentId]?.studentNumber?.trim()?.toIntOrNull() ?: Int.MAX_VALUE },
+                { it.studentName.lowercase(Locale("tr")) }
+            )
+        )
+    }
+
+    val isMultiReader = activeList.size > 1
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedStudentIds by remember(book.id, activeList) {
+        mutableStateOf(
+            if (activeList.size == 1) setOf(activeList.first().studentId) else emptySet()
+        )
     }
 
     val todayDateStr = remember { SimpleDateFormat("dd.MM.yyyy", Locale("tr")).format(Date()) }
     var returnDateStr by remember { mutableStateOf(todayDateStr) }
-
-    val activeItem = activeList.firstOrNull { it.studentId == selectedStudentId }
-    val studentName = activeItem?.studentName ?: book.currentStudentName ?: "Öğrenci"
-    val startDate: Long = activeItem?.assignmentDate ?: book.assignmentDate ?: System.currentTimeMillis()
 
     val pageCount = book.pageCount
     val earnedStars = LibraryPersistenceHelper.calculateReadingStars(pageCount)
@@ -4075,8 +4110,30 @@ private fun ReturnBookDialog(
             SimpleDateFormat("dd.MM.yyyy", Locale("tr")).parse(returnDateStr)?.time ?: System.currentTimeMillis()
         } catch (_: Exception) { System.currentTimeMillis() }
     }
-    val readingDays = remember(startDate, returnDateMs) {
-        calculateDateDiffDays(startDate, returnDateMs).coerceAtLeast(1)
+
+    val filteredAssignments = remember(activeList, searchQuery, studentsById) {
+        if (searchQuery.isBlank()) {
+            activeList
+        } else {
+            val q = searchQuery.trim()
+            activeList.filter { item ->
+                val studentNo = studentsById[item.studentId]?.studentNumber.orEmpty()
+                item.studentName.contains(q, ignoreCase = true) ||
+                    studentNo.contains(q, ignoreCase = true)
+            }
+        }
+    }
+
+    val selectedCount = selectedStudentIds.size
+    val totalStarsToAward = selectedCount * earnedStars
+    val filteredIds = remember(filteredAssignments) { filteredAssignments.map { it.studentId }.toSet() }
+    val allFilteredSelected = filteredIds.isNotEmpty() && filteredIds.all { it in selectedStudentIds }
+
+    val singleSelectedItem = remember(activeList, selectedStudentIds) {
+        if (selectedStudentIds.size == 1) {
+            val targetId = selectedStudentIds.first()
+            activeList.firstOrNull { it.studentId == targetId }
+        } else null
     }
 
     AlertDialog(
@@ -4090,24 +4147,43 @@ private fun ReturnBookDialog(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(text = "📥 Kitap İade Al", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     Text(
-                        text = "${book.name} (${book.pageCount} Sayfa)",
+                        text = "${TurkishTextHelper.toTurkishTitleCase(book.name)} (${book.pageCount} Sayfa)",
                         fontSize = 12.sp,
                         color = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = if (isDarkTheme) Color(0x40334E68) else Color(0xFFE2E8F0)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Text(
-                        text = "#${book.registrationNo}",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
+                    if (isMultiReader) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = if (isDarkTheme) Color(0x35F59E0B) else Color(0xFFFEF3C7)
+                        ) {
+                            Text(
+                                text = "${activeList.size} Okuyan",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFFB45309),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = if (isDarkTheme) Color(0x40334E68) else Color(0xFFE2E8F0)
+                    ) {
+                        Text(
+                            text = "#${book.registrationNo}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
                 }
             }
         },
@@ -4116,42 +4192,7 @@ private fun ReturnBookDialog(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (activeList.size > 1) {
-                    Text("İade eden öğrenciyi seçin:", fontSize = 12.sp)
-                    activeList.forEach { item ->
-                        val isSelected = selectedStudentId == item.studentId
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(6.dp))
-                                .clickable { selectedStudentId = item.studentId },
-                            color = if (isSelected) BirizTurquoise.copy(alpha = 0.2f) else Color.Transparent,
-                            border = BorderStroke(1.dp, if (isSelected) BirizTurquoise else Color(0x3064748B))
-                        ) {
-                            Text(
-                                text = item.studentName,
-                                fontSize = 12.sp,
-                                modifier = Modifier.padding(8.dp),
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                            )
-                        }
-                    }
-                } else {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (isDarkTheme) Color(0x30334E68) else Color(0xFFF1F5F9),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = "👤 Okuyan Öğrenci: $studentName",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
-                            modifier = Modifier.padding(8.dp)
-                        )
-                    }
-                }
-
-                // İade Alınış Tarihi Seçici
+                // 1. Ortak İade Alınış Tarihi Seçici
                 BirizDatePickerField(
                     label = "İade Alınış Tarihi",
                     dateStr = returnDateStr,
@@ -4159,37 +4200,314 @@ private fun ReturnBookDialog(
                     isDarkTheme = isDarkTheme
                 )
 
-                // Süreç ve Yıldız Teşvik Kutusu
+                // 2. Canlı Süreç ve Motivasyon Yıldızı Özet Kutusu
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = BirizGold.copy(alpha = 0.12f),
+                    color = BirizGold.copy(alpha = if (isDarkTheme) 0.16f else 0.12f),
                     border = BorderStroke(1.dp, BirizGold)
                 ) {
                     Row(
                         modifier = Modifier.padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("⭐", fontSize = 28.sp)
+                        Text("⭐", fontSize = 26.sp)
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
                             Text(
-                                text = "Kitap Kurdu Motivasyon Yıldızı",
+                                text = if (selectedCount > 1) {
+                                    "Toplu İade • $selectedCount Öğrenci Seçildi"
+                                } else {
+                                    "Kitap Kurdu Motivasyon Yıldızı"
+                                },
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 12.5.sp,
-                                color = Color(0xFFB45309)
+                                color = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFFB45309)
                             )
                             Spacer(modifier = Modifier.height(2.dp))
+                            when {
+                                singleSelectedItem != null -> {
+                                    val days = calculateDateDiffDays(singleSelectedItem.assignmentDate, returnDateMs).coerceAtLeast(1)
+                                    Text(
+                                        text = "Süreç: ${formatTimestamp(singleSelectedItem.assignmentDate)} ➔ $returnDateStr ($days gün)",
+                                        fontSize = 11.sp,
+                                        color = if (isDarkTheme) Color(0xFFFEF3C7) else Color(0xFF92400E)
+                                    )
+                                    Text(
+                                        text = "${singleSelectedItem.studentName} hanesine +$earnedStars ⭐ eklenecektir.",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFFB45309)
+                                    )
+                                }
+                                selectedCount > 1 -> {
+                                    Text(
+                                        text = "Her öğrencinin kendi başlangıç tarihi korunur, iade tarihi $returnDateStr işlenir.",
+                                        fontSize = 11.sp,
+                                        color = if (isDarkTheme) Color(0xFFFEF3C7) else Color(0xFF92400E)
+                                    )
+                                    Text(
+                                        text = "Her öğrenci +$earnedStars ⭐ kazanır (Toplam +$totalStarsToAward ⭐).",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFFB45309)
+                                    )
+                                }
+                                else -> {
+                                    Text(
+                                        text = "Aşağıdan tek tek ya da toplu olarak iade eden öğrencileri seçin (her biri +$earnedStars ⭐).",
+                                        fontSize = 11.sp,
+                                        color = if (isDarkTheme) Color(0xFFFEF3C7) else Color(0xFF92400E)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 3. Öğrenci Seçim Alanı (Tekli veya Çoklu Toplu Seçim)
+                if (isMultiReader) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "İade eden öğrenciler ($selectedCount/${activeList.size}):",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Surface(
+                            onClick = {
+                                selectedStudentIds = if (allFilteredSelected) {
+                                    selectedStudentIds - filteredIds
+                                } else {
+                                    selectedStudentIds + filteredIds
+                                }
+                            },
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (allFilteredSelected) {
+                                if (isDarkTheme) Color(0x35EF4444) else Color(0xFFFEE2E2)
+                            } else {
+                                if (isDarkTheme) Color(0x35F59E0B) else Color(0xFFFEF3C7)
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (allFilteredSelected) BirizError.copy(alpha = 0.65f) else Color(0xFFD97706).copy(alpha = 0.65f)
+                            ),
+                            modifier = Modifier.testTag(
+                                if (allFilteredSelected) "btn_return_clear_all" else "btn_return_select_all"
+                            )
+                        ) {
                             Text(
-                                text = "Süreç: ${formatTimestamp(startDate)} ➔ $returnDateStr ($readingDays gün)",
+                                text = if (allFilteredSelected) {
+                                    "Seçimi Temizle"
+                                } else {
+                                    "Tümünü Seç (${filteredAssignments.size})"
+                                },
                                 fontSize = 11.sp,
-                                color = Color(0xFF92400E)
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (allFilteredSelected) {
+                                    if (isDarkTheme) Color(0xFFFCA5A5) else BirizError
+                                } else {
+                                    if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFFB45309)
+                                },
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
                             )
-                            Text(
-                                text = "Tebrikler! Öğrencinin hanesine +$earnedStars ⭐ eklenecektir.",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFFB45309)
-                            )
+                        }
+                    }
+
+                    // 5 ve üzeri okuyan varsa anlık arama kutusu göster
+                    if (activeList.size >= 5) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = { Text("Öğrenci adı veya numarası ile ara...", fontSize = 12.sp) },
+                            leadingIcon = {
+                                Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp), tint = Color.Gray)
+                            },
+                            trailingIcon = {
+                                if (searchQuery.isNotEmpty()) {
+                                    IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(24.dp)) {
+                                        Icon(Icons.Default.Close, contentDescription = "Temizle", modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("input_return_search_students")
+                        )
+                    }
+
+                    // Kaydırılabilir Kompakt Çoklu Öğrenci Listesi (Ödünç Ver ile aynı ergonomi)
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 210.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, if (isDarkTheme) Color(0x5064748B) else Color(0xFFCBD5E1)),
+                        color = if (isDarkTheme) Color(0x18334E68) else Color(0xFFF8FAFC)
+                    ) {
+                        if (filteredAssignments.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(20.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "Aramaya uygun okuyan öğrenci bulunamadı",
+                                    fontSize = 12.sp,
+                                    color = Color.Gray
+                                )
+                            }
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("list_return_book_students")
+                            ) {
+                                items(filteredAssignments, key = { it.studentId }) { item ->
+                                    val isChecked = item.studentId in selectedStudentIds
+                                    val studentNo = studentsById[item.studentId]?.studentNumber.orEmpty()
+                                    val daysRead = calculateDateDiffDays(item.assignmentDate, returnDateMs).coerceAtLeast(1)
+
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(
+                                                if (isChecked) {
+                                                    if (isDarkTheme) Color(0x38D97706) else Color(0xFFFEF3C7)
+                                                } else Color.Transparent
+                                            )
+                                            .clickable {
+                                                selectedStudentIds = if (isChecked) {
+                                                    selectedStudentIds - item.studentId
+                                                } else {
+                                                    selectedStudentIds + item.studentId
+                                                }
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                                            .testTag("return_student_row_${item.studentId}"),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        // Özel Kompakt Onay Kutusu
+                                        Box(
+                                            modifier = Modifier
+                                                .size(18.dp)
+                                                .background(
+                                                    color = if (isChecked) Color(0xFFD97706) else Color.Transparent,
+                                                    shape = RoundedCornerShape(4.dp)
+                                                )
+                                                .border(
+                                                    width = 1.5.dp,
+                                                    color = if (isChecked) Color(0xFFD97706) else (if (isDarkTheme) Color(0xFF64748B) else Color(0xFF94A3B8)),
+                                                    shape = RoundedCornerShape(4.dp)
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            if (isChecked) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Check,
+                                                    contentDescription = null,
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(12.dp)
+                                                )
+                                            }
+                                        }
+
+                                        Spacer(modifier = Modifier.width(8.dp))
+
+                                        if (studentNo.isNotBlank()) {
+                                            Surface(
+                                                shape = RoundedCornerShape(4.dp),
+                                                color = if (isDarkTheme) Color(0x3564748B) else Color(0xFFE2E8F0),
+                                                modifier = Modifier.widthIn(min = 32.dp)
+                                            ) {
+                                                Text(
+                                                    text = studentNo,
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (isChecked) {
+                                                        if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFFB45309)
+                                                    } else Color.Gray,
+                                                    textAlign = TextAlign.Center,
+                                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                            Spacer(modifier = Modifier.width(7.dp))
+                                        }
+
+                                        Text(
+                                            text = item.studentName,
+                                            fontSize = 12.sp,
+                                            fontWeight = if (isChecked) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (isDarkTheme) {
+                                                if (isChecked) Color.White else BirizDarkTextPrimary
+                                            } else {
+                                                if (isChecked) Color(0xFF78350F) else BirizTextPrimary
+                                            },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+
+                                        Spacer(modifier = Modifier.width(6.dp))
+
+                                        Surface(
+                                            shape = RoundedCornerShape(5.dp),
+                                            color = if (isDarkTheme) Color(0x301E293B) else Color(0xFFE2E8F0)
+                                        ) {
+                                            Text(
+                                                text = "$daysRead gün",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+
+                                    HorizontalDivider(
+                                        thickness = 0.5.dp,
+                                        color = if (isDarkTheme) Color(0x2064748B) else Color(0xFFE2E8F0)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    val onlyReader = activeList.firstOrNull()
+                    val onlyNo = onlyReader?.let { studentsById[it.studentId]?.studentNumber }.orEmpty()
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isDarkTheme) Color(0x30334E68) else Color(0xFFF1F5F9),
+                        border = BorderStroke(1.dp, if (isDarkTheme) Color(0x4564748B) else Color(0xFFE2E8F0)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("👤", fontSize = 15.sp)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = onlyReader?.studentName ?: book.currentStudentName ?: "Öğrenci",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    color = if (isDarkTheme) BirizDarkTextPrimary else BirizNavyPrimary
+                                )
+                                if (onlyNo.isNotBlank()) {
+                                    Text(
+                                        text = "Öğrenci No: $onlyNo",
+                                        fontSize = 11.sp,
+                                        color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -4198,11 +4516,27 @@ private fun ReturnBookDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    onConfirm(selectedStudentId, studentName, startDate, returnDateStr)
+                    if (selectedStudentIds.isNotEmpty()) {
+                        onConfirm(selectedStudentIds, returnDateStr)
+                    }
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706))
+                enabled = selectedStudentIds.isNotEmpty(),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFFD97706),
+                    disabledContainerColor = if (isDarkTheme) Color(0x3064748B) else Color(0xFFCBD5E1)
+                ),
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.testTag("btn_confirm_return_book")
             ) {
-                Text("İade Al ve +$earnedStars ⭐ Ver", color = Color.White)
+                Text(
+                    text = when {
+                        selectedCount == 0 -> "Öğrenci Seçin (0)"
+                        selectedCount == 1 -> "İade Al (+$earnedStars ⭐)"
+                        else -> "$selectedCount İade Al (+$totalStarsToAward ⭐)"
+                    },
+                    fontWeight = FontWeight.Bold,
+                    color = if (selectedCount == 0) Color.Gray else Color.White
+                )
             }
         },
         dismissButton = {

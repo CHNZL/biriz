@@ -5332,6 +5332,78 @@ class ExampleUnitTest {
     assertEquals("a2", editedState.latestUnread?.id)
     assertTrue(helper.shouldShowSpotlight(editedState, dismissed, isHomeTab = true, hasBlockingModal = false))
   }
+
+  @Test
+  fun testBatchBookReturnPlanPartialAndFullClassReturn() {
+    val s1 = com.example.data.model.Student(id = "s1", studentNumber = "101", fullName = "ALİ YILMAZ", gender = "Erkek")
+    val s2 = com.example.data.model.Student(id = "s2", studentNumber = "102", fullName = "AYŞE KAYA", gender = "Kız")
+    val s3 = com.example.data.model.Student(id = "s3", studentNumber = "103", fullName = "MEHMET DEMİR", gender = "Erkek")
+    val studentsById = listOf(s1, s2, s3).associateBy { it.id }
+
+    val book = com.example.data.model.Book(
+      id = "book_1",
+      registrationNo = 12,
+      name = "Küçük Prens",
+      pageCount = 120,
+      status = "Okunuyor",
+      activeAssignments = listOf(
+        com.example.data.model.ActiveAssignment("s1", "ALİ YILMAZ", 1_000L),
+        com.example.data.model.ActiveAssignment("s2", "AYŞE KAYA", 2_000L),
+        com.example.data.model.ActiveAssignment("s3", "MEHMET DEMİR", 3_000L)
+      )
+    )
+    val expectedStars = com.example.util.LibraryPersistenceHelper.calculateReadingStars(120)
+
+    // 1. Kısmi toplu iade (s1 ve s3 aynı gün iade eder, s2 okumaya devam eder)
+    val partialPlan = com.example.util.LibraryPersistenceHelper.buildBatchReturnPlan(
+      book = book,
+      selectedStudentIds = setOf("s1", "s3"),
+      studentsById = studentsById,
+      returnDate = 10_000L
+    )
+    assertEquals(listOf("s1", "s3"), partialPlan.entriesToReturn.map { it.studentId })
+    assertEquals(listOf("101", "103"), partialPlan.entriesToReturn.map { it.studentNumber })
+    assertEquals(listOf(1_000L, 3_000L), partialPlan.entriesToReturn.map { it.startDate })
+    assertEquals(listOf("s2"), partialPlan.remainingAssignments.map { it.studentId })
+    assertEquals("Okunuyor", partialPlan.nextBookStatus)
+    assertEquals(expectedStars, partialPlan.starsPerStudent)
+    assertEquals(expectedStars * 2, partialPlan.totalStarsAwarded)
+
+    // 2. Tüm okuyanlar toplu iade edildiğinde kitap "Rafta" durumuna geçmeli
+    val fullPlan = com.example.util.LibraryPersistenceHelper.buildBatchReturnPlan(
+      book = book,
+      selectedStudentIds = setOf("s1", "s2", "s3"),
+      studentsById = studentsById,
+      returnDate = 12_000L
+    )
+    assertEquals(3, fullPlan.entriesToReturn.size)
+    assertTrue(fullPlan.remainingAssignments.isEmpty())
+    assertEquals("Rafta", fullPlan.nextBookStatus)
+    assertEquals(expectedStars * 3, fullPlan.totalStarsAwarded)
+
+    // 3. Eski tekil currentStudentId kaydı fallback testi
+    val legacyBook = com.example.data.model.Book(
+      id = "book_legacy",
+      registrationNo = 13,
+      name = "Şeker Portakalı",
+      pageCount = 180,
+      status = "Okunuyor",
+      activeAssignments = emptyList(),
+      currentStudentId = "s2",
+      currentStudentName = "AYŞE KAYA",
+      assignmentDate = 4_000L
+    )
+    val legacyPlan = com.example.util.LibraryPersistenceHelper.buildBatchReturnPlan(
+      book = legacyBook,
+      selectedStudentIds = setOf("s2"),
+      studentsById = studentsById,
+      returnDate = 15_000L
+    )
+    assertEquals(1, legacyPlan.entriesToReturn.size)
+    assertEquals("102", legacyPlan.entriesToReturn.first().studentNumber)
+    assertEquals(4_000L, legacyPlan.entriesToReturn.first().startDate)
+    assertEquals("Rafta", legacyPlan.nextBookStatus)
+  }
 }
 
 

@@ -1097,6 +1097,178 @@ object LibraryPersistenceHelper {
         return Pair(loadBooks(context, classId), loadReadingRecords(context, classId))
     }
 
+    data class BatchReturnEntry(
+        val studentId: String,
+        val studentName: String,
+        val studentNumber: String,
+        val startDate: Long
+    )
+
+    data class BatchReturnPlan(
+        val entriesToReturn: List<BatchReturnEntry>,
+        val remainingAssignments: List<ActiveAssignment>,
+        val nextBookStatus: String,
+        val starsPerStudent: Int,
+        val totalStarsAwarded: Int
+    )
+
+    data class BatchReturnResult(
+        val returnedCount: Int,
+        val starsPerStudent: Int,
+        val totalStarsAwarded: Int,
+        val remainingReaderCount: Int,
+        val returnedStudentNames: List<String>
+    )
+
+    /**
+     * Bir kitabı seçili birden fazla öğrenciden (veya okuyan tüm öğrencilerden)
+     * aynı iade tarihinde toplu olarak iade alma planını saf iş mantığıyla hesaplar.
+     * Her öğrencinin kendi ödünç alma başlangıç tarihini korur.
+     */
+    fun buildBatchReturnPlan(
+        book: Book,
+        selectedStudentIds: Set<String>,
+        studentsById: Map<String, Student> = emptyMap(),
+        returnDate: Long = System.currentTimeMillis()
+    ): BatchReturnPlan {
+        val effectiveAssignments: List<ActiveAssignment> = when {
+            book.activeAssignments.isNotEmpty() -> book.activeAssignments
+            !book.currentStudentId.isNullOrBlank() -> listOf(
+                ActiveAssignment(
+                    studentId = book.currentStudentId,
+                    studentName = book.currentStudentName ?: studentsById[book.currentStudentId]?.fullName ?: "Öğrenci",
+                    assignmentDate = book.assignmentDate ?: (returnDate - 86400000L * 3)
+                )
+            )
+            else -> emptyList()
+        }
+
+        val normalizedSelected = selectedStudentIds.filter { it.isNotBlank() }.toSet()
+        val starsPerStudent = calculateReadingStars(book.pageCount)
+
+        val entriesToReturn = effectiveAssignments
+            .filter { it.studentId in normalizedSelected }
+            .distinctBy { it.studentId }
+            .map { assignment ->
+                val student = studentsById[assignment.studentId]
+                val resolvedStart = if (assignment.assignmentDate > 0L) {
+                    assignment.assignmentDate
+                } else {
+                    book.assignmentDate ?: (returnDate - 86400000L * 3)
+                }
+                BatchReturnEntry(
+                    studentId = assignment.studentId,
+                    studentName = assignment.studentName.ifBlank { student?.fullName ?: "Öğrenci" },
+                    studentNumber = student?.studentNumber.orEmpty(),
+                    startDate = resolvedStart
+                )
+            }
+
+        val returnedIds = entriesToReturn.map { it.studentId }.toSet()
+        val remainingAssignments = effectiveAssignments.filterNot { it.studentId in returnedIds }
+        val nextStatus = if (remainingAssignments.isEmpty()) "Rafta" else "Okunuyor"
+
+        return BatchReturnPlan(
+            entriesToReturn = entriesToReturn,
+            remainingAssignments = remainingAssignments,
+            nextBookStatus = nextStatus,
+            starsPerStudent = starsPerStudent,
+            totalStarsAwarded = entriesToReturn.size * starsPerStudent
+        )
+    }
+
+    /**
+     * Seçili bir veya birden fazla öğrenciden kitabı tek işlemde iade alır,
+     * her öğrenci için kendi başlangıç tarihini koruyarak okuma kaydı ve yıldız ödülü ekler,
+     * kitap ve okuma listesini tek seferde günceller.
+     */
+    fun returnBookForStudents(
+        context: Context,
+        classRoomId: String,
+        bookId: String,
+        selectedStudentIds: Set<String>,
+        students: List<Student> = emptyList(),
+        returnDate: Long = System.currentTimeMillis()
+    ): BatchReturnResult {
+        val currentBooks = loadBooks(context, classRoomId).toMutableList()
+        val bookIndex = currentBooks.indexOfFirst { it.id == bookId }
+        if (bookIndex == -1 || selectedStudentIds.isEmpty()) {
+            return BatchReturnResult(0, 0, 0, 0, emptyList())
+        }
+
+        val book = currentBooks[bookIndex]
+        val studentsById = students.associateBy { it.id }
+        val plan = buildBatchReturnPlan(
+            book = book,
+            selectedStudentIds = selectedStudentIds,
+            studentsById = studentsById,
+            returnDate = returnDate
+        )
+        if (plan.entriesToReturn.isEmpty()) {
+            return BatchReturnResult(0, plan.starsPerStudent, 0, plan.remainingAssignments.size, emptyList())
+        }
+
+        val currentRecords = loadReadingRecords(context, classRoomId).toMutableList()
+        val teacherUid = Firebase.auth.currentUser?.uid ?: ""
+        val nowMs = System.currentTimeMillis()
+
+        plan.entriesToReturn.forEachIndexed { index, entry ->
+            val starRecord = StarRewardRecord(
+                id = UUID.randomUUID().toString(),
+                classId = classRoomId,
+                studentId = entry.studentId,
+                studentName = entry.studentName,
+                studentNumber = entry.studentNumber,
+                categoryId = "cat_kitap_kurdu",
+                categoryName = "Kitap Kurdu 📚",
+                starCount = plan.starsPerStudent,
+                note = "${book.name} okundu (${book.pageCount} sayfa)",
+                isLuckyBonus = false,
+                timestamp = returnDate
+            )
+            StarRewardPersistenceHelper.addStarRecord(context, classRoomId, starRecord)
+
+            val readingRecord = ReadingRecord(
+                id = UUID.randomUUID().toString(),
+                bookId = book.id,
+                bookName = book.name,
+                pageCount = book.pageCount,
+                studentId = entry.studentId,
+                studentName = entry.studentName,
+                studentNumber = entry.studentNumber,
+                startDate = entry.startDate,
+                endDate = returnDate,
+                earnedStars = plan.starsPerStudent,
+                teacherUid = teacherUid,
+                createdAt = nowMs + index
+            )
+            currentRecords.add(0, readingRecord)
+        }
+
+        saveReadingRecords(context, classRoomId, currentRecords)
+
+        val updatedBook = normalizeBookState(
+            book.copy(
+                status = plan.nextBookStatus,
+                activeAssignments = plan.remainingAssignments,
+                currentStudentId = plan.remainingAssignments.firstOrNull()?.studentId,
+                currentStudentName = plan.remainingAssignments.firstOrNull()?.studentName,
+                assignmentDate = plan.remainingAssignments.firstOrNull()?.assignmentDate,
+                updatedAt = nowMs
+            )
+        )
+        currentBooks[bookIndex] = updatedBook
+        saveBooks(context, classRoomId, currentBooks)
+
+        return BatchReturnResult(
+            returnedCount = plan.entriesToReturn.size,
+            starsPerStudent = plan.starsPerStudent,
+            totalStarsAwarded = plan.totalStarsAwarded,
+            remainingReaderCount = plan.remainingAssignments.size,
+            returnedStudentNames = plan.entriesToReturn.map { it.studentName }
+        )
+    }
+
     /**
      * Teslimatı İptal Et (Öğrenci okumadan hemen iade ettiyse veya yanlış atandıysa)
      */
