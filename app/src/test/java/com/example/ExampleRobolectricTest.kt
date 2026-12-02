@@ -652,6 +652,71 @@ class ExampleRobolectricTest {
         org.junit.Assert.assertNull(routingHelper.findBookmarkFromJson(afterRemove, "uid_parent_1", "ayse@example.com"))
         assertNotNull(routingHelper.findBookmarkFromJson(afterRemove, "uid_teacher_4d", "cihan.ozel@okul.edu.tr"))
     }
+
+    @Test
+    fun `test daily quiz ai scanner structured json parsing`() {
+        val parser = com.example.util.DailyQuizAiParser
+        val sampleJson = """
+            {
+              "questions": [
+                {
+                  "questionType": "MULTIPLE_CHOICE",
+                  "prompt": "Yukarıdaki şekle göre taralı alan kaç birim karedir?",
+                  "options": ["A) 8", "B) 12", "C) 16", "D) 20"],
+                  "correctOptionIndex": 1,
+                  "correctTextAnswer": "",
+                  "suggestedCategoryId": "matematik",
+                  "explanation": "Taralı bölgede 12 birim kare vardır.",
+                  "hasVisualDiagram": true
+                },
+                {
+                  "questionType": "TRUE_FALSE",
+                  "prompt": "Dünya Güneş etrafında döner.",
+                  "options": [],
+                  "correctOptionIndex": 0,
+                  "correctTextAnswer": "",
+                  "suggestedCategoryId": "fen_bilimleri",
+                  "explanation": "Dünya Güneş etrafında dolanma hareketi yapar.",
+                  "hasVisualDiagram": false
+                },
+                {
+                  "questionType": "SHORT_ANSWER",
+                  "prompt": "Türkiye'nin başkenti neresidir?",
+                  "options": [],
+                  "correctOptionIndex": -1,
+                  "correctTextAnswer": "Ankara",
+                  "suggestedCategoryId": "bilinmeyen_kategori",
+                  "explanation": "Türkiye Cumhuriyeti'nin başkenti Ankara'dır.",
+                  "hasVisualDiagram": false
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val drafts = parser.parseScannedQuestionsJson(sampleJson, fallbackCategoryId = "sosyal_bilgiler")
+        assertEquals(3, drafts.size)
+
+        val mc = drafts[0]
+        assertEquals(com.example.data.model.DailyQuestionType.MULTIPLE_CHOICE, mc.type)
+        assertEquals(listOf("8", "12", "16", "20"), mc.options)
+        assertEquals(1, mc.correctOptionIndex)
+        assertEquals("matematik", mc.suggestedCategoryId)
+        assertTrue(mc.hasVisualDiagram)
+
+        val tf = drafts[1]
+        assertEquals(com.example.data.model.DailyQuestionType.TRUE_FALSE, tf.type)
+        assertEquals(listOf("Doğru", "Yanlış"), tf.options)
+        assertEquals(0, tf.correctOptionIndex)
+        assertEquals("fen_bilimleri", tf.suggestedCategoryId)
+        org.junit.Assert.assertFalse(tf.hasVisualDiagram)
+
+        val sa = drafts[2]
+        assertEquals(com.example.data.model.DailyQuestionType.SHORT_ANSWER, sa.type)
+        assertTrue(sa.options.isEmpty())
+        org.junit.Assert.assertNull(sa.correctOptionIndex)
+        assertEquals("Ankara", sa.correctTextAnswer)
+        assertEquals("sosyal_bilgiler", sa.suggestedCategoryId)
+    }
 }
 
 

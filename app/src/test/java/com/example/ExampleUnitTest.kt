@@ -5545,6 +5545,64 @@ class ExampleUnitTest {
     // 2 gün üst üste seri hesabı (2026-11-30 ve 2026-12-01)
     assertEquals(2, helper.calculateStreakDays(listOf(partialPlan.submission, pastSubB), "2026-12-01"))
   }
+
+  @Test
+  fun testDailyQuizAiScannerOptionCleaningCategoryAndMapping() {
+    val parser = com.example.util.DailyQuizAiParser
+
+    // 1. Şık ön ek temizleme (A), B., C:, D-)
+    assertEquals("56", parser.cleanOptionText("A) 56"))
+    assertEquals("Ankara", parser.cleanOptionText("  b. Ankara  "))
+    assertEquals("Üçgen", parser.cleanOptionText("C: Üçgen"))
+    assertEquals("Kare", parser.cleanOptionText("d- Kare"))
+
+    // 2. Kategori doğrulama ve yedekleme
+    assertEquals("fen_bilimleri", parser.resolveValidCategoryId("fen_bilimleri", "matematik"))
+    assertEquals("turkce", parser.resolveValidCategoryId("Türkçe", "matematik"))
+    assertEquals("matematik", parser.resolveValidCategoryId("gecersiz_ders", "matematik"))
+
+    // 3. Taslaktan DailyQuizQuestion modeline dönüştürme
+    val mcDraft = com.example.util.ScannedQuizQuestionDraft(
+      tempId = "scan_0",
+      type = com.example.data.model.DailyQuestionType.MULTIPLE_CHOICE,
+      prompt = "Yukarıdaki şekle göre taralı alan kaç birim karedir?",
+      options = listOf("8", "12", "16", "20"),
+      correctOptionIndex = 1,
+      correctTextAnswer = "",
+      suggestedCategoryId = "matematik",
+      explanation = "Taralı bölgede 12 birim kare vardır.",
+      hasVisualDiagram = true
+    )
+    val mappedMc = parser.toDailyQuizQuestion(
+      draft = mcDraft,
+      starReward = 3,
+      attachedImageMediaId = "media_scan_1",
+      existingQuestionId = "q_fixed_1"
+    )
+    assertEquals("q_fixed_1", mappedMc.id)
+    assertEquals("media_scan_1", mappedMc.imageMediaId)
+    assertEquals(3, mappedMc.starReward)
+    assertEquals(4, mappedMc.options.size)
+    assertEquals(mappedMc.options[1].id, mappedMc.correctOptionId)
+    assertEquals("12", mappedMc.options[1].text)
+    assertEquals("matematik", mappedMc.categoryId)
+
+    val saDraft = com.example.util.ScannedQuizQuestionDraft(
+      tempId = "scan_1",
+      type = com.example.data.model.DailyQuestionType.SHORT_ANSWER,
+      prompt = "Türkiye'nin başkenti neresidir?",
+      options = emptyList(),
+      correctOptionIndex = null,
+      correctTextAnswer = "Ankara",
+      suggestedCategoryId = "sosyal_bilgiler",
+      explanation = "Başkent Ankara'dır.",
+      hasVisualDiagram = false
+    )
+    val mappedSa = parser.toDailyQuizQuestion(draft = saDraft, starReward = 0)
+    assertEquals(1, mappedSa.starReward)
+    assertNull(mappedSa.correctOptionId)
+    assertEquals("Ankara", mappedSa.correctTextAnswer)
+  }
 }
 
 

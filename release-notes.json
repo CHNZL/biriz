@@ -1,17 +1,17 @@
 {
-  "title": "Günün Yıldızlı Soruları, Sesli/Görselli Soru Hazırlama ve Birikimli Başarı Takibi",
+  "title": "Yana Kaydırmalı Soru Kartları ve Fotoğraftan Akıllı Soru Tarama",
   "items": [
     {
-      "title": "Günün Yıldızlı Soruları & İleri Tarihli Planlama",
-      "summary": "Öğretmenler Ders bölümünden sınırsız sayıda günlük soru hazırlayabilir, her soru için ayrı veya toplu yıldız kategorisi ve ödül puanı seçebilir, hepsini doğru bilene bonus yıldız tanımlayabilir ve soruları bugün veya ileri bir tarihte otomatik yayınlanacak şekilde planlayabilir."
+      "title": "Yana Kaydırmalı Kolay Soru Hazırlama Kartları",
+      "summary": "Günün Soruları hazırlama ekranı uzun dikey liste yerine adım adım yana kaydırılan kartlara dönüştürüldü: önce Ayarlar Kartı, ardından her soru için ayrı odaklanmış Soru Kartı ve sonunda Ekle/Tara ile Yayınla kartı yer alıyor."
     },
     {
-      "title": "Fotoğraflı ve Sesli Soru/Şık Desteği ile Pedagojik Cevaplama",
-      "summary": "Hem sorulara hem de şıklara fotoğraf veya ses kaydı eklenebilir. Öğrenciler veli sayfasından şıkkı seçip Cevapla tuşuna bastığında doğru/yanlış rengini ve gerçek doğru cevabı görür, cevabını inceledikten sonra Sonraki Soru tuşuyla kendi hızında ilerler ve yıldızları ilgili kategorilere otomatik işlenir."
+      "title": "Test Sayfasından Fotoğrafla Otomatik Soru Tarama",
+      "summary": "Öğretmenler kamera veya galeriden bir test sayfası fotoğrafı seçtiğinde soru metni, şıklar, doğru cevap ve ders kategorisi otomatik olarak ilgili alanlara doldurulur; öğretmen yalnızca kategoriyi ve yıldız ödülünü onaylar."
     },
     {
-      "title": "Sınıf ve Öğrenci Bazlı Birikimli Kategori Başarı Raporları",
-      "summary": "Öğretmenler tek sayfada tüm sınıfın kategori bazlı toplam çözülen, doğru, yanlış ve yüzde başarısını destek gereken öğrencileri öne çıkararak takip edebilir; veliler ise kendi öğrencisinin güçlü ve desteklenmesi gereken alanlarını kıyaslamasız gelişim ekranında görebilir."
+      "title": "Günün Yıldızlı Soruları ve Birikimli Başarı Raporları",
+      "summary": "Fotoğraflı/sesli günlük sorular ileri tarihe planlanabilir, öğrenciler kendi hızında doğru/yanlış geri bildirimiyle soruları çözüp ders kategorilerinde yıldız kazanır ve öğretmen ile veli birikimli kategori başarısını takip eder."
     }
   ]
 }

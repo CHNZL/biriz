@@ -94,6 +94,7 @@ import com.example.util.AppUpdateNotificationHelper
 import com.example.util.BackgroundUpdateState
 import com.example.util.ChatNotificationHelper
 import com.example.util.SystemActivityNotificationHelper
+import com.example.util.configureAppCheck
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -107,6 +108,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Firebase AI Logic için App Check başlatma (setContent ve ViewModel'lerden önce zorunlu)
+        configureAppCheck(this, intent)
         requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         enableEdgeToEdge()
 

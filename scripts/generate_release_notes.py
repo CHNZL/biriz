@@ -21,10 +21,10 @@ SPECIFIC_DIFF_RULES = [
         "daily_quiz_and_cumulative_mastery",
         "daily_quiz",
         False,
-        re.compile(r"(DailyQuizModels|DailyQuizAnalyticsHelper|DailyQuizPersistenceHelper|QuizMediaHelper|QuizMediaComponents|TeacherDailyQuizSubScreen|TeacherDailyQuizEditorDialog|ParentDailyQuizSubScreen)", re.I),
-        re.compile(r"(DailyQuiz|GUNUN_SORULARI|TeacherDailyQuizSubScreen|ParentDailyQuizSubScreen|computeClassMastery|computeStudentMastery)", re.I),
-        "Günün Yıldızlı Soruları, Sesli/Görselli Soru Hazırlama ve Birikimli Başarı Takibi",
-        "Öğretmenlerin sınırsız, fotoğraflı ve sesli günlük sorular hazırlayıp ileri tarihe planlayabilmesi, öğrencilerin adım adım cevaplayıp ders kategorilerine otomatik yıldız kazanması ve öğretmen/veli birikimli kategori başarı raporları eklendi.",
+        re.compile(r"(DailyQuizModels|DailyQuizAnalyticsHelper|DailyQuizPersistenceHelper|DailyQuizAiScanner|QuizMediaHelper|QuizMediaComponents|TeacherDailyQuizSubScreen|TeacherDailyQuizEditorDialog|ParentDailyQuizSubScreen)", re.I),
+        re.compile(r"(DailyQuiz|GUNUN_SORULARI|TeacherDailyQuizSubScreen|ParentDailyQuizSubScreen|computeClassMastery|computeStudentMastery|DailyQuizAiScanner|DailyQuizAiParser|SettingsDeckCard|QuestionDeckCard|ScannedQuestionsPreviewDialog)", re.I),
+        "Yana Kaydırmalı Soru Kartları, Fotoğraftan Soru Tarama ve Birikimli Başarı",
+        "Günün Soruları ekranı yana kaydırmalı kartlara dönüştürüldü, test sayfası fotoğrafından soru ve şıkları otomatik çıkaran akıllı tarama eklendi; sesli/görselli günlük sorular ve öğretmen/veli birikimli kategori başarı raporları sunuldu.",
     ),
     # --- Kitaplık ve Okuma İstatistikleri ---
     (

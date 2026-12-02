@@ -8,40 +8,58 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.model.DailyQuestionType
 import com.example.data.model.DailyQuiz
 import com.example.data.model.DailyQuizOption
@@ -52,20 +70,31 @@ import com.example.ui.components.DailyQuizDatePickerCard
 import com.example.ui.components.QuizAudioPlayerChip
 import com.example.ui.components.QuizMediaPickerActionBar
 import com.example.ui.components.QuizPhotoAttachmentView
+import com.example.util.DailyQuizAiParser
 import com.example.util.DailyQuizAnalyticsHelper
+import com.example.util.DailyQuizScannerViewModel
 import com.example.util.QuizMediaHelper
+import com.example.util.QuizScanUiState
+import com.example.util.ScannedQuizQuestionDraft
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.UUID
 
 private data class MediaAttachTarget(
     val questionId: String,
-    val optionId: String? = null // null => sorunun kendisi
+    val optionId: String? = null
 )
 
+private enum class PendingCameraMode {
+    ATTACH_MEDIA,
+    AI_SCAN_TEST_PAGE
+}
+
 /**
- * Öğretmen için Günün Yıldızlı Soruları oluşturma / düzenleme tam ekran formu.
- * Sınırsız soru, toplu veya soru bazlı kategori & yıldız ödülü, bugün veya ileri tarih planlama,
- * tam puan bonusu, hem soru hem şık bazlı fotoğraf (galeri/kamera) ve ses kaydı destekler.
+ * Öğretmen için Yana Kaydırmalı Kart Destesi (HorizontalPager) şeklinde Günün Soruları Hazırlama Ekranı:
+ * - Kart 0: ⚙️ Ayarlar Kartı (Başlık, tarih, toplu kategori/yıldız, bonus)
+ * - Kart 1..N: ✏️ Her soru için tekil, ferah soru kartı
+ * - Kart N+1: ➕ Yeni Soru Ekle / 📷 Test Sayfası Tara (Yapay Zeka) Kartı
  */
 @Composable
 fun TeacherDailyQuizEditorScreen(
@@ -74,9 +103,12 @@ fun TeacherDailyQuizEditorScreen(
     initialQuiz: DailyQuiz?,
     isDarkTheme: Boolean,
     onDismiss: () -> Unit,
-    onSave: (DailyQuiz, Map<String, QuizMediaAsset>) -> Unit
+    onSave: (DailyQuiz, Map<String, QuizMediaAsset>) -> Unit,
+    scannerViewModel: DailyQuizScannerViewModel = viewModel()
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    val scanState by scannerViewModel.scanState.collectAsStateWithLifecycle()
 
     fun createNewOption(index: Int, label: String = ""): DailyQuizOption {
         return DailyQuizOption(id = "opt_${UUID.randomUUID().toString().take(8)}_$index", text = label)
@@ -129,15 +161,33 @@ fun TeacherDailyQuizEditorScreen(
         )
     }
 
-    // Yeni eklenen medya varlıkları (kaydedilince Firestore'a yüklenecek)
     var localMediaAssets by remember { mutableStateOf<Map<String, QuizMediaAsset>>(emptyMap()) }
     var pendingMediaTarget by remember { mutableStateOf<MediaAttachTarget?>(null) }
+    var pendingCameraMode by remember { mutableStateOf(PendingCameraMode.ATTACH_MEDIA) }
+    // Yapay zeka taraması hangi soru kartından başlatıldı? null ise yeni kart(lar) olarak eklenir.
+    var scanTargetQuestionId by remember { mutableStateOf<String?>(null) }
+    var showScanSourceDialog by remember { mutableStateOf(false) }
+
     var recordingTarget by remember { mutableStateOf<MediaAttachTarget?>(null) }
     var recordingSeconds by remember { mutableIntStateOf(0) }
-
-    // Kategori seçici diyalog hedefi: "DEFAULT", "BONUS", veya "Q:<questionId>"
     var categoryPickerMode by remember { mutableStateOf<String?>(null) }
     var validationError by remember { mutableStateOf<String?>(null) }
+
+    // Sayfa sayısı = 1 (Ayarlar) + questions.size + 1 (Yeni Soru Ekle Kartı)
+    val totalPages = questions.size + 2
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { totalPages })
+
+    fun isQuestionReady(q: DailyQuizQuestion): Boolean {
+        val hasPrompt = q.prompt.isNotBlank() || q.imageMediaId != null || q.audioMediaId != null
+        if (!hasPrompt) return false
+        return when (q.type) {
+            DailyQuestionType.MULTIPLE_CHOICE, DailyQuestionType.TRUE_FALSE -> {
+                val validOpts = q.options.filter { it.text.isNotBlank() || it.imageMediaId != null || it.audioMediaId != null }
+                validOpts.size >= 2 && !q.correctOptionId.isNullOrBlank() && validOpts.any { it.id == q.correctOptionId }
+            }
+            DailyQuestionType.SHORT_ANSWER -> q.correctTextAnswer.isNotBlank()
+        }
+    }
 
     fun attachMediaToTarget(target: MediaAttachTarget, asset: QuizMediaAsset, isImage: Boolean) {
         localMediaAssets = localMediaAssets + (asset.id to asset)
@@ -156,7 +206,6 @@ fun TeacherDailyQuizEditorScreen(
         }
     }
 
-    // Ses kaydı süresi sayacı + maksimum süre koruması
     LaunchedEffect(recordingTarget) {
         if (recordingTarget != null) {
             recordingSeconds = 0
@@ -183,16 +232,18 @@ fun TeacherDailyQuizEditorScreen(
         onDispose {
             QuizMediaHelper.cancelAudioRecording()
             QuizMediaHelper.stopAudioPlayback()
+            scannerViewModel.resetState()
         }
     }
 
     BackHandler {
         QuizMediaHelper.cancelAudioRecording()
         QuizMediaHelper.stopAudioPlayback()
+        scannerViewModel.resetState()
         onDismiss()
     }
 
-    // 1) Galeri — sıfır depolama izni gerektiren Android Photo Picker
+    // 1) Galeri (Görsel Ekleme — sıfır depolama izni)
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
@@ -200,27 +251,44 @@ fun TeacherDailyQuizEditorScreen(
         pendingMediaTarget = null
         if (uri != null && target != null) {
             val asset = QuizMediaHelper.createCompressedImageAssetFromUri(context, classId, uri)
-            if (asset != null) {
-                attachMediaToTarget(target, asset, isImage = true)
-            } else {
-                Toast.makeText(context, "Görsel okunamadı. Lütfen başka bir fotoğraf seçin.", Toast.LENGTH_SHORT).show()
-            }
+            if (asset != null) attachMediaToTarget(target, asset, isImage = true)
+            else Toast.makeText(context, "Görsel okunamadı.", Toast.LENGTH_SHORT).show()
         }
     }
 
-    // 2) Kamera — TakePicturePreview + runtime CAMERA izni
+    // 2) Galeri (Test Sayfası AI Tarama — sıfır depolama izni)
+    val scanGalleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scannerViewModel.scanFromUri(
+                context = context,
+                uri = uri,
+                defaultCategoryId = defaultCategoryId,
+                singleQuestionHint = scanTargetQuestionId != null
+            )
+        }
+    }
+
+    // 3) Kamera (Hem görsel ekleme hem AI test sayfası tarama)
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicturePreview()
     ) { bitmap ->
+        val mode = pendingCameraMode
         val target = pendingMediaTarget
         pendingMediaTarget = null
-        if (bitmap != null && target != null) {
+        if (bitmap == null) return@rememberLauncherForActivityResult
+
+        if (mode == PendingCameraMode.AI_SCAN_TEST_PAGE) {
+            scannerViewModel.scanFromBitmap(
+                bitmap = bitmap,
+                defaultCategoryId = defaultCategoryId,
+                singleQuestionHint = scanTargetQuestionId != null
+            )
+        } else if (target != null) {
             val asset = QuizMediaHelper.createCompressedImageAssetFromBitmap(context, classId, bitmap)
-            if (asset != null) {
-                attachMediaToTarget(target, asset, isImage = true)
-            } else {
-                Toast.makeText(context, "Fotoğraf işlenemedi.", Toast.LENGTH_SHORT).show()
-            }
+            if (asset != null) attachMediaToTarget(target, asset, isImage = true)
+            else Toast.makeText(context, "Fotoğraf işlenemedi.", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -231,24 +299,21 @@ fun TeacherDailyQuizEditorScreen(
             cameraLauncher.launch(null)
         } else {
             pendingMediaTarget = null
-            Toast.makeText(context, "Kamera ile fotoğraf çekmek için kamera izni gereklidir.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Kamera kullanmak için kamera izni gereklidir.", Toast.LENGTH_SHORT).show()
         }
     }
 
-    // 3) Mikrofon — runtime RECORD_AUDIO izni
+    // 4) Mikrofon — Ses kaydı
     val audioPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         val target = pendingMediaTarget
         pendingMediaTarget = null
         if (granted && target != null) {
-            if (QuizMediaHelper.startAudioRecording(context)) {
-                recordingTarget = target
-            } else {
-                Toast.makeText(context, "Ses kaydı başlatılamadı.", Toast.LENGTH_SHORT).show()
-            }
+            if (QuizMediaHelper.startAudioRecording(context)) recordingTarget = target
+            else Toast.makeText(context, "Ses kaydı başlatılamadı.", Toast.LENGTH_SHORT).show()
         } else if (!granted) {
-            Toast.makeText(context, "Sesli soru/şık eklemek için mikrofon izni gereklidir.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Sesli soru eklemek için mikrofon izni gereklidir.", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -258,13 +323,28 @@ fun TeacherDailyQuizEditorScreen(
     }
 
     fun launchCameraFor(target: MediaAttachTarget) {
+        pendingCameraMode = PendingCameraMode.ATTACH_MEDIA
         pendingMediaTarget = target
         val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-        if (granted) {
-            cameraLauncher.launch(null)
-        } else {
-            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-        }
+        if (granted) cameraLauncher.launch(null)
+        else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+    }
+
+    fun startAiScanFromCamera() {
+        pendingCameraMode = PendingCameraMode.AI_SCAN_TEST_PAGE
+        pendingMediaTarget = null
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        if (granted) cameraLauncher.launch(null)
+        else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+    }
+
+    fun startAiScanFromGallery() {
+        scanGalleryLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+    }
+
+    fun openScanDialogFor(targetQuestionId: String?) {
+        scanTargetQuestionId = targetQuestionId
+        showScanSourceDialog = true
     }
 
     fun toggleRecordAudioFor(target: MediaAttachTarget) {
@@ -279,21 +359,27 @@ fun TeacherDailyQuizEditorScreen(
             }
             return
         }
-        // Başka bir hedefte kayıt varsa önce kapat
         if (recordingTarget != null) {
             QuizMediaHelper.cancelAudioRecording()
             recordingTarget = null
         }
         val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         if (granted) {
-            if (QuizMediaHelper.startAudioRecording(context)) {
-                recordingTarget = target
-            } else {
-                Toast.makeText(context, "Ses kaydı başlatılamadı.", Toast.LENGTH_SHORT).show()
-            }
+            if (QuizMediaHelper.startAudioRecording(context)) recordingTarget = target
+            else Toast.makeText(context, "Ses kaydı başlatılamadı.", Toast.LENGTH_SHORT).show()
         } else {
             pendingMediaTarget = target
             audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    fun addEmptyQuestionAndScroll() {
+        val newQ = createNewQuestion(defaultCategoryId, defaultStarReward)
+        val newIndex = questions.size // Pager index will be newIndex + 1
+        questions = questions + newQ
+        coroutineScope.launch {
+            delay(40L)
+            pagerState.animateScrollToPage(newIndex + 1)
         }
     }
 
@@ -311,6 +397,7 @@ fun TeacherDailyQuizEditorScreen(
             val hasPromptContent = q.prompt.isNotBlank() || q.imageMediaId != null || q.audioMediaId != null
             if (!hasPromptContent) {
                 validationError = "$qNo. soruda metin, görsel veya ses kaydı bulunmalıdır."
+                coroutineScope.launch { pagerState.animateScrollToPage(idx + 1) }
                 return
             }
             when (q.type) {
@@ -318,16 +405,19 @@ fun TeacherDailyQuizEditorScreen(
                     val validOpts = q.options.filter { it.text.isNotBlank() || it.imageMediaId != null || it.audioMediaId != null }
                     if (validOpts.size < 2) {
                         validationError = "$qNo. soruda en az 2 dolu şık bulunmalıdır."
+                        coroutineScope.launch { pagerState.animateScrollToPage(idx + 1) }
                         return
                     }
                     if (q.correctOptionId.isNullOrBlank() || validOpts.none { it.id == q.correctOptionId }) {
                         validationError = "$qNo. soru için doğru cevabı işaretleyin."
+                        coroutineScope.launch { pagerState.animateScrollToPage(idx + 1) }
                         return
                     }
                 }
                 DailyQuestionType.SHORT_ANSWER -> {
                     if (q.correctTextAnswer.isBlank()) {
                         validationError = "$qNo. kısa cevap sorusu için beklenen doğru cevabı yazın."
+                        coroutineScope.launch { pagerState.animateScrollToPage(idx + 1) }
                         return
                     }
                 }
@@ -364,14 +454,12 @@ fun TeacherDailyQuizEditorScreen(
         onSave(quiz, localMediaAssets)
     }
 
-    val bgColor = if (isDarkTheme) Color(0xFF0F172A) else Color(0xFFF8FAFC)
+    val bgColor = if (isDarkTheme) Color(0xFF0F172A) else Color(0xFFF1F5F9)
     val cardBg = if (isDarkTheme) Color(0xFF1E293B) else Color.White
     val borderCol = if (isDarkTheme) Color(0xFF334155) else Color(0xFFE2E8F0)
     val textPrimary = if (isDarkTheme) Color.White else Color(0xFF0F172A)
     val textSecondary = if (isDarkTheme) Color(0xFF94A3B8) else Color(0xFF64748B)
 
-    val defaultCat = StarCategory.findById(defaultCategoryId)
-    val bonusCat = StarCategory.findById(bonusCategoryId)
     val totalQuestionStars = questions.sumOf { it.starReward.coerceAtLeast(1) }
     val maxStars = totalQuestionStars + if (bonusEnabled) bonusStars else 0
 
@@ -380,308 +468,475 @@ fun TeacherDailyQuizEditorScreen(
             .fillMaxSize()
             .background(bgColor)
     ) {
-        // Üst Başlık & Kaydet Çubuğu
-        Surface(
-            color = cardBg,
-            shadowElevation = 2.dp
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
+        // 1. ÜST BAŞLIK ÇUBUĞU
+        Surface(color = cardBg, shadowElevation = 2.dp) {
+            Column {
                 Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    IconButton(
-                        onClick = {
-                            QuizMediaHelper.cancelAudioRecording()
-                            QuizMediaHelper.stopAudioPlayback()
-                            onDismiss()
-                        },
-                        modifier = Modifier.testTag("quiz_editor_back_button")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Geri dön",
-                            tint = textPrimary
-                        )
+                        IconButton(
+                            onClick = {
+                                QuizMediaHelper.cancelAudioRecording()
+                                QuizMediaHelper.stopAudioPlayback()
+                                scannerViewModel.resetState()
+                                onDismiss()
+                            },
+                            modifier = Modifier.testTag("quiz_editor_back_button")
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Geri dön", tint = textPrimary)
+                        }
+                        Column {
+                            Text(
+                                text = if (initialQuiz == null) "Günün Soruları Hazırla" else "Soruları Düzenle",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = textPrimary
+                            )
+                            Text(
+                                text = "${questions.size} Soru • Maks. $maxStars ⭐",
+                                fontSize = 11.5.sp,
+                                color = textSecondary
+                            )
+                        }
                     }
-                    Column {
-                        Text(
-                            text = if (initialQuiz == null) "Yeni Günün Soruları" else "Soruları Düzenle",
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = textPrimary
-                        )
-                        Text(
-                            text = "${questions.size} Soru • Maks. $maxStars ⭐",
-                            fontSize = 12.sp,
-                            color = textSecondary
-                        )
+
+                    Button(
+                        onClick = { validateAndSave() },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0EA5E9)),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .heightIn(min = 40.dp)
+                            .testTag("quiz_editor_save_button")
+                    ) {
+                        Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("Kaydet", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     }
                 }
-                Button(
-                    onClick = { validateAndSave() },
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0EA5E9)),
+
+                // 2. YATAY KART GEZİNME ŞERİDİ (Ayarlar | 1. Soru | 2. Soru | + Ekle)
+                Row(
                     modifier = Modifier
-                        .heightIn(min = 44.dp)
-                        .testTag("quiz_editor_save_button")
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Kaydet", fontWeight = FontWeight.Bold)
+                    // Ayarlar sekmesi
+                    DeckStepPill(
+                        label = "Ayarlar",
+                        selected = pagerState.currentPage == 0,
+                        accent = Color(0xFF6366F1),
+                        isCompleted = title.isNotBlank(),
+                        isDarkTheme = isDarkTheme,
+                        icon = Icons.Default.Settings,
+                        onClick = { coroutineScope.launch { pagerState.animateScrollToPage(0) } },
+                        modifier = Modifier.testTag("deck_pill_settings")
+                    )
+
+                    // Soru kartı sekmeleri
+                    questions.forEachIndexed { idx, q ->
+                        val pageIdx = idx + 1
+                        val ready = isQuestionReady(q)
+                        DeckStepPill(
+                            label = "${idx + 1}. Soru",
+                            selected = pagerState.currentPage == pageIdx,
+                            accent = Color(StarCategory.findById(q.categoryId).colorHex),
+                            isCompleted = ready,
+                            isDarkTheme = isDarkTheme,
+                            icon = null,
+                            onClick = { coroutineScope.launch { pagerState.animateScrollToPage(pageIdx) } },
+                            modifier = Modifier.testTag("deck_pill_q_${idx + 1}")
+                        )
+                    }
+
+                    // Son Kart: + Ekle / Tara
+                    val addPageIdx = questions.size + 1
+                    DeckStepPill(
+                        label = "+ Ekle / Tara",
+                        selected = pagerState.currentPage == addPageIdx,
+                        accent = Color(0xFF0EA5E9),
+                        isCompleted = false,
+                        isDarkTheme = isDarkTheme,
+                        icon = Icons.Default.Add,
+                        onClick = { coroutineScope.launch { pagerState.animateScrollToPage(addPageIdx) } },
+                        modifier = Modifier.testTag("deck_pill_add")
+                    )
                 }
             }
         }
 
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .weight(1f),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            if (!validationError.isNullOrBlank()) {
-                item {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = Color(0xFFFEF2F2),
-                        border = BorderStroke(1.dp, Color(0xFFEF4444))
-                    ) {
-                        Text(
-                            text = "⚠️ $validationError",
-                            color = Color(0xFFB91C1C),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp)
-                        )
-                    }
-                }
-            }
-
-            // 1. Genel Ayarlar Kartı (Başlık + Tarih + Toplu Kategori/Yıldız + Tam Puan Bonusu)
-            item {
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = cardBg),
-                    border = BorderStroke(1.dp, borderCol)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = title,
-                            onValueChange = { title = it },
-                            label = { Text("Görev Başlığı") },
-                            placeholder = { Text("Örn: 2 Nisan Günün Yıldızlı Soruları") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("quiz_title_input")
-                        )
-
-                        // Yayın Tarihi (Bugün veya İleri Tarih Planlama)
-                        DailyQuizDatePickerCard(
-                            publishDateKey = publishDateKey,
-                            isDarkTheme = isDarkTheme,
-                            onDateSelected = { publishDateKey = it }
-                        )
-
-                        HorizontalDivider(color = borderCol)
-
-                        // Toplu Varsayılan Kategori & Yıldız Ödülü
-                        Text(
-                            text = "Toplu Kategori & Yıldız Ödülü",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = textPrimary
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            CategorySelectorChip(
-                                category = defaultCat,
-                                isDarkTheme = isDarkTheme,
-                                onClick = { categoryPickerMode = "DEFAULT" },
-                                modifier = Modifier.weight(1f)
-                            )
-                            StarStepperControl(
-                                value = defaultStarReward,
-                                minValue = 1,
-                                maxValue = 10,
-                                isDarkTheme = isDarkTheme,
-                                onValueChange = { defaultStarReward = it }
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                questions = questions.map {
-                                    it.copy(categoryId = defaultCategoryId, starReward = defaultStarReward)
-                                }
-                                Toast.makeText(
-                                    context,
-                                    "Tüm sorulara ${defaultCat.name} (+$defaultStarReward ⭐) uygulandı.",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("apply_bulk_category_button")
-                        ) {
-                            Icon(Icons.Default.DoneAll, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Tüm Sorulara Uygula", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        }
-
-                        HorizontalDivider(color = borderCol)
-
-                        // Tam Puan Bonus Yıldızı Ayarı
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.AutoAwesome,
-                                        contentDescription = null,
-                                        tint = Color(0xFFF59E0B),
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Text(
-                                        text = "Hepsini Doğru Bilene Bonus Yıldız",
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = textPrimary
-                                    )
-                                }
-                                Text(
-                                    text = "Tüm soruları eksiksiz bilen öğrenciye ek ödül verilir.",
-                                    fontSize = 11.sp,
-                                    color = textSecondary
-                                )
-                            }
-                            Switch(
-                                checked = bonusEnabled,
-                                onCheckedChange = { bonusEnabled = it },
-                                modifier = Modifier.testTag("bonus_stars_switch")
-                            )
-                        }
-
-                        if (bonusEnabled) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                CategorySelectorChip(
-                                    category = bonusCat,
-                                    isDarkTheme = isDarkTheme,
-                                    onClick = { categoryPickerMode = "BONUS" },
-                                    modifier = Modifier.weight(1f)
-                                )
-                                StarStepperControl(
-                                    value = bonusStars,
-                                    minValue = 1,
-                                    maxValue = 15,
-                                    isDarkTheme = isDarkTheme,
-                                    onValueChange = { bonusStars = it }
-                                )
-                            }
-                        }
-
-                        // Şıkları Karıştır Anahtarı
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "Şıkları her öğrencide karıştır",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = textPrimary
-                            )
-                            Switch(
-                                checked = shuffleOptions,
-                                onCheckedChange = { shuffleOptions = it }
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 2. Sorular Listesi (Sınırsız Soru)
-            itemsIndexed(questions, key = { _, q -> q.id }) { qIndex, question ->
-                QuestionEditorCard(
-                    questionNumber = qIndex + 1,
-                    canDelete = questions.size > 1,
-                    classId = classId,
-                    question = question,
-                    localMediaAssets = localMediaAssets,
-                    recordingTarget = recordingTarget,
-                    recordingSeconds = recordingSeconds,
-                    isDarkTheme = isDarkTheme,
-                    onUpdateQuestion = { updated ->
-                        questions = questions.map { if (it.id == updated.id) updated else it }
-                    },
-                    onDeleteQuestion = {
-                        questions = questions.filterNot { it.id == question.id }
-                    },
-                    onPickCategory = {
-                        categoryPickerMode = "Q:${question.id}"
-                    },
-                    onPickGallery = { optId -> launchGalleryFor(MediaAttachTarget(question.id, optId)) },
-                    onTakeCamera = { optId -> launchCameraFor(MediaAttachTarget(question.id, optId)) },
-                    onToggleRecord = { optId -> toggleRecordAudioFor(MediaAttachTarget(question.id, optId)) }
+        // Hata bandı (varsa)
+        if (!validationError.isNullOrBlank()) {
+            Surface(
+                color = Color(0xFFFEF2F2),
+                border = BorderStroke(1.dp, Color(0xFFEF4444)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Text(
+                    text = "⚠️ $validationError",
+                    color = Color(0xFFB91C1C),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                 )
             }
+        }
 
-            // 3. Yeni Soru Ekle Düğmesi
-            item {
-                OutlinedButton(
-                    onClick = {
-                        questions = questions + createNewQuestion(defaultCategoryId, defaultStarReward)
-                    },
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.5.dp, Color(0xFF0EA5E9)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 52.dp)
-                        .testTag("add_daily_question_button")
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null, tint = Color(0xFF0EA5E9))
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "Yeni Soru Ekle (${questions.size + 1}. Soru)",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF0EA5E9)
+        // 3. YANA KAYDIRMALI KART DESTESİ (HorizontalPager)
+        HorizontalPager(
+            state = pagerState,
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+            pageSpacing = 12.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .testTag("daily_quiz_editor_pager")
+        ) { page ->
+            when {
+                page == 0 -> {
+                    SettingsDeckCard(
+                        title = title,
+                        onTitleChange = { title = it },
+                        publishDateKey = publishDateKey,
+                        onDateSelected = { publishDateKey = it },
+                        defaultCategoryId = defaultCategoryId,
+                        defaultStarReward = defaultStarReward,
+                        onDefaultStarsChange = { defaultStarReward = it },
+                        onPickDefaultCategory = { categoryPickerMode = "DEFAULT" },
+                        onApplyBulkToAll = {
+                            val cat = StarCategory.findById(defaultCategoryId)
+                            questions = questions.map {
+                                it.copy(categoryId = defaultCategoryId, starReward = defaultStarReward)
+                            }
+                            Toast.makeText(
+                                context,
+                                "Tüm sorulara ${cat.name} (+$defaultStarReward ⭐) uygulandı.",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        },
+                        bonusEnabled = bonusEnabled,
+                        onBonusEnabledChange = { bonusEnabled = it },
+                        bonusStars = bonusStars,
+                        onBonusStarsChange = { bonusStars = it },
+                        bonusCategoryId = bonusCategoryId,
+                        onPickBonusCategory = { categoryPickerMode = "BONUS" },
+                        shuffleOptions = shuffleOptions,
+                        onShuffleChange = { shuffleOptions = it },
+                        isDarkTheme = isDarkTheme,
+                        onOpenAiScanner = { openScanDialogFor(null) },
+                        onContinueToQuestions = {
+                            coroutineScope.launch { pagerState.animateScrollToPage(1) }
+                        }
                     )
                 }
-                Spacer(Modifier.height(32.dp))
+
+                page in 1..questions.size -> {
+                    val qIndex = page - 1
+                    val question = questions[qIndex]
+                    QuestionDeckCard(
+                        questionNumber = qIndex + 1,
+                        totalQuestions = questions.size,
+                        canDelete = questions.size > 1,
+                        classId = classId,
+                        question = question,
+                        localMediaAssets = localMediaAssets,
+                        recordingTarget = recordingTarget,
+                        recordingSeconds = recordingSeconds,
+                        isDarkTheme = isDarkTheme,
+                        onUpdateQuestion = { updated ->
+                            validationError = null
+                            questions = questions.map { if (it.id == updated.id) updated else it }
+                        },
+                        onDeleteQuestion = {
+                            val nextList = questions.filterNot { it.id == question.id }
+                            questions = nextList
+                            val safeTarget = page.coerceAtMost(nextList.size)
+                            coroutineScope.launch { pagerState.animateScrollToPage(safeTarget) }
+                        },
+                        onPickCategory = { categoryPickerMode = "Q:${question.id}" },
+                        onScanThisQuestion = { openScanDialogFor(question.id) },
+                        onPickGallery = { optId -> launchGalleryFor(MediaAttachTarget(question.id, optId)) },
+                        onTakeCamera = { optId -> launchCameraFor(MediaAttachTarget(question.id, optId)) },
+                        onToggleRecord = { optId -> toggleRecordAudioFor(MediaAttachTarget(question.id, optId)) }
+                    )
+                }
+
+                else -> {
+                    AddOrScanFinalDeckCard(
+                        questionCount = questions.size,
+                        readyCount = questions.count { isQuestionReady(it) },
+                        maxStars = maxStars,
+                        publishDateKey = publishDateKey,
+                        isDarkTheme = isDarkTheme,
+                        onAddEmptyQuestion = { addEmptyQuestionAndScroll() },
+                        onOpenAiScanner = { openScanDialogFor(null) },
+                        onSaveQuiz = { validateAndSave() }
+                    )
+                }
+            }
+        }
+
+        // 4. ALT KART GEÇİŞ ÇUBUĞU (← Önceki | Sayfa Göstergesi | Sonraki →)
+        Surface(color = cardBg, shadowElevation = 4.dp) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        if (pagerState.currentPage > 0) {
+                            coroutineScope.launch { pagerState.animateScrollToPage(pagerState.currentPage - 1) }
+                        }
+                    },
+                    enabled = pagerState.currentPage > 0,
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.heightIn(min = 42.dp)
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Önceki", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+
+                val currentLabel = when (val p = pagerState.currentPage) {
+                    0 -> "Ayarlar Kartı"
+                    in 1..questions.size -> "$p. Soru / ${questions.size}"
+                    else -> "Yeni Soru Ekle"
+                }
+                Text(
+                    text = currentLabel,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = textPrimary
+                )
+
+                val isLastPage = pagerState.currentPage >= totalPages - 1
+                if (isLastPage) {
+                    Button(
+                        onClick = { validateAndSave() },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.heightIn(min = 42.dp)
+                    ) {
+                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Yayınla", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                } else {
+                    Button(
+                        onClick = {
+                            coroutineScope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0EA5E9)),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.heightIn(min = 42.dp)
+                    ) {
+                        Text(
+                            text = if (pagerState.currentPage == questions.size) "+ Ekle" else "Sonraki",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(16.dp))
+                    }
+                }
             }
         }
     }
 
-    // Kategori Seçici Diyaloğu
+    // --- TEST SAYFASI TARAMA KAYNAK SEÇİCİ DİYALOĞU ---
+    if (showScanSourceDialog) {
+        AlertDialog(
+            onDismissRequest = { showScanSourceDialog = false },
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Default.DocumentScanner, contentDescription = null, tint = Color(0xFF6366F1))
+                    Text("Test Sayfasından Soru Tara", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Bir test sayfasının veya sorunun fotoğrafını çekin ya da galeriden seçin. Yapay zeka soruyu, şıkları ve doğru cevabı otomatik doldurur; size sadece kontrol edip kategori ve yıldız belirlemek kalır.",
+                        fontSize = 13.sp,
+                        color = textSecondary
+                    )
+                    Button(
+                        onClick = {
+                            showScanSourceDialog = false
+                            startAiScanFromCamera()
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6366F1)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("ai_scan_camera_button")
+                    ) {
+                        Icon(Icons.Default.CameraAlt, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Kamera ile Test Sayfası Çek", fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            showScanSourceDialog = false
+                            startAiScanFromGallery()
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("ai_scan_gallery_button")
+                    ) {
+                        Icon(Icons.Default.Image, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Galeriden Fotoğraf Seç", fontWeight = FontWeight.Bold)
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showScanSourceDialog = false }) { Text("Vazgeç") }
+            }
+        )
+    }
+
+    // --- YAPAY ZEKA TARAMA DURUM DİYALOGLARI (Yükleniyor / Önizleme / Hata) ---
+    when (val st = scanState) {
+        is QuizScanUiState.Scanning -> {
+            AlertDialog(
+                onDismissRequest = {},
+                title = { Text("Sorular Okunuyor...", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp) },
+                text = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    ) {
+                        CircularProgressIndicator(color = Color(0xFF6366F1), modifier = Modifier.size(34.dp))
+                        Text(
+                            text = "Yapay zeka fotoğraftaki soruyu, şıkları ve doğru cevabı çözümlüyor. Lütfen birkaç saniye bekleyin...",
+                            fontSize = 13.sp
+                        )
+                    }
+                },
+                confirmButton = {}
+            )
+        }
+
+        is QuizScanUiState.Error -> {
+            AlertDialog(
+                onDismissRequest = { scannerViewModel.resetState() },
+                title = { Text("Tarama Tamamlanamadı", fontWeight = FontWeight.ExtraBold, color = Color(0xFFDC2626)) },
+                text = { Text(st.message, fontSize = 13.sp) },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            scannerViewModel.resetState()
+                            showScanSourceDialog = true
+                        }
+                    ) { Text("Tekrar Dene") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { scannerViewModel.resetState() }) { Text("Kapat") }
+                }
+            )
+        }
+
+        is QuizScanUiState.Preview -> {
+            ScannedQuestionsPreviewDialog(
+                state = st,
+                isDarkTheme = isDarkTheme,
+                onDismiss = { scannerViewModel.resetState() },
+                onImport = { selectedDrafts, attachSourceImage ->
+                    val attachedAsset = if (attachSourceImage) {
+                        QuizMediaHelper.createCompressedImageAssetFromBitmap(context, classId, st.sourceBitmap)?.also {
+                            localMediaAssets = localMediaAssets + (it.id to it)
+                        }
+                    } else null
+
+                    val targetId = scanTargetQuestionId
+                    var jumpToPage = 1
+
+                    if (targetId != null && selectedDrafts.size == 1) {
+                        val draft = selectedDrafts.first()
+                        val idx = questions.indexOfFirst { it.id == targetId }
+                        val mapped = DailyQuizAiParser.toDailyQuizQuestion(
+                            draft = draft,
+                            starReward = defaultStarReward,
+                            attachedImageMediaId = attachedAsset?.id,
+                            existingQuestionId = targetId
+                        )
+                        questions = questions.map { if (it.id == targetId) mapped else it }
+                        if (idx >= 0) jumpToPage = idx + 1
+                    } else {
+                        // Mevcut tek kart tamamen boşsa onu değiştirelim ki gereksiz boş kart kalmasın
+                        val isSingleEmptyBlank = questions.size == 1 &&
+                            questions.first().prompt.isBlank() &&
+                            questions.first().imageMediaId == null &&
+                            questions.first().audioMediaId == null &&
+                            questions.first().options.all { it.text.isBlank() }
+
+                        val imported = selectedDrafts.map { draft ->
+                            val shouldAttachImg = attachSourceImage && (selectedDrafts.size == 1 || draft.hasVisualDiagram)
+                            DailyQuizAiParser.toDailyQuizQuestion(
+                                draft = draft,
+                                starReward = defaultStarReward,
+                                attachedImageMediaId = if (shouldAttachImg) attachedAsset?.id else null
+                            )
+                        }
+                        if (isSingleEmptyBlank) {
+                            questions = imported
+                            jumpToPage = 1
+                        } else {
+                            val startIndex = questions.size
+                            questions = questions + imported
+                            jumpToPage = startIndex + 1
+                        }
+                    }
+
+                    scannerViewModel.resetState()
+                    scanTargetQuestionId = null
+                    Toast.makeText(
+                        context,
+                        "✨ ${selectedDrafts.size} soru kartlara aktarıldı! Kategori ve yıldızları kontrol edebilirsiniz.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    coroutineScope.launch {
+                        delay(50L)
+                        pagerState.animateScrollToPage(jumpToPage.coerceAtMost(questions.size))
+                    }
+                }
+            )
+        }
+
+        QuizScanUiState.Idle -> Unit
+    }
+
+    // --- KATEGORİ SEÇİCİ DİYALOĞU ---
     val pickerMode = categoryPickerMode
     if (pickerMode != null) {
         val currentSelectedId = when {
@@ -715,8 +970,299 @@ fun TeacherDailyQuizEditorScreen(
 }
 
 @Composable
-private fun QuestionEditorCard(
+private fun DeckStepPill(
+    label: String,
+    selected: Boolean,
+    accent: Color,
+    isCompleted: Boolean,
+    isDarkTheme: Boolean,
+    icon: androidx.compose.ui.graphics.vector.ImageVector?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val bg = when {
+        selected -> accent
+        isDarkTheme -> Color(0xFF0F172A)
+        else -> Color(0xFFF1F5F9)
+    }
+    val fg = when {
+        selected -> Color.White
+        isDarkTheme -> Color(0xFFCBD5E1)
+        else -> Color(0xFF334155)
+    }
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = bg,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (selected) accent else if (isCompleted) Color(0xFF10B981).copy(alpha = 0.55f) else Color(0xFF94A3B8).copy(alpha = 0.35f)
+        ),
+        modifier = modifier
+            .heightIn(min = 34.dp)
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            if (icon != null) {
+                Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(14.dp))
+            } else if (isCompleted) {
+                Icon(
+                    imageVector = Icons.Default.CheckCircle,
+                    contentDescription = "Hazır",
+                    tint = if (selected) Color.White else Color(0xFF10B981),
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+            Text(
+                text = label,
+                fontSize = 11.5.sp,
+                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                color = fg,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+/**
+ * KART 0: Ayarlar Kartı (Ferah ve sade genel yapılandırma + Yapay Zeka Tarama kısayolu)
+ */
+@Composable
+private fun SettingsDeckCard(
+    title: String,
+    onTitleChange: (String) -> Unit,
+    publishDateKey: String,
+    onDateSelected: (String) -> Unit,
+    defaultCategoryId: String,
+    defaultStarReward: Int,
+    onDefaultStarsChange: (Int) -> Unit,
+    onPickDefaultCategory: () -> Unit,
+    onApplyBulkToAll: () -> Unit,
+    bonusEnabled: Boolean,
+    onBonusEnabledChange: (Boolean) -> Unit,
+    bonusStars: Int,
+    onBonusStarsChange: (Int) -> Unit,
+    bonusCategoryId: String,
+    onPickBonusCategory: () -> Unit,
+    shuffleOptions: Boolean,
+    onShuffleChange: (Boolean) -> Unit,
+    isDarkTheme: Boolean,
+    onOpenAiScanner: () -> Unit,
+    onContinueToQuestions: () -> Unit
+) {
+    val cardBg = if (isDarkTheme) Color(0xFF1E293B) else Color.White
+    val borderCol = if (isDarkTheme) Color(0xFF334155) else Color(0xFFE2E8F0)
+    val textPrimary = if (isDarkTheme) Color.White else Color(0xFF0F172A)
+    val textSecondary = if (isDarkTheme) Color(0xFF94A3B8) else Color(0xFF64748B)
+    val defaultCat = StarCategory.findById(defaultCategoryId)
+    val bonusCat = StarCategory.findById(bonusCategoryId)
+
+    Card(
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = cardBg),
+        border = BorderStroke(1.dp, borderCol),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Kart Başlığı
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFF6366F1).copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.Settings, contentDescription = null, tint = Color(0xFF6366F1), modifier = Modifier.size(20.dp))
+                }
+                Column {
+                    Text("Genel Ayarlar", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = textPrimary)
+                    Text("Ayarları yapın, sonra yana kaydırarak soruları doldurun", fontSize = 11.5.sp, color = textSecondary)
+                }
+            }
+
+            // Hızlı Yapay Zeka Tarama Bannerı
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = Color.Transparent,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(
+                        Brush.horizontalGradient(listOf(Color(0xFF4F46E5), Color(0xFF0EA5E9)))
+                    )
+                    .clickable(onClick = onOpenAiScanner)
+                    .testTag("settings_ai_scan_banner")
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.2f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.DocumentScanner, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Test Sayfası Tara (Yapay Zeka) ✨",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White
+                        )
+                        Text(
+                            text = "Sayfa fotoğrafı çekin; soru ve şıklar kartlara otomatik dolsun!",
+                            fontSize = 11.5.sp,
+                            color = Color.White.copy(alpha = 0.9f)
+                        )
+                    }
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = Color.White)
+                }
+            }
+
+            OutlinedTextField(
+                value = title,
+                onValueChange = onTitleChange,
+                label = { Text("Görev Başlığı") },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("quiz_title_input")
+            )
+
+            DailyQuizDatePickerCard(
+                publishDateKey = publishDateKey,
+                isDarkTheme = isDarkTheme,
+                onDateSelected = onDateSelected
+            )
+
+            HorizontalDivider(color = borderCol)
+
+            // Toplu Varsayılan Kategori & Yıldız
+            Text("Varsayılan Kategori & Yıldız Ödülü", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = textPrimary)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                CategorySelectorChip(
+                    category = defaultCat,
+                    isDarkTheme = isDarkTheme,
+                    onClick = onPickDefaultCategory,
+                    modifier = Modifier.weight(1f)
+                )
+                StarStepperControl(
+                    value = defaultStarReward,
+                    minValue = 1,
+                    maxValue = 10,
+                    isDarkTheme = isDarkTheme,
+                    onValueChange = onDefaultStarsChange
+                )
+            }
+            OutlinedButton(
+                onClick = onApplyBulkToAll,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("apply_bulk_category_button")
+            ) {
+                Icon(Icons.Default.DoneAll, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Tüm Sorulara Uygula", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            }
+
+            HorizontalDivider(color = borderCol)
+
+            // Tam Puan Bonusu
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Hepsini Doğru Bilene Bonus Yıldız", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = textPrimary)
+                    Text("Tüm soruları doğru yapanlara ek ödül", fontSize = 11.sp, color = textSecondary)
+                }
+                Switch(
+                    checked = bonusEnabled,
+                    onCheckedChange = onBonusEnabledChange,
+                    modifier = Modifier.testTag("bonus_stars_switch")
+                )
+            }
+
+            if (bonusEnabled) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CategorySelectorChip(
+                        category = bonusCat,
+                        isDarkTheme = isDarkTheme,
+                        onClick = onPickBonusCategory,
+                        modifier = Modifier.weight(1f)
+                    )
+                    StarStepperControl(
+                        value = bonusStars,
+                        minValue = 1,
+                        maxValue = 15,
+                        isDarkTheme = isDarkTheme,
+                        onValueChange = onBonusStarsChange
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("Şıkları her öğrencide karıştır", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = textPrimary)
+                Switch(checked = shuffleOptions, onCheckedChange = onShuffleChange)
+            }
+
+            Spacer(Modifier.height(4.dp))
+            Button(
+                onClick = onContinueToQuestions,
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0EA5E9)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+            ) {
+                Text("Sorulara Geç", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
+                Spacer(Modifier.width(6.dp))
+                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
+            }
+        }
+    }
+}
+
+/**
+ * KART 1..N: Tekil Soru Kartı — tek soruya odaklanan, ferah ve yormayan tasarım.
+ */
+@Composable
+private fun QuestionDeckCard(
     questionNumber: Int,
+    totalQuestions: Int,
     canDelete: Boolean,
     classId: String,
     question: DailyQuizQuestion,
@@ -727,6 +1273,7 @@ private fun QuestionEditorCard(
     onUpdateQuestion: (DailyQuizQuestion) -> Unit,
     onDeleteQuestion: () -> Unit,
     onPickCategory: () -> Unit,
+    onScanThisQuestion: () -> Unit,
     onPickGallery: (optionId: String?) -> Unit,
     onTakeCamera: (optionId: String?) -> Unit,
     onToggleRecord: (optionId: String?) -> Unit
@@ -738,16 +1285,27 @@ private fun QuestionEditorCard(
     val cat = StarCategory.findById(question.categoryId)
     val catColor = Color(cat.colorHex)
 
+    // Şıklardaki medya çubuğunu yalnızca açıldığında göstererek kartı ferah tut
+    var expandedOptionMediaId by remember(question.id) { mutableStateOf<String?>(null) }
+    var showExplanationField by remember(question.id) { mutableStateOf(question.explanation.isNotBlank()) }
+    LaunchedEffect(question.explanation) {
+        if (question.explanation.isNotBlank()) showExplanationField = true
+    }
+
     Card(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = cardBg),
-        border = BorderStroke(1.dp, catColor.copy(alpha = 0.45f))
+        border = BorderStroke(1.2.dp, catColor.copy(alpha = 0.45f)),
+        modifier = Modifier.fillMaxSize()
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Soru Başlığı + Silme
+            // Üst Satır: Soru Numarası + AI Tara Butonu + Sil
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -759,37 +1317,51 @@ private fun QuestionEditorCard(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(30.dp)
+                            .size(32.dp)
                             .clip(CircleShape)
                             .background(catColor),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = "$questionNumber",
-                            color = Color.White,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 13.sp
-                        )
+                        Text("$questionNumber", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
                     }
-                    Text(
-                        text = "$questionNumber. Soru",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = textPrimary
-                    )
+                    Column {
+                        Text("$questionNumber. Soru", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = textPrimary)
+                        Text("Toplam $totalQuestions soru", fontSize = 11.sp, color = textSecondary)
+                    }
                 }
-                if (canDelete) {
-                    IconButton(onClick = onDeleteQuestion) {
-                        Icon(
-                            imageVector = Icons.Default.Delete,
-                            contentDescription = "Soruyu sil",
-                            tint = Color(0xFFEF4444)
-                        )
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    FilledTonalButton(
+                        onClick = onScanThisQuestion,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = Color(0xFF6366F1).copy(alpha = 0.14f),
+                            contentColor = Color(0xFF4F46E5)
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 36.dp)
+                            .testTag("question_card_ai_scan_$questionNumber")
+                    ) {
+                        Icon(Icons.Default.DocumentScanner, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Fotoğraftan Tara", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                    }
+                    if (canDelete) {
+                        IconButton(
+                            onClick = onDeleteQuestion,
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(Icons.Default.Delete, contentDescription = "Soruyu sil", tint = Color(0xFFEF4444), modifier = Modifier.size(20.dp))
+                        }
                     }
                 }
             }
 
-            // Soru Bazlı Kategori & Yıldız Seçimi
+            // Kategori & Yıldız Ödülü (En üstte hemen erişilebilir!)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -818,20 +1390,15 @@ private fun QuestionEditorCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 DailyQuestionType.entries.forEach { qType ->
-                    val selected = question.type == qType
                     FilterChip(
-                        selected = selected,
+                        selected = question.type == qType,
                         onClick = {
                             if (qType != question.type) {
                                 val next = when (qType) {
                                     DailyQuestionType.TRUE_FALSE -> {
                                         val optT = DailyQuizOption("tf_true_${question.id}", "Doğru")
                                         val optF = DailyQuizOption("tf_false_${question.id}", "Yanlış")
-                                        question.copy(
-                                            type = qType,
-                                            options = listOf(optT, optF),
-                                            correctOptionId = optT.id
-                                        )
+                                        question.copy(type = qType, options = listOf(optT, optF), correctOptionId = optT.id)
                                     }
                                     DailyQuestionType.MULTIPLE_CHOICE -> {
                                         val opts = listOf(
@@ -839,11 +1406,7 @@ private fun QuestionEditorCard(
                                             DailyQuizOption("opt_b_${question.id}", ""),
                                             DailyQuizOption("opt_c_${question.id}", "")
                                         )
-                                        question.copy(
-                                            type = qType,
-                                            options = opts,
-                                            correctOptionId = opts.first().id
-                                        )
+                                        question.copy(type = qType, options = opts, correctOptionId = opts.first().id)
                                     }
                                     DailyQuestionType.SHORT_ANSWER -> {
                                         question.copy(type = qType, options = emptyList(), correctOptionId = null)
@@ -861,7 +1424,8 @@ private fun QuestionEditorCard(
             OutlinedTextField(
                 value = question.prompt,
                 onValueChange = { onUpdateQuestion(question.copy(prompt = it)) },
-                label = { Text("Soru Metni (Görsel veya ses de ekleyebilirsiniz)") },
+                label = { Text("Soru Metni") },
+                placeholder = { Text("Soruyu yazın veya üstten 'Fotoğraftan Tara' ile okutun...") },
                 minLines = 2,
                 maxLines = 5,
                 shape = RoundedCornerShape(12.dp),
@@ -870,10 +1434,9 @@ private fun QuestionEditorCard(
                     .testTag("question_prompt_input_$questionNumber")
             )
 
-            // Soru Görseli & Ses Kaydı Ekleme Çubuğu
-            val isRecordingQuestion = recordingTarget == MediaAttachTarget(question.id, null)
+            // Soru Fotoğraf / Kamera / Ses Çubuğu
             QuizMediaPickerActionBar(
-                isRecordingThisTarget = isRecordingQuestion,
+                isRecordingThisTarget = recordingTarget == MediaAttachTarget(question.id, null),
                 recordingSeconds = recordingSeconds,
                 hasImage = question.imageMediaId != null,
                 hasAudio = question.audioMediaId != null,
@@ -883,7 +1446,6 @@ private fun QuestionEditorCard(
                 onToggleRecordAudio = { onToggleRecord(null) }
             )
 
-            // Eklenen Soru Görseli Önizlemesi
             if (!question.imageMediaId.isNullOrBlank()) {
                 QuizPhotoAttachmentView(
                     classId = classId,
@@ -896,7 +1458,6 @@ private fun QuestionEditorCard(
                 )
             }
 
-            // Eklenen Soru Sesi Önizlemesi
             if (!question.audioMediaId.isNullOrBlank()) {
                 QuizAudioPlayerChip(
                     classId = classId,
@@ -911,16 +1472,15 @@ private fun QuestionEditorCard(
 
             HorizontalDivider(color = borderCol)
 
-            // Şıklar veya Kısa Cevap Alanı
+            // Şıklar veya Kısa Cevap
             when (question.type) {
                 DailyQuestionType.MULTIPLE_CHOICE, DailyQuestionType.TRUE_FALSE -> {
                     Text(
-                        text = "Şıklar (Doğru cevabın yanındaki daireyi işaretleyin)",
+                        text = "Şıklar (Doğru şıkkın başındaki daireyi seçin)",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = textSecondary
                     )
-
                     val letters = listOf("A", "B", "C", "D")
                     question.options.forEachIndexed { optIdx, opt ->
                         val isCorrect = question.correctOptionId == opt.id
@@ -930,6 +1490,9 @@ private fun QuestionEditorCard(
                             if (isDarkTheme) Color(0xFF0F172A) else Color(0xFFF8FAFC)
                         }
                         val optBorder = if (isCorrect) Color(0xFF10B981) else borderCol
+                        val hasOptMedia = opt.imageMediaId != null || opt.audioMediaId != null
+                        val isMediaExpanded = expandedOptionMediaId == opt.id ||
+                            recordingTarget == MediaAttachTarget(question.id, opt.id)
 
                         Surface(
                             shape = RoundedCornerShape(12.dp),
@@ -938,20 +1501,20 @@ private fun QuestionEditorCard(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
-                                modifier = Modifier.padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     IconButton(
                                         onClick = { onUpdateQuestion(question.copy(correctOptionId = opt.id)) },
-                                        modifier = Modifier.size(38.dp)
+                                        modifier = Modifier.size(36.dp)
                                     ) {
                                         Icon(
                                             imageVector = if (isCorrect) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
-                                            contentDescription = "Doğru cevap olarak işaretle",
+                                            contentDescription = "Doğru cevap olarak seç",
                                             tint = if (isCorrect) Color(0xFF10B981) else textSecondary
                                         )
                                     }
@@ -971,6 +1534,23 @@ private fun QuestionEditorCard(
                                         modifier = Modifier.weight(1f)
                                     )
 
+                                    // Şık medya (fotoğraf/ses) açma ikonu — kartı yormaz, 1 dokunuşla açılır
+                                    if (question.type == DailyQuestionType.MULTIPLE_CHOICE) {
+                                        IconButton(
+                                            onClick = {
+                                                expandedOptionMediaId = if (expandedOptionMediaId == opt.id) null else opt.id
+                                            },
+                                            modifier = Modifier.size(34.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.AttachFile,
+                                                contentDescription = "Şıkka fotoğraf veya ses ekle",
+                                                tint = if (hasOptMedia || isMediaExpanded) Color(0xFF0EA5E9) else textSecondary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+
                                     if (question.type == DailyQuestionType.MULTIPLE_CHOICE && question.options.size > 2) {
                                         IconButton(
                                             onClick = {
@@ -980,23 +1560,16 @@ private fun QuestionEditorCard(
                                                 } else question.correctOptionId
                                                 onUpdateQuestion(question.copy(options = remaining, correctOptionId = nextCorrect))
                                             },
-                                            modifier = Modifier.size(36.dp)
+                                            modifier = Modifier.size(32.dp)
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Delete,
-                                                contentDescription = "Şıkkı sil",
-                                                tint = Color(0xFFEF4444),
-                                                modifier = Modifier.size(18.dp)
-                                            )
+                                            Icon(Icons.Default.Delete, contentDescription = "Şıkkı sil", tint = Color(0xFFEF4444), modifier = Modifier.size(16.dp))
                                         }
                                     }
                                 }
 
-                                // Şık için Fotoğraf & Ses Kaydı Ekleme (1. sınıflar ve görsel şıklar için)
-                                if (question.type == DailyQuestionType.MULTIPLE_CHOICE) {
-                                    val isRecOpt = recordingTarget == MediaAttachTarget(question.id, opt.id)
+                                if (isMediaExpanded && question.type == DailyQuestionType.MULTIPLE_CHOICE) {
                                     QuizMediaPickerActionBar(
-                                        isRecordingThisTarget = isRecOpt,
+                                        isRecordingThisTarget = recordingTarget == MediaAttachTarget(question.id, opt.id),
                                         recordingSeconds = recordingSeconds,
                                         hasImage = opt.imageMediaId != null,
                                         hasAudio = opt.audioMediaId != null,
@@ -1064,7 +1637,7 @@ private fun QuestionEditorCard(
                         value = question.correctTextAnswer,
                         onValueChange = { onUpdateQuestion(question.copy(correctTextAnswer = it)) },
                         label = { Text("Beklenen Doğru Cevap") },
-                        placeholder = { Text("Örn: 56 (Birden fazla yanıt için virgülle ayırın)") },
+                        placeholder = { Text("Örn: 56 (Alternatif yanıtlar için virgül kullanın)") },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
@@ -1072,18 +1645,358 @@ private fun QuestionEditorCard(
                 }
             }
 
-            // Opsiyonel Öğretmen Açıklaması (Çocuk "Cevapla"ya basınca gösterilir)
-            OutlinedTextField(
-                value = question.explanation,
-                onValueChange = { onUpdateQuestion(question.copy(explanation = it)) },
-                label = { Text("Cevap Sonrası Açıklama / İpucu (İsteğe Bağlı)") },
-                placeholder = { Text("Örn: 7 x 8 = 56 olduğu için doğru yanıt B şıkkıdır.") },
-                maxLines = 3,
+            // Katlanabilir Öğretmen Açıklaması / İpucu (Sadelik için varsayılan kapalı, doluysa açık)
+            Surface(
                 shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
+                color = if (isDarkTheme) Color(0xFF0F172A) else Color(0xFFF8FAFC),
+                border = BorderStroke(1.dp, borderCol),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showExplanationField = !showExplanationField }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = if (question.explanation.isNotBlank()) "💡 Cevap Açıklaması (Dolu)" else "💡 Cevap Açıklaması / İpucu Ekle (İsteğe Bağlı)",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = textSecondary
+                    )
+                    Icon(
+                        imageVector = if (showExplanationField) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = null,
+                        tint = textSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            if (showExplanationField) {
+                OutlinedTextField(
+                    value = question.explanation,
+                    onValueChange = { onUpdateQuestion(question.copy(explanation = it)) },
+                    label = { Text("Cevap Sonrası Açıklama") },
+                    maxLines = 3,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         }
     }
+}
+
+/**
+ * SON KART: Yeni Soru Ekleme, Test Sayfası Tarama ve Yayınlama Kartı.
+ */
+@Composable
+private fun AddOrScanFinalDeckCard(
+    questionCount: Int,
+    readyCount: Int,
+    maxStars: Int,
+    publishDateKey: String,
+    isDarkTheme: Boolean,
+    onAddEmptyQuestion: () -> Unit,
+    onOpenAiScanner: () -> Unit,
+    onSaveQuiz: () -> Unit
+) {
+    val cardBg = if (isDarkTheme) Color(0xFF1E293B) else Color.White
+    val borderCol = if (isDarkTheme) Color(0xFF334155) else Color(0xFFE2E8F0)
+    val textPrimary = if (isDarkTheme) Color.White else Color(0xFF0F172A)
+    val textSecondary = if (isDarkTheme) Color(0xFF94A3B8) else Color(0xFF64748B)
+
+    Card(
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = cardBg),
+        border = BorderStroke(1.dp, borderCol),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Spacer(Modifier.height(6.dp))
+            Box(
+                modifier = Modifier
+                    .size(58.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF0EA5E9).copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = Color(0xFF0EA5E9), modifier = Modifier.size(30.dp))
+            }
+
+            Text(
+                text = "Soru Ekle veya Yayınla",
+                fontSize = 18.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = textPrimary
+            )
+            Text(
+                text = "$readyCount / $questionCount soru hazır • Maks. $maxStars ⭐ • ${DailyQuizAnalyticsHelper.formatDateKeyForDisplay(publishDateKey)}",
+                fontSize = 12.5.sp,
+                color = textSecondary,
+                textAlign = TextAlign.Center
+            )
+
+            // 1) Yapay Zeka ile Test Sayfası Tara
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = Color.Transparent,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Brush.horizontalGradient(listOf(Color(0xFF4F46E5), Color(0xFF0EA5E9))))
+                    .clickable(onClick = onOpenAiScanner)
+                    .testTag("final_card_ai_scan_button")
+            ) {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(Icons.Default.DocumentScanner, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Test Sayfası Tara (Yapay Zeka) ✨",
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White
+                        )
+                        Text(
+                            text = "Fotoğraftan 1 veya birden fazla soruyu ve şıklarını otomatik çıkar",
+                            fontSize = 12.sp,
+                            color = Color.White.copy(alpha = 0.9f)
+                        )
+                    }
+                }
+            }
+
+            // 2) Boş Soru Kartı Ekle
+            OutlinedButton(
+                onClick = onAddEmptyQuestion,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.5.dp, Color(0xFF0EA5E9)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .testTag("add_daily_question_button")
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null, tint = Color(0xFF0EA5E9))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Yeni Boş Soru Kartı Ekle (${questionCount + 1}. Soru)",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF0EA5E9)
+                )
+            }
+
+            HorizontalDivider(color = borderCol)
+
+            // 3) Paketi Kaydet & Yayınla
+            Button(
+                onClick = onSaveQuiz,
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 54.dp)
+                    .testTag("final_card_save_quiz_button")
+            ) {
+                Icon(Icons.Default.Save, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Paketi Kaydet ve Yayınla ⭐",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Yapay Zeka Test Sayfası Tarama Önizleme & Kartlara Aktarma Penceresi.
+ */
+@Composable
+private fun ScannedQuestionsPreviewDialog(
+    state: QuizScanUiState.Preview,
+    isDarkTheme: Boolean,
+    onDismiss: () -> Unit,
+    onImport: (selectedDrafts: List<ScannedQuizQuestionDraft>, attachSourceImage: Boolean) -> Unit
+) {
+    val selectedIds = remember(state.drafts) {
+        mutableStateListOf<String>().apply { addAll(state.drafts.map { it.tempId }) }
+    }
+    var attachSourceImage by remember(state.drafts) {
+        mutableStateOf(state.drafts.any { it.hasVisualDiagram })
+    }
+    val textPrimary = if (isDarkTheme) Color.White else Color(0xFF0F172A)
+    val textSecondary = if (isDarkTheme) Color(0xFF94A3B8) else Color(0xFF64748B)
+    val letters = listOf("A", "B", "C", "D")
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column {
+                Text(
+                    text = "✨ ${state.drafts.size} Soru Algılandı!",
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 17.sp
+                )
+                Text(
+                    text = "Kartlara aktarmak istediğiniz soruları seçin",
+                    fontSize = 12.sp,
+                    color = textSecondary
+                )
+            }
+        },
+        text = {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 440.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // Taranan fotoğraf küçük önizlemesi + Görsel olarak ekle anahtarı
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Image(
+                            bitmap = state.sourceBitmap.asImageBitmap(),
+                            contentDescription = "Taranan test sayfası",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(110.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Bu fotoğrafı soru görseli olarak da ekle",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = textPrimary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Switch(
+                                checked = attachSourceImage,
+                                onCheckedChange = { attachSourceImage = it }
+                            )
+                        }
+                    }
+                }
+
+                itemsIndexed(state.drafts, key = { _, d -> d.tempId }) { idx, draft ->
+                    val checked = draft.tempId in selectedIds
+                    val cat = StarCategory.findById(draft.suggestedCategoryId)
+                    val catColor = Color(cat.colorHex)
+
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (checked) catColor.copy(alpha = 0.08f) else Color.Transparent,
+                        border = BorderStroke(1.dp, if (checked) catColor else Color(0xFFCBD5E1)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                if (checked) selectedIds.remove(draft.tempId) else selectedIds.add(draft.tempId)
+                            }
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Checkbox(
+                                    checked = checked,
+                                    onCheckedChange = { isChecked ->
+                                        if (isChecked && draft.tempId !in selectedIds) selectedIds.add(draft.tempId)
+                                        else if (!isChecked) selectedIds.remove(draft.tempId)
+                                    },
+                                    modifier = Modifier.size(28.dp)
+                                )
+                                Text(
+                                    text = "${idx + 1}. Soru",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = textPrimary
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = catColor.copy(alpha = 0.16f)
+                                ) {
+                                    Text(
+                                        text = cat.name,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = catColor,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+
+                            Text(
+                                text = draft.prompt,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = textPrimary,
+                                maxLines = 4,
+                                overflow = TextOverflow.Ellipsis
+                            )
+
+                            if (draft.options.isNotEmpty()) {
+                                draft.options.forEachIndexed { oIdx, optText ->
+                                    val isCorrect = draft.correctOptionIndex == oIdx
+                                    Text(
+                                        text = "${letters.getOrElse(oIdx) { "${oIdx + 1}" }}) $optText ${if (isCorrect) "✓" else ""}",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = if (isCorrect) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (isCorrect) Color(0xFF059669) else textSecondary
+                                    )
+                                }
+                            } else if (draft.correctTextAnswer.isNotBlank()) {
+                                Text(
+                                    text = "Doğru Cevap: ${draft.correctTextAnswer}",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF059669)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val chosen = state.drafts.filter { it.tempId in selectedIds }
+                    if (chosen.isNotEmpty()) onImport(chosen, attachSourceImage)
+                },
+                enabled = selectedIds.isNotEmpty(),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
+                modifier = Modifier.testTag("ai_scan_import_confirm_button")
+            ) {
+                Text("Kartlara Aktar (${selectedIds.size})", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("İptal") }
+        }
+    )
 }
 
 @Composable
@@ -1099,7 +2012,7 @@ private fun CategorySelectorChip(
         color = catColor.copy(alpha = if (isDarkTheme) 0.2f else 0.12f),
         border = BorderStroke(1.dp, catColor.copy(alpha = 0.5f)),
         modifier = modifier
-            .heightIn(min = 44.dp)
+            .heightIn(min = 42.dp)
             .clickable(onClick = onClick)
     ) {
         Row(
@@ -1107,12 +2020,7 @@ private fun CategorySelectorChip(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Icon(
-                imageVector = category.icon,
-                contentDescription = null,
-                tint = catColor,
-                modifier = Modifier.size(18.dp)
-            )
+            Icon(category.icon, contentDescription = null, tint = catColor, modifier = Modifier.size(18.dp))
             Text(
                 text = category.name,
                 fontSize = 12.sp,
@@ -1157,12 +2065,7 @@ private fun StarStepperControl(
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 modifier = Modifier.padding(horizontal = 4.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Default.Star,
-                    contentDescription = null,
-                    tint = Color(0xFFF59E0B),
-                    modifier = Modifier.size(16.dp)
-                )
+                Icon(Icons.Default.Star, contentDescription = null, tint = Color(0xFFF59E0B), modifier = Modifier.size(16.dp))
                 Text(
                     text = "+$value",
                     fontSize = 13.sp,
@@ -1190,13 +2093,7 @@ private fun StarCategoryPickerDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = "Yıldız Kategorisi Seç",
-                fontWeight = FontWeight.ExtraBold,
-                fontSize = 17.sp
-            )
-        },
+        title = { Text("Yıldız Kategorisi Seç", fontWeight = FontWeight.ExtraBold, fontSize = 17.sp) },
         text = {
             LazyColumn(
                 modifier = Modifier
