@@ -62,6 +62,7 @@ import com.example.ui.components.SmartBoardDailyNoteCard
 import com.example.ui.components.UserAvatarCircle
 import com.example.ui.components.UserProfileMenuDialog
 import com.example.ui.viewmodel.AuthenticatedUser
+import com.example.util.CommunicationBadgeHelper
 import com.example.util.CommunicationPersistenceHelper
 import com.example.util.TeacherMessageInboxHelper
 import androidx.compose.material3.ButtonDefaults
@@ -269,9 +270,15 @@ fun TeacherDashboardScreen(
     var communicationFontOffset by remember {
         mutableIntStateOf(CommunicationPersistenceHelper.loadFontOffset(context))
     }
-    val unreadParentMessagesCount = remember(chatMessages) {
-        TeacherMessageInboxHelper.countTotalUnreadParentMessages(chatMessages)
+    val teacherCommBadges = remember(chatMessages, notifications) {
+        CommunicationBadgeHelper.computeTeacherBadgeCounts(
+            chatMessages = chatMessages,
+            notifications = notifications
+        )
     }
+    val unreadParentMessagesCount = teacherCommBadges.unreadMessages
+    val unreadTeacherAnnouncementsCount = teacherCommBadges.unreadAnnouncements
+    val totalTeacherCommUnreadCount = teacherCommBadges.total
 
     val hasStudents = students.isNotEmpty()
 
@@ -282,14 +289,20 @@ fun TeacherDashboardScreen(
     }
 
     // 6 Ana Dock Öğesi
-    val dockItems = remember {
+    val dockItems = remember(totalTeacherCommUnreadCount) {
         listOf(
             DockNavItem("SINIF", "Sınıf", Icons.Default.School, "dock_item_sinif"),
             DockNavItem("DERS", "Ders", Icons.Default.AutoAwesome, "dock_item_ders"),
             DockNavItem("KITAPLIK", "Kitaplık", Icons.Default.MenuBook, "dock_item_kitaplik"),
             DockNavItem("TURNUVA", "Turnuva", Icons.Default.EmojiEvents, "dock_item_turnuva"),
             DockNavItem("OGRETMEN_ODASI", "Öğretmen Odası", Icons.Default.Coffee, "dock_item_ogretmen_odasi"),
-            DockNavItem("ILETISIM", "İletişim", Icons.Default.ChatBubble, "dock_item_iletisim")
+            DockNavItem(
+                id = "ILETISIM",
+                title = "İletişim",
+                icon = Icons.Default.ChatBubble,
+                testTag = "dock_item_iletisim",
+                badgeCount = totalTeacherCommUnreadCount
+            )
         )
     }
 
@@ -728,6 +741,21 @@ fun TeacherDashboardScreen(
                                             )
                                         }
                                     }
+                                    if (subPage == DashboardSubPage.ILETISIM_DUYURULAR && unreadTeacherAnnouncementsCount > 0) {
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = BirizAmber
+                                        ) {
+                                            Text(
+                                                text = CommunicationBadgeHelper.formatBadgeLabel(unreadTeacherAnnouncementsCount),
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = Color.White,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
                                     if (subPage == DashboardSubPage.ILETISIM_MESAJLAR && unreadParentMessagesCount > 0) {
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Surface(
@@ -735,7 +763,7 @@ fun TeacherDashboardScreen(
                                             color = Color(0xFF10B981)
                                         ) {
                                             Text(
-                                                text = if (unreadParentMessagesCount > 99) "99+" else unreadParentMessagesCount.toString(),
+                                                text = CommunicationBadgeHelper.formatBadgeLabel(unreadParentMessagesCount),
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.ExtraBold,
                                                 color = Color.White,
@@ -1228,7 +1256,13 @@ fun TeacherDashboardScreen(
                             when (dockId) {
                                 "SINIF" -> onSelectSubPage(DashboardSubPage.ANA_SAYFA)
                                 "DERS" -> onSelectSubPage(DashboardSubPage.GRUP_OLUSTURMA)
-                                "ILETISIM" -> onSelectSubPage(DashboardSubPage.ILETISIM_DUYURULAR)
+                                "ILETISIM" -> onSelectSubPage(
+                                    if (unreadParentMessagesCount > 0 && unreadTeacherAnnouncementsCount == 0) {
+                                        DashboardSubPage.ILETISIM_MESAJLAR
+                                    } else {
+                                        DashboardSubPage.ILETISIM_DUYURULAR
+                                    }
+                                )
                                 "KITAPLIK" -> onSelectSubPage(DashboardSubPage.KITAPLIK_LISTE)
                                 "TURNUVA" -> onSelectSubPage(DashboardSubPage.TURNUVA_DEVAM_EDENLER)
                                 "OGRETMEN_ODASI" -> onSelectSubPage(DashboardSubPage.OGRETMEN_ODASI_ZUMRE)

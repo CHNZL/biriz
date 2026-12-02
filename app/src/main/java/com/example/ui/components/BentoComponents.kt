@@ -22,12 +22,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import com.example.util.CommunicationBadgeHelper
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -156,7 +159,8 @@ data class DockNavItem(
     val id: String,
     val title: String,
     val icon: ImageVector,
-    val testTag: String
+    val testTag: String,
+    val badgeCount: Int = 0
 )
 
 @Composable
@@ -237,15 +241,42 @@ fun FloatingDockBar(
                         verticalArrangement = Arrangement.Top
                     ) {
                         Box(
-                            modifier = Modifier.size(24.dp),
+                            modifier = Modifier.height(24.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = item.icon,
-                                contentDescription = item.title,
-                                tint = itemIconColor,
-                                modifier = Modifier.size(20.dp)
-                            )
+                            if (item.badgeCount > 0) {
+                                BadgedBox(
+                                    badge = {
+                                        Badge(
+                                            containerColor = BirizAmber,
+                                            contentColor = Color.White,
+                                            modifier = Modifier.testTag("${item.testTag}_badge")
+                                        ) {
+                                            Text(
+                                                text = CommunicationBadgeHelper.formatBadgeLabel(item.badgeCount),
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.Black,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = item.icon,
+                                        contentDescription = item.title,
+                                        tint = itemIconColor,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            } else {
+                                Icon(
+                                    imageVector = item.icon,
+                                    contentDescription = item.title,
+                                    tint = itemIconColor,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                         Spacer(modifier = Modifier.height(2.dp))
                         Box(

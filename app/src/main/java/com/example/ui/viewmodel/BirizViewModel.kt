@@ -2425,7 +2425,7 @@ class BirizViewModel(
             type = NotificationType.ANNOUNCEMENT,
             targetSubPageName = "ILETISIM_DUYURULAR",
             targetId = announcement.id,
-            isRead = false
+            isRead = true
         )
         val allowAnnNotif = NotificationPreferencesHelper.isNotificationEnabled(
             _uiState.value.notificationPreferences,
@@ -2536,7 +2536,7 @@ class BirizViewModel(
             type = NotificationType.ANNOUNCEMENT,
             targetSubPageName = "ILETISIM_DUYURULAR",
             targetId = id,
-            isRead = false
+            isRead = true
         )
         val allowAnnNotif = NotificationPreferencesHelper.isNotificationEnabled(
             _uiState.value.notificationPreferences,
@@ -5177,8 +5177,63 @@ class BirizViewModel(
             activeChatStudentId = nextActiveChatStudentId
         )
 
+        if (subPage == DashboardSubPage.ILETISIM_DUYURULAR && _uiState.value.currentRole == UserRole.TEACHER) {
+            markTeacherAnnouncementNotificationsAsRead()
+        }
+
         // Akıllı Tahta Canlı Yansıtma Senkronizasyonu
         triggerSmartBoardSync(subPage = subPage)
+    }
+
+    private fun markTeacherAnnouncementNotificationsAsRead() {
+        val state = _uiState.value
+        if (state.currentRole != UserRole.TEACHER) return
+        val unreadAnnouncementNotifs = state.notifications.filter {
+            !it.isRead && it.type == NotificationType.ANNOUNCEMENT
+        }
+        if (unreadAnnouncementNotifs.isEmpty()) return
+
+        val classId = resolveActiveClassId()
+        val viewerKey = currentViewerKey(state)
+        val viewerDocKey = ChatVisibilityHelper.viewerDocumentKey(true, state.currentUser.email)
+        val idsToClear = unreadAnnouncementNotifs.map { it.id }.toSet()
+        val updatedNotifs = state.notifications.filterNot { it.id in idsToClear }
+
+        var nextReadSync = notificationReadSyncState
+        val extraSeenKeys = mutableSetOf<String>()
+        idsToClear.forEach { notifId ->
+            nextReadSync = NotificationLifecycleHelper.recordSingleNotificationRead(
+                state = nextReadSync,
+                notificationId = notifId
+            )
+            if (notifId.startsWith("notif_")) {
+                val stripped = notifId.removePrefix("notif_")
+                if (stripped.isNotBlank()) extraSeenKeys.add(stripped)
+            }
+        }
+        notificationReadSyncState = nextReadSync
+        if (extraSeenKeys.isNotEmpty()) {
+            seenActivityEventKeys = seenActivityEventKeys + extraSeenKeys
+        }
+
+        _uiState.value = state.copy(notifications = updatedNotifs)
+        appContext?.let { ctx ->
+            SystemActivityNotificationHelper.cancelNotifications(ctx, idsToClear.toList())
+            CommunicationPersistenceHelper.saveNotifications(ctx, classId, updatedNotifs, viewerKey)
+            CommunicationPersistenceHelper.saveActivityNotificationState(
+                context = ctx,
+                classId = classId,
+                viewerKey = viewerKey,
+                baselineMs = maxOf(activityBaselineTimestampMs, NotificationLifecycleHelper.effectiveBaselineMs(notificationReadSyncState)),
+                seenKeys = seenActivityEventKeys
+            )
+            CommunicationPersistenceHelper.updateNotificationReadSyncStateInFirestore(
+                context = ctx,
+                classId = classId,
+                viewerDocKey = viewerDocKey,
+                state = notificationReadSyncState
+            )
+        }
     }
 
     // --- AKILLI TAHTA KUMANDASI VE CANLI YANSITMA METODLARI ---

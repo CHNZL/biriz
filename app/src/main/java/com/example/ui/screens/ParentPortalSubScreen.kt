@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -193,6 +194,7 @@ import com.example.util.TournamentEngine
 import com.example.util.TournamentOutcomeHelper
 import com.example.util.TournamentPersistenceHelper
 import com.example.util.TurkishTextHelper
+import com.example.util.CommunicationBadgeHelper
 import com.example.util.UnreadAnnouncementSpotlightHelper
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -486,6 +488,14 @@ fun ParentPortalSubScreen(
             announcements = parentAnnouncements
         )
     }
+    val parentCommBadges = remember(activeStudent, parentAnnouncements, chatMessages, currentUser.email) {
+        CommunicationBadgeHelper.computeParentBadgeCounts(
+            activeStudent = activeStudent,
+            announcements = parentAnnouncements,
+            chatMessages = chatMessages,
+            currentParentEmail = currentUser.email
+        )
+    }
     val activeStudentDismissedAnnouncementKeys = remember(activeStudent?.id, dismissedAnnouncementKeysByStudent) {
         activeStudent?.id?.let { dismissedAnnouncementKeysByStudent[it] }.orEmpty()
     }
@@ -717,7 +727,8 @@ fun ParentPortalSubScreen(
                                 activeTournamentMatches = if (selectedPortalTournament?.id == activeTournament?.id) tournamentMatches else emptyList(),
                                 allStudents = allStudents,
                                 lastAnnouncement = parentAnnouncements.firstOrNull(),
-                                unreadAnnouncementsCount = unreadAnnouncementSpotlight.unreadCount,
+                                unreadAnnouncementsCount = parentCommBadges.unreadAnnouncements,
+                                unreadChatMessagesCount = parentCommBadges.unreadMessages,
                                 lastChatMessage = chatMessages.filter { it.studentId == activeStudent.id }.lastOrNull(),
                                 dailyQuizzes = classDailyQuizzes,
                                 dailyQuizSubmissions = classDailyQuizSubmissions,
@@ -862,21 +873,8 @@ fun ParentPortalSubScreen(
             // 3. ALT NAVİGASYON ÇUBUĞU (Klavye açıkken sohbet alanını daraltmamak için gizlenir)
             // =========================================================================
             val isImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-            val activeStudentUnreadChatCount = remember(chatMessages, activeStudent, currentUser.email) {
-                if (activeStudent == null) 0
-                else chatMessages.count { msg ->
-                    !msg.isPendingScheduled() &&
-                        !msg.isDeletedForEveryone &&
-                        msg.isFromTeacher &&
-                        msg.status != MessageStatus.READ &&
-                        ChatVisibilityHelper.isMessageOwnedByParentViewer(
-                            msg = msg,
-                            linkedParentStudentIds = listOf(activeStudent.id),
-                            currentParentEmail = currentUser.email
-                        )
-                }
-            }
-            val totalUnreadCommunicationCount = activeStudentUnreadChatCount + unreadAnnouncementSpotlight.unreadCount
+            val activeStudentUnreadChatCount = parentCommBadges.unreadMessages
+            val totalUnreadCommunicationCount = parentCommBadges.total
             if (!isImeVisible) {
                 Surface(
                     modifier = Modifier
@@ -912,19 +910,32 @@ fun ParentPortalSubScreen(
                                 val isSelected = activeTab == tab
                                 NavigationBarItem(
                                     selected = isSelected,
-                                    onClick = { activeTab = tab },
+                                    onClick = {
+                                        if (tab == ParentPortalTab.COMMUNICATION && activeTab != ParentPortalTab.COMMUNICATION) {
+                                            when {
+                                                activeStudentUnreadChatCount > 0 && parentCommBadges.unreadAnnouncements == 0 ->
+                                                    isCommChatSubTabActive = true
+                                                parentCommBadges.unreadAnnouncements > 0 && activeStudentUnreadChatCount == 0 ->
+                                                    isCommChatSubTabActive = false
+                                            }
+                                        }
+                                        activeTab = tab
+                                    },
                                     icon = {
                                         if (tab == ParentPortalTab.COMMUNICATION && totalUnreadCommunicationCount > 0) {
                                             BadgedBox(
                                                 badge = {
                                                     Badge(
                                                         containerColor = BirizAmber,
-                                                        contentColor = Color.White
+                                                        contentColor = Color.White,
+                                                        modifier = Modifier.testTag("parent_nav_communication_badge")
                                                     ) {
                                                         Text(
-                                                            text = if (totalUnreadCommunicationCount > 9) "9+" else "$totalUnreadCommunicationCount",
+                                                            text = CommunicationBadgeHelper.formatBadgeLabel(totalUnreadCommunicationCount),
                                                             fontSize = 9.sp,
-                                                            fontWeight = FontWeight.Black
+                                                            fontWeight = FontWeight.Black,
+                                                            maxLines = 1,
+                                                            softWrap = false
                                                         )
                                                     }
                                                 }
@@ -1253,6 +1264,7 @@ private fun ParentDashboardHomeView(
     allStudents: List<Student> = emptyList(),
     lastAnnouncement: Announcement?,
     unreadAnnouncementsCount: Int = 0,
+    unreadChatMessagesCount: Int = 0,
     lastChatMessage: ChatMessage?,
     dailyQuizzes: List<com.example.data.model.DailyQuiz> = emptyList(),
     dailyQuizSubmissions: List<com.example.data.model.DailyQuizSubmission> = emptyList(),
@@ -1560,113 +1572,205 @@ private fun ParentDashboardHomeView(
                 )
             }
 
-            val cardAccent = if (unsolvedToday.isNotEmpty()) Color(0xFF0EA5E9) else Color(0xFF10B981)
+            val hasUnsolved = unsolvedToday.isNotEmpty()
+            val cardAccent = if (hasUnsolved) Color(0xFF2563EB) else Color(0xFF10B981)
+            val cardBgBrush = if (hasUnsolved) {
+                Brush.linearGradient(
+                    colors = if (isDarkTheme) {
+                        listOf(Color(0xFF3730A3), Color(0xFF1D4ED8), Color(0xFF0284C7))
+                    } else {
+                        listOf(Color(0xFF4F46E5), Color(0xFF2563EB), Color(0xFF0EA5E9))
+                    }
+                )
+            } else {
+                val neutralBg = if (isDarkTheme) Color(0xFF0F2038) else Color.White
+                Brush.linearGradient(listOf(neutralBg, neutralBg))
+            }
+
             Surface(
                 shape = RoundedCornerShape(16.dp),
-                color = if (isDarkTheme) Color(0xFF0F2038) else Color.White,
-                shadowElevation = if (isDarkTheme) 0.dp else 3.dp,
+                color = if (hasUnsolved) {
+                    if (isDarkTheme) Color(0xFF1D4ED8) else Color(0xFF2563EB)
+                } else {
+                    if (isDarkTheme) Color(0xFF0F2038) else Color.White
+                },
+                shadowElevation = when {
+                    hasUnsolved -> if (isDarkTheme) 4.dp else 8.dp
+                    isDarkTheme -> 0.dp
+                    else -> 3.dp
+                },
                 border = BorderStroke(
-                    width = if (unsolvedToday.isNotEmpty()) 1.5.dp else 1.dp,
-                    color = cardAccent.copy(alpha = if (unsolvedToday.isNotEmpty()) 0.75f else 0.4f)
+                    width = if (hasUnsolved) 1.8.dp else 1.dp,
+                    color = if (hasUnsolved) {
+                        Color(0xFFFDE047).copy(alpha = 0.8f)
+                    } else {
+                        cardAccent.copy(alpha = 0.4f)
+                    }
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("parent_home_daily_quiz_card")
                     .clickable { onOpenDailyQuiz(0) }
             ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 11.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(cardBgBrush)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(text = "🎯", fontSize = 22.sp)
-                            Column {
-                                Text(
-                                    text = "Günün Yıldızlı Soruları",
-                                    fontSize = 14.5.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = if (isDarkTheme) Color.White else BirizNavyPrimary
-                                )
-                                Text(
-                                    text = when {
-                                        unsolvedToday.isNotEmpty() -> {
-                                            val qCount = unsolvedToday.sumOf { it.questions.size }
-                                            val maxStars = unsolvedToday.sumOf { it.maxEarnableStars }
-                                            "Bugün $qCount soru seni bekliyor • Maks. +$maxStars ⭐"
-                                        }
-                                        activeTodayQuizzes.isNotEmpty() ->
-                                            "Bugünün soruları tamamlandı! Cevaplarını inceleyebilirsin ✅"
-                                        masterySummary.totalQuestions > 0 ->
-                                            "Genel Başarı: %${masterySummary.accuracyPercent} (${masterySummary.correctCount}/${masterySummary.totalQuestions} doğru)"
-                                        else ->
-                                            "Öğretmenin paylaştığı günlük sorular ve gelişim takibi"
-                                    },
-                                    fontSize = 12.sp,
-                                    color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
-                                )
-                            }
-                        }
-                        if (unsolvedToday.isNotEmpty()) {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = Color(0xFF0EA5E9)
-                            ) {
-                                Text(
-                                    text = "YENİ",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Black,
-                                    color = Color.White,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
-                            }
-                        }
+                    if (hasUnsolved) {
+                        // Yumuşak yıldız parıltısı dekoratif katmanı
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .size(92.dp)
+                                .offset(x = 22.dp, y = (-26).dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.12f))
+                        )
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    Column(
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(9.dp)
                     ) {
-                        Button(
-                            onClick = { onOpenDailyQuiz(0) },
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = cardAccent),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 38.dp)
-                                .testTag("parent_home_open_daily_quiz_button")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text(
-                                text = if (unsolvedToday.isNotEmpty()) "Soruları Çöz ⭐" else "Günün Soruları",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(9.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (hasUnsolved) {
+                                        Color(0xFFFACC15).copy(alpha = 0.24f)
+                                    } else {
+                                        cardAccent.copy(alpha = if (isDarkTheme) 0.2f else 0.12f)
+                                    },
+                                    border = if (hasUnsolved) {
+                                        BorderStroke(1.dp, Color(0xFFFDE047).copy(alpha = 0.65f))
+                                    } else null,
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(text = if (hasUnsolved) "🌟" else "🎯", fontSize = 20.sp)
+                                    }
+                                }
+                                Column {
+                                    Text(
+                                        text = "Günün Yıldızlı Soruları",
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = when {
+                                            hasUnsolved -> Color.White
+                                            isDarkTheme -> Color.White
+                                            else -> BirizNavyPrimary
+                                        }
+                                    )
+                                    Text(
+                                        text = when {
+                                            hasUnsolved -> {
+                                                val qCount = unsolvedToday.sumOf { it.questions.size }
+                                                val maxStars = unsolvedToday.sumOf { it.maxEarnableStars }
+                                                "Bugün $qCount soru seni bekliyor • Maks. +$maxStars ⭐"
+                                            }
+                                            activeTodayQuizzes.isNotEmpty() ->
+                                                "Bugünün soruları tamamlandı! Cevaplarını inceleyebilirsin ✅"
+                                            masterySummary.totalQuestions > 0 ->
+                                                "Genel Başarı: %${masterySummary.accuracyPercent} (${masterySummary.correctCount}/${masterySummary.totalQuestions} doğru)"
+                                            else ->
+                                                "Öğretmenin paylaştığı günlük sorular ve gelişim takibi"
+                                        },
+                                        fontSize = 12.sp,
+                                        fontWeight = if (hasUnsolved) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = when {
+                                            hasUnsolved -> Color.White.copy(alpha = 0.92f)
+                                            isDarkTheme -> BirizDarkTextSecondary
+                                            else -> BirizTextSecondary
+                                        }
+                                    )
+                                }
+                            }
+                            if (hasUnsolved) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = Color(0xFFFACC15)
+                                ) {
+                                    Text(
+                                        text = "YENİ",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = Color(0xFF0F172A),
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
                         }
-                        OutlinedButton(
-                            onClick = { onOpenDailyQuiz(1) },
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 38.dp)
-                                .testTag("parent_home_open_mastery_button")
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(
-                                text = if (masterySummary.totalQuestions > 0) "Genel Başarı (%${masterySummary.accuracyPercent})" else "Genel Başarı",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Button(
+                                onClick = { onOpenDailyQuiz(0) },
+                                shape = RoundedCornerShape(10.dp),
+                                colors = if (hasUnsolved) {
+                                    ButtonDefaults.buttonColors(
+                                        containerColor = Color(0xFFFACC15),
+                                        contentColor = Color(0xFF0F172A)
+                                    )
+                                } else {
+                                    ButtonDefaults.buttonColors(containerColor = cardAccent)
+                                },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 40.dp)
+                                    .testTag("parent_home_open_daily_quiz_button")
+                            ) {
+                                Text(
+                                    text = if (hasUnsolved) "Soruları Çöz ⭐" else "Günün Soruları",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { onOpenDailyQuiz(1) },
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(
+                                    width = 1.2.dp,
+                                    color = if (hasUnsolved) {
+                                        Color.White.copy(alpha = 0.65f)
+                                    } else {
+                                        cardAccent.copy(alpha = 0.55f)
+                                    }
+                                ),
+                                colors = if (hasUnsolved) {
+                                    ButtonDefaults.outlinedButtonColors(
+                                        containerColor = Color.White.copy(alpha = 0.14f),
+                                        contentColor = Color.White
+                                    )
+                                } else {
+                                    ButtonDefaults.outlinedButtonColors()
+                                },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 40.dp)
+                                    .testTag("parent_home_open_mastery_button")
+                            ) {
+                                Text(
+                                    text = if (masterySummary.totalQuestions > 0) "Genel Başarı (%${masterySummary.accuracyPercent})" else "Genel Başarı",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }
@@ -1820,7 +1924,7 @@ private fun ParentDashboardHomeView(
                         val sender = if (it.isFromTeacher) "Öğretmen" else "Siz"
                         "$sender: ${it.text}"
                     } ?: "Öğretmeninizle buradan birebir mesajlaşabilirsiniz.",
-                    badgeText = "Mesaj Yaz →",
+                    badgeText = if (unreadChatMessagesCount > 0) "$unreadChatMessagesCount Yeni Mesaj →" else "Mesaj Yaz →",
                     accentColor = Color(0xFF059669),
                     isDarkTheme = isDarkTheme,
                     onClick = { onNavigateToCommunication(true) }
@@ -3342,7 +3446,12 @@ private fun ParentCommunicationDetailView(
     }
 
     val unreadFromTeacherCount = remember(chatMessages) {
-        chatMessages.count { it.isFromTeacher && !it.isDeletedForEveryone && it.status != MessageStatus.READ }
+        chatMessages.count {
+            !it.isPendingScheduled() &&
+                it.isFromTeacher &&
+                !it.isDeletedForEveryone &&
+                it.status != MessageStatus.READ
+        }
     }
 
     val unreadAnnouncementsCount = remember(announcements, student) {

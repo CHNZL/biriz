@@ -5656,6 +5656,153 @@ class ExampleUnitTest {
       )
     )
   }
+
+  @Test
+  fun testCommunicationBadgeCountsForParentAndTeacher() {
+    val now = 1_750_000_000_000L
+    val activeStudent = com.example.data.model.Student(
+      id = "s_1",
+      studentNumber = "12",
+      fullName = "Zeynep Yılmaz",
+      gender = "KIZ",
+      parentName = "Ayşe Yılmaz",
+      parentEmail = "ayse@example.com"
+    )
+
+    val announcements = listOf(
+      com.example.data.model.Announcement(
+        id = "ann_unread_1",
+        classId = "cls_1",
+        title = "Veli Toplantısı",
+        content = "Cuma günü saat 14:00",
+        targetType = com.example.data.model.AnnouncementTargetType.ALL_CLASS,
+        createdAt = now - 60_000L
+      ),
+      com.example.data.model.Announcement(
+        id = "ann_read",
+        classId = "cls_1",
+        title = "Okunmuş Duyuru",
+        content = "Bilgi",
+        targetType = com.example.data.model.AnnouncementTargetType.ALL_CLASS,
+        createdAt = now - 120_000L,
+        readReceipts = mapOf(
+          com.example.util.AnnouncementIdentityHelper.formatStudentParentLabel(activeStudent, "Ayşe Yılmaz") to (now - 10_000L)
+        )
+      ),
+      com.example.data.model.Announcement(
+        id = "ann_other_student",
+        classId = "cls_1",
+        title = "Başka Öğrenciye Özel",
+        content = "Özel",
+        targetType = com.example.data.model.AnnouncementTargetType.SPECIFIC_STUDENTS,
+        targetStudentIds = listOf("s_2"),
+        createdAt = now - 30_000L
+      )
+    )
+
+    val chatMessages = listOf(
+      // Veliye gelen 2 okunmamış öğretmen mesajı
+      com.example.data.model.ChatMessage(
+        id = "m_t_1", classId = "cls_1", studentId = "s_1", studentNumber = "12",
+        studentName = "Zeynep Yılmaz", parentName = "Ayşe Yılmaz", parentEmail = "ayse@example.com",
+        isFromTeacher = true, senderName = "Öğretmen", text = "Merhaba",
+        timestamp = now - 5_000L, status = com.example.data.model.MessageStatus.DELIVERED
+      ),
+      com.example.data.model.ChatMessage(
+        id = "m_t_2", classId = "cls_1", studentId = "s_1", studentNumber = "12",
+        studentName = "Zeynep Yılmaz", parentName = "Ayşe Yılmaz", parentEmail = "ayse@example.com",
+        isFromTeacher = true, senderName = "Öğretmen", text = "Ödev notu",
+        timestamp = now - 3_000L, status = com.example.data.model.MessageStatus.SENT
+      ),
+      // Okunmuş öğretmen mesajı (sayılmaz)
+      com.example.data.model.ChatMessage(
+        id = "m_t_read", classId = "cls_1", studentId = "s_1", studentNumber = "12",
+        studentName = "Zeynep Yılmaz", parentName = "Ayşe Yılmaz", parentEmail = "ayse@example.com",
+        isFromTeacher = true, senderName = "Öğretmen", text = "Eski",
+        timestamp = now - 20_000L, status = com.example.data.model.MessageStatus.READ
+      ),
+      // İleri tarihli planlanmış öğretmen mesajı (velide sayılmaz)
+      com.example.data.model.ChatMessage(
+        id = "m_t_sched", classId = "cls_1", studentId = "s_1", studentNumber = "12",
+        studentName = "Zeynep Yılmaz", parentName = "Ayşe Yılmaz", parentEmail = "ayse@example.com",
+        isFromTeacher = true, senderName = "Öğretmen", text = "Yarın gider",
+        timestamp = now + 3_600_000L, scheduledFor = now + 3_600_000L,
+        status = com.example.data.model.MessageStatus.SENT
+      ),
+      // Öğretmene gelen 2 okunmamış veli mesajı + 1 okunmuş veli mesajı
+      com.example.data.model.ChatMessage(
+        id = "m_p_1", classId = "cls_1", studentId = "s_1", studentNumber = "12",
+        studentName = "Zeynep Yılmaz", parentName = "Ayşe Yılmaz", parentEmail = "ayse@example.com",
+        isFromTeacher = false, senderName = "Ayşe Yılmaz", text = "Teşekkürler",
+        timestamp = now - 4_000L, status = com.example.data.model.MessageStatus.DELIVERED
+      ),
+      com.example.data.model.ChatMessage(
+        id = "m_p_2", classId = "cls_1", studentId = "s_2", studentNumber = "15",
+        studentName = "Ali Kaya", parentName = "Mehmet Kaya", parentEmail = "mehmet@example.com",
+        isFromTeacher = false, senderName = "Mehmet Kaya", text = "Yarın izinli",
+        timestamp = now - 2_000L, status = com.example.data.model.MessageStatus.SENT
+      ),
+      com.example.data.model.ChatMessage(
+        id = "m_p_read", classId = "cls_1", studentId = "s_2", studentNumber = "15",
+        studentName = "Ali Kaya", parentName = "Mehmet Kaya", parentEmail = "mehmet@example.com",
+        isFromTeacher = false, senderName = "Mehmet Kaya", text = "Tamam",
+        timestamp = now - 50_000L, status = com.example.data.model.MessageStatus.READ
+      )
+    )
+
+    val parentCounts = com.example.util.CommunicationBadgeHelper.computeParentBadgeCounts(
+      activeStudent = activeStudent,
+      announcements = announcements,
+      chatMessages = chatMessages,
+      currentParentEmail = "ayse@example.com",
+      nowMillis = now
+    )
+    assertEquals(2, parentCounts.unreadMessages)
+    assertEquals(1, parentCounts.unreadAnnouncements)
+    assertEquals(3, parentCounts.total)
+
+    val teacherNotifications = listOf(
+      com.example.data.model.BirizNotification(
+        id = "notif_teacher_ann_all_read_1",
+        title = "Duyuru Tüm Velilerce Okundu",
+        message = "Tamamlandı",
+        timestamp = now - 1_000L,
+        type = com.example.data.model.NotificationType.ANNOUNCEMENT,
+        targetSubPageName = "ILETISIM_DUYURULAR",
+        isRead = false
+      ),
+      com.example.data.model.BirizNotification(
+        id = "notif_self_published",
+        title = "Yeni Sınıf Duyurusu",
+        message = "Kendi yayınladığı",
+        timestamp = now - 2_000L,
+        type = com.example.data.model.NotificationType.ANNOUNCEMENT,
+        targetSubPageName = "ILETISIM_DUYURULAR",
+        isRead = true
+      ),
+      com.example.data.model.BirizNotification(
+        id = "notif_star_1",
+        title = "Yıldız",
+        message = "Alakasız bildirim",
+        timestamp = now - 500L,
+        type = com.example.data.model.NotificationType.STAR_REWARD,
+        targetSubPageName = "YILDIZLAR_SINIFI",
+        isRead = false
+      )
+    )
+
+    val teacherCounts = com.example.util.CommunicationBadgeHelper.computeTeacherBadgeCounts(
+      chatMessages = chatMessages,
+      notifications = teacherNotifications
+    )
+    assertEquals(2, teacherCounts.unreadMessages)
+    assertEquals(1, teacherCounts.unreadAnnouncements)
+    assertEquals(3, teacherCounts.total)
+
+    assertEquals("3", com.example.util.CommunicationBadgeHelper.formatBadgeLabel(3))
+    assertEquals("99", com.example.util.CommunicationBadgeHelper.formatBadgeLabel(99))
+    assertEquals("99+", com.example.util.CommunicationBadgeHelper.formatBadgeLabel(100))
+  }
 }
 
 

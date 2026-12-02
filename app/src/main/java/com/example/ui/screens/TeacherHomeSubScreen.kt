@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -62,6 +63,8 @@ import com.example.data.model.Announcement
 import com.example.data.model.Book
 import com.example.data.model.ChatMessage
 import com.example.data.model.ClassRoom
+import com.example.data.model.DailyQuiz
+import com.example.data.model.DailyQuizSubmission
 import com.example.data.model.GroupMakerState
 import com.example.data.model.MessageStatus
 import com.example.data.model.ReadingRecord
@@ -85,6 +88,8 @@ import com.example.ui.theme.BirizTextPrimary
 import com.example.ui.theme.BirizTextSecondary
 import com.example.ui.theme.BirizTurquoise
 import com.example.ui.viewmodel.DashboardSubPage
+import com.example.util.DailyQuizAnalyticsHelper
+import com.example.util.DailyQuizPersistenceHelper
 import com.example.util.LibraryPersistenceHelper
 import com.example.util.ScheduleHelper
 import com.example.util.TournamentPersistenceHelper
@@ -130,6 +135,12 @@ fun TeacherHomeSubScreen(
     var classTournaments by remember(classId) {
         mutableStateOf<List<Tournament>>(emptyList())
     }
+    var dailyQuizzes by remember(classId) {
+        mutableStateOf(DailyQuizPersistenceHelper.loadQuizzes(context, classId))
+    }
+    var dailyQuizSubmissions by remember(classId) {
+        mutableStateOf(DailyQuizPersistenceHelper.loadSubmissions(context, classId))
+    }
 
     LaunchedEffect(classId, students.size) {
         if (classId.isNotBlank() && classId != "default") {
@@ -162,6 +173,8 @@ fun TeacherHomeSubScreen(
         classBooks = LibraryPersistenceHelper.loadBooks(context, classId)
         readingRecords = LibraryPersistenceHelper.loadReadingRecords(context, classId)
         classTournaments = TournamentPersistenceHelper.loadTournaments(context, classId)
+        dailyQuizzes = DailyQuizPersistenceHelper.loadQuizzes(context, classId)
+        dailyQuizSubmissions = DailyQuizPersistenceHelper.loadSubmissions(context, classId)
 
         val starsReg = StarRewardPersistenceHelper.observeFirestoreStars(context, classId) { updated ->
             allClassStars = updated
@@ -175,11 +188,19 @@ fun TeacherHomeSubScreen(
         val tourneysReg = TournamentPersistenceHelper.observeFirestoreTournaments(context, classId) { updated ->
             classTournaments = updated
         }
+        val quizzesReg = DailyQuizPersistenceHelper.observeFirestoreQuizzes(context, classId) { updated ->
+            dailyQuizzes = updated
+        }
+        val quizSubsReg = DailyQuizPersistenceHelper.observeFirestoreSubmissions(context, classId) { updated ->
+            dailyQuizSubmissions = updated
+        }
         onDispose {
             starsReg?.remove()
             booksReg?.remove()
             recordsReg?.remove()
             tourneysReg?.remove()
+            quizzesReg?.remove()
+            quizSubsReg?.remove()
         }
     }
 
@@ -204,6 +225,20 @@ fun TeacherHomeSubScreen(
     val activeTournament = remember(classTournaments) {
         classTournaments.firstOrNull { it.status == TournamentStatus.DEVAM_EDIYOR }
             ?: classTournaments.firstOrNull()
+    }
+
+    // Günün Yıldızlı Soruları Özeti
+    val todayDateKey = remember(nowMillis / 60_000L) { DailyQuizAnalyticsHelper.todayDateKey() }
+    val todayActiveQuizzes = remember(dailyQuizzes, todayDateKey) {
+        DailyQuizAnalyticsHelper.findActiveTodayQuizzes(dailyQuizzes, todayDateKey)
+    }
+    val scheduledQuizCount = remember(dailyQuizzes, todayDateKey) {
+        dailyQuizzes.count { it.publishDateKey > todayDateKey }
+    }
+    val todayQuizSolvedCount = remember(todayActiveQuizzes, dailyQuizSubmissions) {
+        val activeIds = todayActiveQuizzes.map { it.id }.toSet()
+        if (activeIds.isEmpty()) 0
+        else dailyQuizSubmissions.filter { it.quizId in activeIds }.map { it.studentId }.distinct().size
     }
 
     // Günün Ders Programı
@@ -568,6 +603,128 @@ fun TeacherHomeSubScreen(
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        // --- 2.5. GÜNÜN YILDIZLI SORULARI HIZLI KISAYOL KARTI ---
+        item {
+            val quizAccent = Color(0xFF4F46E5)
+            val activeQuiz = todayActiveQuizzes.firstOrNull()
+            val totalQuestionsToday = todayActiveQuizzes.sumOf { it.questions.size }
+            val studentTotal = students.size
+            val solveRatio = if (studentTotal > 0) {
+                (todayQuizSolvedCount.toFloat() / studentTotal.toFloat()).coerceIn(0f, 1f)
+            } else 0f
+
+            DistinctTeacherCard(
+                accentColor = quizAccent,
+                isDark = isDarkTheme,
+                onClick = { onSelectSubPage(DashboardSubPage.GUNUN_SORULARI) },
+                testTag = "teacher_home_daily_quiz_card"
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = quizAccent.copy(alpha = if (isDarkTheme) 0.28f else 0.14f),
+                            border = BorderStroke(1.dp, quizAccent.copy(alpha = 0.45f)),
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(text = "🌟", fontSize = 18.sp)
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "Günün Soruları",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (isDarkTheme) BirizDarkTextPrimary else BirizNavyPrimary
+                                )
+                                if (activeQuiz != null) {
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = Color(0xFF10B981).copy(alpha = if (isDarkTheme) 0.25f else 0.15f)
+                                    ) {
+                                        Text(
+                                            text = "● Yayında",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = if (isDarkTheme) Color(0xFF6EE7B7) else Color(0xFF047857),
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                text = when {
+                                    activeQuiz != null ->
+                                        "$totalQuestionsToday Soru • $todayQuizSolvedCount/$studentTotal Öğrenci Çözdü"
+                                    scheduledQuizCount > 0 ->
+                                        "Bugün soru yok • $scheduledQuizCount ileri tarihli planlı"
+                                    else ->
+                                        "Bugün için soru hazırla veya fotoğraftan tara"
+                                },
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Surface(
+                        shape = RoundedCornerShape(9.dp),
+                        color = quizAccent.copy(alpha = if (isDarkTheme) 0.30f else 0.14f)
+                    ) {
+                        Text(
+                            text = if (activeQuiz != null) "Raporlar →" else "Hazırla →",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (isDarkTheme) Color(0xFFA5B4FC) else quizAccent,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                if (activeQuiz != null && studentTotal > 0) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        LinearProgressIndicator(
+                            progress = { solveRatio },
+                            color = Color(0xFF10B981),
+                            trackColor = if (isDarkTheme) Color(0x33FFFFFF) else quizAccent.copy(alpha = 0.12f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                        )
+                        Text(
+                            text = "%${(solveRatio * 100).toInt()}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (isDarkTheme) Color(0xFF6EE7B7) else Color(0xFF047857)
+                        )
                     }
                 }
             }
