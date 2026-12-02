@@ -2,7 +2,6 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,7 +17,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -48,6 +46,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -138,7 +141,13 @@ internal fun LibraryRequestsManagementView(
             .padding(horizontal = 14.dp, vertical = 8.dp)
             .testTag("teacher_library_requests_root")
     ) {
-        // 1. Özet Durum Kartları
+        // 1. Tıklanabilir Özet Durum & Filtre Kutuları
+        // Bir kutuya dokununca o durum filtrelenir; seçili kutuya tekrar dokununca filtre kalkar (Tümü gösterilir).
+        val toggleFilter: (LibraryRequestFilter) -> Unit = { target ->
+            activeFilter = if (activeFilter == target) LibraryRequestFilter.ALL else target
+        }
+        val hasActiveFilter = activeFilter != LibraryRequestFilter.ALL
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -146,78 +155,59 @@ internal fun LibraryRequestsManagementView(
             RequestSummaryChip(
                 title = "Bekleyen",
                 count = pendingCount,
-                accentColor = BirizAmber,
+                accentColor = Color(0xFFD97706),
+                isSelected = activeFilter == LibraryRequestFilter.PENDING,
+                dimmed = hasActiveFilter && activeFilter != LibraryRequestFilter.PENDING,
                 isDarkTheme = isDarkTheme,
-                modifier = Modifier.weight(1f)
+                onClick = { toggleFilter(LibraryRequestFilter.PENDING) },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("library_request_filter_pending")
             )
             RequestSummaryChip(
                 title = "Onaylanan",
                 count = approvedCount,
                 accentColor = BirizSuccess,
+                isSelected = activeFilter == LibraryRequestFilter.APPROVED,
+                dimmed = hasActiveFilter && activeFilter != LibraryRequestFilter.APPROVED,
                 isDarkTheme = isDarkTheme,
-                modifier = Modifier.weight(1f)
+                onClick = { toggleFilter(LibraryRequestFilter.APPROVED) },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("library_request_filter_approved")
             )
             RequestSummaryChip(
                 title = "Reddedilen",
                 count = rejectedCount,
                 accentColor = BirizError,
+                isSelected = activeFilter == LibraryRequestFilter.REJECTED,
+                dimmed = hasActiveFilter && activeFilter != LibraryRequestFilter.REJECTED,
                 isDarkTheme = isDarkTheme,
-                modifier = Modifier.weight(1f)
+                onClick = { toggleFilter(LibraryRequestFilter.REJECTED) },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("library_request_filter_rejected")
             )
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
-
-        // 2. Filtre Çipleri
-        Row(
+        // İnce, yer kaplamayan aktif filtre göstergesi
+        Text(
+            text = if (hasActiveFilter) {
+                "${activeFilter.label} gösteriliyor • Tümü için seçili kutuya tekrar dokunun"
+            } else {
+                "Tümü gösteriliyor (${requests.size}) • Filtrelemek için bir kutuya dokunun"
+            },
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = mutedText,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            LibraryRequestFilter.entries.forEach { filter ->
-                val isSelected = activeFilter == filter
-                val count = when (filter) {
-                    LibraryRequestFilter.PENDING -> pendingCount
-                    LibraryRequestFilter.APPROVED -> approvedCount
-                    LibraryRequestFilter.REJECTED -> rejectedCount
-                    LibraryRequestFilter.ALL -> requests.size
-                }
-                val accent = when (filter) {
-                    LibraryRequestFilter.PENDING -> Color(0xFFD97706)
-                    LibraryRequestFilter.APPROVED -> BirizSuccess
-                    LibraryRequestFilter.REJECTED -> BirizError
-                    LibraryRequestFilter.ALL -> if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
-                }
-
-                Surface(
-                    onClick = { activeFilter = filter },
-                    shape = RoundedCornerShape(20.dp),
-                    color = if (isSelected) accent else if (isDarkTheme) Color(0x30334E68) else Color(0xFFF1F5F9),
-                    border = BorderStroke(
-                        1.dp,
-                        if (isSelected) accent else if (isDarkTheme) Color(0x4064748B) else BirizBorder
-                    ),
-                    modifier = Modifier
-                        .heightIn(min = 38.dp)
-                        .testTag("library_request_filter_${filter.name.lowercase(Locale.ROOT)}")
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                    ) {
-                        Text(
-                            text = "${filter.label} ($count)",
-                            fontSize = 11.5.sp,
-                            fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
-                            color = if (isSelected) Color.White else primaryText
-                        )
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
+                .padding(top = 5.dp, bottom = 8.dp)
+                .testTag("library_request_active_filter_hint")
+        )
 
         // 3. Talep Listesi
         if (filteredRequests.isEmpty()) {
@@ -273,6 +263,20 @@ internal fun LibraryRequestsManagementView(
                             color = secondaryText,
                             textAlign = TextAlign.Center
                         )
+                        if (activeFilter != LibraryRequestFilter.ALL && requests.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            TextButton(
+                                onClick = { activeFilter = LibraryRequestFilter.ALL },
+                                modifier = Modifier.testTag("btn_show_all_library_requests")
+                            ) {
+                                Text(
+                                    text = "Tüm Talepleri Göster (${requests.size})",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -331,33 +335,86 @@ private fun RequestSummaryChip(
     title: String,
     count: Int,
     accentColor: Color,
+    isSelected: Boolean,
+    dimmed: Boolean,
     isDarkTheme: Boolean,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val containerColor = when {
+        isSelected -> accentColor
+        dimmed -> if (isDarkTheme) accentColor.copy(alpha = 0.09f) else accentColor.copy(alpha = 0.05f)
+        else -> if (isDarkTheme) accentColor.copy(alpha = 0.16f) else accentColor.copy(alpha = 0.10f)
+    }
+    val borderColor = when {
+        isSelected -> if (isDarkTheme) Color.White.copy(alpha = 0.85f) else accentColor
+        dimmed -> accentColor.copy(alpha = if (isDarkTheme) 0.25f else 0.18f)
+        else -> accentColor.copy(alpha = if (isDarkTheme) 0.48f else 0.32f)
+    }
+    val numberColor = when {
+        isSelected -> Color.White
+        dimmed -> if (isDarkTheme) accentColor.copy(alpha = 0.65f) else accentColor.copy(alpha = 0.65f)
+        else -> if (isDarkTheme) accentColor.copy(alpha = 0.96f) else accentColor
+    }
+    val labelColor = when {
+        isSelected -> Color.White.copy(alpha = 0.95f)
+        dimmed -> if (isDarkTheme) BirizDarkTextMuted else Color(0xFF64748B)
+        else -> if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
+    }
+
     Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = if (isDarkTheme) accentColor.copy(alpha = 0.16f) else accentColor.copy(alpha = 0.09f),
-        border = BorderStroke(1.dp, accentColor.copy(alpha = if (isDarkTheme) 0.45f else 0.28f)),
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = containerColor,
+        border = BorderStroke(if (isSelected) 2.dp else 1.dp, borderColor),
+        shadowElevation = if (isSelected) 4.dp else 0.dp,
         modifier = modifier
+            .heightIn(min = 56.dp)
+            .semantics {
+                role = Role.Checkbox
+                selected = isSelected
+                contentDescription = if (isSelected) {
+                    "$title: $count talep, filtre aktif. Tümünü görmek için dokunun."
+                } else {
+                    "$title: $count talep. Filtrelemek için dokunun."
+                }
+            }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
         ) {
             Text(
                 text = count.toString(),
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Black,
-                color = if (isDarkTheme) accentColor.copy(alpha = 0.95f) else accentColor
+                color = numberColor
             )
-            Text(
-                text = title,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                if (isSelected) {
+                    Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Spacer(modifier = Modifier.width(3.dp))
+                }
+                Text(
+                    text = title,
+                    fontSize = 11.sp,
+                    fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Bold,
+                    color = labelColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
