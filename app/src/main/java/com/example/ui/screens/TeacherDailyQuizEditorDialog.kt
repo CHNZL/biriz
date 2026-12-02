@@ -828,8 +828,8 @@ fun TeacherDailyQuizEditorScreen(
     when (val st = scanState) {
         is QuizScanUiState.Scanning -> {
             AlertDialog(
-                onDismissRequest = {},
-                title = { Text("Sorular Okunuyor...", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp) },
+                onDismissRequest = { scannerViewModel.resetState() },
+                title = { Text("Hızlı Soru Tarama", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp) },
                 text = {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -837,13 +837,24 @@ fun TeacherDailyQuizEditorScreen(
                         modifier = Modifier.padding(vertical = 8.dp)
                     ) {
                         CircularProgressIndicator(color = Color(0xFF6366F1), modifier = Modifier.size(34.dp))
-                        Text(
-                            text = "Yapay zeka fotoğraftaki soruyu, şıkları ve doğru cevabı çözümlüyor. Lütfen birkaç saniye bekleyin...",
-                            fontSize = 13.sp
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                text = st.statusText,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Yalnızca soru ve şıklar aktarılır; doğru cevabı kartta siz işaretlersiniz.",
+                                fontSize = 11.5.sp,
+                                color = if (isDarkTheme) Color(0xFF94A3B8) else Color(0xFF64748B)
+                            )
+                        }
                     }
                 },
-                confirmButton = {}
+                confirmButton = {},
+                dismissButton = {
+                    TextButton(onClick = { scannerViewModel.resetState() }) { Text("İptal") }
+                }
             )
         }
 
@@ -922,7 +933,7 @@ fun TeacherDailyQuizEditorScreen(
                     scanTargetQuestionId = null
                     Toast.makeText(
                         context,
-                        "✨ ${selectedDrafts.size} soru kartlara aktarıldı! Kategori ve yıldızları kontrol edebilirsiniz.",
+                        "✨ ${selectedDrafts.size} soru aktarıldı! Şimdi doğru cevabı, kategoriyi ve yıldızı işaretleyin.",
                         Toast.LENGTH_LONG
                     ).show()
                     coroutineScope.launch {
@@ -1475,12 +1486,30 @@ private fun QuestionDeckCard(
             // Şıklar veya Kısa Cevap
             when (question.type) {
                 DailyQuestionType.MULTIPLE_CHOICE, DailyQuestionType.TRUE_FALSE -> {
-                    Text(
-                        text = "Şıklar (Doğru şıkkın başındaki daireyi seçin)",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = textSecondary
-                    )
+                    val needsCorrectMark = question.correctOptionId.isNullOrBlank()
+                    if (needsCorrectMark) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFFF59E0B).copy(alpha = if (isDarkTheme) 0.18f else 0.12f),
+                            border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.55f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "👇 Doğru cevabı işaretlemek için ilgili şıkkın başındaki daireye dokunun",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isDarkTheme) Color(0xFFFCD34D) else Color(0xFFB45309),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = "Şıklar (Doğru şıkkın başındaki daireyi seçin)",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = textSecondary
+                        )
+                    }
                     val letters = listOf("A", "B", "C", "D")
                     question.options.forEachIndexed { optIdx, opt ->
                         val isCorrect = question.correctOptionId == opt.id
@@ -1852,7 +1881,7 @@ private fun ScannedQuestionsPreviewDialog(
                     fontSize = 17.sp
                 )
                 Text(
-                    text = "Kartlara aktarmak istediğiniz soruları seçin",
+                    text = "Kartlara aktarmak istediğiniz soruları seçin (doğru cevabı kartta siz işaretleyeceksiniz)",
                     fontSize = 12.sp,
                     color = textSecondary
                 )
@@ -1959,21 +1988,13 @@ private fun ScannedQuestionsPreviewDialog(
 
                             if (draft.options.isNotEmpty()) {
                                 draft.options.forEachIndexed { oIdx, optText ->
-                                    val isCorrect = draft.correctOptionIndex == oIdx
                                     Text(
-                                        text = "${letters.getOrElse(oIdx) { "${oIdx + 1}" }}) $optText ${if (isCorrect) "✓" else ""}",
+                                        text = "${letters.getOrElse(oIdx) { "${oIdx + 1}" }}) $optText",
                                         fontSize = 11.5.sp,
-                                        fontWeight = if (isCorrect) FontWeight.Bold else FontWeight.Normal,
-                                        color = if (isCorrect) Color(0xFF059669) else textSecondary
+                                        fontWeight = FontWeight.Normal,
+                                        color = textSecondary
                                     )
                                 }
-                            } else if (draft.correctTextAnswer.isNotBlank()) {
-                                Text(
-                                    text = "Doğru Cevap: ${draft.correctTextAnswer}",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF059669)
-                                )
                             }
                         }
                     }

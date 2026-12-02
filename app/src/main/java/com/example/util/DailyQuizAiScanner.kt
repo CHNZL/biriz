@@ -16,37 +16,43 @@ import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.appcheck.FirebaseAppCheck
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 /**
  * Yapay zekanın test/çalışma sayfası fotoğrafından çıkardığı tekil soru taslağı.
+ * Öğretmen doğru cevabı kendisi işaretleyeceği için tarama yalnızca hızlı metin/şık ayrıştırması yapar.
  */
 data class ScannedQuizQuestionDraft(
     val tempId: String,
     val type: DailyQuestionType,
     val prompt: String,
     val options: List<String>,
-    val correctOptionIndex: Int?, // 0..3 arası veya belirsizse null
-    val correctTextAnswer: String,
+    val correctOptionIndex: Int? = null, // Öğretmen kendisi işaretler (null)
+    val correctTextAnswer: String = "",
     val suggestedCategoryId: String,
-    val explanation: String,
-    val hasVisualDiagram: Boolean
+    val explanation: String = "",
+    val hasVisualDiagram: Boolean = false
 )
 
 sealed interface QuizScanUiState {
     data object Idle : QuizScanUiState
-    data object Scanning : QuizScanUiState
+    data class Scanning(val statusText: String = "Sorular ve şıklar okunuyor...") : QuizScanUiState
     data class Preview(
         val drafts: List<ScannedQuizQuestionDraft>,
         val sourceBitmap: Bitmap
@@ -59,7 +65,8 @@ sealed interface QuizScanUiState {
  * saf iş mantığı yardımcısı (birim testlerine açık).
  */
 object DailyQuizAiParser {
-    private const val MAX_VISION_EDGE_PX = 1600
+    // 1024px: Basılı test metinleri için cam gibi net, aynı zamanda ~%60 daha küçük ve hızlı yükleme
+    private const val MAX_VISION_EDGE_PX = 1024
 
     private val OPTION_PREFIX_REGEX = Regex("^\\s*[A-Ea-e][).:\\-]\\s*")
 
@@ -128,7 +135,6 @@ object DailyQuizAiParser {
             val hasDiagram = obj.optBoolean("hasVisualDiagram", false)
             val categoryId = resolveValidCategoryId(obj.optString("suggestedCategoryId", ""), fallbackCategoryId)
 
-            // Boş veya anlamsız kayıtları ele
             if (prompt.isBlank() && normalizedOptions.isEmpty()) continue
 
             val finalType = if (qType == DailyQuestionType.MULTIPLE_CHOICE && normalizedOptions.size < 2) {
@@ -154,6 +160,7 @@ object DailyQuizAiParser {
 
     /**
      * Onaylanan tarama taslağını öğretmen düzenleyicisinin kullandığı DailyQuizQuestion nesnesine çevirir.
+     * Taslakta doğru şık seçili değilse (null), öğretmen kendisi işaretlesin diye correctOptionId null bırakılır.
      */
     fun toDailyQuizQuestion(
         draft: ScannedQuizQuestionDraft,
@@ -181,10 +188,7 @@ object DailyQuizAiParser {
 
         val correctOptId = when (draft.type) {
             DailyQuestionType.SHORT_ANSWER -> null
-            else -> {
-                val idx = draft.correctOptionIndex?.takeIf { it in options.indices } ?: 0
-                options.getOrNull(idx)?.id
-            }
+            else -> draft.correctOptionIndex?.takeIf { it in options.indices }?.let { options[it].id }
         }
 
         return DailyQuizQuestion(
@@ -236,14 +240,15 @@ object DailyQuizAiParser {
 }
 
 /**
- * Firebase AI Logic (Gemini 3.8 Flash) ile test/çalışma sayfası fotoğrafından
- * soruları, şıkları, doğru cevabı ve kategori önerisini yapılandırılmış JSON olarak çıkaran ViewModel.
+ * Firebase AI Logic (Gemini 3.5 Flash-Lite) ile test/çalışma sayfası fotoğrafından
+ * soruyu çözmeye uğraşmadan yalnızca soru metnini, şıkları ve ders kategorisini saniyeler içinde çıkaran ViewModel.
  */
 class DailyQuizScannerViewModel : ViewModel() {
 
     companion object {
         private const val TAG = "DailyQuizAiScanner"
-        private const val SCAN_TIMEOUT_MS = 60_000L
+        private const val APP_CHECK_TIMEOUT_MS = 15_000L
+        private const val SCAN_TIMEOUT_MS = 45_000L
     }
 
     private val allowedCategoryIds = listOf(
@@ -260,6 +265,7 @@ class DailyQuizScannerViewModel : ViewModel() {
         "ogretmen_ozel"
     )
 
+    // Yalnızca hızlı metin/şık ayrıştırma şeması — soru çözme veya açıklama üretimi yok!
     private val scanSchema by lazy {
         Schema.obj(
             properties = mapOf(
@@ -268,46 +274,37 @@ class DailyQuizScannerViewModel : ViewModel() {
                         properties = mapOf(
                             "questionType" to Schema.enumeration(
                                 values = listOf("MULTIPLE_CHOICE", "TRUE_FALSE", "SHORT_ANSWER"),
-                                description = "Soru türü: çoktan seçmeli, doğru/yanlış veya kısa cevap"
+                                description = "Soru türü"
                             ),
                             "prompt" to Schema.string(
-                                description = "Sorunun tam, temiz ve imla kurallarına uygun Türkçe metni"
+                                description = "Sorunun temiz Türkçe metni (başında soru numarası olmadan)"
                             ),
                             "options" to Schema.array(
                                 items = Schema.string(),
-                                description = "Çoktan seçmeli şıklar (başında A), B), C), D) harfleri OLMADAN yalnızca şık metni, en fazla 4 şık)"
-                            ),
-                            "correctOptionIndex" to Schema.integer(
-                                description = "Doğru şıkkın 0 tabanlı indeksi (A=0, B=1, C=2, D=3). Kısa cevap ise veya emin değilsen -1.",
-                                nullable = true
-                            ),
-                            "correctTextAnswer" to Schema.string(
-                                description = "Kısa cevap sorusuysa beklenen doğru yanıt; değilse boş string"
+                                description = "Şık metinleri (başında A), B), C), D) harfleri OLMADAN, en fazla 4 şık)"
                             ),
                             "suggestedCategoryId" to Schema.enumeration(
                                 values = allowedCategoryIds,
-                                description = "Sorunun dersine en uygun kategori kimliği"
-                            ),
-                            "explanation" to Schema.string(
-                                description = "İlkokul/ortaokul öğrencisinin anlayacağı 1 cümlelik kısa ve yapıcı Türkçe çözüm açıklaması"
+                                description = "Ders kategorisi"
                             ),
                             "hasVisualDiagram" to Schema.boolean(
-                                description = "Soru metni resimdeki bir şekle, grafiğe, tabloya veya çizime atıfta bulunuyorsa true, yalnızca metinse false"
+                                description = "Soru bir şekil/grafik/tabloya atıf yapıyorsa true, yoksa false"
                             )
-                        ),
-                        optionalProperties = listOf("correctOptionIndex", "correctTextAnswer", "explanation")
+                        )
                     ),
-                    description = "Fotoğrafta okunabilen tüm soruların listesi (en fazla 6 soru)"
+                    description = "Fotoğraftaki okunaklı sorular (en fazla 6 soru)"
                 )
             )
         )
     }
 
-    // Lazy initialization — yalnızca ilk taramada değerlendirilir
+    // Ultra-hızlı Flash-Lite model + 0.0 sıcaklık: soru çözmeden anında OCR/ayrıştırma
     private val scannerModel by lazy {
         Firebase.ai.generativeModel(
-            modelName = "gemini-3.8-flash",
+            modelName = "gemini-3.5-flash-lite",
             generationConfig = generationConfig {
+                temperature = 0.0f
+                maxOutputTokens = 1024
                 responseMimeType = "application/json"
                 responseSchema = scanSchema
             }
@@ -317,7 +314,11 @@ class DailyQuizScannerViewModel : ViewModel() {
     private val _scanState = MutableStateFlow<QuizScanUiState>(QuizScanUiState.Idle)
     val scanState: StateFlow<QuizScanUiState> = _scanState.asStateFlow()
 
+    private var activeScanJob: Job? = null
+
     fun resetState() {
+        activeScanJob?.cancel()
+        activeScanJob = null
         _scanState.value = QuizScanUiState.Idle
     }
 
@@ -327,8 +328,9 @@ class DailyQuizScannerViewModel : ViewModel() {
         defaultCategoryId: String,
         singleQuestionHint: Boolean = false
     ) {
-        viewModelScope.launch {
-            _scanState.value = QuizScanUiState.Scanning
+        activeScanJob?.cancel()
+        activeScanJob = viewModelScope.launch {
+            _scanState.value = QuizScanUiState.Scanning("Görsel hazırlanıyor...")
             val bitmap = withContext(Dispatchers.IO) {
                 DailyQuizAiParser.decodeBitmapFromUriForVision(context, uri)
             }
@@ -345,8 +347,9 @@ class DailyQuizScannerViewModel : ViewModel() {
         defaultCategoryId: String,
         singleQuestionHint: Boolean = false
     ) {
-        viewModelScope.launch {
-            _scanState.value = QuizScanUiState.Scanning
+        activeScanJob?.cancel()
+        activeScanJob = viewModelScope.launch {
+            _scanState.value = QuizScanUiState.Scanning("Görsel hazırlanıyor...")
             val scaled = withContext(Dispatchers.IO) {
                 DailyQuizAiParser.scaleBitmapForVision(bitmap)
             }
@@ -354,30 +357,66 @@ class DailyQuizScannerViewModel : ViewModel() {
         }
     }
 
+    private suspend fun awaitAppCheckTokenFast(): String =
+        suspendCancellableCoroutine { cont ->
+            FirebaseAppCheck.getInstance().getAppCheckToken(false)
+                .addOnSuccessListener { result ->
+                    if (cont.isActive) cont.resume(result.token)
+                }
+                .addOnFailureListener { exc ->
+                    if (cont.isActive) cont.resumeWithException(exc)
+                }
+        }
+
     private suspend fun analyzeBitmapInternal(
         bitmap: Bitmap,
         defaultCategoryId: String,
         singleQuestionHint: Boolean
     ) {
         try {
+            // Adım 1: App Check güvenlik belirtecini hızlıca doğrula (takılırsa 15 sn'de net bilgi ver)
+            _scanState.value = QuizScanUiState.Scanning("Güvenlik doğrulaması yapılıyor...")
+            try {
+                withTimeout(APP_CHECK_TIMEOUT_MS) {
+                    awaitAppCheckTokenFast()
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "App Check token alımı 15 sn'de zaman aşımına uğradı", e)
+                _scanState.value = QuizScanUiState.Error(
+                    "Güvenlik doğrulaması (App Check / reCAPTCHA) 15 saniyede yanıt vermedi. " +
+                        "İnternet bağlantınızı ve Google Play Hizmetleri'ni kontrol edip tekrar deneyin."
+                )
+                return
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "App Check token alımı başarısız", e)
+                val raw = e.localizedMessage ?: "Bilinmeyen doğrulama hatası"
+                _scanState.value = QuizScanUiState.Error(
+                    "Güvenlik doğrulaması (App Check) alınamadı.\n\nTeknik detay: $raw"
+                )
+                return
+            }
+
+            // Adım 2: Soruyu çözmeden yalnızca metin ve şıkları hızlıca oku
+            _scanState.value = QuizScanUiState.Scanning("Soru ve şıklar hızlıca okunuyor...")
+
             val scopeInstruction = if (singleQuestionHint) {
-                "Fotoğraftaki ana soruyu (birden fazla net soru varsa en fazla 6 soruyu) çıkar."
+                "Fotoğraftaki soruyu (birden fazla net soru varsa en fazla 6 soruyu) çıkar."
             } else {
-                "Fotoğraftaki tüm okunaklı test sorularını sırasıyla çıkar (en fazla 6 soru)."
+                "Fotoğraftaki okunaklı soruları (en fazla 6 soru) sırasıyla çıkar."
             }
 
             val instructionText = """
-                Sen deneyimli bir Türk sınıf öğretmenisin. Sana verilen ders kitabı / test sayfası fotoğrafını dikkatle incele.
+                Fotoğraftaki Türkçe test/çalışma sorularını HIZLICA metne aktar.
                 $scopeInstruction
-                Kurallar:
-                1. Soru metnini Türkçe imla ve noktalama kurallarına uygun, satır kırılmalarını düzelterek temiz şekilde yaz (soru numarasını başa yazma).
-                2. Çoktan seçmeli sorularda şıkları sırasıyla options dizisine ekle; şık metinlerinin başına "A)", "B)", "C)", "D)" gibi harf önekleri KOYMA.
-                3. Soruyu kendin dikkatlice çöz ve doğru şıkkın 0 tabanlı indeksini (correctOptionIndex) belirle. Eğer soru fotoğraf eksikliği nedeniyle çözülemiyorsa -1 ver.
-                4. Kısa cevap sorusuysa questionType="SHORT_ANSWER" seç ve doğru yanıtı correctTextAnswer alanına yaz.
-                5. Doğru/Yanlış sorusuysa questionType="TRUE_FALSE" seç (Doğru=0, Yanlış=1).
-                6. Sorunun hangi derse ait olduğunu tahmin edip suggestedCategoryId alanını doldur.
-                7. Öğrencinin cevapladıktan sonra öğrenebilmesi için explanation alanına 1 cümlelik kısa, sade Türkçe açıklama yaz.
-                8. Soru "yukarıdaki şekle göre", "görseldeki", "tabloya göre" gibi bir görsele dayanıyorsa hasVisualDiagram=true yap.
+                SADECE şunları yap:
+                - Soruyu ÇÖZME, doğru cevabı arama, açıklama yazma.
+                - prompt: Soru metnini başındaki soru numarasını atarak temiz Türkçe yaz.
+                - options: Çoktan seçmeli şıkları başındaki A), B), C), D) harflerini kaldırarak sırayla yaz.
+                - questionType: MULTIPLE_CHOICE, TRUE_FALSE veya SHORT_ANSWER seç.
+                - suggestedCategoryId: Ders kategorisini seç.
+                - hasVisualDiagram: Soru bir şekle/tabloya/grafiğe bakmayı gerektiriyorsa true yap.
             """.trimIndent()
 
             val response = withTimeout(SCAN_TIMEOUT_MS) {
@@ -391,7 +430,7 @@ class DailyQuizScannerViewModel : ViewModel() {
 
             val rawJson = response.text
             if (rawJson.isNullOrBlank()) {
-                _scanState.value = QuizScanUiState.Error("Yapay zeka fotoğraftan metin çıkaramadı. Lütfen daha aydınlık ve net bir fotoğraf deneyin.")
+                _scanState.value = QuizScanUiState.Error("Fotoğraftan metin çıkarılamadı. Lütfen daha aydınlık ve net bir fotoğraf deneyin.")
                 return
             }
 
@@ -407,7 +446,9 @@ class DailyQuizScannerViewModel : ViewModel() {
             )
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "Test sayfası tarama zaman aşımına uğradı", e)
-            _scanState.value = QuizScanUiState.Error("Tarama 60 saniyeyi aştı. İnternet bağlantınızı kontrol edip tekrar deneyin.")
+            _scanState.value = QuizScanUiState.Error(
+                "Soru okuma 45 saniyeyi aştı. Fotoğrafı daha yakından çekerek veya internet bağlantınızı kontrol ederek tekrar deneyin."
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

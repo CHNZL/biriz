@@ -5602,6 +5602,12 @@ class ExampleUnitTest {
     assertEquals(1, mappedSa.starReward)
     assertNull(mappedSa.correctOptionId)
     assertEquals("Ankara", mappedSa.correctTextAnswer)
+
+    // 4. Doğru şık belirtilmemişse (öğretmen kendisi işaretleyecekse) correctOptionId null kalmalı
+    val unmarkedDraft = mcDraft.copy(correctOptionIndex = null)
+    val mappedUnmarked = parser.toDailyQuizQuestion(draft = unmarkedDraft, starReward = 2)
+    assertNull(mappedUnmarked.correctOptionId)
+    assertEquals(4, mappedUnmarked.options.size)
   }
 
   @Test

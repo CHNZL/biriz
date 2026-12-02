@@ -6,8 +6,8 @@
       "summary": "Günün Soruları hazırlama ekranı uzun dikey liste yerine adım adım yana kaydırılan kartlara dönüştürüldü: önce Ayarlar Kartı, ardından her soru için ayrı odaklanmış Soru Kartı ve sonunda Ekle/Tara ile Yayınla kartı yer alıyor."
     },
     {
-      "title": "Test Sayfasından Fotoğrafla Otomatik Soru Tarama",
-      "summary": "Öğretmenler kamera veya galeriden bir test sayfası fotoğrafı seçtiğinde soru metni, şıklar, doğru cevap ve ders kategorisi otomatik olarak ilgili alanlara doldurulur; öğretmen yalnızca kategoriyi ve yıldız ödülünü onaylar."
+      "title": "Test Sayfasından Fotoğrafla Hızlı Soru ve Şık Tarama",
+      "summary": "Öğretmenler kamera veya galeriden bir test sayfası fotoğrafı seçtiğinde soru metni ve şıklar hızlıca ilgili alanlara doldurulur; öğretmen doğru şıkkı, kategoriyi ve yıldız ödülünü kendisi işaretleyerek saniyeler içinde yayınlar."
     },
     {
       "title": "Günün Yıldızlı Soruları ve Birikimli Başarı Raporları",

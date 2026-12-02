@@ -716,6 +716,26 @@ class ExampleRobolectricTest {
         org.junit.Assert.assertNull(sa.correctOptionIndex)
         assertEquals("Ankara", sa.correctTextAnswer)
         assertEquals("sosyal_bilgiler", sa.suggestedCategoryId)
+
+        // Çözümsüz hızlı OCR şeması (doğru şık öğretmen tarafından işaretlenecek)
+        val fastOcrJson = """
+            {
+              "questions": [
+                {
+                  "questionType": "MULTIPLE_CHOICE",
+                  "prompt": "5 + 7 işleminin sonucu kaçtır?",
+                  "options": ["A) 10", "B) 11", "C) 12", "D) 13"],
+                  "suggestedCategoryId": "matematik",
+                  "hasVisualDiagram": false
+                }
+              ]
+            }
+        """.trimIndent()
+        val fastDrafts = parser.parseScannedQuestionsJson(fastOcrJson, fallbackCategoryId = "turkce")
+        assertEquals(1, fastDrafts.size)
+        assertEquals(listOf("10", "11", "12", "13"), fastDrafts[0].options)
+        org.junit.Assert.assertNull(fastDrafts[0].correctOptionIndex)
+        assertEquals("", fastDrafts[0].explanation)
     }
 }
 
