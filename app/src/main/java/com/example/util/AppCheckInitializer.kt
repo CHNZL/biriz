@@ -62,6 +62,18 @@ private fun resolveRecaptchaSiteKey(context: Context): String? {
 @Volatile
 private var installedProviderMode: AppCheckProviderMode? = null
 
+@Volatile
+private var lastRecaptchaKeyPresent: Boolean = false
+
+@Volatile
+private var lastDebuggableFlag: Boolean = BuildConfig.DEBUG
+
+fun getAppCheckDiagnosticSummary(): String {
+    val modeName = installedProviderMode?.name ?: "UNINITIALIZED"
+    val keyStatus = if (lastRecaptchaKeyPresent) "ok" else "missing"
+    return "mod=$modeName, debuggable=$lastDebuggableFlag, key=$keyStatus"
+}
+
 /**
  * Firebase AI Logic çağrıları için zorunlu App Check yapılandırması.
  * MainActivity.onCreate() içinde setContent, ViewModel ve tüm Firebase işlemlerinden ÖNCE çağrılır.
@@ -74,6 +86,10 @@ fun configureAppCheck(context: Context, intent: Intent?) {
 
         val debugToken = intent?.getStringExtra(APP_CHECK_DEBUG_TOKEN_EXTRA)?.trim()
         val recaptchaSiteKey = resolveRecaptchaSiteKey(context)
+        val isAppDebuggable = (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        lastRecaptchaKeyPresent = !recaptchaSiteKey.isNullOrBlank()
+        lastDebuggableFlag = isAppDebuggable
+
         val metaPrefs = context.getSharedPreferences(META_PREFS_NAME, Context.MODE_PRIVATE)
         val hadHarnessToken = metaPrefs.getBoolean(KEY_HARNESS_TOKEN_INJECTED, false)
 
@@ -125,7 +141,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                     RecaptchaAppCheckProviderFactory.getInstance(siteKey)
                 )
                 installedProviderMode = targetMode
-                Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
+                Log.d(TAG, "RecaptchaAppCheckProviderFactory installed (debuggable=$isAppDebuggable).")
             }
 
             AppCheckProviderMode.DEBUG_FALLBACK -> {

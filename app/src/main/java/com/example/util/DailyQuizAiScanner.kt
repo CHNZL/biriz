@@ -490,9 +490,9 @@ class DailyQuizScannerViewModel : ViewModel() {
             val lower = rawMsg.lowercase()
             val friendlyMessage = when {
                 lower.contains("too many attempts") ->
-                    "Güvenlik doğrulaması geçici olarak bekleme süresine girdi. Lütfen uygulamayı tamamen kapatıp 1-2 dakika sonra yeniden açarak tekrar deneyin.\n\nTeknik detay: $rawMsg"
+                    "Güvenlik doğrulaması geçici olarak bekleme süresine girdi. Lütfen uygulamayı tamamen kapatıp 1-2 dakika sonra yeniden açarak tekrar deneyin.\n\nTeknik detay: $rawMsg (${getAppCheckDiagnosticSummary()})"
                 lower.contains("app check") || lower.contains("attestation") || lower.contains("token") || lower.contains("403") ->
-                    "Güvenlik doğrulaması (App Check) tamamlanamadı. İnternet bağlantınızı ve Google Play Hizmetleri'ni kontrol edip tekrar deneyin.\n\nTeknik detay: $rawMsg"
+                    "Güvenlik doğrulaması (App Check) tamamlanamadı. İnternet bağlantınızı ve Google Play Hizmetleri'ni kontrol edip tekrar deneyin.\n\nTeknik detay: $rawMsg (${getAppCheckDiagnosticSummary()})"
                 lower.contains("network") || lower.contains("unable to resolve host") || lower.contains("connection") ->
                     "İnternet bağlantısı kurulamadı. Bağlantınızı kontrol edip tekrar deneyin.\n\nTeknik detay: $rawMsg"
                 else ->
