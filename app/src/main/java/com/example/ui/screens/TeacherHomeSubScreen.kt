@@ -9,12 +9,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -276,18 +279,18 @@ fun TeacherHomeSubScreen(
             .fillMaxSize()
             .background(canvasBackground)
             .padding(horizontal = 10.dp),
-        contentPadding = PaddingValues(top = 8.dp, bottom = 104.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        contentPadding = PaddingValues(top = 6.dp, bottom = 94.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // --- 1. HERO ÖĞRETMEN & SINIF ÖZET KARTI ---
+        // --- 1. KOMPAKT HERO SINIF & HIZLI AKSİYON KARTI ---
         item {
             Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = Color.Transparent,
-                shadowElevation = if (isDarkTheme) 0.dp else 6.dp,
+                shape = RoundedCornerShape(16.dp),
+                color = if (isDarkTheme) Color(0xFF0F2447) else BirizNavyPrimary,
+                shadowElevation = if (isDarkTheme) 0.dp else 5.dp,
                 border = BorderStroke(
-                    1.2.dp,
-                    if (isDarkTheme) BirizTurquoise.copy(alpha = 0.5f) else Color(0x45FFFFFF)
+                    1.dp,
+                    if (isDarkTheme) BirizTurquoise.copy(alpha = 0.45f) else Color(0x40FFFFFF)
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -305,31 +308,55 @@ fun TeacherHomeSubScreen(
                                 }
                             )
                         )
-                        .padding(horizontal = 13.dp, vertical = 11.dp)
+                        .padding(horizontal = 11.dp, vertical = 9.dp)
                 ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        // Üst Satır: Şube Rozeti & Canlı Aktif Veli Rozeti
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        // Satır 1: Şube + İlçe/İl & Aktif Veli Rozeti
+                        val locationHeader = listOf(classRoom.cityName, classRoom.districtName)
+                            .filter { it.isNotBlank() }
+                            .joinToString(" • ")
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = BirizTurquoise.copy(alpha = 0.22f),
-                                border = BorderStroke(1.dp, BirizTurquoise.copy(alpha = 0.6f))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.weight(1f)
                             ) {
-                                Text(
-                                    text = "🏫 ${classRoom.gradeLevel}/${classRoom.section} Sınıfı",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = Color(0xFF5EEAD4),
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = BirizTurquoise.copy(alpha = 0.22f),
+                                    border = BorderStroke(1.dp, BirizTurquoise.copy(alpha = 0.6f))
+                                ) {
+                                    Text(
+                                        text = "🏫 ${classRoom.gradeLevel}/${classRoom.section}",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color(0xFF5EEAD4),
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.5.dp)
+                                    )
+                                }
+                                if (locationHeader.isNotBlank()) {
+                                    Text(
+                                        text = locationHeader,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White.copy(alpha = 0.78f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
 
+                            Spacer(modifier = Modifier.width(6.dp))
                             Surface(
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(8.dp),
                                 color = if (activeOnlineParentsCount > 0) {
                                     Color(0x3510B981)
                                 } else {
@@ -344,68 +371,43 @@ fun TeacherHomeSubScreen(
                                     text = if (activeOnlineParentsCount > 0) {
                                         "● $activeOnlineParentsCount Veli Aktif"
                                     } else {
-                                        "👨‍👩‍👧 $linkedStudentsCount/${students.size} Veli Bağlı"
+                                        "$linkedStudentsCount/${students.size} Veli Bağlı"
                                     },
-                                    fontSize = 11.sp,
+                                    fontSize = 10.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = if (activeOnlineParentsCount > 0) Color(0xFF6EE7B7) else Color.White,
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.5.dp)
                                 )
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(7.dp))
-
-                        val locationHeader = listOf(classRoom.cityName, classRoom.districtName)
-                            .filter { it.isNotBlank() }
-                            .joinToString(" ")
-                        if (locationHeader.isNotBlank()) {
-                            Text(
-                                text = locationHeader,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(modifier = Modifier.height(1.dp))
-                        }
-
+                        // Satır 2: Okul Adı (tek kompakt satır)
                         Text(
                             text = classRoom.schoolName,
-                            fontSize = 16.5.sp,
+                            fontSize = 14.5.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = Color.White,
-                            maxLines = 2,
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Spacer(modifier = Modifier.height(1.dp))
-                        Text(
-                            text = "Sınıf Öğretmeni: ${classRoom.teacherName}",
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = Color.White.copy(alpha = 0.84f)
-                        )
 
-                        Spacer(modifier = Modifier.height(7.dp))
-
-                        // 3'lü Canlı İstatistik Kutusu (2 satırlı kompakt görünüm)
+                        // Satır 3: Kompakt 3'lü Canlı İstatistik Şeridi (kırpılmasız net metinler)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             TeacherHeroStatPill(
                                 title = "Öğrenci",
                                 value = "${students.size}",
-                                detail = " (${girlsCount}K • ${boysCount}E)",
+                                detail = " (${girlsCount}K•${boysCount}E)",
                                 accentColor = Color(0xFF38BDF8),
                                 modifier = Modifier.weight(1f),
                                 onClick = { onSelectSubPage(DashboardSubPage.SINIF_LISTESI) }
                             )
                             TeacherHeroStatPill(
-                                title = "Veli Bağlantısı",
-                                value = "$linkedStudentsCount Bağlı",
-                                detail = if (unlinkedStudentsCount > 0) " • $unlinkedStudentsCount Bek." else " ✓",
+                                title = "Veli",
+                                value = "$linkedStudentsCount/${students.size}",
+                                detail = if (unlinkedStudentsCount > 0) " • ${unlinkedStudentsCount}B" else " ✓",
                                 accentColor = Color(0xFF34D399),
                                 modifier = Modifier.weight(1f),
                                 onClick = { onSelectSubPage(DashboardSubPage.SINIF_LISTESI) }
@@ -413,7 +415,7 @@ fun TeacherHomeSubScreen(
                             TeacherHeroStatPill(
                                 title = "İletişim",
                                 value = if (unreadParentMessagesCount > 0) "$unreadParentMessagesCount Yeni" else "${announcements.size} Duyuru",
-                                detail = if (unreadParentMessagesCount > 0) " Mesaj" else " • Mesaj",
+                                detail = if (unreadParentMessagesCount > 0) " Msj" else "",
                                 accentColor = if (unreadParentMessagesCount > 0) BirizAmber else Color(0xFFC084FC),
                                 modifier = Modifier.weight(1f),
                                 onClick = {
@@ -426,62 +428,87 @@ fun TeacherHomeSubScreen(
                             )
                         }
 
-                        Spacer(modifier = Modifier.height(7.dp))
-
-                        // Hızlı Eylem Butonları: Sınıf Listesi & Yeni Öğrenci Ekle
+                        // Satır 4: Daraltılmış Sınıf Listesi + Öğrenci Ekle + Kompakt Saat (Zamanlayıcı) İkonu
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Button(
                                 onClick = { onSelectSubPage(DashboardSubPage.SINIF_LISTESI) },
-                                shape = RoundedCornerShape(11.dp),
+                                shape = RoundedCornerShape(10.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = BirizTurquoise,
                                     contentColor = BirizNavyDark
                                 ),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                                 modifier = Modifier
                                     .weight(1f)
+                                    .height(36.dp)
                                     .testTag("teacher_home_btn_class_list")
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.People,
                                     contentDescription = null,
-                                    modifier = Modifier.size(17.dp)
+                                    modifier = Modifier.size(15.dp)
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
+                                Spacer(modifier = Modifier.width(5.dp))
                                 Text(
                                     text = "Sınıf Listesi (${students.size})",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.ExtraBold
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
 
                             OutlinedButton(
                                 onClick = onOpenAddStudentDialog,
-                                shape = RoundedCornerShape(11.dp),
-                                border = BorderStroke(1.2.dp, Color.White.copy(alpha = 0.55f)),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.1.dp, Color.White.copy(alpha = 0.5f)),
                                 colors = ButtonDefaults.outlinedButtonColors(
                                     containerColor = Color.White.copy(alpha = 0.12f),
                                     contentColor = Color.White
                                 ),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                                 modifier = Modifier
                                     .weight(1f)
+                                    .height(36.dp)
                                     .testTag("teacher_home_btn_add_student")
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Add,
                                     contentDescription = null,
-                                    modifier = Modifier.size(17.dp)
+                                    modifier = Modifier.size(15.dp)
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
                                 Text(
                                     text = "Öğrenci Ekle",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
+                            }
+
+                            // Kompakt Zamanlayıcı (Saat Simgesi) Kısayol Butonu
+                            Surface(
+                                onClick = { onSelectSubPage(DashboardSubPage.ZAMANLAYICI) },
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color(0xFF2563EB).copy(alpha = 0.45f),
+                                border = BorderStroke(1.1.dp, Color(0xFF93C5FD).copy(alpha = 0.78f)),
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .testTag("teacher_bento_timer")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.Timer,
+                                        contentDescription = "Zamanlayıcı",
+                                        tint = Color(0xFFE0F2FE),
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -489,14 +516,15 @@ fun TeacherHomeSubScreen(
             }
         }
 
-        // --- 2. GÜNÜN DERS PROGRAMI KARTI ---
+        // --- 2. KOMPAKT GÜNÜN DERS PROGRAMI KARTI ---
         item {
             val scheduleAccent = Color(0xFF0284C7)
             DistinctTeacherCard(
                 accentColor = scheduleAccent,
                 isDark = isDarkTheme,
                 onClick = { onSelectSubPage(DashboardSubPage.DERS_PROGRAMI) },
-                testTag = "teacher_home_schedule_card"
+                testTag = "teacher_home_schedule_card",
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -508,60 +536,64 @@ fun TeacherHomeSubScreen(
                         modifier = Modifier.weight(1f)
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(8.dp),
                             color = scheduleAccent.copy(alpha = if (isDarkTheme) 0.25f else 0.14f),
                             border = BorderStroke(1.dp, scheduleAccent.copy(alpha = 0.45f)),
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier.size(28.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                Text(text = "📅", fontSize = 18.sp)
+                                Text(text = "📅", fontSize = 14.sp)
                             }
                         }
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "Günün Ders Programı",
-                                fontSize = 15.sp,
+                                fontSize = 13.5.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = if (isDarkTheme) BirizDarkTextPrimary else BirizNavyPrimary
+                                color = if (isDarkTheme) BirizDarkTextPrimary else BirizNavyPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "$todayTitle • İlk Ders ${scheduleConfig.firstLessonStartTime} (${scheduleConfig.dailyLessonCount} Ders)",
-                                fontSize = 12.sp,
+                                text = "$todayTitle • ${scheduleConfig.firstLessonStartTime} (${scheduleConfig.dailyLessonCount} Ders)",
+                                fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
+                                color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
 
                     Spacer(modifier = Modifier.width(6.dp))
                     Surface(
-                        shape = RoundedCornerShape(9.dp),
+                        shape = RoundedCornerShape(7.dp),
                         color = scheduleAccent.copy(alpha = if (isDarkTheme) 0.28f else 0.14f)
                     ) {
                         Text(
                             text = "Program →",
-                            fontSize = 11.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = if (isDarkTheme) Color(0xFF7DD3FC) else scheduleAccent,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(6.dp))
 
                 if (todayLessons.isEmpty()) {
                     Text(
-                        text = "Bugün için henüz ders tanımlanmamış. Dokunarak ders programını düzenleyin.",
-                        fontSize = 12.sp,
+                        text = "Bugün için henüz ders tanımlanmamış. Dokunarak düzenleyin.",
+                        fontSize = 11.sp,
                         color = if (isDarkTheme) BirizDarkTextMuted else BirizTextMuted
                     )
                 } else {
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         todayLessons.forEach { lesson ->
                             val (bgHex, _) = ScheduleHelper.getColorsForTheme(lesson.colorTheme)
@@ -571,32 +603,32 @@ fun TeacherHomeSubScreen(
                                 BirizNavyPrimary
                             }
                             Surface(
-                                shape = RoundedCornerShape(8.dp),
+                                shape = RoundedCornerShape(7.dp),
                                 color = pillColor.copy(alpha = if (isDarkTheme) 0.28f else 0.14f),
-                                border = BorderStroke(1.dp, pillColor.copy(alpha = 0.55f))
+                                border = BorderStroke(0.9.dp, pillColor.copy(alpha = 0.55f))
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.5.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Surface(
                                         shape = CircleShape,
                                         color = pillColor,
-                                        modifier = Modifier.size(16.dp)
+                                        modifier = Modifier.size(14.dp)
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Text(
                                                 text = "${lesson.lessonIndex}",
-                                                fontSize = 9.5.sp,
+                                                fontSize = 8.5.sp,
                                                 fontWeight = FontWeight.ExtraBold,
                                                 color = Color.White
                                             )
                                         }
                                     }
-                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
                                     Text(
                                         text = lesson.subjectName,
-                                        fontSize = 11.sp,
+                                        fontSize = 10.5.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = if (isDarkTheme) Color.White else BirizNavyPrimary
                                     )
@@ -608,9 +640,10 @@ fun TeacherHomeSubScreen(
             }
         }
 
-        // --- 2.5. GÜNÜN YILDIZLI SORULARI HIZLI KISAYOL KARTI ---
+        // --- 3. YANYANA: GÜNÜN SORULARI & ŞANSLI ÖĞRENCİ ---
         item {
             val quizAccent = Color(0xFF4F46E5)
+            val luckyAccent = Color(0xFF059669)
             val activeQuiz = todayActiveQuizzes.firstOrNull()
             val totalQuestionsToday = todayActiveQuizzes.sumOf { it.questions.size }
             val studentTotal = students.size
@@ -618,123 +651,178 @@ fun TeacherHomeSubScreen(
                 (todayQuizSolvedCount.toFloat() / studentTotal.toFloat()).coerceIn(0f, 1f)
             } else 0f
 
-            DistinctTeacherCard(
-                accentColor = quizAccent,
-                isDark = isDarkTheme,
-                onClick = { onSelectSubPage(DashboardSubPage.GUNUN_SORULARI) },
-                testTag = "teacher_home_daily_quiz_card"
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                // Sol Kart: Günün Soruları
+                DistinctTeacherCard(
+                    accentColor = quizAccent,
+                    isDark = isDarkTheme,
+                    onClick = { onSelectSubPage(DashboardSubPage.GUNUN_SORULARI) },
+                    testTag = "teacher_home_daily_quiz_card",
+                    contentPadding = PaddingValues(horizontal = 9.dp, vertical = 7.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
                 ) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(8.dp),
                             color = quizAccent.copy(alpha = if (isDarkTheme) 0.28f else 0.14f),
                             border = BorderStroke(1.dp, quizAccent.copy(alpha = 0.45f)),
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier.size(26.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                Text(text = "🌟", fontSize = 18.sp)
+                                Text(text = "🌟", fontSize = 13.5.sp)
                             }
                         }
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = "Günün Soruları",
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = if (isDarkTheme) BirizDarkTextPrimary else BirizNavyPrimary
-                                )
-                                if (activeQuiz != null) {
-                                    Surface(
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = Color(0xFF10B981).copy(alpha = if (isDarkTheme) 0.25f else 0.15f)
-                                    ) {
-                                        Text(
-                                            text = "● Yayında",
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = if (isDarkTheme) Color(0xFF6EE7B7) else Color(0xFF047857),
-                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                }
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = if (activeQuiz != null) {
+                                Color(0xFF10B981).copy(alpha = if (isDarkTheme) 0.25f else 0.16f)
+                            } else {
+                                quizAccent.copy(alpha = if (isDarkTheme) 0.28f else 0.14f)
                             }
+                        ) {
                             Text(
-                                text = when {
-                                    activeQuiz != null ->
-                                        "$totalQuestionsToday Soru • $todayQuizSolvedCount/$studentTotal Öğrenci Çözdü"
-                                    scheduledQuizCount > 0 ->
-                                        "Bugün soru yok • $scheduledQuizCount ileri tarihli planlı"
-                                    else ->
-                                        "Bugün için soru hazırla veya fotoğraftan tara"
+                                text = if (activeQuiz != null) "● Yayında" else "Hazırla →",
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (activeQuiz != null) {
+                                    if (isDarkTheme) Color(0xFF6EE7B7) else Color(0xFF047857)
+                                } else {
+                                    if (isDarkTheme) Color(0xFFA5B4FC) else quizAccent
                                 },
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                modifier = Modifier.padding(horizontal = 5.5.dp, vertical = 1.5.dp)
                             )
                         }
                     }
 
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Surface(
-                        shape = RoundedCornerShape(9.dp),
-                        color = quizAccent.copy(alpha = if (isDarkTheme) 0.30f else 0.14f)
-                    ) {
-                        Text(
-                            text = if (activeQuiz != null) "Raporlar →" else "Hazırla →",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = if (isDarkTheme) Color(0xFFA5B4FC) else quizAccent,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                        )
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    Text(
+                        text = "Günün Soruları",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Black,
+                        color = if (isDarkTheme) Color.White else BirizNavyPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(1.dp))
+                    Text(
+                        text = when {
+                            activeQuiz != null -> "$totalQuestionsToday Soru • $todayQuizSolvedCount/$studentTotal Çözdü"
+                            scheduledQuizCount > 0 -> "$scheduledQuizCount Planlı Soru"
+                            else -> "Soru hazırla / tara"
+                        },
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isDarkTheme) BirizDarkTextSecondary else Color(0xFF475569),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    if (activeQuiz != null && studentTotal > 0) {
+                        Spacer(modifier = Modifier.height(5.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            LinearProgressIndicator(
+                                progress = { solveRatio },
+                                color = Color(0xFF10B981),
+                                trackColor = if (isDarkTheme) Color(0x33FFFFFF) else quizAccent.copy(alpha = 0.12f),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(4.5.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                            )
+                            Text(
+                                text = "%${(solveRatio * 100).toInt()}",
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (isDarkTheme) Color(0xFF6EE7B7) else Color(0xFF047857)
+                            )
+                        }
                     }
                 }
 
-                if (activeQuiz != null && studentTotal > 0) {
-                    Spacer(modifier = Modifier.height(8.dp))
+                // Sağ Kart: Şanslı Öğrenci
+                DistinctTeacherCard(
+                    accentColor = luckyAccent,
+                    isDark = isDarkTheme,
+                    onClick = { onSelectSubPage(DashboardSubPage.SANSLI_OGRENCI) },
+                    testTag = "teacher_bento_lucky_student",
+                    contentPadding = PaddingValues(horizontal = 9.dp, vertical = 7.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        LinearProgressIndicator(
-                            progress = { solveRatio },
-                            color = Color(0xFF10B981),
-                            trackColor = if (isDarkTheme) Color(0x33FFFFFF) else quizAccent.copy(alpha = 0.12f),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(6.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                        )
-                        Text(
-                            text = "%${(solveRatio * 100).toInt()}",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = if (isDarkTheme) Color(0xFF6EE7B7) else Color(0xFF047857)
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = luckyAccent.copy(alpha = if (isDarkTheme) 0.28f else 0.14f),
+                            border = BorderStroke(1.dp, luckyAccent.copy(alpha = 0.45f)),
+                            modifier = Modifier.size(26.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(text = "🎯", fontSize = 13.5.sp)
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = luckyAccent.copy(alpha = if (isDarkTheme) 0.28f else 0.14f)
+                        ) {
+                            Text(
+                                text = "Kura →",
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (isDarkTheme) Color(0xFF6EE7B7) else luckyAccent,
+                                modifier = Modifier.padding(horizontal = 5.5.dp, vertical = 1.5.dp)
+                            )
+                        }
                     }
+
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    Text(
+                        text = "Şanslı Öğrenci",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Black,
+                        color = if (isDarkTheme) Color.White else BirizNavyPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(1.dp))
+                    Text(
+                        text = "Adil Kura Çek",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isDarkTheme) BirizDarkTextSecondary else Color(0xFF475569),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
 
-        // --- 3. SINIF & DERS YÖNETİM MODÜLLERİ (2x3 BELİRGİN KUTULAR) ---
+        // --- 4. SINIF & DERS YÖNETİM MODÜLLERİ (2x3 KOMPAKT BENTO KUTULARI) ---
         item {
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(7.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 TeacherSectionHeader(
                     title = "SINIF & DERS MODÜLLERİ",
@@ -744,12 +832,12 @@ fun TeacherHomeSubScreen(
                 // 1. Satır: Sınıf Listesi & Oturma Planı
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     val classSubtitle = if (students.isEmpty()) {
                         "Henüz öğrenci yok"
                     } else {
-                        "${students.size} Kayıtlı Öğrenci • $linkedStudentsCount Veli"
+                        "${students.size} Öğrenci • $linkedStudentsCount Veli"
                     }
                     TeacherModuleBentoTile(
                         emoji = "👥",
@@ -767,7 +855,7 @@ fun TeacherHomeSubScreen(
                     TeacherModuleBentoTile(
                         emoji = "🪑",
                         title = "Oturma Planı",
-                        subtitle = "$seatedCount / ${students.size} Öğrenci Yerleşti",
+                        subtitle = "$seatedCount / ${students.size} Yerleşti",
                         badgeText = "Planla →",
                         accentColor = Color(0xFF0D9488),
                         isDark = isDarkTheme,
@@ -780,7 +868,7 @@ fun TeacherHomeSubScreen(
                 // 2. Satır: Yıldızlar Sınıfı & Sınıf Kitaplığı
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     TeacherModuleBentoTile(
                         emoji = "⭐",
@@ -811,7 +899,7 @@ fun TeacherHomeSubScreen(
                 // 3. Satır: Grup Oluşturma & Turnuvalar
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     TeacherModuleBentoTile(
                         emoji = "🎲",
@@ -844,120 +932,14 @@ fun TeacherHomeSubScreen(
             }
         }
 
-        // --- 4. DERS İÇİ HIZLI ARAÇLAR (ŞANSLI ÖĞRENCİ & ZAMANLAYICI) ---
-        item {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(7.dp)
-            ) {
-                TeacherSectionHeader(
-                    title = "HIZLI DERS ARAÇLARI",
-                    isDark = isDarkTheme
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    val luckyAccent = Color(0xFF059669)
-                    DistinctTeacherCard(
-                        accentColor = luckyAccent,
-                        isDark = isDarkTheme,
-                        onClick = { onSelectSubPage(DashboardSubPage.SANSLI_OGRENCI) },
-                        testTag = "teacher_bento_lucky_student",
-                        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 9.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = luckyAccent.copy(alpha = if (isDarkTheme) 0.28f else 0.14f),
-                                border = BorderStroke(1.dp, luckyAccent.copy(alpha = 0.45f)),
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(text = "🎯", fontSize = 18.sp)
-                                }
-                            }
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Şanslı Öğrenci",
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Black,
-                                    color = if (isDarkTheme) Color.White else BirizNavyPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "Adil Kura Çek",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-
-                    val timerAccent = Color(0xFF2563EB)
-                    DistinctTeacherCard(
-                        accentColor = timerAccent,
-                        isDark = isDarkTheme,
-                        onClick = { onSelectSubPage(DashboardSubPage.ZAMANLAYICI) },
-                        testTag = "teacher_bento_timer",
-                        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 9.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = timerAccent.copy(alpha = if (isDarkTheme) 0.28f else 0.14f),
-                                border = BorderStroke(1.dp, timerAccent.copy(alpha = 0.45f)),
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Default.Timer,
-                                        contentDescription = null,
-                                        tint = if (isDarkTheme) Color(0xFF93C5FD) else timerAccent,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Zamanlayıcı",
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Black,
-                                    color = if (isDarkTheme) Color.White else BirizNavyPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "Etkinlik Sayacı",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // --- 5. VELİ İLETİŞİM & DUYURU MERKEZİ KARTI ---
+        // --- 5. KOMPAKT VELİ İLETİŞİM & DUYURU MERKEZİ KARTI ---
         item {
             val commAccent = Color(0xFFDB2777)
             DistinctTeacherCard(
                 accentColor = commAccent,
                 isDark = isDarkTheme,
-                testTag = "teacher_home_communication_card"
+                testTag = "teacher_home_communication_card",
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -969,26 +951,26 @@ fun TeacherHomeSubScreen(
                         modifier = Modifier.weight(1f)
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(8.dp),
                             color = commAccent.copy(alpha = if (isDarkTheme) 0.26f else 0.14f),
                             border = BorderStroke(1.dp, commAccent.copy(alpha = 0.45f)),
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier.size(28.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                Text(text = "💬", fontSize = 18.sp)
+                                Text(text = "💬", fontSize = 14.sp)
                             }
                         }
-                        Spacer(modifier = Modifier.width(10.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
                         Column {
                             Text(
                                 text = "Veli İletişim & Duyurular",
-                                fontSize = 15.sp,
+                                fontSize = 13.5.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = if (isDarkTheme) BirizDarkTextPrimary else BirizNavyPrimary
                             )
                             Text(
                                 text = "${announcements.size} Duyuru • $unreadParentMessagesCount Okunmamış Mesaj",
-                                fontSize = 12.sp,
+                                fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
                             )
@@ -998,15 +980,15 @@ fun TeacherHomeSubScreen(
                     if (unreadParentMessagesCount > 0) {
                         Spacer(modifier = Modifier.width(6.dp))
                         Surface(
-                            shape = RoundedCornerShape(9.dp),
+                            shape = RoundedCornerShape(7.dp),
                             color = BirizAmber
                         ) {
                             Text(
                                 text = "$unreadParentMessagesCount Yeni",
-                                fontSize = 10.5.sp,
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Color.White,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                             )
                         }
                     }
@@ -1014,16 +996,16 @@ fun TeacherHomeSubScreen(
 
                 val latestAnnouncement = announcements.firstOrNull()
                 if (latestAnnouncement != null) {
-                    Spacer(modifier = Modifier.height(7.dp))
+                    Spacer(modifier = Modifier.height(5.dp))
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(8.dp),
                         color = if (isDarkTheme) Color(0x450F172A) else Color.White.copy(alpha = 0.85f),
-                        border = BorderStroke(1.dp, if (isDarkTheme) BirizDarkCardBorder else commAccent.copy(alpha = 0.25f)),
+                        border = BorderStroke(0.9.dp, if (isDarkTheme) BirizDarkCardBorder else commAccent.copy(alpha = 0.25f)),
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { onSelectSubPage(DashboardSubPage.ILETISIM_DUYURULAR) }
                     ) {
-                        Column(modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp)) {
+                        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1031,7 +1013,7 @@ fun TeacherHomeSubScreen(
                             ) {
                                 Text(
                                     text = "📢 ${latestAnnouncement.title}",
-                                    fontSize = 12.sp,
+                                    fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = if (isDarkTheme) Color.White else BirizNavyPrimary,
                                     maxLines = 1,
@@ -1041,14 +1023,14 @@ fun TeacherHomeSubScreen(
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = "${latestAnnouncement.readReceipts.size} Okundu",
-                                    fontSize = 10.5.sp,
+                                    fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color(0xFF10B981)
                                 )
                             }
                             Text(
                                 text = latestAnnouncement.content,
-                                fontSize = 11.5.sp,
+                                fontSize = 11.sp,
                                 color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -1057,55 +1039,59 @@ fun TeacherHomeSubScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(6.dp))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     Button(
                         onClick = { onSelectSubPage(DashboardSubPage.ILETISIM_DUYURULAR) },
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(9.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary,
                             contentColor = if (isDarkTheme) BirizNavyDark else Color.White
                         ),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                        modifier = Modifier.weight(1f)
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(34.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Campaign,
                             contentDescription = null,
-                            modifier = Modifier.size(15.dp)
+                            modifier = Modifier.size(14.dp)
                         )
                         Spacer(modifier = Modifier.width(5.dp))
                         Text(
                             text = "Duyurular (${announcements.size})",
-                            fontSize = 12.sp,
+                            fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }
 
                     OutlinedButton(
                         onClick = { onSelectSubPage(DashboardSubPage.ILETISIM_MESAJLAR) },
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(9.dp),
                         border = BorderStroke(
-                            1.2.dp,
+                            1.1.dp,
                             if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
                         ),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                        modifier = Modifier.weight(1f)
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(34.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.ChatBubble,
                             contentDescription = null,
                             tint = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary,
-                            modifier = Modifier.size(14.dp)
+                            modifier = Modifier.size(13.dp)
                         )
                         Spacer(modifier = Modifier.width(5.dp))
                         Text(
                             text = "Veli Mesajları",
-                            fontSize = 12.sp,
+                            fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
                         )
@@ -1124,22 +1110,22 @@ private fun TeacherSectionHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 2.dp, top = 2.dp),
+            .padding(start = 2.dp, top = 1.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .width(3.5.dp)
-                .height(13.dp)
+                .width(3.dp)
+                .height(11.dp)
                 .clip(RoundedCornerShape(2.dp))
                 .background(if (isDark) BirizTurquoise else BirizNavyPrimary)
         )
-        Spacer(modifier = Modifier.width(6.dp))
+        Spacer(modifier = Modifier.width(5.dp))
         Text(
             text = title,
-            fontSize = 11.5.sp,
+            fontSize = 10.5.sp,
             fontWeight = FontWeight.ExtraBold,
-            letterSpacing = 0.7.sp,
+            letterSpacing = 0.6.sp,
             color = if (isDark) BirizTurquoise else BirizNavyPrimary
         )
     }
@@ -1152,10 +1138,10 @@ private fun DistinctTeacherCard(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
     testTag: String? = null,
-    contentPadding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+    contentPadding: PaddingValues = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
     content: @Composable () -> Unit
 ) {
-    val shape = RoundedCornerShape(15.dp)
+    val shape = RoundedCornerShape(13.dp)
     val cardBrush = if (isDark) {
         Brush.linearGradient(
             listOf(
@@ -1198,7 +1184,7 @@ private fun DistinctTeacherCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(3.dp)
+                    .height(2.5.dp)
                     .background(accentColor.copy(alpha = if (isDark) 0.88f else 0.82f))
             )
             Column(
@@ -1223,42 +1209,43 @@ private fun TeacherHeroStatPill(
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(11.dp),
+        shape = RoundedCornerShape(9.dp),
         color = Color.White.copy(alpha = 0.11f),
-        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.50f)),
+        border = BorderStroke(0.9.dp, accentColor.copy(alpha = 0.50f)),
         modifier = modifier
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.5.dp)
         ) {
             Text(
                 text = title,
-                fontSize = 10.sp,
+                fontSize = 9.5.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = Color.White.copy(alpha = 0.82f),
+                color = Color.White.copy(alpha = 0.80f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Spacer(modifier = Modifier.height(1.dp))
             Text(
                 text = buildAnnotatedString {
                     withStyle(
                         SpanStyle(
-                            fontSize = 13.5.sp,
+                            fontSize = 12.5.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = accentColor
                         )
                     ) {
                         append(value)
                     }
-                    withStyle(
-                        SpanStyle(
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = Color.White.copy(alpha = 0.88f)
-                        )
-                    ) {
-                        append(detail)
+                    if (detail.isNotEmpty()) {
+                        withStyle(
+                            SpanStyle(
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color.White.copy(alpha = 0.88f)
+                            )
+                        ) {
+                            append(detail)
+                        }
                     }
                 },
                 maxLines = 1,
@@ -1280,7 +1267,7 @@ private fun TeacherModuleBentoTile(
     modifier: Modifier = Modifier,
     testTag: String? = null
 ) {
-    val shape = RoundedCornerShape(15.dp)
+    val shape = RoundedCornerShape(13.dp)
     val tileBrush = if (isDark) {
         Brush.linearGradient(
             listOf(
@@ -1310,7 +1297,7 @@ private fun TeacherModuleBentoTile(
             .clickable { onClick() },
         shape = shape,
         color = if (isDark) Color(0xFF132240) else Color.White,
-        shadowElevation = if (isDark) 0.dp else 3.dp,
+        shadowElevation = if (isDark) 0.dp else 2.5.dp,
         border = BorderStroke(1.dp, borderColor)
     ) {
         Column(
@@ -1322,14 +1309,14 @@ private fun TeacherModuleBentoTile(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(3.dp)
+                    .height(2.5.dp)
                     .background(accentColor.copy(alpha = if (isDark) 0.90f else 0.85f))
             )
 
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 11.dp, vertical = 8.dp)
+                    .padding(horizontal = 9.dp, vertical = 7.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1337,13 +1324,13 @@ private fun TeacherModuleBentoTile(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(9.dp),
+                        shape = RoundedCornerShape(8.dp),
                         color = accentColor.copy(alpha = if (isDark) 0.28f else 0.14f),
                         border = BorderStroke(1.dp, accentColor.copy(alpha = 0.45f)),
-                        modifier = Modifier.size(30.dp)
+                        modifier = Modifier.size(26.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Text(text = emoji, fontSize = 15.sp)
+                            Text(text = emoji, fontSize = 13.5.sp)
                         }
                     }
 
@@ -1353,20 +1340,19 @@ private fun TeacherModuleBentoTile(
                     ) {
                         Text(
                             text = badgeText,
-                            fontSize = 10.sp,
+                            fontSize = 9.5.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = if (isDark) Color.White else accentColor,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            modifier = Modifier.padding(horizontal = 5.5.dp, vertical = 1.5.dp)
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(5.dp))
+                Spacer(modifier = Modifier.height(4.dp))
 
-                // 1. Büyük ve dikkat çekici başlık
                 Text(
                     text = title,
-                    fontSize = 16.5.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.Black,
                     color = if (isDark) Color.White else BirizNavyPrimary,
                     maxLines = 1,
@@ -1375,10 +1361,9 @@ private fun TeacherModuleBentoTile(
 
                 Spacer(modifier = Modifier.height(1.dp))
 
-                // 2. Mevcut bilgi / özet (tek temiz satır)
                 Text(
                     text = subtitle,
-                    fontSize = 11.5.sp,
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = if (isDark) BirizDarkTextSecondary else Color(0xFF475569),
                     maxLines = 1,

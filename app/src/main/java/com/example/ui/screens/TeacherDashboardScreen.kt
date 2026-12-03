@@ -11,12 +11,14 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,6 +35,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ChatBubble
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.EmojiEvents
@@ -82,7 +86,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -644,122 +650,217 @@ fun TeacherDashboardScreen(
                 else -> listOf(DashboardSubPage.PROFIL_AYARLARI)
             }
 
+            val subPageScrollState = rememberScrollState()
+            val subPageCoroutineScope = rememberCoroutineScope()
+            val stripSurfaceColor = if (isDarkTheme) Color(0xFF0A1428) else Color(0xFFF1F5F9)
+
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                color = if (isDarkTheme) Color(0x800B162C) else Color(0xCCFFFFFF),
-                border = BorderStroke(1.dp, if (isDarkTheme) BirizDarkCardBorder else BirizBorder)
+                color = stripSurfaceColor,
+                shadowElevation = if (isDarkTheme) 0.dp else 1.dp,
+                border = BorderStroke(0.8.dp, if (isDarkTheme) BirizDarkCardBorder else Color(0xFFDCE4EE))
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Box(
+                        modifier = Modifier.weight(1f),
+                        contentAlignment = Alignment.CenterStart
                     ) {
-                        activeCategorySubPages.forEach { subPage ->
-                            val isSelected = currentSubPage == subPage
-                            val isLocked = !hasStudents &&
-                                    subPage != DashboardSubPage.ANA_SAYFA &&
-                                    subPage != DashboardSubPage.SINIF_LISTESI &&
-                                    subPage != DashboardSubPage.PROFIL_AYARLARI
-
-                            Surface(
-                                onClick = { onSelectSubPage(subPage) },
-                                shape = RoundedCornerShape(12.dp),
-                                color = when {
-                                    isSelected -> if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
-                                    isLocked -> if (isDarkTheme) Color(0x35334E68) else Color(0xFFE2E8F0)
-                                    else -> if (isDarkTheme) Color(0x40172649) else Color(0xFFF1F5F9)
-                                },
-                                border = BorderStroke(
-                                    1.dp,
-                                    when {
-                                        isSelected -> if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
-                                        isLocked -> if (isDarkTheme) Color(0x3564748B) else Color(0xFFCBD5E1)
-                                        else -> if (isDarkTheme) Color(0x5064748B) else BirizBorder
-                                    }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(subPageScrollState)
+                                .padding(
+                                    start = if (subPageScrollState.canScrollBackward) 18.dp else 0.dp,
+                                    end = if (subPageScrollState.canScrollForward) 20.dp else 0.dp
                                 ),
-                                modifier = Modifier.testTag("menu_tab_${subPage.name.lowercase()}")
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                ) {
-                                    if (isLocked) {
-                                        Icon(
-                                            imageVector = Icons.Default.Lock,
-                                            contentDescription = "Kilitli",
-                                            tint = if (isDarkTheme) Color(0xFFCBD5E1) else Color(0xFF475569),
-                                            modifier = Modifier.size(12.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                    }
-                                    Text(
-                                        text = subPage.title,
-                                        fontSize = 12.sp,
-                                        fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            activeCategorySubPages.forEach { subPage ->
+                                val isSelected = currentSubPage == subPage
+                                val isLocked = !hasStudents &&
+                                        subPage != DashboardSubPage.ANA_SAYFA &&
+                                        subPage != DashboardSubPage.SINIF_LISTESI &&
+                                        subPage != DashboardSubPage.PROFIL_AYARLARI
+
+                                Surface(
+                                    onClick = { onSelectSubPage(subPage) },
+                                    shape = RoundedCornerShape(9.dp),
+                                    color = when {
+                                        isSelected -> if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
+                                        isLocked -> if (isDarkTheme) Color(0x35334E68) else Color(0xFFE2E8F0)
+                                        else -> if (isDarkTheme) Color(0xFF152542) else Color.White
+                                    },
+                                    shadowElevation = when {
+                                        isSelected -> if (isDarkTheme) 0.dp else 2.dp
+                                        isLocked -> 0.dp
+                                        else -> if (isDarkTheme) 0.dp else 1.dp
+                                    },
+                                    border = BorderStroke(
+                                        width = if (isSelected) 1.dp else 0.9.dp,
                                         color = when {
-                                            isSelected -> if (isDarkTheme) BirizNavyDark else Color.White
-                                            isLocked -> if (isDarkTheme) Color(0xFFCBD5E1) else Color(0xFF475569)
-                                            else -> if (isDarkTheme) Color.White else BirizNavyPrimary
+                                            isSelected -> if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
+                                            isLocked -> if (isDarkTheme) Color(0x3564748B) else Color(0xFFCBD5E1)
+                                            else -> if (isDarkTheme) Color(0x6564748B) else Color(0xFFCBD5E1)
                                         }
-                                    )
-                                    if (subPage == DashboardSubPage.KITAPLIK_ISTEKLER && pendingLibraryRequestsCount > 0) {
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = BirizError
-                                        ) {
-                                            Text(
-                                                text = if (pendingLibraryRequestsCount > 99) "99+" else pendingLibraryRequestsCount.toString(),
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                color = Color.White,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                    ),
+                                    modifier = Modifier.testTag("menu_tab_${subPage.name.lowercase()}")
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.5.dp)
+                                    ) {
+                                        if (isLocked) {
+                                            Icon(
+                                                imageVector = Icons.Default.Lock,
+                                                contentDescription = "Kilitli",
+                                                tint = if (isDarkTheme) Color(0xFFCBD5E1) else Color(0xFF475569),
+                                                modifier = Modifier.size(11.dp)
                                             )
+                                            Spacer(modifier = Modifier.width(3.dp))
                                         }
-                                    }
-                                    if (subPage == DashboardSubPage.ILETISIM_DUYURULAR && unreadTeacherAnnouncementsCount > 0) {
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = BirizAmber
-                                        ) {
-                                            Text(
-                                                text = CommunicationBadgeHelper.formatBadgeLabel(unreadTeacherAnnouncementsCount),
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                color = Color.White,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                                            )
+                                        Text(
+                                            text = subPage.title,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Bold,
+                                            color = when {
+                                                isSelected -> if (isDarkTheme) BirizNavyDark else Color.White
+                                                isLocked -> if (isDarkTheme) Color(0xFFCBD5E1) else Color(0xFF475569)
+                                                else -> if (isDarkTheme) Color.White else BirizNavyPrimary
+                                            }
+                                        )
+                                        if (subPage == DashboardSubPage.KITAPLIK_ISTEKLER && pendingLibraryRequestsCount > 0) {
+                                            Spacer(modifier = Modifier.width(5.dp))
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = BirizError
+                                            ) {
+                                                Text(
+                                                    text = if (pendingLibraryRequestsCount > 99) "99+" else pendingLibraryRequestsCount.toString(),
+                                                    fontSize = 9.5.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = Color.White,
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 0.5.dp)
+                                                )
+                                            }
                                         }
-                                    }
-                                    if (subPage == DashboardSubPage.ILETISIM_MESAJLAR && unreadParentMessagesCount > 0) {
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = Color(0xFF10B981)
-                                        ) {
-                                            Text(
-                                                text = CommunicationBadgeHelper.formatBadgeLabel(unreadParentMessagesCount),
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                color = Color.White,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                                            )
+                                        if (subPage == DashboardSubPage.ILETISIM_DUYURULAR && unreadTeacherAnnouncementsCount > 0) {
+                                            Spacer(modifier = Modifier.width(5.dp))
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = BirizAmber
+                                            ) {
+                                                Text(
+                                                    text = CommunicationBadgeHelper.formatBadgeLabel(unreadTeacherAnnouncementsCount),
+                                                    fontSize = 9.5.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = Color.White,
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 0.5.dp)
+                                                )
+                                            }
+                                        }
+                                        if (subPage == DashboardSubPage.ILETISIM_MESAJLAR && unreadParentMessagesCount > 0) {
+                                            Spacer(modifier = Modifier.width(5.dp))
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = Color(0xFF10B981)
+                                            ) {
+                                                Text(
+                                                    text = CommunicationBadgeHelper.formatBadgeLabel(unreadParentMessagesCount),
+                                                    fontSize = 9.5.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = Color.White,
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 0.5.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 }
                             }
+                        }
+
+                        // Sol kaydırma göstergesi (şerit sola kaydırılabiliyorsa belirir)
+                        if (subPageScrollState.canScrollBackward) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.CenterStart)
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            listOf(stripSurfaceColor, stripSurfaceColor.copy(alpha = 0.85f), Color.Transparent)
+                                        )
+                                    )
+                                    .padding(end = 6.dp)
+                            ) {
+                                Surface(
+                                    onClick = {
+                                        subPageCoroutineScope.launch {
+                                            subPageScrollState.animateScrollBy(-220f)
+                                        }
+                                    },
+                                    shape = CircleShape,
+                                    color = if (isDarkTheme) Color(0xFF1E3A5F) else Color.White,
+                                    border = BorderStroke(1.dp, if (isDarkTheme) BirizTurquoise.copy(alpha = 0.5f) else Color(0xFF94A3B8)),
+                                    shadowElevation = if (isDarkTheme) 0.dp else 2.dp,
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .testTag("subpage_strip_scroll_left")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Default.ChevronLeft,
+                                            contentDescription = "Sola Kaydır",
+                                            tint = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
+
+                        // Sağ kaydırma göstergesi (şerit sağa kaydırılabiliyorsa belirir)
+                        if (subPageScrollState.canScrollForward) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.CenterEnd)
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            listOf(Color.Transparent, stripSurfaceColor.copy(alpha = 0.85f), stripSurfaceColor)
+                                        )
+                                    )
+                                    .padding(start = 8.dp)
+                            ) {
+                                Surface(
+                                    onClick = {
+                                        subPageCoroutineScope.launch {
+                                            subPageScrollState.animateScrollBy(220f)
+                                        }
+                                    },
+                                    shape = CircleShape,
+                                    color = if (isDarkTheme) Color(0xFF1E3A5F) else Color.White,
+                                    border = BorderStroke(1.dp, if (isDarkTheme) BirizTurquoise.copy(alpha = 0.5f) else Color(0xFF94A3B8)),
+                                    shadowElevation = if (isDarkTheme) 0.dp else 2.dp,
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .testTag("subpage_strip_scroll_right")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Default.ChevronRight,
+                                            contentDescription = "Sağa Kaydır",
+                                            tint = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
 
                         // İletişim sekmesinde Duyurular/Mesajlar butonlarının hemen yanında:
                         // Bilgi baloncuğu ikonu (ⓘ) + Kompakt Punto (A⁻ / A⁺) kontrolü
