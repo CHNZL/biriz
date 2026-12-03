@@ -28,10 +28,10 @@ object AppUserGuideContent {
             "Sınıf listesi, oturma planı, yıldızlar sınıfı, kitaplık okuma takibi, günlük testler, turnuvalar, duyuru-anket ve güvenli mesajlaşma araçlarının tamamı tek çatı altında sunulur."
 
     val LATEST_HIGHLIGHTS: List<String> = listOf(
+        "Günün Soruları ekranına Çoktan Seçmeli, Doğru/Yanlış ve Kısa Cevap türlerini destekleyen Excel (.xlsx) şablon indirme ve toplu soru yükleme eklendi.",
         "Günün Soruları ekranında kamera veya galeriden fotoğraf seçerek soru ve şıkları doğrudan cihaz üzerinden hızlıca metne aktarma eklendi.",
         "Haftalık Ders Programında güne özel ders saatleri hem uygulamada hem Akıllı Tahta ekranında anlık senkronize çalışır.",
-        "Akıllı Tahta Kitaplık ve Okuma Kayıtları listeleri tüm kayıtları gösterecek şekilde kaydırılabilir hale getirildi.",
-        "Duyuru Detayı okunma raporları en yeni okuyandan eskiye doğru sıralanır; Kılavuz PDF olarak indirilebilir."
+        "Akıllı Tahta Kitaplık ve Okuma Kayıtları listeleri tüm kayıtları gösterecek şekilde kaydırılabilir hale getirildi."
     )
 
     data class GuideFeatureItem(
@@ -134,8 +134,8 @@ object AppUserGuideContent {
                     description = "Okuma, sınav veya grup etkinliği sürelerini görsel geri sayım sayacı ile kolayca yönetebilirsiniz."
                 ),
                 GuideFeatureItem(
-                    heading = "Günlük Test (Mini Sınav) ve Fotoğraftan Soru Tarama",
-                    description = "Öğretmenler günlük konu pekiştirme sorularını elle yazarak veya test sayfasının fotoğrafını çekip/galeriden seçerek hızlıca metne aktarabilir; öğrenciler veli panelindeki Günlük Test bölümünden soruları çözerek anlık geri bildirim ve başarı takibi alabilir."
+                    heading = "Günlük Test (Mini Sınav), Excel'den Yükleme ve Fotoğraftan Tarama",
+                    description = "Öğretmenler günlük konu pekiştirme sorularını elle yazabilir, hazır Excel (.xlsx) şablonunu indirip Çoktan Seçmeli, Doğru/Yanlış ve Kısa Cevap türlerinde topluca yükleyebilir veya test sayfasının fotoğrafını seçerek hızlıca metne aktarabilir; öğrenciler veli panelindeki Günlük Test bölümünden soruları çözerek anlık geri bildirim ve başarı takibi alabilir."
                 ),
                 GuideFeatureItem(
                     heading = "Akıllı Tahta Yansıtma",

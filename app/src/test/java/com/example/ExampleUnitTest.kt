@@ -5920,6 +5920,98 @@ class ExampleUnitTest {
     assertFalse(rows[3].second)
     assertNull(rows[3].third)
   }
+
+  @Test
+  fun testDailyQuizExcelTemplateRoundTripAndAllQuestionTypes() {
+    // 1. İki sekmeli .xlsx şablonunu üret ve tekrar ayrıştır (Kılavuz sekmesi karışmamalı)
+    val xlsxBytes = com.example.util.DailyQuizExcelHelper.writeTemplateXlsxBytes()
+    assertTrue("XLSX bytes must start with ZIP signature PK", xlsxBytes.size > 100 && xlsxBytes[0] == 'P'.code.toByte() && xlsxBytes[1] == 'K'.code.toByte())
+
+    val rawRows = com.example.util.DailyQuizExcelHelper.parseXlsxBytes(xlsxBytes)
+    val parsed = com.example.util.DailyQuizExcelHelper.parseSpreadsheetRows(
+      rows = rawRows,
+      defaultCategoryId = "matematik",
+      defaultStarReward = 1,
+      sourceFileName = "biriz_gunun_sorulari_sablonu.xlsx"
+    )
+
+    assertTrue("Template must have zero skipped rows: ${parsed.skippedRows}", parsed.skippedRows.isEmpty())
+    assertEquals("Template must parse exactly 4 sample questions across all 3 types", 4, parsed.items.size)
+
+    // Soru 1: 4 şıklı Çoktan Seçmeli
+    val q1 = parsed.items[0].question
+    assertEquals(com.example.data.model.DailyQuestionType.MULTIPLE_CHOICE, q1.type)
+    assertEquals(4, q1.options.size)
+    assertEquals("7", q1.options.firstOrNull { it.id == q1.correctOptionId }?.text)
+    assertEquals("hayat_bilgisi", q1.categoryId)
+    assertEquals(1, q1.starReward)
+    assertTrue(q1.explanation.contains("7 gündür"))
+
+    // Soru 2: 3 şıklı Çoktan Seçmeli (D boş bırakılmış, sütunlar kaymamalı)
+    val q2 = parsed.items[1].question
+    assertEquals(com.example.data.model.DailyQuestionType.MULTIPLE_CHOICE, q2.type)
+    assertEquals(3, q2.options.size)
+    assertEquals("42", q2.options.firstOrNull { it.id == q2.correctOptionId }?.text)
+    assertEquals("matematik", q2.categoryId)
+    assertEquals(2, q2.starReward)
+
+    // Soru 3: Doğru / Yanlış (A-D şık sütunları boş; Doğru Cevap, Ders ve Yıldız kaymamalı)
+    val q3 = parsed.items[2].question
+    assertEquals(com.example.data.model.DailyQuestionType.TRUE_FALSE, q3.type)
+    assertEquals(2, q3.options.size)
+    assertEquals("Doğru", q3.options.firstOrNull { it.id == q3.correctOptionId }?.text)
+    assertEquals("fen_bilimleri", q3.categoryId)
+    assertEquals(1, q3.starReward)
+
+    // Soru 4: Kısa Cevap (A-D şık sütunları boş; cevap, Ders ve Yıldız kaymamalı)
+    val q4 = parsed.items[3].question
+    assertEquals(com.example.data.model.DailyQuestionType.SHORT_ANSWER, q4.type)
+    assertTrue(q4.options.isEmpty())
+    assertNull(q4.correctOptionId)
+    assertEquals("Ankara", q4.correctTextAnswer)
+    assertEquals("sosyal_bilgiler", q4.categoryId)
+    assertEquals(2, q4.starReward)
+
+    // 2. Noktalı virgüllü Türkçe CSV, kısaltmalar (ÇS, D/Y, KC), yıldız sınırlama ve hatalı satır atlama testi
+    val csv = """
+      Soru Türü;Soru Metni;A Şıkkı;B Şıkkı;C Şıkkı;D Şıkkı;Doğru Cevap;Ders / Kategori;Yıldız;Açıklama
+      ÇS;3 x 4 kaçtır?;10;12;14;;12;Mat;15;Çarpım tablosu
+      D/Y;Su 100 derecede donar.;;;;;Yanlış;Fen;;0 derecede donar
+      KC;Alfabemizde kaç harf vardır?;;;;;29;Türkçe;3;
+      ÇS;Tek şıklı bozuk soru;Sadece A;;;;A;Matematik;1;
+    """.trimIndent()
+
+    val csvRows = com.example.util.DailyQuizExcelHelper.parseCsvBytes(csv.toByteArray(Charsets.UTF_8))
+    val csvParsed = com.example.util.DailyQuizExcelHelper.parseSpreadsheetRows(
+      rows = csvRows,
+      defaultCategoryId = "hayat_bilgisi",
+      defaultStarReward = 2
+    )
+
+    assertEquals(3, csvParsed.items.size)
+    assertEquals(1, csvParsed.skippedRows.size)
+
+    // ÇS metinle eşleşen cevap + yıldız max 10'a kırpılmalı
+    val c1 = csvParsed.items[0].question
+    assertEquals(com.example.data.model.DailyQuestionType.MULTIPLE_CHOICE, c1.type)
+    assertEquals("12", c1.options.firstOrNull { it.id == c1.correctOptionId }?.text)
+    assertEquals("matematik", c1.categoryId)
+    assertEquals(10, c1.starReward)
+
+    // D/Y Yanlış + boş yıldız varsayılana düşmeli
+    val c2 = csvParsed.items[1].question
+    assertEquals(com.example.data.model.DailyQuestionType.TRUE_FALSE, c2.type)
+    assertEquals("Yanlış", c2.options.firstOrNull { it.id == c2.correctOptionId }?.text)
+    assertEquals("fen_bilimleri", c2.categoryId)
+    assertEquals(2, c2.starReward)
+
+    // KC
+    val c3 = csvParsed.items[2].question
+    assertEquals(com.example.data.model.DailyQuestionType.SHORT_ANSWER, c3.type)
+    assertEquals("29", c3.correctTextAnswer)
+    assertEquals("turkce", c3.categoryId)
+    assertEquals(3, c3.starReward)
+  }
 }
 
 

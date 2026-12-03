@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -69,17 +70,22 @@ import com.example.data.model.DailyQuizQuestion
 import com.example.data.model.QuizMediaAsset
 import com.example.data.model.StarCategory
 import com.example.ui.components.DailyQuizDatePickerCard
+import com.example.ui.components.DailyQuizExcelActionDialog
+import com.example.ui.components.DailyQuizExcelPreviewDialog
 import com.example.ui.components.QuizAudioPlayerChip
 import com.example.ui.components.QuizMediaPickerActionBar
 import com.example.ui.components.QuizPhotoAttachmentView
 import com.example.util.DailyQuizAiParser
 import com.example.util.DailyQuizAnalyticsHelper
+import com.example.util.DailyQuizExcelHelper
 import com.example.util.DailyQuizScannerViewModel
 import com.example.util.QuizMediaHelper
 import com.example.util.QuizScanUiState
 import com.example.util.ScannedQuizQuestionDraft
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 
@@ -172,6 +178,13 @@ fun TeacherDailyQuizEditorScreen(
     var showScanSourceDialog by remember { mutableStateOf(false) }
     var pendingScanCameraUri by remember { mutableStateOf<Uri?>(null) }
     var pendingScanCameraFile by remember { mutableStateOf<File?>(null) }
+
+    // Excel şablon indirme & toplu soru içe aktarma durumları
+    var showExcelActionDialog by remember { mutableStateOf(false) }
+    var isParsingExcel by remember { mutableStateOf(false) }
+    var excelErrorMessage by remember { mutableStateOf<String?>(null) }
+    var lastExportedExcelTemplate by remember { mutableStateOf<DailyQuizExcelHelper.ExcelTemplateExportResult?>(null) }
+    var excelPreviewResult by remember { mutableStateOf<DailyQuizExcelHelper.DailyQuizExcelParseResult?>(null) }
 
     var recordingTarget by remember { mutableStateOf<MediaAttachTarget?>(null) }
     var recordingSeconds by remember { mutableIntStateOf(0) }
@@ -347,6 +360,68 @@ fun TeacherDailyQuizEditorScreen(
             else Toast.makeText(context, "Ses kaydı başlatılamadı.", Toast.LENGTH_SHORT).show()
         } else if (!granted) {
             Toast.makeText(context, "Sesli soru eklemek için mikrofon izni gereklidir.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // 5) Excel / CSV soru listesi seçici (sıfır depolama izni)
+    val excelDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        isParsingExcel = true
+        excelErrorMessage = null
+        coroutineScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                DailyQuizExcelHelper.parseExcelFile(
+                    context = context,
+                    uri = uri,
+                    defaultCategoryId = defaultCategoryId,
+                    defaultStarReward = defaultStarReward
+                )
+            }
+            isParsingExcel = false
+            result.onSuccess { parsed ->
+                showExcelActionDialog = false
+                excelErrorMessage = null
+                excelPreviewResult = parsed
+            }.onFailure { err ->
+                excelErrorMessage = err.localizedMessage ?: "Excel dosyası okunamadı."
+                showExcelActionDialog = true
+            }
+        }
+    }
+
+    fun launchExcelFilePicker() {
+        excelErrorMessage = null
+        excelDocumentLauncher.launch(
+            arrayOf(
+                DailyQuizExcelHelper.XLSX_MIME,
+                "application/vnd.ms-excel",
+                "text/csv",
+                "text/comma-separated-values",
+                "text/plain",
+                "application/octet-stream"
+            )
+        )
+    }
+
+    fun handleDownloadExcelTemplate() {
+        excelErrorMessage = null
+        coroutineScope.launch {
+            val exportRes = withContext(Dispatchers.IO) {
+                runCatching { DailyQuizExcelHelper.downloadTemplateExcel(context) }
+            }
+            exportRes.onSuccess { res ->
+                lastExportedExcelTemplate = res
+                val msg = if (res.savedToDownloads) {
+                    "Şablon İndirilenler/BIRIZ klasörüne kaydedildi."
+                } else {
+                    "Excel şablonu hazırlandı; açabilir veya paylaşabilirsiniz."
+                }
+                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+            }.onFailure { err ->
+                excelErrorMessage = "Şablon indirilemedi: ${err.localizedMessage ?: "Bilinmeyen hata"}"
+            }
         }
     }
 
@@ -672,6 +747,10 @@ fun TeacherDailyQuizEditorScreen(
                         onShuffleChange = { shuffleOptions = it },
                         isDarkTheme = isDarkTheme,
                         onOpenAiScanner = { openScanDialogFor(null) },
+                        onOpenExcelImport = {
+                            excelErrorMessage = null
+                            showExcelActionDialog = true
+                        },
                         onContinueToQuestions = {
                             coroutineScope.launch { pagerState.animateScrollToPage(1) }
                         }
@@ -718,6 +797,10 @@ fun TeacherDailyQuizEditorScreen(
                         isDarkTheme = isDarkTheme,
                         onAddEmptyQuestion = { addEmptyQuestionAndScroll() },
                         onOpenAiScanner = { openScanDialogFor(null) },
+                        onOpenExcelImport = {
+                            excelErrorMessage = null
+                            showExcelActionDialog = true
+                        },
                         onSaveQuiz = { validateAndSave() }
                     )
                 }
@@ -980,6 +1063,80 @@ fun TeacherDailyQuizEditorScreen(
         QuizScanUiState.Idle -> Unit
     }
 
+    // --- EXCEL ŞABLON İNDİRME & DOSYA SEÇME DİYALOĞU ---
+    if (showExcelActionDialog) {
+        DailyQuizExcelActionDialog(
+            isDarkTheme = isDarkTheme,
+            isParsing = isParsingExcel,
+            errorMessage = excelErrorMessage,
+            lastExportedTemplate = lastExportedExcelTemplate,
+            onDownloadTemplate = { handleDownloadExcelTemplate() },
+            onOpenTemplate = {
+                val uri = lastExportedExcelTemplate?.uri
+                if (uri != null) {
+                    DailyQuizExcelHelper.openExcelUri(context, uri)
+                }
+            },
+            onShareTemplate = {
+                coroutineScope.launch {
+                    val sharePair = withContext(Dispatchers.IO) {
+                        runCatching { DailyQuizExcelHelper.generateShareableTemplateExcel(context) }.getOrNull()
+                    }
+                    if (sharePair != null) {
+                        DailyQuizExcelHelper.shareExcelUri(context, sharePair.first)
+                    } else {
+                        Toast.makeText(context, "Şablon paylaşılamadı.", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+            onPickExcelFile = { launchExcelFilePicker() },
+            onDismiss = { showExcelActionDialog = false }
+        )
+    }
+
+    // --- EXCEL SORU LİSTESİ ÖNİZLEME & AKTARMA DİYALOĞU ---
+    val previewExcel = excelPreviewResult
+    if (previewExcel != null) {
+        DailyQuizExcelPreviewDialog(
+            parseResult = previewExcel,
+            isDarkTheme = isDarkTheme,
+            onDismiss = { excelPreviewResult = null },
+            onPickAnotherFile = {
+                excelPreviewResult = null
+                launchExcelFilePicker()
+            },
+            onConfirmImport = { importedQuestions ->
+                if (importedQuestions.isNotEmpty()) {
+                    val isSingleEmptyBlank = questions.size == 1 &&
+                        questions.first().prompt.isBlank() &&
+                        questions.first().imageMediaId == null &&
+                        questions.first().audioMediaId == null &&
+                        questions.first().options.all { it.text.isBlank() }
+
+                    val jumpToPage = if (isSingleEmptyBlank) {
+                        questions = importedQuestions
+                        1
+                    } else {
+                        val startIndex = questions.size
+                        questions = questions + importedQuestions
+                        startIndex + 1
+                    }
+                    validationError = null
+                    excelPreviewResult = null
+                    Toast.makeText(
+                        context,
+                        "${importedQuestions.size} soru Excel'den aktarıldı!",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    coroutineScope.launch {
+                        delay(50L)
+                        pagerState.animateScrollToPage(jumpToPage.coerceAtMost(questions.size))
+                    }
+                }
+            }
+        )
+    }
+
     // --- KATEGORİ SEÇİCİ DİYALOĞU ---
     val pickerMode = categoryPickerMode
     if (pickerMode != null) {
@@ -1095,6 +1252,7 @@ private fun SettingsDeckCard(
     onShuffleChange: (Boolean) -> Unit,
     isDarkTheme: Boolean,
     onOpenAiScanner: () -> Unit,
+    onOpenExcelImport: () -> Unit,
     onContinueToQuestions: () -> Unit
 ) {
     val cardBg = if (isDarkTheme) Color(0xFF1E293B) else Color.White
@@ -1175,6 +1333,55 @@ private fun SettingsDeckCard(
                             text = "Sayfa fotoğrafı çekin; soru ve şıklar kartlara otomatik dolsun!",
                             fontSize = 11.5.sp,
                             color = Color.White.copy(alpha = 0.9f)
+                        )
+                    }
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = Color.White)
+                }
+            }
+
+            // Excel'den Toplu Soru Yükleme & Şablon İndirme Bannerı
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = Color.Transparent,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(
+                        Brush.horizontalGradient(listOf(Color(0xFF047857), Color(0xFF10B981)))
+                    )
+                    .clickable(onClick = onOpenExcelImport)
+                    .testTag("settings_excel_import_banner")
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.2f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.TableChart,
+                            contentDescription = "Excel ile soru yükle",
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Excel'den Soru Yükle / Şablon",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White
+                        )
+                        Text(
+                            text = "Çoktan Seçmeli, Doğru/Yanlış ve Kısa Cevap şablonunu indirip yükleyin",
+                            fontSize = 11.5.sp,
+                            color = Color.White.copy(alpha = 0.92f)
                         )
                     }
                     Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = Color.White)
@@ -1762,6 +1969,7 @@ private fun AddOrScanFinalDeckCard(
     isDarkTheme: Boolean,
     onAddEmptyQuestion: () -> Unit,
     onOpenAiScanner: () -> Unit,
+    onOpenExcelImport: () -> Unit,
     onSaveQuiz: () -> Unit
 ) {
     val cardBg = if (isDarkTheme) Color(0xFF1E293B) else Color.White
@@ -1835,6 +2043,44 @@ private fun AddOrScanFinalDeckCard(
                             text = "Fotoğraftan 1 veya birden fazla soruyu ve şıklarını otomatik çıkar",
                             fontSize = 12.sp,
                             color = Color.White.copy(alpha = 0.9f)
+                        )
+                    }
+                }
+            }
+
+            // 1b) Excel'den Toplu Soru Yükle / Şablon İndir
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = Color.Transparent,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Brush.horizontalGradient(listOf(Color(0xFF047857), Color(0xFF10B981))))
+                    .clickable(onClick = onOpenExcelImport)
+                    .testTag("final_card_excel_import_button")
+            ) {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.TableChart,
+                        contentDescription = "Excel ile soru yükle",
+                        tint = Color.White,
+                        modifier = Modifier.size(28.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Excel'den Soru Yükle / Şablon",
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White
+                        )
+                        Text(
+                            text = "Şablonu indirip üç soru türünde toplu soru yükleyin",
+                            fontSize = 12.sp,
+                            color = Color.White.copy(alpha = 0.92f)
                         )
                     }
                 }
