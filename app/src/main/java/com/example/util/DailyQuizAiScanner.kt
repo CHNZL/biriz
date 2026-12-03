@@ -12,27 +12,31 @@ import com.example.data.model.DailyQuizOption
 import com.example.data.model.DailyQuizQuestion
 import com.example.data.model.StarCategory
 import com.google.firebase.Firebase
+import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.QuotaExceededException
+import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.Schema
+import com.google.firebase.ai.type.ServerException
+import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
-import com.google.firebase.appcheck.FirebaseAppCheck
+import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 
 /**
  * Yapay zekanın test/çalışma sayfası fotoğrafından çıkardığı tekil soru taslağı.
@@ -240,15 +244,29 @@ object DailyQuizAiParser {
 }
 
 /**
- * Firebase AI Logic (Gemini 3.5 Flash-Lite) ile test/çalışma sayfası fotoğrafından
- * soruyu çözmeye uğraşmadan yalnızca soru metnini, şıkları ve ders kategorisini saniyeler içinde çıkaran ViewModel.
+ * Firebase AI Logic (Gemini 4 Hydrogen + Gemini 3.5 Flash-Lite otomatik yedekli) ile
+ * test/çalışma sayfası fotoğrafından yalnızca soru metnini, şıkları ve ders kategorisini çıkaran ViewModel.
  */
 class DailyQuizScannerViewModel : ViewModel() {
 
     companion object {
         private const val TAG = "DailyQuizAiScanner"
-        private const val APP_CHECK_TIMEOUT_MS = 15_000L
-        private const val SCAN_TIMEOUT_MS = 45_000L
+        private const val PRIMARY_TIMEOUT_MS = 25_000L
+        private const val FALLBACK_TIMEOUT_MS = 35_000L
+
+        private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
+        private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
+        private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
+            "unavailable",
+            "overloaded",
+            "high demand",
+            "resource exhausted",
+            "resource_exhausted",
+            "quota",
+            "rate limit",
+            "too many requests",
+            "deadline exceeded"
+        )
     }
 
     private val allowedCategoryIds = listOf(
@@ -298,17 +316,26 @@ class DailyQuizScannerViewModel : ViewModel() {
         )
     }
 
-    // Ultra-hızlı Flash-Lite model + 0.0 sıcaklık: soru çözmeden anında OCR/ayrıştırma
-    private val scannerModel by lazy {
+    private fun createScannerModel(modelName: String, level: ThinkingLevel): GenerativeModel =
         Firebase.ai.generativeModel(
-            modelName = "gemini-3.5-flash-lite",
+            modelName = modelName,
             generationConfig = generationConfig {
                 temperature = 0.0f
-                maxOutputTokens = 1024
+                maxOutputTokens = 4096
                 responseMimeType = "application/json"
                 responseSchema = scanSchema
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = level
+                }
             }
         )
+
+    private val primaryScannerModel by lazy {
+        createScannerModel(modelName = "gemini-4-hydrogen", level = ThinkingLevel.LOW)
+    }
+
+    private val fallbackScannerModel by lazy {
+        createScannerModel(modelName = "gemini-3.5-flash-lite", level = ThinkingLevel.MINIMAL)
     }
 
     private val _scanState = MutableStateFlow<QuizScanUiState>(QuizScanUiState.Idle)
@@ -357,16 +384,39 @@ class DailyQuizScannerViewModel : ViewModel() {
         }
     }
 
-    private suspend fun awaitAppCheckTokenFast(): String =
-        suspendCancellableCoroutine { cont ->
-            FirebaseAppCheck.getInstance().getAppCheckToken(false)
-                .addOnSuccessListener { result ->
-                    if (cont.isActive) cont.resume(result.token)
-                }
-                .addOnFailureListener { exc ->
-                    if (cont.isActive) cont.resumeWithException(exc)
-                }
+    private fun isTransientAiFailure(e: Exception): Boolean {
+        if (e is RequestTimeoutException || e is QuotaExceededException) {
+            return true
         }
+        if (e is ServerException) {
+            val message = e.message.orEmpty().lowercase()
+            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
+                return false
+            }
+            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
+                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
+        }
+        return false
+    }
+
+    private suspend fun <T> runWithFallback(
+        block: suspend (GenerativeModel) -> T
+    ): T {
+        try {
+            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primaryScannerModel) }
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "Primary scanner model timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back", e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!isTransientAiFailure(e)) {
+                throw e
+            }
+            Log.w(TAG, "Primary scanner model hit transient error; falling back", e)
+        }
+        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackScannerModel) }
+    }
 
     private suspend fun analyzeBitmapInternal(
         bitmap: Bitmap,
@@ -374,32 +424,9 @@ class DailyQuizScannerViewModel : ViewModel() {
         singleQuestionHint: Boolean
     ) {
         try {
-            // Adım 1: App Check güvenlik belirtecini hızlıca doğrula (takılırsa 15 sn'de net bilgi ver)
-            _scanState.value = QuizScanUiState.Scanning("Güvenlik doğrulaması yapılıyor...")
-            try {
-                withTimeout(APP_CHECK_TIMEOUT_MS) {
-                    awaitAppCheckTokenFast()
-                }
-            } catch (e: TimeoutCancellationException) {
-                Log.e(TAG, "App Check token alımı 15 sn'de zaman aşımına uğradı", e)
-                _scanState.value = QuizScanUiState.Error(
-                    "Güvenlik doğrulaması (App Check / reCAPTCHA) 15 saniyede yanıt vermedi. " +
-                        "İnternet bağlantınızı ve Google Play Hizmetleri'ni kontrol edip tekrar deneyin."
-                )
-                return
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e(TAG, "App Check token alımı başarısız", e)
-                val raw = e.localizedMessage ?: "Bilinmeyen doğrulama hatası"
-                _scanState.value = QuizScanUiState.Error(
-                    "Güvenlik doğrulaması (App Check) alınamadı.\n\nTeknik detay: $raw"
-                )
-                return
-            }
-
-            // Adım 2: Soruyu çözmeden yalnızca metin ve şıkları hızlıca oku
-            _scanState.value = QuizScanUiState.Scanning("Soru ve şıklar hızlıca okunuyor...")
+            // Firebase.ai SDK App Check belirtecini dahili olarak yönetir; manuel ön kontrol
+            // çağırmak "Too many attempts." kilitlenmesine yol açabildiği için doğrudan tarama başlatılır.
+            _scanState.value = QuizScanUiState.Scanning("Soru ve şıklar okunuyor...")
 
             val scopeInstruction = if (singleQuestionHint) {
                 "Fotoğraftaki soruyu (birden fazla net soru varsa en fazla 6 soruyu) çıkar."
@@ -419,17 +446,23 @@ class DailyQuizScannerViewModel : ViewModel() {
                 - hasVisualDiagram: Soru bir şekle/tabloya/grafiğe bakmayı gerektiriyorsa true yap.
             """.trimIndent()
 
-            val response = withTimeout(SCAN_TIMEOUT_MS) {
-                scannerModel.generateContent(
-                    content {
-                        image(bitmap)
-                        text(instructionText)
-                    }
-                )
+            val promptContent = content {
+                image(bitmap)
+                text(instructionText)
             }
 
-            val rawJson = response.text
-            if (rawJson.isNullOrBlank()) {
+            val rawJson = runWithFallback { model ->
+                val buffer = StringBuilder()
+                model.generateContentStream(promptContent).collect { chunk ->
+                    val delta = chunk.text
+                    if (!delta.isNullOrEmpty()) {
+                        buffer.append(delta)
+                    }
+                }
+                buffer.toString()
+            }
+
+            if (rawJson.isBlank()) {
                 _scanState.value = QuizScanUiState.Error("Fotoğraftan metin çıkarılamadı. Lütfen daha aydınlık ve net bir fotoğraf deneyin.")
                 return
             }
@@ -447,7 +480,7 @@ class DailyQuizScannerViewModel : ViewModel() {
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "Test sayfası tarama zaman aşımına uğradı", e)
             _scanState.value = QuizScanUiState.Error(
-                "Soru okuma 45 saniyeyi aştı. Fotoğrafı daha yakından çekerek veya internet bağlantınızı kontrol ederek tekrar deneyin."
+                "Soru okuma zaman aşımına uğradı. Fotoğrafı daha yakından çekerek veya internet bağlantınızı kontrol ederek tekrar deneyin."
             )
         } catch (e: CancellationException) {
             throw e
@@ -456,6 +489,8 @@ class DailyQuizScannerViewModel : ViewModel() {
             val rawMsg = e.localizedMessage?.takeIf { it.isNotBlank() } ?: "Bilinmeyen hata"
             val lower = rawMsg.lowercase()
             val friendlyMessage = when {
+                lower.contains("too many attempts") ->
+                    "Güvenlik doğrulaması geçici olarak bekleme süresine girdi. Lütfen uygulamayı tamamen kapatıp 1-2 dakika sonra yeniden açarak tekrar deneyin.\n\nTeknik detay: $rawMsg"
                 lower.contains("app check") || lower.contains("attestation") || lower.contains("token") || lower.contains("403") ->
                     "Güvenlik doğrulaması (App Check) tamamlanamadı. İnternet bağlantınızı ve Google Play Hizmetleri'ni kontrol edip tekrar deneyin.\n\nTeknik detay: $rawMsg"
                 lower.contains("network") || lower.contains("unable to resolve host") || lower.contains("connection") ->

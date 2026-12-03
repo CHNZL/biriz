@@ -59,6 +59,9 @@ private fun resolveRecaptchaSiteKey(context: Context): String? {
     return context.getString(resId).trim().takeIf { it.isNotEmpty() }
 }
 
+@Volatile
+private var installedProviderMode: AppCheckProviderMode? = null
+
 /**
  * Firebase AI Logic çağrıları için zorunlu App Check yapılandırması.
  * MainActivity.onCreate() içinde setContent, ViewModel ve tüm Firebase işlemlerinden ÖNCE çağrılır.
@@ -74,14 +77,20 @@ fun configureAppCheck(context: Context, intent: Intent?) {
         val metaPrefs = context.getSharedPreferences(META_PREFS_NAME, Context.MODE_PRIVATE)
         val hadHarnessToken = metaPrefs.getBoolean(KEY_HARNESS_TOKEN_INJECTED, false)
 
-        when (
-            resolveAppCheckProviderMode(
-                isDebugBuild = BuildConfig.DEBUG,
-                debugTokenFromIntent = debugToken,
-                hadHarnessTokenPreviously = hadHarnessToken,
-                recaptchaSiteKey = recaptchaSiteKey
-            )
-        ) {
+        val targetMode = resolveAppCheckProviderMode(
+            isDebugBuild = BuildConfig.DEBUG,
+            debugTokenFromIntent = debugToken,
+            hadHarnessTokenPreviously = hadHarnessToken,
+            recaptchaSiteKey = recaptchaSiteKey
+        )
+
+        // Kamera/galeri dönüşünde Activity yeniden oluştuğunda aynı sağlayıcıyı tekrar kurup
+        // fazladan token isteği tetiklemeyi önle (yeni Intent debug token gelirse her zaman güncelle).
+        if (targetMode != AppCheckProviderMode.DEBUG_WITH_INTENT_TOKEN && installedProviderMode == targetMode) {
+            return
+        }
+
+        when (targetMode) {
             AppCheckProviderMode.DEBUG_WITH_INTENT_TOKEN -> {
                 val persistenceKey = FirebaseApp.getInstance().persistenceKey
                 val prefs = context.getSharedPreferences(
@@ -98,6 +107,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                 FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
                     DebugAppCheckProviderFactory.getInstance()
                 )
+                installedProviderMode = targetMode
                 Log.d(TAG, "App Check debug secret configured from Intent; DebugAppCheckProviderFactory installed.")
             }
 
@@ -105,6 +115,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                 FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
                     DebugAppCheckProviderFactory.getInstance()
                 )
+                installedProviderMode = targetMode
                 Log.d(TAG, "Reusing persisted harness debug token; DebugAppCheckProviderFactory installed.")
             }
 
@@ -113,6 +124,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                 FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
                     RecaptchaAppCheckProviderFactory.getInstance(siteKey)
                 )
+                installedProviderMode = targetMode
                 Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
             }
 
@@ -120,6 +132,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                 FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
                     DebugAppCheckProviderFactory.getInstance()
                 )
+                installedProviderMode = targetMode
                 Log.w(TAG, "No debug token and no recaptcha_site_key found; falling back to DebugAppCheckProviderFactory.")
             }
 
