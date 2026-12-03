@@ -18,7 +18,7 @@ object AppUserGuideContent {
     /**
      * Kılavuzun son güncellenme tarihi. İlk sayfada ve PDF kapağında görünür.
      */
-    const val LAST_UPDATED_DATE = "3 Aralık 2026"
+    const val LAST_UPDATED_DATE = "4 Aralık 2026"
 
     val appVersionLabel: String
         get() = "v${BuildConfig.VERSION_NAME}"
@@ -28,10 +28,10 @@ object AppUserGuideContent {
             "Sınıf listesi, oturma planı, yıldızlar sınıfı, kitaplık okuma takibi, günlük testler, turnuvalar, duyuru-anket ve güvenli mesajlaşma araçlarının tamamı tek çatı altında sunulur."
 
     val LATEST_HIGHLIGHTS: List<String> = listOf(
-        "Duyuru Detayı sayfası sadeleştirildi; Okunma ve Teslim Raporu üst çubuktaki Rapor butonunda toplandı.",
-        "Okunma raporlarında okuyan veliler en yeni okuyandan eskiye doğru sıralanır.",
-        "Veliler ve öğrenciler Kitaplık bölümünden bitirdikleri ve yeni başladıkları kitapları tarih girerek işaretleyebilir.",
-        "Tanıtım ve Kullanım Kılavuzu artık uygulama içinden her ekranda okunabilir ve PDF olarak indirilebilir."
+        "Günün Soruları ekranında kamera veya galeriden fotoğraf seçerek soru ve şıkları doğrudan cihaz üzerinden hızlıca metne aktarma eklendi.",
+        "Haftalık Ders Programında güne özel ders saatleri hem uygulamada hem Akıllı Tahta ekranında anlık senkronize çalışır.",
+        "Akıllı Tahta Kitaplık ve Okuma Kayıtları listeleri tüm kayıtları gösterecek şekilde kaydırılabilir hale getirildi.",
+        "Duyuru Detayı okunma raporları en yeni okuyandan eskiye doğru sıralanır; Kılavuz PDF olarak indirilebilir."
     )
 
     data class GuideFeatureItem(
@@ -134,8 +134,8 @@ object AppUserGuideContent {
                     description = "Okuma, sınav veya grup etkinliği sürelerini görsel geri sayım sayacı ile kolayca yönetebilirsiniz."
                 ),
                 GuideFeatureItem(
-                    heading = "Günlük Test (Mini Sınav)",
-                    description = "Öğretmenler günlük konu pekiştirme soruları hazırlayıp yayınlayabilir; öğrenciler veli panelindeki Günlük Test bölümünden soruları çözerek anlık geri bildirim ve başarı takibi alabilir."
+                    heading = "Günlük Test (Mini Sınav) ve Fotoğraftan Soru Tarama",
+                    description = "Öğretmenler günlük konu pekiştirme sorularını elle yazarak veya test sayfasının fotoğrafını çekip/galeriden seçerek hızlıca metne aktarabilir; öğrenciler veli panelindeki Günlük Test bölümünden soruları çözerek anlık geri bildirim ve başarı takibi alabilir."
                 ),
                 GuideFeatureItem(
                     heading = "Akıllı Tahta Yansıtma",

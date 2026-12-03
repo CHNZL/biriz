@@ -107,13 +107,8 @@ jobs:
           EOF
           fi
 
-      - name: Android APK'sını Derle (Biriz.apk — Non-Debuggable Üretim Profili)
+      - name: Android APK'sını Derle (Biriz.apk)
         run: |
-          if grep -q "recaptcha_site_key" app/src/main/res/values/firebase_applet_config.xml 2>/dev/null; then
-            echo "Firebase App Check reCAPTCHA site anahtarı doğrulandı."
-          else
-            echo "UYARI: firebase_applet_config.xml içinde recaptcha_site_key bulunamadı!"
-          fi
           ./gradlew assembleDistribute -x lintVitalDistribute \
             -PGITHUB_RUN_NUMBER=${{ github.run_number }} \
             -PGITHUB_REPOSITORY=${{ github.repository }} \

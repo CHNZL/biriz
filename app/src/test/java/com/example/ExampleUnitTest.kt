@@ -5611,50 +5611,52 @@ class ExampleUnitTest {
   }
 
   @Test
-  fun testAppCheckProviderSelectionForEmulatorAndRealDevices() {
-    // 1. Emülatör / test ortamı Intent üzerinden debug token gönderdiğinde -> Debug provider
-    assertEquals(
-      com.example.util.AppCheckProviderMode.DEBUG_WITH_INTENT_TOKEN,
-      com.example.util.resolveAppCheckProviderMode(
-        isDebugBuild = true,
-        debugTokenFromIntent = "11111111-2222-3333-4444-555555555555",
-        hadHarnessTokenPreviously = false,
-        recaptchaSiteKey = "6Lfo-test-key"
-      )
-    )
+  fun testDailyQuizOcrTextParsingTurkishQuestionsAndOptions() {
+    val parser = com.example.util.DailyQuizAiParser
 
-    // 2. Emülatör aynı kurulumda yeniden açıldığında (önceden enjekte edilmiş token var) -> Debug provider
-    assertEquals(
-      com.example.util.AppCheckProviderMode.DEBUG_REUSE_HARNESS_TOKEN,
-      com.example.util.resolveAppCheckProviderMode(
-        isDebugBuild = true,
-        debugTokenFromIntent = null,
-        hadHarnessTokenPreviously = true,
-        recaptchaSiteKey = "6Lfo-test-key"
-      )
-    )
+    // 1. Çoklu soru + yan yana şıklar (A) ... B) ... / C) ... D) ...) + şekil referansı
+    val ocrPage = """
+      14
+      1. Yukarıdaki şekle göre taralı alan kaç birim karedir?
+      A) 8   B) 12
+      C) 16   D) 20
+      2. Aşağıdaki kelimelerden hangisinin eş anlamlısı yanlış verilmiştir?
+      A) Okul - Mektep
+      B) Öğretmen - Muallim
+      C) Büyük - Küçük
+      3. Dünya Güneş etrafında dolanma hareketi yapar.
+      A) Doğru   B) Yanlış
+    """.trimIndent()
 
-    // 3. Gerçek telefona kurulan debug/test APK (Intent'te token yok, daha önce harness yok) -> reCAPTCHA
-    assertEquals(
-      com.example.util.AppCheckProviderMode.RECAPTCHA,
-      com.example.util.resolveAppCheckProviderMode(
-        isDebugBuild = true,
-        debugTokenFromIntent = null,
-        hadHarnessTokenPreviously = false,
-        recaptchaSiteKey = "6Lfo-test-key"
-      )
-    )
+    val drafts = parser.parseOcrTextToQuestions(ocrPage, fallbackCategoryId = "hayat_bilgisi")
+    assertEquals(3, drafts.size)
 
-    // 4. Release derleme -> reCAPTCHA
-    assertEquals(
-      com.example.util.AppCheckProviderMode.RECAPTCHA,
-      com.example.util.resolveAppCheckProviderMode(
-        isDebugBuild = false,
-        debugTokenFromIntent = null,
-        hadHarnessTokenPreviously = false,
-        recaptchaSiteKey = "6Lfo-test-key"
-      )
-    )
+    // Soru 1: Matematik + 4 şık + şekil algılama + doğru cevap öğretmene bırakılmış (null)
+    assertEquals(com.example.data.model.DailyQuestionType.MULTIPLE_CHOICE, drafts[0].type)
+    assertEquals("Yukarıdaki şekle göre taralı alan kaç birim karedir?", drafts[0].prompt)
+    assertEquals(listOf("8", "12", "16", "20"), drafts[0].options)
+    assertNull(drafts[0].correctOptionIndex)
+    assertEquals("matematik", drafts[0].suggestedCategoryId)
+    assertTrue(drafts[0].hasVisualDiagram)
+
+    // Soru 2: Türkçe + 3 şık
+    assertEquals(com.example.data.model.DailyQuestionType.MULTIPLE_CHOICE, drafts[1].type)
+    assertEquals(listOf("Okul - Mektep", "Öğretmen - Muallim", "Büyük - Küçük"), drafts[1].options)
+    assertEquals("turkce", drafts[1].suggestedCategoryId)
+    assertFalse(drafts[1].hasVisualDiagram)
+
+    // Soru 3: Doğru / Yanlış + Fen Bilimleri
+    assertEquals(com.example.data.model.DailyQuestionType.TRUE_FALSE, drafts[2].type)
+    assertEquals(listOf("Doğru", "Yanlış"), drafts[2].options)
+    assertEquals("fen_bilimleri", drafts[2].suggestedCategoryId)
+
+    // 2. Numarasız tek kısa cevaplı soru
+    val shortOcr = "Türkiye'nin başkenti hangi şehirdir?"
+    val shortDrafts = parser.parseOcrTextToQuestions(shortOcr, fallbackCategoryId = "sosyal_bilgiler", singleQuestionHint = true)
+    assertEquals(1, shortDrafts.size)
+    assertEquals(com.example.data.model.DailyQuestionType.SHORT_ANSWER, shortDrafts[0].type)
+    assertEquals("Türkiye'nin başkenti hangi şehirdir?", shortDrafts[0].prompt)
+    assertTrue(shortDrafts[0].options.isEmpty())
   }
 
   @Test

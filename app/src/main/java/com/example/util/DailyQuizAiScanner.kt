@@ -3,6 +3,8 @@ package com.example.util
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
@@ -11,43 +13,37 @@ import com.example.data.model.DailyQuestionType
 import com.example.data.model.DailyQuizOption
 import com.example.data.model.DailyQuizQuestion
 import com.example.data.model.StarCategory
-import com.google.firebase.Firebase
-import com.google.firebase.ai.GenerativeModel
-import com.google.firebase.ai.ai
-import com.google.firebase.ai.type.QuotaExceededException
-import com.google.firebase.ai.type.RequestTimeoutException
-import com.google.firebase.ai.type.Schema
-import com.google.firebase.ai.type.ServerException
-import com.google.firebase.ai.type.ThinkingLevel
-import com.google.firebase.ai.type.content
-import com.google.firebase.ai.type.generationConfig
-import com.google.firebase.ai.type.thinkingConfig
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.Text
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 import java.util.UUID
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlin.math.abs
 
 /**
- * Yapay zekanın test/çalışma sayfası fotoğrafından çıkardığı tekil soru taslağı.
- * Öğretmen doğru cevabı kendisi işaretleyeceği için tarama yalnızca hızlı metin/şık ayrıştırması yapar.
+ * Test veya çalışma sayfası fotoğrafından cihaz içi metin okuma (OCR) ile çıkarılan tekil soru taslağı.
+ * Öğretmen doğru cevabı kendisi işaretleyeceği için correctOptionIndex varsayılan olarak null bırakılır.
  */
 data class ScannedQuizQuestionDraft(
     val tempId: String,
     val type: DailyQuestionType,
     val prompt: String,
     val options: List<String>,
-    val correctOptionIndex: Int? = null, // Öğretmen kendisi işaretler (null)
+    val correctOptionIndex: Int? = null,
     val correctTextAnswer: String = "",
     val suggestedCategoryId: String,
     val explanation: String = "",
@@ -69,10 +65,74 @@ sealed interface QuizScanUiState {
  * saf iş mantığı yardımcısı (birim testlerine açık).
  */
 object DailyQuizAiParser {
-    // 1024px: Basılı test metinleri için cam gibi net, aynı zamanda ~%60 daha küçük ve hızlı yükleme
-    private const val MAX_VISION_EDGE_PX = 1024
+    // 1600px: Basılı Türkçe test metinlerindeki noktalı harfleri (ğ, ü, ş, ı, İ, ö, ç) net okumak için ideal
+    private const val MAX_VISION_EDGE_PX = 1600
+    private const val MAX_EXTRACTED_QUESTIONS = 6
+    private val TR_LOCALE = Locale("tr", "TR")
 
-    private val OPTION_PREFIX_REGEX = Regex("^\\s*[A-Ea-e][).:\\-]\\s*")
+    private val OPTION_PREFIX_REGEX = Regex("^\\s*(?:\\(([A-Ea-e])\\)|([A-Ea-e])\\s*[).:\\-])\\s*")
+
+    // Satır başında tekil şık: A) ..., B. ..., C: ..., D- ..., (A) ...
+    private val LINE_START_OPTION_REGEX = Regex(
+        "^\\s*(?:\\(([A-Da-d])\\)|([A-Da-d])\\s*[).:\\-])\\s*(.*)$"
+    )
+
+    // Aynı satırda yan yana şıklar: "A) 12   B) 16   C) 20   D) 24"
+    private val INLINE_OPTION_MARKER_REGEX = Regex(
+        "(?:^|\\s{2,}|(?<=\\s))(?:\\(([A-Da-d])\\)|([A-Da-d])\\s*[).:\\-])\\s+"
+    )
+
+    // Soru numarası başlangıcı: "1. ...", "2) ...", "3- ...", "Soru 1: ...", "1. Soru ..."
+    private val QUESTION_NUMBER_REGEX = Regex(
+        "^\\s*(?:(?:[Ss]oru\\s+)?(\\d{1,2})\\s*[.)\\-:]\\s*(?:[Ss]oru\\s*[:.\\-]?\\s*)?)(.+)$"
+    )
+
+    // Yalnızca sayfa numarası / tek karakter gürültü filtresi
+    private val LONE_PAGE_NUMBER_REGEX = Regex("^\\s*[-–—]?\\s*\\d{1,3}\\s*[-–—]?\\s*$")
+
+    private val VISUAL_DIAGRAM_KEYWORDS = listOf(
+        "şekle", "şekilde", "şekli", "grafiğe", "grafikte", "grafik",
+        "tabloya", "tabloda", "tablo", "görsele", "görselde", "görseli",
+        "resme", "resimde", "resmi", "yukarıdaki", "yandaki", "aşağıdaki şekil",
+        "şemaya", "şemada", "haritaya", "haritada", "taralı"
+    )
+
+    private val CATEGORY_KEYWORDS: Map<String, List<String>> = mapOf(
+        "matematik" to listOf(
+            "sayı", "rakam", "toplam", "fark", "çarpım", "çarpma", "bölme", "bölüm", "kalan",
+            "kesir", "payda", "üçgen", "kare", "dikdörtgen", "çevre", "alan", "birim kare",
+            "açı", "simetri", "saat", "dakika", "metre", "santimetre", "kilometre", "litre",
+            "kilogram", "gram", "lira", "kuruş", "örün", "basamak", "onluk", "birlik", "yüzlük"
+        ),
+        "turkce" to listOf(
+            "cümle", "kelime", "sözcük", "eş anlam", "zıt anlam", "eş sesli", "noktalama",
+            "nokta", "virgül", "soru işareti", "ünlem", "hece", "ünlü harf", "ünsüz",
+            "paragraf", "metne göre", "parçada", "atasözü", "deyim", "hikaye", "şiir",
+            "dörtlük", "kıta", "yazım yanlışı", "büyük harf", "alfabetik", "özel isim"
+        ),
+        "fen_bilimleri" to listOf(
+            "madde", "katı", "sıvı", "gaz", "güneş", "dünya", "gezegen", "dönme", "dolanma",
+            "elektrik", "devre", "ampul", "pil", "ışık", "gölge", "ses kaynağı", "kuvvet",
+            "mıknatıs", "duyu organ", "besin", "vitamin", "protein", "karbonhidrat", "solunum",
+            "iskelet", "kas", "bitki", "hayvan", "canlı", "cansız", "geri dönüşüm", "kayaç", "fosil"
+        ),
+        "hayat_bilgisi" to listOf(
+            "trafik", "yaya", "kaldırım", "komşu", "aile", "akraba", "kroki", "yön", "pusula",
+            "mevsim", "sağlık", "temizlik", "diş", "bayram", "cumhuriyet", "atatürk", "okul kural",
+            "acil durum", "112", "itfaiye", "tasarruf", "bilinçli tüketici", "doğal afet", "deprem"
+        ),
+        "sosyal_bilgiler" to listOf(
+            "harita", "ölçek", "tarih", "kültür", "miras", "milli mücadele", "kurtuluş",
+            "tüketici", "bütçe", "üretim", "dağıtım", "tüketim", "hak", "sorumluluk",
+            "vatandaş", "belediye", "vali", "kaymakam", "coğrafya", "iklim", "yeryüzü şekil",
+            "nüfus", "ekonomi", "teknoloji", "icat"
+        ),
+        "ingilizce" to listOf(
+            "what is", "where is", "how many", "how old", "choose the", "complete the",
+            "hello", "good morning", "pencil", "classroom", "color", "colour", "number",
+            "english", "answer the question", "which one", "is this", "are you"
+        )
+    )
 
     fun cleanOptionText(raw: String): String {
         return raw.trim().replace(OPTION_PREFIX_REGEX, "").trim()
@@ -89,8 +149,289 @@ object DailyQuizAiParser {
         return byName?.id ?: StarCategory.findById(fallbackCategoryId).id
     }
 
+    fun inferCategoryId(text: String, fallbackCategoryId: String): String {
+        val lower = text.lowercase(TR_LOCALE)
+        var bestCategory: String? = null
+        var bestScore = 0
+        for ((catId, keywords) in CATEGORY_KEYWORDS) {
+            var score = 0
+            for (kw in keywords) {
+                if (lower.contains(kw)) score++
+            }
+            if (catId == "matematik" && Regex("\\d+\\s*[+\\-×x÷/=]\\s*\\d+").containsMatchIn(lower)) {
+                score += 2
+            }
+            if (score > bestScore) {
+                bestScore = score
+                bestCategory = catId
+            }
+        }
+        return if (bestScore >= 1 && bestCategory != null) {
+            resolveValidCategoryId(bestCategory, fallbackCategoryId)
+        } else {
+            StarCategory.findById(fallbackCategoryId).id
+        }
+    }
+
+    fun detectVisualDiagramReference(prompt: String): Boolean {
+        val lower = prompt.lowercase(TR_LOCALE)
+        return VISUAL_DIAGRAM_KEYWORDS.any { lower.contains(it) }
+    }
+
     /**
-     * Gemini structured JSON yanıtını (responseSchema) ScannedQuizQuestionDraft listesine dönüştürür.
+     * Satır içi yan yana yazılmış şıkları ("A) 12   B) 16   C) 20   D) 24") ayrı şıklara böler.
+     * En az 1 şık işareti bulunursa (letter -> text) listesi döndürür; yoksa null.
+     */
+    internal fun splitLineIntoOptions(line: String): List<Pair<Char, String>>? {
+        val trimmed = line.trim()
+        if (trimmed.isEmpty()) return null
+
+        val matches = INLINE_OPTION_MARKER_REGEX.findAll(trimmed).toList()
+        if (matches.isEmpty()) {
+            val single = LINE_START_OPTION_REGEX.matchEntire(trimmed) ?: return null
+            val letter = (single.groupValues[1].ifEmpty { single.groupValues[2] }).uppercase().firstOrNull()
+                ?: return null
+            val text = single.groupValues[3].trim()
+            return listOf(letter to text)
+        }
+
+        // İlk şıktan önce anlamlı bir soru metni varsa bu satır şık satırı değildir (yalnızca başlangıç şıkkıysa böl)
+        val firstMatch = matches.first()
+        if (firstMatch.range.first > 0) {
+            // Eğer satırın sonuna doğru en az 2 ardışık şık (örn. A) ... B) ...) yoksa normal metin say
+            val lettersFound = matches.mapNotNull { m ->
+                (m.groupValues[1].ifEmpty { m.groupValues[2] }).uppercase().firstOrNull()
+            }
+            val looksLikeInlineOptions = lettersFound.size >= 2 && lettersFound.first() == 'A'
+            if (!looksLikeInlineOptions) return null
+        }
+
+        val parsed = mutableListOf<Pair<Char, String>>()
+        for (idx in matches.indices) {
+            val m = matches[idx]
+            val letter = (m.groupValues[1].ifEmpty { m.groupValues[2] }).uppercase().firstOrNull() ?: continue
+            val contentStart = m.range.last + 1
+            val contentEnd = if (idx + 1 < matches.size) matches[idx + 1].range.first else trimmed.length
+            val value = trimmed.substring(contentStart, contentEnd).trim()
+            parsed.add(letter to value)
+        }
+        return parsed.takeIf { it.isNotEmpty() }
+    }
+
+    /**
+     * Cihaz içi ML Kit OCR çıktısındaki ham satırlardan Türkçe test sorularını ve şıkları ayrıştırır.
+     */
+    fun parseOcrTextToQuestions(
+        rawText: String,
+        fallbackCategoryId: String = "matematik",
+        singleQuestionHint: Boolean = false
+    ): List<ScannedQuizQuestionDraft> {
+        val rawLines = rawText
+            .replace("\r\n", "\n")
+            .replace('\r', '\n')
+            .split('\n')
+            .map { it.trim().replace(Regex("[\\t ]+"), " ") }
+            .filter { it.isNotBlank() }
+
+        if (rawLines.isEmpty()) return emptyList()
+
+        // Başta/sonda tek başına duran sayfa numaralarını temizle
+        val cleanedLines = rawLines.filterIndexed { index, line ->
+            val isEdge = index == 0 || index == rawLines.lastIndex
+            !(isEdge && LONE_PAGE_NUMBER_REGEX.matches(line))
+        }
+        if (cleanedLines.isEmpty()) return emptyList()
+
+        data class MutableQuestionBlock(
+            var questionNumber: Int? = null,
+            val promptLines: MutableList<String> = mutableListOf(),
+            val options: MutableList<Pair<Char, StringBuilder>> = mutableListOf()
+        ) {
+            fun hasContent(): Boolean = promptLines.isNotEmpty() || options.isNotEmpty()
+        }
+
+        val blocks = mutableListOf<MutableQuestionBlock>()
+        var current = MutableQuestionBlock()
+
+        fun flushCurrent() {
+            if (current.hasContent()) {
+                blocks.add(current)
+                current = MutableQuestionBlock()
+            }
+        }
+
+        for (line in cleanedLines) {
+            // 1. Önce satırın başında/içinde şık var mı kontrol et
+            val inlineOptions = splitLineIntoOptions(line)
+            if (inlineOptions != null) {
+                val firstMatchIdx = INLINE_OPTION_MARKER_REGEX.find(line)?.range?.first ?: 0
+                if (firstMatchIdx > 0) {
+                    val prefixText = line.substring(0, firstMatchIdx).trim()
+                    if (prefixText.isNotBlank()) {
+                        if (current.options.isNotEmpty()) {
+                            flushCurrent()
+                        }
+                        val qMatch = QUESTION_NUMBER_REGEX.matchEntire(prefixText)
+                        if (qMatch != null) {
+                            current.questionNumber = qMatch.groupValues[1].toIntOrNull()
+                            current.promptLines.add(qMatch.groupValues[2].trim())
+                        } else {
+                            current.promptLines.add(prefixText)
+                        }
+                    }
+                }
+
+                // Eğer önceki soruda zaten A ve B şıkkı toplandıysa ve tekrar A şıkkı geldiyse yeni soru başlar
+                val firstLetter = inlineOptions.first().first
+                if (firstLetter == 'A' && current.options.size >= 2 && !singleQuestionHint) {
+                    flushCurrent()
+                }
+
+                for ((letter, optText) in inlineOptions) {
+                    val existingIdx = current.options.indexOfFirst { it.first == letter }
+                    if (existingIdx >= 0 && current.options.size >= 2 && letter == 'A' && !singleQuestionHint) {
+                        flushCurrent()
+                        current.options.add(letter to StringBuilder(optText))
+                    } else if (existingIdx >= 0) {
+                        if (optText.isNotBlank()) {
+                            if (current.options[existingIdx].second.isNotEmpty()) {
+                                current.options[existingIdx].second.append(' ')
+                            }
+                            current.options[existingIdx].second.append(optText)
+                        }
+                    } else {
+                        current.options.add(letter to StringBuilder(optText))
+                    }
+                }
+                continue
+            }
+
+            // 2. Yeni soru numarası kontrolü ("1. ...", "2) ...", "Soru 3: ...")
+            val qMatch = QUESTION_NUMBER_REGEX.matchEntire(line)
+            if (qMatch != null) {
+                val parsedNum = qMatch.groupValues[1].toIntOrNull()
+                val restText = qMatch.groupValues[2].trim()
+                val looksLikeDecimalOrDate = restText.firstOrNull()?.isDigit() == true &&
+                    line.trim().matches(Regex("^\\d{1,2}\\.\\d+.*"))
+                val looksLikeOrdinalInSentence = current.options.isEmpty() &&
+                    current.promptLines.isNotEmpty() &&
+                    parsedNum != null &&
+                    (current.questionNumber == null || parsedNum != current.questionNumber!! + 1) &&
+                    !current.promptLines.last().trimEnd().let { it.endsWith("?") || it.endsWith(".") || it.endsWith(":") }
+
+                val shouldStartNewBlock = !looksLikeDecimalOrDate && !looksLikeOrdinalInSentence && (
+                    !current.hasContent() ||
+                        current.options.isNotEmpty() ||
+                        (!singleQuestionHint && parsedNum != null && current.questionNumber != null && parsedNum == current.questionNumber!! + 1)
+                    )
+
+                if (shouldStartNewBlock) {
+                    if (current.hasContent() && !singleQuestionHint) {
+                        flushCurrent()
+                    }
+                    if (current.questionNumber == null) {
+                        current.questionNumber = parsedNum
+                    }
+                    if (restText.isNotBlank()) {
+                        current.promptLines.add(restText)
+                    }
+                    continue
+                }
+            }
+
+            // 3. Şıklar zaten başladıysa: uzun şık devam satırı mı yoksa yeni soru mu?
+            if (current.options.isNotEmpty()) {
+                val isLikelyNewQuestionStart = !singleQuestionHint &&
+                    current.options.size >= 3 &&
+                    line.length >= 18 &&
+                    (line.endsWith("?") || line.first().isUpperCase())
+                if (isLikelyNewQuestionStart) {
+                    flushCurrent()
+                    current.promptLines.add(line)
+                } else {
+                    val lastOpt = current.options.last().second
+                    if (lastOpt.isNotEmpty()) lastOpt.append(' ')
+                    lastOpt.append(line)
+                }
+            } else {
+                current.promptLines.add(line)
+            }
+        }
+        flushCurrent()
+
+        val result = mutableListOf<ScannedQuizQuestionDraft>()
+        val limitedBlocks = if (singleQuestionHint) {
+            blocks.take(MAX_EXTRACTED_QUESTIONS)
+        } else {
+            blocks.take(MAX_EXTRACTED_QUESTIONS)
+        }
+
+        for ((index, block) in limitedBlocks.withIndex()) {
+            val prompt = block.promptLines
+                .joinToString(" ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+
+            val cleanedOptions = block.options
+                .map { cleanOptionText(it.second.toString()) }
+                .filter { it.isNotBlank() }
+                .take(4)
+
+            if (prompt.isBlank() && cleanedOptions.isEmpty()) continue
+
+            val isTrueFalse = isTrueFalseQuestion(prompt, cleanedOptions)
+            val questionType = when {
+                isTrueFalse -> DailyQuestionType.TRUE_FALSE
+                cleanedOptions.size >= 2 -> DailyQuestionType.MULTIPLE_CHOICE
+                else -> DailyQuestionType.SHORT_ANSWER
+            }
+
+            val finalOptions = when (questionType) {
+                DailyQuestionType.TRUE_FALSE -> listOf("Doğru", "Yanlış")
+                DailyQuestionType.SHORT_ANSWER -> emptyList()
+                DailyQuestionType.MULTIPLE_CHOICE -> cleanedOptions
+            }
+
+            val fullTextForCategory = "$prompt ${finalOptions.joinToString(" ")}"
+            val suggestedCategory = inferCategoryId(fullTextForCategory, fallbackCategoryId)
+            val hasDiagram = detectVisualDiagramReference(prompt)
+
+            result.add(
+                ScannedQuizQuestionDraft(
+                    tempId = "scan_${index}_${UUID.randomUUID().toString().take(6)}",
+                    type = questionType,
+                    prompt = prompt.ifBlank { "Fotoğraftan okunan ${index + 1}. soru" },
+                    options = finalOptions,
+                    correctOptionIndex = null,
+                    correctTextAnswer = "",
+                    suggestedCategoryId = suggestedCategory,
+                    explanation = "",
+                    hasVisualDiagram = hasDiagram
+                )
+            )
+        }
+
+        return result
+    }
+
+    private fun isTrueFalseQuestion(prompt: String, options: List<String>): Boolean {
+        if (options.size == 2) {
+            val normalized = options.map { it.lowercase(TR_LOCALE).trim() }.toSet()
+            if (normalized == setOf("doğru", "yanlış") || normalized == setOf("d", "y")) {
+                return true
+            }
+        }
+        if (options.isEmpty()) {
+            val lowerPrompt = prompt.lowercase(TR_LOCALE)
+            if (lowerPrompt.contains("(d/y)") || lowerPrompt.contains("doğru / yanlış") || lowerPrompt.contains("doğru-yanlış")) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /**
+     * Yapılandırılmış JSON soru listesini ScannedQuizQuestionDraft listesine dönüştürür.
      */
     fun parseScannedQuestionsJson(
         rawJson: String,
@@ -220,8 +561,35 @@ object DailyQuizAiParser {
         return Bitmap.createScaledBitmap(source, targetW, targetH, true)
     }
 
+    private fun readExifRotationDegrees(context: Context, uri: Uri): Int {
+        return try {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                val exif = ExifInterface(stream)
+                when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                    ExifInterface.ORIENTATION_ROTATE_90 -> 90
+                    ExifInterface.ORIENTATION_ROTATE_180 -> 180
+                    ExifInterface.ORIENTATION_ROTATE_270 -> 270
+                    else -> 0
+                }
+            } ?: 0
+        } catch (_: Exception) {
+            0
+        }
+    }
+
+    private fun rotateBitmapIfNeeded(bitmap: Bitmap, degrees: Int): Bitmap {
+        if (degrees == 0) return bitmap
+        val matrix = Matrix().apply { postRotate(degrees.toFloat()) }
+        return try {
+            Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        } catch (_: Exception) {
+            bitmap
+        }
+    }
+
     fun decodeBitmapFromUriForVision(context: Context, uri: Uri, maxEdge: Int = MAX_VISION_EDGE_PX): Bitmap? {
         return try {
+            val rotationDegrees = readExifRotationDegrees(context, uri)
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             context.contentResolver.openInputStream(uri)?.use {
                 BitmapFactory.decodeStream(it, null, bounds)
@@ -235,107 +603,83 @@ object DailyQuizAiParser {
             val raw = context.contentResolver.openInputStream(uri)?.use {
                 BitmapFactory.decodeStream(it, null, decodeOpts)
             } ?: return null
-            scaleBitmapForVision(raw, maxEdge)
+            val scaled = scaleBitmapForVision(raw, maxEdge)
+            rotateBitmapIfNeeded(scaled, rotationDegrees)
         } catch (e: Exception) {
-            Log.e("DailyQuizAiScanner", "Görsel taranmak üzere okunamadı: ${e.message}", e)
+            Log.e("DailyQuizOcrScanner", "Görsel taranmak üzere okunamadı: ${e.message}", e)
             null
         }
+    }
+
+    /**
+     * ML Kit Text çıktısındaki satırları görsel koordinatlarına göre yukarıdan aşağıya,
+     * aynı yatay satırdaki yan yana şıkları ise soldan sağa doğru sıraya dizer.
+     */
+    fun extractSpaciallyOrderedText(visionText: Text): String {
+        val lines = visionText.textBlocks.flatMap { it.lines }
+        if (lines.isEmpty()) return visionText.text
+
+        val linesWithBox = lines.mapNotNull { line ->
+            val box = line.boundingBox
+            if (box != null && line.text.isNotBlank()) line to box else null
+        }
+        if (linesWithBox.isEmpty()) return visionText.text
+
+        val heights = linesWithBox.map { it.second.height().coerceAtLeast(1) }.sorted()
+        val medianHeight = heights[heights.size / 2].toFloat().coerceAtLeast(12f)
+        val sameRowTolerance = medianHeight * 0.58f
+
+        val sortedByTop = linesWithBox.sortedWith(compareBy({ it.second.centerY() }, { it.second.left }))
+        val rows = mutableListOf<MutableList<Pair<Text.Line, android.graphics.Rect>>>()
+
+        for (item in sortedByTop) {
+            val itemCenterY = item.second.centerY().toFloat()
+            val matchingRow = rows.firstOrNull { row ->
+                val rowCenterY = row.map { it.second.centerY() }.average().toFloat()
+                abs(itemCenterY - rowCenterY) <= sameRowTolerance
+            }
+            if (matchingRow != null) {
+                matchingRow.add(item)
+            } else {
+                rows.add(mutableListOf(item))
+            }
+        }
+
+        return rows
+            .sortedBy { row -> row.map { it.second.centerY() }.average() }
+            .joinToString("\n") { row ->
+                val ordered = row.sortedBy { it.second.left }
+                val sb = StringBuilder()
+                for (i in ordered.indices) {
+                    val (line, rect) = ordered[i]
+                    if (i > 0) {
+                        val prevRight = ordered[i - 1].second.right
+                        val horizontalGap = rect.left - prevRight
+                        if (horizontalGap > medianHeight * 0.75f) {
+                            sb.append("   ")
+                        } else {
+                            sb.append(' ')
+                        }
+                    }
+                    sb.append(line.text.trim())
+                }
+                sb.toString().trim()
+            }
     }
 }
 
 /**
- * Firebase AI Logic (Gemini 4 Hydrogen + Gemini 3.5 Flash-Lite otomatik yedekli) ile
- * test/çalışma sayfası fotoğrafından yalnızca soru metnini, şıkları ve ders kategorisini çıkaran ViewModel.
+ * Cihaz içi Google ML Kit Metin Tanıma (OCR) ile test/çalışma sayfası fotoğrafından
+ * internet veya sunucu doğrulaması gerektirmeden soru metnini ve şıkları okuyan ViewModel.
  */
 class DailyQuizScannerViewModel : ViewModel() {
 
     companion object {
-        private const val TAG = "DailyQuizAiScanner"
-        private const val PRIMARY_TIMEOUT_MS = 25_000L
-        private const val FALLBACK_TIMEOUT_MS = 35_000L
-
-        private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
-        private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
-        private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
-            "unavailable",
-            "overloaded",
-            "high demand",
-            "resource exhausted",
-            "resource_exhausted",
-            "quota",
-            "rate limit",
-            "too many requests",
-            "deadline exceeded"
-        )
+        private const val TAG = "DailyQuizOcrScanner"
     }
 
-    private val allowedCategoryIds = listOf(
-        "matematik",
-        "turkce",
-        "fen_bilimleri",
-        "hayat_bilgisi",
-        "sosyal_bilgiler",
-        "ingilizce",
-        "gorsel_sanatlar",
-        "muzik",
-        "beden_egitimi",
-        "kitap_kurdu",
-        "ogretmen_ozel"
-    )
-
-    // Yalnızca hızlı metin/şık ayrıştırma şeması — soru çözme veya açıklama üretimi yok!
-    private val scanSchema by lazy {
-        Schema.obj(
-            properties = mapOf(
-                "questions" to Schema.array(
-                    items = Schema.obj(
-                        properties = mapOf(
-                            "questionType" to Schema.enumeration(
-                                values = listOf("MULTIPLE_CHOICE", "TRUE_FALSE", "SHORT_ANSWER"),
-                                description = "Soru türü"
-                            ),
-                            "prompt" to Schema.string(
-                                description = "Sorunun temiz Türkçe metni (başında soru numarası olmadan)"
-                            ),
-                            "options" to Schema.array(
-                                items = Schema.string(),
-                                description = "Şık metinleri (başında A), B), C), D) harfleri OLMADAN, en fazla 4 şık)"
-                            ),
-                            "suggestedCategoryId" to Schema.enumeration(
-                                values = allowedCategoryIds,
-                                description = "Ders kategorisi"
-                            ),
-                            "hasVisualDiagram" to Schema.boolean(
-                                description = "Soru bir şekil/grafik/tabloya atıf yapıyorsa true, yoksa false"
-                            )
-                        )
-                    ),
-                    description = "Fotoğraftaki okunaklı sorular (en fazla 6 soru)"
-                )
-            )
-        )
-    }
-
-    private fun createScannerModel(modelName: String, level: ThinkingLevel): GenerativeModel =
-        Firebase.ai.generativeModel(
-            modelName = modelName,
-            generationConfig = generationConfig {
-                temperature = 0.0f
-                maxOutputTokens = 4096
-                responseMimeType = "application/json"
-                responseSchema = scanSchema
-                thinkingConfig = thinkingConfig {
-                    thinkingLevel = level
-                }
-            }
-        )
-
-    private val primaryScannerModel by lazy {
-        createScannerModel(modelName = "gemini-4-hydrogen", level = ThinkingLevel.LOW)
-    }
-
-    private val fallbackScannerModel by lazy {
-        createScannerModel(modelName = "gemini-3.5-flash-lite", level = ThinkingLevel.MINIMAL)
+    private val textRecognizer by lazy {
+        TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
     }
 
     private val _scanState = MutableStateFlow<QuizScanUiState>(QuizScanUiState.Idle)
@@ -347,6 +691,15 @@ class DailyQuizScannerViewModel : ViewModel() {
         activeScanJob?.cancel()
         activeScanJob = null
         _scanState.value = QuizScanUiState.Idle
+    }
+
+    override fun onCleared() {
+        activeScanJob?.cancel()
+        try {
+            textRecognizer.close()
+        } catch (_: Exception) {
+        }
+        super.onCleared()
     }
 
     fun scanFromUri(
@@ -362,7 +715,9 @@ class DailyQuizScannerViewModel : ViewModel() {
                 DailyQuizAiParser.decodeBitmapFromUriForVision(context, uri)
             }
             if (bitmap == null) {
-                _scanState.value = QuizScanUiState.Error("Seçilen fotoğraf okunamadı. Lütfen net bir test sayfası seçin.")
+                _scanState.value = QuizScanUiState.Error(
+                    "Seçilen fotoğraf okunamadı. Lütfen net bir test sayfası fotoğrafı seçin."
+                )
                 return@launch
             }
             analyzeBitmapInternal(bitmap, defaultCategoryId, singleQuestionHint)
@@ -384,39 +739,17 @@ class DailyQuizScannerViewModel : ViewModel() {
         }
     }
 
-    private fun isTransientAiFailure(e: Exception): Boolean {
-        if (e is RequestTimeoutException || e is QuotaExceededException) {
-            return true
+    private suspend fun recognizeTextOnDevice(bitmap: Bitmap): Text =
+        suspendCancellableCoroutine { cont ->
+            val inputImage = InputImage.fromBitmap(bitmap, 0)
+            textRecognizer.process(inputImage)
+                .addOnSuccessListener { result ->
+                    if (cont.isActive) cont.resume(result)
+                }
+                .addOnFailureListener { error ->
+                    if (cont.isActive) cont.resumeWithException(error)
+                }
         }
-        if (e is ServerException) {
-            val message = e.message.orEmpty().lowercase()
-            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
-                return false
-            }
-            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
-                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
-        }
-        return false
-    }
-
-    private suspend fun <T> runWithFallback(
-        block: suspend (GenerativeModel) -> T
-    ): T {
-        try {
-            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primaryScannerModel) }
-        } catch (e: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Primary scanner model timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back", e)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (!isTransientAiFailure(e)) {
-                throw e
-            }
-            Log.w(TAG, "Primary scanner model hit transient error; falling back", e)
-        }
-        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackScannerModel) }
-    }
 
     private suspend fun analyzeBitmapInternal(
         bitmap: Bitmap,
@@ -424,52 +757,32 @@ class DailyQuizScannerViewModel : ViewModel() {
         singleQuestionHint: Boolean
     ) {
         try {
-            // Firebase.ai SDK App Check belirtecini dahili olarak yönetir; manuel ön kontrol
-            // çağırmak "Too many attempts." kilitlenmesine yol açabildiği için doğrudan tarama başlatılır.
-            _scanState.value = QuizScanUiState.Scanning("Soru ve şıklar okunuyor...")
+            _scanState.value = QuizScanUiState.Scanning("Fotoğraftaki soru ve şıklar okunuyor...")
 
-            val scopeInstruction = if (singleQuestionHint) {
-                "Fotoğraftaki soruyu (birden fazla net soru varsa en fazla 6 soruyu) çıkar."
-            } else {
-                "Fotoğraftaki okunaklı soruları (en fazla 6 soru) sırasıyla çıkar."
+            val visionText = recognizeTextOnDevice(bitmap)
+            val orderedText = withContext(Dispatchers.Default) {
+                DailyQuizAiParser.extractSpaciallyOrderedText(visionText)
             }
 
-            val instructionText = """
-                Fotoğraftaki Türkçe test/çalışma sorularını HIZLICA metne aktar.
-                $scopeInstruction
-                SADECE şunları yap:
-                - Soruyu ÇÖZME, doğru cevabı arama, açıklama yazma.
-                - prompt: Soru metnini başındaki soru numarasını atarak temiz Türkçe yaz.
-                - options: Çoktan seçmeli şıkları başındaki A), B), C), D) harflerini kaldırarak sırayla yaz.
-                - questionType: MULTIPLE_CHOICE, TRUE_FALSE veya SHORT_ANSWER seç.
-                - suggestedCategoryId: Ders kategorisini seç.
-                - hasVisualDiagram: Soru bir şekle/tabloya/grafiğe bakmayı gerektiriyorsa true yap.
-            """.trimIndent()
-
-            val promptContent = content {
-                image(bitmap)
-                text(instructionText)
-            }
-
-            val rawJson = runWithFallback { model ->
-                val buffer = StringBuilder()
-                model.generateContentStream(promptContent).collect { chunk ->
-                    val delta = chunk.text
-                    if (!delta.isNullOrEmpty()) {
-                        buffer.append(delta)
-                    }
-                }
-                buffer.toString()
-            }
-
-            if (rawJson.isBlank()) {
-                _scanState.value = QuizScanUiState.Error("Fotoğraftan metin çıkarılamadı. Lütfen daha aydınlık ve net bir fotoğraf deneyin.")
+            if (orderedText.isBlank()) {
+                _scanState.value = QuizScanUiState.Error(
+                    "Fotoğrafta okunabilir metin bulunamadı. Lütfen sayfayı daha aydınlık ortamda, net ve düz çekerek tekrar deneyin."
+                )
                 return
             }
 
-            val drafts = DailyQuizAiParser.parseScannedQuestionsJson(rawJson, defaultCategoryId)
+            val drafts = withContext(Dispatchers.Default) {
+                DailyQuizAiParser.parseOcrTextToQuestions(
+                    rawText = orderedText,
+                    fallbackCategoryId = defaultCategoryId,
+                    singleQuestionHint = singleQuestionHint
+                )
+            }
+
             if (drafts.isEmpty()) {
-                _scanState.value = QuizScanUiState.Error("Fotoğrafta okunabilir bir soru bulunamadı. Lütfen soruyu kadraja daha net alarak tekrar deneyin.")
+                _scanState.value = QuizScanUiState.Error(
+                    "Fotoğraftaki metinden soru ayrıştırılamadı. Lütfen soruyu kadraja daha net alarak tekrar deneyin."
+                )
                 return
             }
 
@@ -477,28 +790,14 @@ class DailyQuizScannerViewModel : ViewModel() {
                 drafts = drafts,
                 sourceBitmap = bitmap
             )
-        } catch (e: TimeoutCancellationException) {
-            Log.e(TAG, "Test sayfası tarama zaman aşımına uğradı", e)
-            _scanState.value = QuizScanUiState.Error(
-                "Soru okuma zaman aşımına uğradı. Fotoğrafı daha yakından çekerek veya internet bağlantınızı kontrol ederek tekrar deneyin."
-            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "Test sayfası yapay zeka taraması başarısız", e)
-            val rawMsg = e.localizedMessage?.takeIf { it.isNotBlank() } ?: "Bilinmeyen hata"
-            val lower = rawMsg.lowercase()
-            val friendlyMessage = when {
-                lower.contains("too many attempts") ->
-                    "Güvenlik doğrulaması geçici olarak bekleme süresine girdi. Lütfen uygulamayı tamamen kapatıp 1-2 dakika sonra yeniden açarak tekrar deneyin.\n\nTeknik detay: $rawMsg (${getAppCheckDiagnosticSummary()})"
-                lower.contains("app check") || lower.contains("attestation") || lower.contains("token") || lower.contains("403") ->
-                    "Güvenlik doğrulaması (App Check) tamamlanamadı. İnternet bağlantınızı ve Google Play Hizmetleri'ni kontrol edip tekrar deneyin.\n\nTeknik detay: $rawMsg (${getAppCheckDiagnosticSummary()})"
-                lower.contains("network") || lower.contains("unable to resolve host") || lower.contains("connection") ->
-                    "İnternet bağlantısı kurulamadı. Bağlantınızı kontrol edip tekrar deneyin.\n\nTeknik detay: $rawMsg"
-                else ->
-                    "Tarama sırasında hata oluştu: $rawMsg"
-            }
-            _scanState.value = QuizScanUiState.Error(friendlyMessage)
+            Log.e(TAG, "Cihaz içi soru metni taraması başarısız", e)
+            val detail = e.localizedMessage?.takeIf { it.isNotBlank() } ?: "Bilinmeyen hata"
+            _scanState.value = QuizScanUiState.Error(
+                "Fotoğraf taranırken bir sorun oluştu. Lütfen daha net bir fotoğraf seçerek tekrar deneyin.\n\nTeknik detay: $detail"
+            )
         }
     }
 }

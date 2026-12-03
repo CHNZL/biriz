@@ -2,11 +2,13 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -78,6 +80,7 @@ import com.example.util.QuizScanUiState
 import com.example.util.ScannedQuizQuestionDraft
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.io.File
 import java.util.UUID
 
 private data class MediaAttachTarget(
@@ -94,7 +97,7 @@ private enum class PendingCameraMode {
  * Öğretmen için Yana Kaydırmalı Kart Destesi (HorizontalPager) şeklinde Günün Soruları Hazırlama Ekranı:
  * - Kart 0: ⚙️ Ayarlar Kartı (Başlık, tarih, toplu kategori/yıldız, bonus)
  * - Kart 1..N: ✏️ Her soru için tekil, ferah soru kartı
- * - Kart N+1: ➕ Yeni Soru Ekle / 📷 Test Sayfası Tara (Yapay Zeka) Kartı
+ * - Kart N+1: ➕ Yeni Soru Ekle / 📷 Fotoğraftan Soru Tara Kartı
  */
 @Composable
 fun TeacherDailyQuizEditorScreen(
@@ -164,9 +167,11 @@ fun TeacherDailyQuizEditorScreen(
     var localMediaAssets by remember { mutableStateOf<Map<String, QuizMediaAsset>>(emptyMap()) }
     var pendingMediaTarget by remember { mutableStateOf<MediaAttachTarget?>(null) }
     var pendingCameraMode by remember { mutableStateOf(PendingCameraMode.ATTACH_MEDIA) }
-    // Yapay zeka taraması hangi soru kartından başlatıldı? null ise yeni kart(lar) olarak eklenir.
+    // Fotoğraftan soru taraması hangi soru kartından başlatıldı? null ise yeni kart(lar) olarak eklenir.
     var scanTargetQuestionId by remember { mutableStateOf<String?>(null) }
     var showScanSourceDialog by remember { mutableStateOf(false) }
+    var pendingScanCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingScanCameraFile by remember { mutableStateOf<File?>(null) }
 
     var recordingTarget by remember { mutableStateOf<MediaAttachTarget?>(null) }
     var recordingSeconds by remember { mutableIntStateOf(0) }
@@ -256,7 +261,7 @@ fun TeacherDailyQuizEditorScreen(
         }
     }
 
-    // 2) Galeri (Test Sayfası AI Tarama — sıfır depolama izni)
+    // 2) Galeri (Fotoğraftan Soru Tarama — sıfır depolama izni)
     val scanGalleryLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
@@ -270,25 +275,49 @@ fun TeacherDailyQuizEditorScreen(
         }
     }
 
-    // 3) Kamera (Hem görsel ekleme hem AI test sayfası tarama)
+    // 3a) Kamera (Soru/şık görseli ekleme)
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicturePreview()
     ) { bitmap ->
-        val mode = pendingCameraMode
         val target = pendingMediaTarget
         pendingMediaTarget = null
-        if (bitmap == null) return@rememberLauncherForActivityResult
+        if (bitmap == null || target == null) return@rememberLauncherForActivityResult
+        val asset = QuizMediaHelper.createCompressedImageAssetFromBitmap(context, classId, bitmap)
+        if (asset != null) attachMediaToTarget(target, asset, isImage = true)
+        else Toast.makeText(context, "Fotoğraf işlenemedi.", Toast.LENGTH_SHORT).show()
+    }
 
-        if (mode == PendingCameraMode.AI_SCAN_TEST_PAGE) {
-            scannerViewModel.scanFromBitmap(
-                bitmap = bitmap,
+    // 3b) Kamera (Tam çözünürlüklü test sayfası fotoğrafı çekerek cihaz içi OCR tarama)
+    val scanCameraFullResLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val capturedUri = pendingScanCameraUri
+        val capturedFile = pendingScanCameraFile
+        pendingScanCameraUri = null
+        pendingScanCameraFile = null
+        if (success && capturedUri != null) {
+            scannerViewModel.scanFromUri(
+                context = context,
+                uri = capturedUri,
                 defaultCategoryId = defaultCategoryId,
                 singleQuestionHint = scanTargetQuestionId != null
             )
-        } else if (target != null) {
-            val asset = QuizMediaHelper.createCompressedImageAssetFromBitmap(context, classId, bitmap)
-            if (asset != null) attachMediaToTarget(target, asset, isImage = true)
-            else Toast.makeText(context, "Fotoğraf işlenemedi.", Toast.LENGTH_SHORT).show()
+        } else {
+            try { capturedFile?.delete() } catch (_: Exception) {}
+        }
+    }
+
+    fun launchFullResScanCamera() {
+        try {
+            val scanFile = File(context.cacheDir, "quiz_scan_${System.currentTimeMillis()}.jpg")
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", scanFile)
+            pendingScanCameraFile = scanFile
+            pendingScanCameraUri = uri
+            scanCameraFullResLauncher.launch(uri)
+        } catch (e: Exception) {
+            pendingScanCameraFile = null
+            pendingScanCameraUri = null
+            Toast.makeText(context, "Kamera başlatılamadı: ${e.localizedMessage ?: "Bilinmeyen hata"}", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -296,7 +325,11 @@ fun TeacherDailyQuizEditorScreen(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            cameraLauncher.launch(null)
+            if (pendingCameraMode == PendingCameraMode.AI_SCAN_TEST_PAGE) {
+                launchFullResScanCamera()
+            } else {
+                cameraLauncher.launch(null)
+            }
         } else {
             pendingMediaTarget = null
             Toast.makeText(context, "Kamera kullanmak için kamera izni gereklidir.", Toast.LENGTH_SHORT).show()
@@ -334,7 +367,7 @@ fun TeacherDailyQuizEditorScreen(
         pendingCameraMode = PendingCameraMode.AI_SCAN_TEST_PAGE
         pendingMediaTarget = null
         val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-        if (granted) cameraLauncher.launch(null)
+        if (granted) launchFullResScanCamera()
         else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
     }
 
@@ -780,7 +813,7 @@ fun TeacherDailyQuizEditorScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Bir test sayfasının veya sorunun fotoğrafını çekin ya da galeriden seçin. Yapay zeka soruyu, şıkları ve doğru cevabı otomatik doldurur; size sadece kontrol edip kategori ve yıldız belirlemek kalır.",
+                        text = "Bir test sayfasının veya sorunun fotoğrafını çekin ya da galeriden seçin. Soru metni ve şıklar cihaz üzerinden hızla okunup kartlara aktarılır; size sadece kontrol edip doğru cevabı ve yıldızı işaretlemek kalır.",
                         fontSize = 13.sp,
                         color = textSecondary
                     )
@@ -824,7 +857,7 @@ fun TeacherDailyQuizEditorScreen(
         )
     }
 
-    // --- YAPAY ZEKA TARAMA DURUM DİYALOGLARI (Yükleniyor / Önizleme / Hata) ---
+    // --- FOTOĞRAFTAN SORU TARAMA DURUM DİYALOGLARI (Yükleniyor / Önizleme / Hata) ---
     when (val st = scanState) {
         is QuizScanUiState.Scanning -> {
             AlertDialog(
@@ -1039,7 +1072,7 @@ private fun DeckStepPill(
 }
 
 /**
- * KART 0: Ayarlar Kartı (Ferah ve sade genel yapılandırma + Yapay Zeka Tarama kısayolu)
+ * KART 0: Ayarlar Kartı (Ferah ve sade genel yapılandırma + Fotoğraftan Soru Tarama kısayolu)
  */
 @Composable
 private fun SettingsDeckCard(
@@ -1104,7 +1137,7 @@ private fun SettingsDeckCard(
                 }
             }
 
-            // Hızlı Yapay Zeka Tarama Bannerı
+            // Hızlı Fotoğraftan Soru Tarama Bannerı
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = Color.Transparent,
@@ -1133,7 +1166,7 @@ private fun SettingsDeckCard(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Test Sayfası Tara (Yapay Zeka) ✨",
+                            text = "Fotoğraftan Soru Tara",
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = Color.White
@@ -1774,7 +1807,7 @@ private fun AddOrScanFinalDeckCard(
                 textAlign = TextAlign.Center
             )
 
-            // 1) Yapay Zeka ile Test Sayfası Tara
+            // 1) Fotoğraftan Test Sayfası Tara
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = Color.Transparent,
@@ -1793,7 +1826,7 @@ private fun AddOrScanFinalDeckCard(
                     Icon(Icons.Default.DocumentScanner, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Test Sayfası Tara (Yapay Zeka) ✨",
+                            text = "Fotoğraftan Soru Tara",
                             fontSize = 14.5.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = Color.White
@@ -1852,7 +1885,7 @@ private fun AddOrScanFinalDeckCard(
 }
 
 /**
- * Yapay Zeka Test Sayfası Tarama Önizleme & Kartlara Aktarma Penceresi.
+ * Test Sayfası Tarama Önizleme & Kartlara Aktarma Penceresi.
  */
 @Composable
 private fun ScannedQuestionsPreviewDialog(
