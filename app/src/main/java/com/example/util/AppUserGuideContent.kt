@@ -122,8 +122,8 @@ object AppUserGuideContent {
             summary = "Ders işleyişini kolaylaştıran, öğrencilerin ilgisini artıran etkileşimli ders ve takip modülleri.",
             items = listOf(
                 GuideFeatureItem(
-                    heading = "Haftalık Ders Programı ve Özel Günler",
-                    description = "Haftalık ders saatleri hem öğretmen hem de veli ekranında düzenli şekilde görüntülenir. Belirli gün ve haftalar özel kartlarla hatırlatılır; ders programı PDF/Excel olarak paylaşılabilir."
+                    heading = "Haftalık Ders Programı ve Günlük Saat Ayarları",
+                    description = "Haftalık ders saatleri, teneffüs ve öğle arası süreleri hem öğretmen hem de veli ekranında düzenli şekilde görüntülenir. Öğretmen, belirli günlere özel ders veya teneffüs saati (ör. Cuma öğle arası düzenlemesi) tanımlayabilir; programı PDF veya Excel olarak paylaşabilir."
                 ),
                 GuideFeatureItem(
                     heading = "Şanslı Öğrenci Seçici",
@@ -275,10 +275,6 @@ object AppUserGuideContent {
                 GuideFeatureItem(
                     heading = "Kategori Bazlı Bildirim Tercihleri",
                     description = "Duyuru, mesaj, kitaplık, yıldızlar ve turnuva gibi bildirim kategorilerini ayrı ayrı açıp kapatabilir, kendinize özel Sessiz Saatler aralığı belirleyebilirsiniz."
-                ),
-                GuideFeatureItem(
-                    heading = "Öğretmen Odası ve Belgeler",
-                    description = "Öğretmenler, Öğretmen Odası alanından sınıf içi belge ve pratik yardımcı araçlara hızlıca ulaşabilir."
                 ),
                 GuideFeatureItem(
                     heading = "Sürüm Bilgisi ve Uygulama İçi Güncelleme",
