@@ -593,16 +593,24 @@
     .students-grid {
       --card-pad-y: clamp(6px, 0.95vh, 13px);
       --card-pad-x: clamp(8px, 1vw, 16px);
-      --name-size: clamp(1rem, 2.2vh, 1.5rem);
+      --board-pad-y: clamp(6px, 0.9vh, 11px);
+      --board-pad-x: clamp(8px, 0.9vw, 14px);
+      --rail-w: clamp(48px, 4.1vw, 68px);
+      --rail-num-size: clamp(1.35rem, 3.15vh, 2.2rem);
+      --rail-medal-size: clamp(0.85rem, 1.75vh, 1.25rem);
+      --rail-sub-size: clamp(0.64rem, 1.25vh, 0.86rem);
+      --name-size: clamp(1.02rem, 2.25vh, 1.52rem);
       --no-size: clamp(0.84rem, 1.75vh, 1.16rem);
       --metric-size: clamp(0.86rem, 1.85vh, 1.22rem);
+      --stat-num-size: clamp(1.16rem, 2.65vh, 1.82rem);
+      --stat-ico-size: clamp(1rem, 2.15vh, 1.48rem);
       --meta-size: clamp(0.7rem, 1.35vh, 0.9rem);
       flex: 1;
       min-height: 0;
       width: 100%;
       height: 100%;
       display: grid;
-      gap: clamp(6px, 1vh, 13px) clamp(7px, 0.95vw, 14px);
+      gap: clamp(6px, 0.9vh, 12px) clamp(7px, 0.85vw, 13px);
       align-items: stretch;
       overflow: hidden;
       padding-bottom: 2px;
@@ -611,36 +619,68 @@
     .students-grid[data-density="spacious"] {
       --card-pad-y: clamp(9px, 1.35vh, 18px);
       --card-pad-x: clamp(12px, 1.3vw, 20px);
-      --name-size: clamp(1.22rem, 2.85vh, 1.95rem);
+      --board-pad-y: clamp(9px, 1.3vh, 16px);
+      --board-pad-x: clamp(11px, 1.2vw, 18px);
+      --rail-w: clamp(58px, 5vw, 82px);
+      --rail-num-size: clamp(1.65rem, 3.9vh, 2.75rem);
+      --rail-medal-size: clamp(1rem, 2.15vh, 1.5rem);
+      --rail-sub-size: clamp(0.74rem, 1.45vh, 1rem);
+      --name-size: clamp(1.22rem, 2.8vh, 1.92rem);
       --no-size: clamp(0.95rem, 2vh, 1.35rem);
       --metric-size: clamp(1rem, 2.15vh, 1.45rem);
+      --stat-num-size: clamp(1.38rem, 3.25vh, 2.2rem);
+      --stat-ico-size: clamp(1.15rem, 2.6vh, 1.75rem);
       --meta-size: clamp(0.8rem, 1.55vh, 1.04rem);
     }
 
     .students-grid[data-density="normal"] {
       --card-pad-y: clamp(6px, 0.9vh, 12px);
       --card-pad-x: clamp(9px, 1vw, 15px);
-      --name-size: clamp(1.04rem, 2.28vh, 1.54rem);
+      --board-pad-y: clamp(6px, 0.95vh, 12px);
+      --board-pad-x: clamp(9px, 0.95vw, 15px);
+      --rail-w: clamp(50px, 4.3vw, 72px);
+      --rail-num-size: clamp(1.42rem, 3.35vh, 2.35rem);
+      --rail-medal-size: clamp(0.9rem, 1.85vh, 1.32rem);
+      --rail-sub-size: clamp(0.68rem, 1.32vh, 0.9rem);
+      --name-size: clamp(1.06rem, 2.32vh, 1.58rem);
       --no-size: clamp(0.84rem, 1.78vh, 1.18rem);
       --metric-size: clamp(0.88rem, 1.85vh, 1.24rem);
+      --stat-num-size: clamp(1.22rem, 2.8vh, 1.92rem);
+      --stat-ico-size: clamp(1.04rem, 2.25vh, 1.55rem);
       --meta-size: clamp(0.72rem, 1.35vh, 0.92rem);
     }
 
     .students-grid[data-density="compact"] {
       --card-pad-y: clamp(4px, 0.6vh, 9px);
       --card-pad-x: clamp(7px, 0.8vw, 12px);
-      --name-size: clamp(0.88rem, 1.85vh, 1.24rem);
+      --board-pad-y: clamp(5px, 0.72vh, 10px);
+      --board-pad-x: clamp(7px, 0.75vw, 12px);
+      --rail-w: clamp(44px, 3.7vw, 62px);
+      --rail-num-size: clamp(1.26rem, 2.95vh, 2.05rem);
+      --rail-medal-size: clamp(0.78rem, 1.55vh, 1.12rem);
+      --rail-sub-size: clamp(0.62rem, 1.18vh, 0.82rem);
+      --name-size: clamp(0.94rem, 2.02vh, 1.38rem);
       --no-size: clamp(0.74rem, 1.5vh, 1rem);
       --metric-size: clamp(0.78rem, 1.58vh, 1.05rem);
+      --stat-num-size: clamp(1.08rem, 2.48vh, 1.72rem);
+      --stat-ico-size: clamp(0.92rem, 2vh, 1.38rem);
       --meta-size: clamp(0.65rem, 1.18vh, 0.8rem);
     }
 
     .students-grid[data-density="dense"] {
       --card-pad-y: clamp(3px, 0.45vh, 7px);
       --card-pad-x: clamp(6px, 0.65vw, 10px);
-      --name-size: clamp(0.78rem, 1.55vh, 1.06rem);
+      --board-pad-y: clamp(4px, 0.55vh, 8px);
+      --board-pad-x: clamp(6px, 0.6vw, 10px);
+      --rail-w: clamp(38px, 3.2vw, 52px);
+      --rail-num-size: clamp(1.08rem, 2.45vh, 1.72rem);
+      --rail-medal-size: clamp(0.7rem, 1.3vh, 0.95rem);
+      --rail-sub-size: clamp(0.56rem, 1.02vh, 0.72rem);
+      --name-size: clamp(0.84rem, 1.72vh, 1.18rem);
       --no-size: clamp(0.68rem, 1.32vh, 0.88rem);
       --metric-size: clamp(0.7rem, 1.38vh, 0.92rem);
+      --stat-num-size: clamp(0.94rem, 2.08vh, 1.44rem);
+      --stat-ico-size: clamp(0.82rem, 1.72vh, 1.18rem);
       --meta-size: clamp(0.6rem, 1.05vh, 0.72rem);
     }
 
@@ -830,6 +870,186 @@
 
     .metric-icon { font-size: calc(var(--metric-size) * 0.92); line-height: 1; }
     .metric-val { font-family: 'Fredoka', sans-serif; font-size: var(--metric-size); font-weight: 700; }
+
+    /* AKILLI TAHTA YÜKSEK OKUNURLUKLU ÖĞRENCİ KARTI (BOYDAN BOYA SIRA ŞERİDİ + İSİM + 2'Lİ İSTATİSTİK) */
+    .student-card.sc-board-card {
+      flex-direction: row;
+      align-items: stretch;
+      padding: 0;
+      gap: 0;
+    }
+
+    .sc-board-card::after {
+      height: 28%;
+      opacity: 0.7;
+    }
+
+    .sc-rail {
+      width: var(--rail-w);
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: clamp(2px, 0.35vh, 5px);
+      padding: 4px 2px;
+      position: relative;
+      z-index: 2;
+      color: #FFFFFF;
+      text-align: center;
+      border-right: 2px solid rgba(255, 255, 255, 0.42);
+    }
+
+    .kiz-card .sc-rail {
+      background: linear-gradient(180deg, #F472B6 0%, #DB2777 100%);
+    }
+
+    .erkek-card .sc-rail {
+      background: linear-gradient(180deg, #38BDF8 0%, #0284C7 100%);
+    }
+
+    .rank-top-1 .sc-rail {
+      background: linear-gradient(180deg, #FBBF24 0%, #D97706 100%) !important;
+    }
+
+    .rank-top-2 .sc-rail {
+      background: linear-gradient(180deg, #94A3B8 0%, #475569 100%) !important;
+    }
+
+    .rank-top-3 .sc-rail {
+      background: linear-gradient(180deg, #FB923C 0%, #C2410C 100%) !important;
+    }
+
+    .sc-rail-medal {
+      font-size: var(--rail-medal-size);
+      line-height: 1;
+      filter: drop-shadow(0 1px 2px rgba(15, 23, 42, 0.25));
+    }
+
+    .sc-rail-rank {
+      font-family: 'Fredoka', sans-serif;
+      font-size: var(--rail-num-size);
+      font-weight: 700;
+      line-height: 0.95;
+      letter-spacing: -0.4px;
+      font-variant-numeric: tabular-nums;
+      text-shadow: 0 2px 5px rgba(15, 23, 42, 0.24);
+    }
+
+    .sc-rail-no {
+      font-family: 'Nunito', sans-serif;
+      font-size: var(--rail-sub-size);
+      font-weight: 800;
+      line-height: 1.05;
+      padding: 1px 5px;
+      border-radius: 6px;
+      background: rgba(15, 23, 42, 0.22);
+      color: rgba(255, 255, 255, 0.96);
+      max-width: calc(100% - 4px);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .sc-main {
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: var(--board-pad-y) var(--board-pad-x);
+      gap: clamp(4px, 0.65vh, 8px);
+      position: relative;
+      z-index: 1;
+    }
+
+    .sc-name-zone {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      align-items: center;
+    }
+
+    .sc-name-zone h4 {
+      font-family: 'Fredoka', 'Nunito', sans-serif;
+      font-size: var(--name-size);
+      font-weight: 700;
+      color: #0F172A;
+      line-height: 1.12;
+      letter-spacing: 0.1px;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      word-break: break-word;
+      text-wrap: balance;
+      width: 100%;
+    }
+
+    .sc-stats-split {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: clamp(5px, 0.48vw, 9px);
+      flex-shrink: 0;
+    }
+
+    .sc-stat-box {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: clamp(3px, 0.35vw, 6px);
+      padding: clamp(4px, 0.62vh, 9px) clamp(4px, 0.4vw, 8px);
+      border-radius: clamp(9px, 1.15vh, 13px);
+      min-width: 0;
+      line-height: 1;
+      box-shadow: 0 2px 0 rgba(15, 23, 42, 0.08);
+    }
+
+    .sc-stat-box.star-box {
+      background: linear-gradient(180deg, #FFFFFF 0%, #FEF3C7 100%);
+      border: 2px solid #FBBF24;
+      border-bottom: 3.5px solid #D97706;
+      color: #78350F;
+    }
+
+    .sc-stat-box.star-box.is-focus {
+      background: linear-gradient(180deg, #FEF9C3 0%, #FDE68A 100%);
+      border-color: #F59E0B;
+      box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.38), 0 2px 0 rgba(180, 83, 9, 0.16);
+    }
+
+    .sc-stat-box.book-box {
+      background: linear-gradient(180deg, #FFFFFF 0%, #D1FAE5 100%);
+      border: 2px solid #34D399;
+      border-bottom: 3.5px solid #059669;
+      color: #064E3B;
+    }
+
+    .sc-stat-box.book-box.is-focus {
+      background: linear-gradient(180deg, #ECFDF5 0%, #A7F3D0 100%);
+      border-color: #10B981;
+      box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.36), 0 2px 0 rgba(5, 150, 105, 0.16);
+    }
+
+    .sc-stat-ico {
+      font-size: var(--stat-ico-size);
+      line-height: 1;
+      flex-shrink: 0;
+    }
+
+    .sc-stat-num {
+      font-family: 'Fredoka', sans-serif;
+      font-size: var(--stat-num-size);
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.3px;
+      line-height: 1;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
 
     /* SCHEDULE */
     .schedule-grid {
@@ -3581,33 +3801,34 @@
 
           var isRankMode = currentSortMode === "stars" || currentSortMode === "books";
           var rankClass = isRankMode ? (idx === 0 ? " rank-top-1" : idx === 1 ? " rank-top-2" : idx === 2 ? " rank-top-3" : "") : "";
-          var rankPillHtml = "";
-          if (isRankMode) {
-            var rCls = idx === 0 ? "gold" : idx === 1 ? "silver" : idx === 2 ? "bronze" : "";
-            var rTxt = idx === 0 ? "🥇 1." : idx === 1 ? "🥈 2." : idx === 2 ? "🥉 3." : (idx + 1) + ".";
-            rankPillHtml = '<span class="rank-pill ' + rCls + '">' + rTxt + '</span>';
-          }
+          var medalHtml = isRankMode
+            ? (idx === 0 ? '<span class="sc-rail-medal">🥇</span>' : idx === 1 ? '<span class="sc-rail-medal">🥈</span>' : idx === 2 ? '<span class="sc-rail-medal">🥉</span>' : '')
+            : '';
+          var noHtml = sNo !== "" ? '<span class="sc-rail-no">#' + escapeHtml(sNo) + '</span>' : '';
+          var starFocus = currentSortMode === "stars" ? " is-focus" : "";
+          var bookFocus = currentSortMode === "books" ? " is-focus" : "";
 
           htmlParts.push(
-            '<div class="student-card ' + (isKiz ? 'kiz-card' : 'erkek-card') + rankClass + (hadChange ? ' just-updated' : '') + '">' +
-              '<div class="card-top-bar">' +
-                '<div class="card-id-group">' +
-                  rankPillHtml +
-                  '<span class="student-no-badge">' + (isKiz ? '🌸' : '⚡') + ' #' + escapeHtml(sNo) + '</span>' +
-                '</div>' +
-                '<div class="student-metrics">' +
-                  '<div class="metric-pill star-pill" title="Toplam Yıldız">' +
-                    '<span class="metric-icon">⭐</span>' +
-                    '<span class="metric-val">' + stars + '</span>' +
-                  '</div>' +
-                  '<div class="metric-pill book-pill" title="Okunan Kitap">' +
-                    '<span class="metric-icon">📚</span>' +
-                    '<span class="metric-val">' + books + '</span>' +
-                  '</div>' +
-                '</div>' +
+            '<div class="student-card sc-board-card ' + (isKiz ? 'kiz-card' : 'erkek-card') + rankClass + (hadChange ? ' just-updated' : '') + '">' +
+              '<div class="sc-rail" title="' + (idx + 1) + '. Sıra' + (sNo !== '' ? ' • Okul No #' + escapeHtml(sNo) : '') + '">' +
+                medalHtml +
+                '<span class="sc-rail-rank">' + (idx + 1) + '</span>' +
+                noHtml +
               '</div>' +
-              '<div class="card-hero-name">' +
-                '<h4>' + escapeHtml(s.fullName || '') + '</h4>' +
+              '<div class="sc-main">' +
+                '<div class="sc-name-zone">' +
+                  '<h4>' + escapeHtml(s.fullName || '') + '</h4>' +
+                '</div>' +
+                '<div class="sc-stats-split">' +
+                  '<div class="sc-stat-box star-box' + starFocus + '" title="Toplam Yıldız">' +
+                    '<span class="sc-stat-ico">⭐</span>' +
+                    '<span class="sc-stat-num">' + stars + '</span>' +
+                  '</div>' +
+                  '<div class="sc-stat-box book-box' + bookFocus + '" title="Okunan Kitap">' +
+                    '<span class="sc-stat-ico">📚</span>' +
+                    '<span class="sc-stat-num">' + books + '</span>' +
+                  '</div>' +
+                '</div>' +
               '</div>' +
             '</div>'
           );
@@ -4670,21 +4891,29 @@
           var isKiz = isGirlStudent(s.gender);
           var sNo = s.studentNo || s.studentNumber || "";
           var rankCls = idx === 0 ? " rank-top-1" : idx === 1 ? " rank-top-2" : idx === 2 ? " rank-top-3" : "";
-          var rPillCls = idx === 0 ? "gold" : idx === 1 ? "silver" : idx === 2 ? "bronze" : "";
-          var rLabel = idx === 0 ? "🥇 1." : idx === 1 ? "🥈 2." : idx === 2 ? "🥉 3." : (idx + 1) + ".";
+          var medalHtml = idx === 0 ? '<span class="sc-rail-medal">🥇</span>' : idx === 1 ? '<span class="sc-rail-medal">🥈</span>' : idx === 2 ? '<span class="sc-rail-medal">🥉</span>' : '';
+          var noHtml = sNo !== "" ? '<span class="sc-rail-no">#' + escapeHtml(sNo) + '</span>' : '';
           gridCards.push(
-            '<div class="student-card ' + (isKiz ? 'kiz-card' : 'erkek-card') + rankCls + '">' +
-              '<div class="card-top-bar">' +
-                '<div class="card-id-group">' +
-                  '<span class="rank-pill ' + rPillCls + '">' + rLabel + '</span>' +
-                  '<span class="student-no-badge">' + (isKiz ? '🌸' : '⚡') + ' #' + escapeHtml(sNo) + '</span>' +
-                '</div>' +
-                '<div class="student-metrics">' +
-                  '<div class="metric-pill star-pill"><span class="metric-icon">⭐</span><span class="metric-val">' + (s.stars || 0) + '</span></div>' +
-                '</div>' +
+            '<div class="student-card sc-board-card ' + (isKiz ? 'kiz-card' : 'erkek-card') + rankCls + '">' +
+              '<div class="sc-rail" title="' + (idx + 1) + '. Sıra">' +
+                medalHtml +
+                '<span class="sc-rail-rank">' + (idx + 1) + '</span>' +
+                noHtml +
               '</div>' +
-              '<div class="card-hero-name">' +
-                '<h4>' + escapeHtml(s.fullName || '') + '</h4>' +
+              '<div class="sc-main">' +
+                '<div class="sc-name-zone">' +
+                  '<h4>' + escapeHtml(s.fullName || '') + '</h4>' +
+                '</div>' +
+                '<div class="sc-stats-split">' +
+                  '<div class="sc-stat-box star-box is-focus" title="Toplam Yıldız">' +
+                    '<span class="sc-stat-ico">⭐</span>' +
+                    '<span class="sc-stat-num">' + (Number(s.stars) || 0) + '</span>' +
+                  '</div>' +
+                  '<div class="sc-stat-box book-box" title="Okunan Kitap">' +
+                    '<span class="sc-stat-ico">📚</span>' +
+                    '<span class="sc-stat-num">' + (Number(s.booksRead) || 0) + '</span>' +
+                  '</div>' +
+                '</div>' +
               '</div>' +
             '</div>'
           );
@@ -4843,23 +5072,31 @@
             var s = list[idx];
             var isKiz = isGirlStudent(s.gender);
             var sNo = s.studentNo || s.studentNumber || "";
-            var rCls = idx === 0 ? "gold" : idx === 1 ? "silver" : idx === 2 ? "bronze" : "";
-            var rTxt = idx === 0 ? "🥇 1." : idx === 1 ? "🥈 2." : idx === 2 ? "🥉 3." : (idx + 1) + ".";
+            var rankCls = idx === 0 ? " rank-top-1" : idx === 1 ? " rank-top-2" : idx === 2 ? " rank-top-3" : "";
+            var medalHtml = idx === 0 ? '<span class="sc-rail-medal">🥇</span>' : idx === 1 ? '<span class="sc-rail-medal">🥈</span>' : idx === 2 ? '<span class="sc-rail-medal">🥉</span>' : '';
+            var noHtml = sNo !== "" ? '<span class="sc-rail-no">#' + escapeHtml(sNo) + '</span>' : '';
             evalCards.push(
-              '<div class="student-card ' + (isKiz ? 'kiz-card' : 'erkek-card') + '">' +
-                '<div class="card-top-bar">' +
-                  '<div class="card-id-group">' +
-                    '<span class="rank-pill ' + rCls + '">' + rTxt + '</span>' +
-                    '<span class="student-no-badge">' + (isKiz ? '🌸' : '⚡') + ' #' + escapeHtml(sNo) + '</span>' +
+              '<div class="student-card sc-board-card ' + (isKiz ? 'kiz-card' : 'erkek-card') + rankCls + '">' +
+                '<div class="sc-rail" title="' + (idx + 1) + '. Sıra">' +
+                  medalHtml +
+                  '<span class="sc-rail-rank">' + (idx + 1) + '</span>' +
+                  noHtml +
+                '</div>' +
+                '<div class="sc-main">' +
+                  '<div class="sc-name-zone">' +
+                    '<h4>' + escapeHtml(s.fullName || '') + '</h4>' +
                   '</div>' +
-                  '<div class="student-metrics">' +
-                    '<div class="metric-pill book-pill"><span class="metric-icon">📚</span><span class="metric-val">' + (s.booksRead || 0) + '</span></div>' +
+                  '<div class="sc-stats-split">' +
+                    '<div class="sc-stat-box star-box" title="Toplam Yıldız">' +
+                      '<span class="sc-stat-ico">⭐</span>' +
+                      '<span class="sc-stat-num">' + (Number(s.stars) || 0) + '</span>' +
+                    '</div>' +
+                    '<div class="sc-stat-box book-box is-focus" title="Okunan Kitap (' + (s.pagesRead || 0) + ' Sayfa)">' +
+                      '<span class="sc-stat-ico">📚</span>' +
+                      '<span class="sc-stat-num">' + (Number(s.booksRead) || 0) + '</span>' +
+                    '</div>' +
                   '</div>' +
                 '</div>' +
-                '<div class="card-hero-name">' +
-                  '<h4>' + escapeHtml(s.fullName || '') + '</h4>' +
-                '</div>' +
-                '<div class="card-sub-meta">📄 ' + (s.pagesRead || 0) + ' Sayfa Okudu</div>' +
               '</div>'
             );
           }
