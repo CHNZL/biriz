@@ -994,7 +994,8 @@ object ExcelPdfHelper {
         val days = ScheduleHelper.DAYS_OF_WEEK
         days.forEachIndexed { idx, dayKey ->
             val colX = tableLeft + timeColWidth + idx * dayColWidth
-            val dayName = ScheduleHelper.DAY_NAMES[dayKey] ?: dayKey
+            val baseName = ScheduleHelper.DAY_NAMES[dayKey] ?: dayKey
+            val dayName = if (config.hasOverrideForDay(dayKey)) "$baseName *" else baseName
             val dayNameWidth = paint.measureText(dayName)
             val centerX = colX + (dayColWidth - dayNameWidth) / 2f
             canvas.drawText(dayName, centerX, currentY + 18f, paint)
@@ -1113,7 +1114,26 @@ object ExcelPdfHelper {
             }
         }
 
-        // 3. Alt Dipnot Bilgisi
+        // 3. Alt Dipnot Bilgisi (+ Özel Gün Zamanlama Notları)
+        val specialDayNotes = days.mapNotNull { dayKey ->
+            val desc = ScheduleHelper.describeDayOverride(config, dayKey)
+            if (desc != null) {
+                val dayName = ScheduleHelper.DAY_NAMES[dayKey] ?: dayKey
+                "* $dayName: $desc"
+            } else null
+        }
+        if (specialDayNotes.isNotEmpty()) {
+            paint.color = Color.parseColor("#B45309")
+            paint.textSize = 8.5f
+            paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            canvas.drawText(
+                specialDayNotes.joinToString("   |   "),
+                tableLeft,
+                minOf(currentY + 11f, pageHeight - 28f),
+                paint
+            )
+            currentY += 12f
+        }
         paint.color = mutedText
         paint.textSize = 8.5f
         paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
@@ -2034,10 +2054,16 @@ object ExcelPdfHelper {
         val days = ScheduleHelper.DAYS_OF_WEEK
         days.forEach { dayKey ->
             val dayName = ScheduleHelper.DAY_NAMES[dayKey] ?: dayKey
-            sb.append("📌 ${dayName.uppercase(Locale("tr", "TR"))}\n")
+            val overrideDesc = ScheduleHelper.describeDayOverride(config, dayKey)
+            val dayHeader = if (overrideDesc != null) {
+                "📌 ${dayName.uppercase(Locale("tr", "TR"))} (Özel: $overrideDesc)\n"
+            } else {
+                "📌 ${dayName.uppercase(Locale("tr", "TR"))}\n"
+            }
+            sb.append(dayHeader)
 
-            val lessonsForDay = lessons.filter { it.dayOfWeek == dayKey }
-            val timeline = ScheduleHelper.calculateTimeline(config, lessonsForDay)
+            val lessonsForDay = lessons.filter { ScheduleHelper.isSameScheduleDay(it.dayOfWeek, dayKey) }
+            val timeline = ScheduleHelper.calculateTimeline(config, lessonsForDay, dayKey)
 
             timeline.forEach { slot ->
                 when (slot) {
@@ -2046,7 +2072,7 @@ object ExcelPdfHelper {
                         sb.append("  ${slot.lessonIndex}. Ders (${slot.startTime} - ${slot.endTime}): $subName\n")
                     }
                     is ScheduleTimelineItem.LunchBreakSlot -> {
-                        sb.append("  🍽️ Öğle Arası (${slot.startTime} - ${slot.endTime})\n")
+                        sb.append("  🍽️ Öğle Arası (${slot.startTime} - ${slot.endTime} • ${slot.durationMinutes} dk)\n")
                     }
                     is ScheduleTimelineItem.RecessSlot -> {
                         // Teneffüs bilgisi
@@ -2073,22 +2099,44 @@ object ExcelPdfHelper {
         val file = File(context.cacheDir, fileName)
 
         val days = ScheduleHelper.DAYS_OF_WEEK
-        val dayHeaders = days.map { ScheduleHelper.DAY_NAMES[it] ?: it }
+        val dayHeaders = days.map { dayKey ->
+            val name = ScheduleHelper.DAY_NAMES[dayKey] ?: dayKey
+            if (config.hasOverrideForDay(dayKey)) "$name (Özel)" else name
+        }
         val headers = listOf("Ders / Saat") + dayHeaders
 
         val rows = mutableListOf<List<String>>()
 
-        val sampleTimeline = ScheduleHelper.calculateTimeline(config, emptyList())
-        val lessonSlots = sampleTimeline.filterIsInstance<ScheduleTimelineItem.LessonSlot>()
+        val dayTimelines = days.associateWith { dayKey ->
+            ScheduleHelper.calculateTimeline(config, emptyList(), dayKey)
+                .filterIsInstance<ScheduleTimelineItem.LessonSlot>()
+        }
+        val maxLessonCount = maxOf(
+            config.dailyLessonCount,
+            days.maxOfOrNull { config.effectiveForDay(it).dailyLessonCount } ?: config.dailyLessonCount
+        )
+        val baseSlots = ScheduleHelper.calculateTimeline(
+            config.copy(dailyLessonCount = maxLessonCount),
+            emptyList(),
+            null
+        ).filterIsInstance<ScheduleTimelineItem.LessonSlot>()
 
-        lessonSlots.forEach { slot ->
+        baseSlots.forEach { baseSlot ->
             val row = mutableListOf<String>()
-            row.add("${slot.lessonIndex}. Ders (${slot.startTime} - ${slot.endTime})")
+            row.add("${baseSlot.lessonIndex}. Ders (${baseSlot.startTime} - ${baseSlot.endTime})")
 
             days.forEach { dayKey ->
-                val match = lessons.firstOrNull { it.dayOfWeek == dayKey && it.lessonIndex == slot.lessonIndex }
-                val name = match?.subjectName?.ifBlank { "Boş Ders" } ?: "Boş Ders"
-                row.add(name)
+                val daySlot = dayTimelines[dayKey]?.firstOrNull { it.lessonIndex == baseSlot.lessonIndex }
+                if (daySlot == null) {
+                    row.add("—")
+                } else {
+                    val match = lessons.firstOrNull {
+                        ScheduleHelper.isSameScheduleDay(it.dayOfWeek, dayKey) && it.lessonIndex == baseSlot.lessonIndex
+                    }
+                    val name = match?.subjectName?.ifBlank { "Boş Ders" } ?: "Boş Ders"
+                    val timeDiffers = daySlot.startTime != baseSlot.startTime || daySlot.endTime != baseSlot.endTime
+                    row.add(if (timeDiffers) "$name (${daySlot.startTime}-${daySlot.endTime})" else name)
+                }
             }
             rows.add(row)
         }

@@ -792,24 +792,7 @@ object BackgroundNotificationSyncHelper {
             val updatedAt = doc.getTimestamp("updatedAt")?.toDate()?.time ?: 0L
             val cfgStr = doc.getString("configJson")
             val cfg = if (!cfgStr.isNullOrBlank()) {
-                val json = JSONObject(cfgStr)
-                val recessArr = json.optJSONArray("recessDurations")
-                val recessList = mutableListOf<Int>()
-                if (recessArr != null) {
-                    for (i in 0 until recessArr.length()) recessList.add(recessArr.optInt(i, 10))
-                } else {
-                    recessList.addAll(listOf(15, 15, 10, 15, 15))
-                }
-                ScheduleConfig(
-                    dailyLessonCount = json.optInt("dailyLessonCount", 6),
-                    firstLessonStartTime = json.optString("firstLessonStartTime", "08:30"),
-                    lessonDurationMinutes = json.optInt("lessonDurationMinutes", 40),
-                    recessDurations = recessList,
-                    isLunchBreakActive = json.optBoolean("isLunchBreakActive", true),
-                    lunchAfterLessonIndex = json.optInt("lunchAfterLessonIndex", 4),
-                    lunchDurationMinutes = json.optInt("lunchDurationMinutes", 50),
-                    isConfigured = true
-                )
+                SchedulePersistenceHelper.decodeScheduleConfigFromJson(JSONObject(cfgStr))
             } else null
 
             val lessonsStr = doc.getString("lessonsJson")

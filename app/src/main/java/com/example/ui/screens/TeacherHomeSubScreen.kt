@@ -265,10 +265,13 @@ fun TeacherHomeSubScreen(
             else -> "Pazartesi"
         }
     }
-    val todayLessons = remember(scheduleLessons, todayCode, scheduleConfig.dailyLessonCount) {
+    val effectiveTodaySchedule = remember(scheduleConfig, todayCode) {
+        scheduleConfig.effectiveForDay(todayCode)
+    }
+    val todayLessons = remember(scheduleLessons, todayCode, effectiveTodaySchedule.dailyLessonCount) {
         scheduleLessons.filter {
             (it.dayOfWeek == todayCode || (todayCode == "ÇAR" && it.dayOfWeek == "CAR")) &&
-                    it.lessonIndex <= scheduleConfig.dailyLessonCount
+                    it.lessonIndex <= effectiveTodaySchedule.dailyLessonCount
         }.sortedBy { it.lessonIndex }
     }
 
@@ -556,7 +559,7 @@ fun TeacherHomeSubScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "$todayTitle • ${scheduleConfig.firstLessonStartTime} (${scheduleConfig.dailyLessonCount} Ders)",
+                                text = "$todayTitle • ${effectiveTodaySchedule.firstLessonStartTime} (${effectiveTodaySchedule.dailyLessonCount} Ders)",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary,

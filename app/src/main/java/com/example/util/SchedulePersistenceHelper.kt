@@ -3,6 +3,7 @@ package com.example.util
 import android.content.Context
 import android.util.Log
 import com.example.R
+import com.example.data.model.DayScheduleOverride
 import com.example.data.model.ScheduleConfig
 import com.example.data.model.ScheduleLesson
 import com.google.firebase.FirebaseApp
@@ -41,22 +42,95 @@ object SchedulePersistenceHelper {
         }
     }
 
+    fun encodeScheduleConfigToJson(config: ScheduleConfig): JSONObject {
+        return JSONObject().apply {
+            put("dailyLessonCount", config.dailyLessonCount)
+            put("firstLessonStartTime", config.firstLessonStartTime)
+            put("lessonDurationMinutes", config.lessonDurationMinutes)
+            val recessArray = JSONArray()
+            config.recessDurations.forEach { recessArray.put(it) }
+            put("recessDurations", recessArray)
+            put("isLunchBreakActive", config.isLunchBreakActive)
+            put("lunchAfterLessonIndex", config.lunchAfterLessonIndex)
+            put("lunchDurationMinutes", config.lunchDurationMinutes)
+            put("isConfigured", true)
+
+            val activeOverrides = config.dayOverrides.filterValues { it.hasAnyCustomSetting() }
+            if (activeOverrides.isNotEmpty()) {
+                val overridesObj = JSONObject()
+                activeOverrides.forEach { (dayKey, ov) ->
+                    val ovObj = JSONObject()
+                    ov.dailyLessonCount?.let { ovObj.put("dailyLessonCount", it) }
+                    ov.firstLessonStartTime?.let { ovObj.put("firstLessonStartTime", it) }
+                    ov.lessonDurationMinutes?.let { ovObj.put("lessonDurationMinutes", it) }
+                    ov.recessDurations?.let { list ->
+                        val arr = JSONArray()
+                        list.forEach { arr.put(it) }
+                        ovObj.put("recessDurations", arr)
+                    }
+                    ov.isLunchBreakActive?.let { ovObj.put("isLunchBreakActive", it) }
+                    ov.lunchAfterLessonIndex?.let { ovObj.put("lunchAfterLessonIndex", it) }
+                    ov.lunchDurationMinutes?.let { ovObj.put("lunchDurationMinutes", it) }
+                    overridesObj.put(dayKey, ovObj)
+                }
+                put("dayOverrides", overridesObj)
+            }
+        }
+    }
+
+    fun decodeScheduleConfigFromJson(json: JSONObject): ScheduleConfig {
+        val recessList = mutableListOf<Int>()
+        val recessArray = json.optJSONArray("recessDurations")
+        if (recessArray != null) {
+            for (i in 0 until recessArray.length()) {
+                recessList.add(recessArray.optInt(i, 15))
+            }
+        } else {
+            recessList.addAll(listOf(15, 15, 10, 15, 15))
+        }
+
+        val overridesMap = mutableMapOf<String, DayScheduleOverride>()
+        val overridesObj = json.optJSONObject("dayOverrides")
+        if (overridesObj != null) {
+            val keys = overridesObj.keys()
+            while (keys.hasNext()) {
+                val dayKey = keys.next()
+                val ovObj = overridesObj.optJSONObject(dayKey) ?: continue
+                val ovRecess = ovObj.optJSONArray("recessDurations")?.let { arr ->
+                    List(arr.length()) { idx -> arr.optInt(idx, 15) }
+                }
+                val parsedOv = DayScheduleOverride(
+                    dailyLessonCount = if (ovObj.has("dailyLessonCount") && !ovObj.isNull("dailyLessonCount")) ovObj.optInt("dailyLessonCount") else null,
+                    firstLessonStartTime = if (ovObj.has("firstLessonStartTime") && !ovObj.isNull("firstLessonStartTime")) ovObj.optString("firstLessonStartTime").takeIf { it.isNotBlank() } else null,
+                    lessonDurationMinutes = if (ovObj.has("lessonDurationMinutes") && !ovObj.isNull("lessonDurationMinutes")) ovObj.optInt("lessonDurationMinutes") else null,
+                    recessDurations = ovRecess,
+                    isLunchBreakActive = if (ovObj.has("isLunchBreakActive") && !ovObj.isNull("isLunchBreakActive")) ovObj.optBoolean("isLunchBreakActive") else null,
+                    lunchAfterLessonIndex = if (ovObj.has("lunchAfterLessonIndex") && !ovObj.isNull("lunchAfterLessonIndex")) ovObj.optInt("lunchAfterLessonIndex") else null,
+                    lunchDurationMinutes = if (ovObj.has("lunchDurationMinutes") && !ovObj.isNull("lunchDurationMinutes")) ovObj.optInt("lunchDurationMinutes") else null
+                )
+                if (parsedOv.hasAnyCustomSetting()) {
+                    overridesMap[dayKey] = parsedOv
+                }
+            }
+        }
+
+        return ScheduleConfig(
+            dailyLessonCount = json.optInt("dailyLessonCount", 6),
+            firstLessonStartTime = json.optString("firstLessonStartTime", "08:30"),
+            lessonDurationMinutes = json.optInt("lessonDurationMinutes", 40),
+            recessDurations = recessList,
+            isLunchBreakActive = json.optBoolean("isLunchBreakActive", true),
+            lunchAfterLessonIndex = json.optInt("lunchAfterLessonIndex", 4),
+            lunchDurationMinutes = json.optInt("lunchDurationMinutes", 50),
+            isConfigured = true,
+            dayOverrides = overridesMap
+        )
+    }
+
     fun saveScheduleConfig(context: Context, classId: String, config: ScheduleConfig) {
         try {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val json = JSONObject().apply {
-                put("dailyLessonCount", config.dailyLessonCount)
-                put("firstLessonStartTime", config.firstLessonStartTime)
-                put("lessonDurationMinutes", config.lessonDurationMinutes)
-                val recessArray = JSONArray()
-                config.recessDurations.forEach { recessArray.put(it) }
-                put("recessDurations", recessArray)
-                put("isLunchBreakActive", config.isLunchBreakActive)
-                put("lunchAfterLessonIndex", config.lunchAfterLessonIndex)
-                put("lunchDurationMinutes", config.lunchDurationMinutes)
-                put("isConfigured", true)
-            }
-            val jsonStr = json.toString()
+            val jsonStr = encodeScheduleConfigToJson(config).toString()
             val editor = prefs.edit()
             if (classId.isNotBlank()) {
                 editor.putString(KEY_CONFIG_PREFIX + classId, jsonStr)
@@ -78,27 +152,7 @@ object SchedulePersistenceHelper {
                 ?: prefs.getString(KEY_CONFIG_PREFIX + "default", null)
                 ?: return null
 
-            val json = JSONObject(jsonStr)
-            val recessList = mutableListOf<Int>()
-            val recessArray = json.optJSONArray("recessDurations")
-            if (recessArray != null) {
-                for (i in 0 until recessArray.length()) {
-                    recessList.add(recessArray.getInt(i))
-                }
-            } else {
-                recessList.addAll(listOf(15, 15, 10, 15, 15))
-            }
-
-            return ScheduleConfig(
-                dailyLessonCount = json.optInt("dailyLessonCount", 6),
-                firstLessonStartTime = json.optString("firstLessonStartTime", "08:30"),
-                lessonDurationMinutes = json.optInt("lessonDurationMinutes", 40),
-                recessDurations = recessList,
-                isLunchBreakActive = json.optBoolean("isLunchBreakActive", true),
-                lunchAfterLessonIndex = json.optInt("lunchAfterLessonIndex", 4),
-                lunchDurationMinutes = json.optInt("lunchDurationMinutes", 50),
-                isConfigured = true
-            )
+            return decodeScheduleConfigFromJson(JSONObject(jsonStr))
         } catch (e: Exception) {
             e.printStackTrace()
             return null
@@ -209,19 +263,7 @@ object SchedulePersistenceHelper {
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
                 if (effectiveConfig != null) {
-                    val configJson = JSONObject().apply {
-                        put("dailyLessonCount", effectiveConfig.dailyLessonCount)
-                        put("firstLessonStartTime", effectiveConfig.firstLessonStartTime)
-                        put("lessonDurationMinutes", effectiveConfig.lessonDurationMinutes)
-                        val recessArray = JSONArray()
-                        effectiveConfig.recessDurations.forEach { recessArray.put(it) }
-                        put("recessDurations", recessArray)
-                        put("isLunchBreakActive", effectiveConfig.isLunchBreakActive)
-                        put("lunchAfterLessonIndex", effectiveConfig.lunchAfterLessonIndex)
-                        put("lunchDurationMinutes", effectiveConfig.lunchDurationMinutes)
-                        put("isConfigured", true)
-                    }.toString()
-                    payload["configJson"] = configJson
+                    payload["configJson"] = encodeScheduleConfigToJson(effectiveConfig).toString()
                 }
                 if (effectiveLessons != null) {
                     val array = JSONArray()
@@ -275,24 +317,7 @@ object SchedulePersistenceHelper {
                         var parsedConfig: ScheduleConfig? = null
                         val configJsonStr = snapshot.getString("configJson")
                         if (!configJsonStr.isNullOrBlank()) {
-                            val json = JSONObject(configJsonStr)
-                            val recessList = mutableListOf<Int>()
-                            val recessArray = json.optJSONArray("recessDurations")
-                            if (recessArray != null) {
-                                for (i in 0 until recessArray.length()) recessList.add(recessArray.getInt(i))
-                            } else {
-                                recessList.addAll(listOf(15, 15, 10, 15, 15))
-                            }
-                            parsedConfig = ScheduleConfig(
-                                dailyLessonCount = json.optInt("dailyLessonCount", 6),
-                                firstLessonStartTime = json.optString("firstLessonStartTime", "08:30"),
-                                lessonDurationMinutes = json.optInt("lessonDurationMinutes", 40),
-                                recessDurations = recessList,
-                                isLunchBreakActive = json.optBoolean("isLunchBreakActive", true),
-                                lunchAfterLessonIndex = json.optInt("lunchAfterLessonIndex", 4),
-                                lunchDurationMinutes = json.optInt("lunchDurationMinutes", 50),
-                                isConfigured = true
-                            )
+                            parsedConfig = decodeScheduleConfigFromJson(JSONObject(configJsonStr))
                             prefs.edit()
                                 .putString(KEY_CONFIG_PREFIX + classId, configJsonStr)
                                 .putString(KEY_CONFIG_PREFIX + "default", configJsonStr)

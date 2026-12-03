@@ -88,18 +88,21 @@ object ScheduleHelper {
 
     /**
      * Zaman ve ders parametrelerine göre dikey zaman akışını (Timeline) hesaplar.
+     * dayKey verilirse o güne özel (dayOverrides) ayarlarını uygular.
      */
     fun calculateTimeline(
         config: ScheduleConfig,
-        lessonsForDay: List<ScheduleLesson>
+        lessonsForDay: List<ScheduleLesson>,
+        dayKey: String? = lessonsForDay.firstOrNull()?.dayOfWeek
     ): List<ScheduleTimelineItem> {
-        var currentStart = config.firstLessonStartTime
+        val eff = config.effectiveForDay(dayKey)
+        var currentStart = eff.firstLessonStartTime
         val items = mutableListOf<ScheduleTimelineItem>()
         var recessCounter = 1
 
-        for (i in 1..config.dailyLessonCount) {
+        for (i in 1..eff.dailyLessonCount) {
             // 1. Ders Yuvası (Lesson Slot)
-            val lessonEnd = addMinutes(currentStart, config.lessonDurationMinutes)
+            val lessonEnd = addMinutes(currentStart, eff.lessonDurationMinutes)
             val lesson = lessonsForDay.firstOrNull { it.lessonIndex == i }
             items.add(
                 ScheduleTimelineItem.LessonSlot(
@@ -112,20 +115,20 @@ object ScheduleHelper {
             currentStart = lessonEnd
 
             // 2. Öğle Arası Kontrolü (Belirlenen dersten hemen sonra)
-            if (config.isLunchBreakActive && i == config.lunchAfterLessonIndex) {
-                val lunchEnd = addMinutes(currentStart, config.lunchDurationMinutes)
+            if (eff.isLunchBreakActive && i == eff.lunchAfterLessonIndex && i < eff.dailyLessonCount) {
+                val lunchEnd = addMinutes(currentStart, eff.lunchDurationMinutes)
                 items.add(
                     ScheduleTimelineItem.LunchBreakSlot(
                         afterLessonIndex = i,
                         startTime = currentStart,
                         endTime = lunchEnd,
-                        durationMinutes = config.lunchDurationMinutes
+                        durationMinutes = eff.lunchDurationMinutes
                     )
                 )
                 currentStart = lunchEnd
-            } else if (i < config.dailyLessonCount) {
+            } else if (i < eff.dailyLessonCount) {
                 // 3. Teneffüs Yuvası (Recess Slot)
-                val recessDur = config.recessDurations.getOrElse(recessCounter - 1) { 15 }
+                val recessDur = eff.recessDurations.getOrElse(recessCounter - 1) { 15 }
                 val recessEnd = addMinutes(currentStart, recessDur)
                 items.add(
                     ScheduleTimelineItem.RecessSlot(
@@ -146,23 +149,62 @@ object ScheduleHelper {
     /**
      * Ayarlar ekranı için Öğle Arası başlangıç ve bitiş saatini hesaplar.
      */
-    fun calculateLunchTimesPreview(config: ScheduleConfig): Pair<String, String> {
-        var currentStart = config.firstLessonStartTime
+    fun calculateLunchTimesPreview(config: ScheduleConfig, dayKey: String? = null): Pair<String, String> {
+        val eff = config.effectiveForDay(dayKey)
+        var currentStart = eff.firstLessonStartTime
         var recessCounter = 1
 
-        for (i in 1..config.lunchAfterLessonIndex) {
-            val lessonEnd = addMinutes(currentStart, config.lessonDurationMinutes)
+        for (i in 1..eff.lunchAfterLessonIndex) {
+            val lessonEnd = addMinutes(currentStart, eff.lessonDurationMinutes)
             currentStart = lessonEnd
 
-            if (i < config.lunchAfterLessonIndex) {
-                val recessDur = config.recessDurations.getOrElse(recessCounter - 1) { 15 }
+            if (i < eff.lunchAfterLessonIndex) {
+                val recessDur = eff.recessDurations.getOrElse(recessCounter - 1) { 15 }
                 currentStart = addMinutes(currentStart, recessDur)
                 recessCounter++
             }
         }
 
-        val lunchEnd = addMinutes(currentStart, config.lunchDurationMinutes)
+        val lunchEnd = addMinutes(currentStart, eff.lunchDurationMinutes)
         return Pair(currentStart, lunchEnd)
+    }
+
+    /**
+     * Belirli bir gün için tanımlı özel ayarı kısa ve anlaşılır Türkçe özet olarak döndürür.
+     * Özel ayar yoksa null döner.
+     */
+    fun describeDayOverride(config: ScheduleConfig, dayKey: String?): String? {
+        if (dayKey.isNullOrBlank() || !config.hasOverrideForDay(dayKey)) return null
+        val eff = config.effectiveForDay(dayKey)
+        val parts = mutableListOf<String>()
+
+        if (eff.firstLessonStartTime != config.firstLessonStartTime) {
+            parts.add("İlk ders ${eff.firstLessonStartTime}")
+        }
+        if (eff.dailyLessonCount != config.dailyLessonCount) {
+            parts.add("${eff.dailyLessonCount} ders")
+        }
+        if (eff.lessonDurationMinutes != config.lessonDurationMinutes) {
+            parts.add("Ders ${eff.lessonDurationMinutes} dk")
+        }
+        if (eff.isLunchBreakActive != config.isLunchBreakActive) {
+            parts.add(if (eff.isLunchBreakActive) "Öğle arası ${eff.lunchDurationMinutes} dk" else "Öğle arası yok")
+        } else if (eff.isLunchBreakActive) {
+            val diff = eff.lunchDurationMinutes - config.lunchDurationMinutes
+            val afterChanged = eff.lunchAfterLessonIndex != config.lunchAfterLessonIndex
+            if (diff != 0) {
+                val sign = if (diff > 0) "+$diff" else "$diff"
+                parts.add("Öğle arası ${eff.lunchDurationMinutes} dk ($sign dk)")
+            } else if (afterChanged) {
+                parts.add("Öğle ${eff.lunchAfterLessonIndex}. dersten sonra")
+            }
+        }
+        val baseRecesses = config.recessDurations.take(maxOf(0, eff.dailyLessonCount - 1))
+        if (eff.recessDurations.take(baseRecesses.size) != baseRecesses) {
+            parts.add("Özel teneffüs")
+        }
+
+        return if (parts.isEmpty()) "Özel zamanlama aktif" else parts.joinToString(" • ")
     }
 
     /**
@@ -302,18 +344,20 @@ object ScheduleHelper {
         val currentDayKey = getTodayScheduleDayKey(cal)
 
         if (currentDayKey == null) {
+            val mondayStart = config.effectiveForDay("PZT").firstLessonStartTime
             return LiveLessonStatus(
                 title = "📅 Hafta Sonu Dinlenme Zamanı",
-                subtitle = "Pazartesi günü dersler saat ${config.firstLessonStartTime}'da başlayacaktır.",
+                subtitle = "Pazartesi günü dersler saat ${mondayStart}'da başlayacaktır.",
                 iconType = "WEEKEND",
                 isLive = false,
                 activeDayKey = null
             )
         }
 
+        val effectiveDayConfig = config.effectiveForDay(currentDayKey)
         val currentMinutes = cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE)
         val todayLessons = allLessons.filter { isSameScheduleDay(it.dayOfWeek, currentDayKey) }
-        val timeline = calculateTimeline(config, todayLessons)
+        val timeline = calculateTimeline(config, todayLessons, currentDayKey)
 
         fun parseTimeToMinutes(timeStr: String): Int {
             val parts = timeStr.split(":")
@@ -329,7 +373,7 @@ object ScheduleHelper {
             val firstLessonName = lessonSlots.firstOrNull()?.lesson?.subjectName ?: "1. Ders"
             return LiveLessonStatus(
                 title = "⏰ Derslerin Başlamasına $remaining dk Kaldı",
-                subtitle = "İlk Ders: 1. Ders - $firstLessonName (${config.firstLessonStartTime})",
+                subtitle = "İlk Ders: 1. Ders - $firstLessonName (${effectiveDayConfig.firstLessonStartTime})",
                 iconType = "LESSON",
                 isLive = true,
                 activeDayKey = currentDayKey

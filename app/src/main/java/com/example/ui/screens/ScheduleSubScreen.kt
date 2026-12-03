@@ -90,6 +90,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.example.data.model.ClassRoom
+import com.example.data.model.DayScheduleOverride
 import com.example.data.model.ScheduleConfig
 import com.example.data.model.ScheduleLesson
 import com.example.data.model.ScheduleTimelineItem
@@ -222,8 +223,9 @@ fun ScheduleSettingsScreen(
     var isLunchActive by remember(currentConfig) { mutableStateOf(currentConfig.isLunchBreakActive) }
     var lunchAfterLesson by remember(currentConfig) { mutableIntStateOf(currentConfig.lunchAfterLessonIndex) }
     var lunchDuration by remember(currentConfig) { mutableIntStateOf(currentConfig.lunchDurationMinutes) }
+    var dayOverrides by remember(currentConfig) { mutableStateOf(currentConfig.dayOverrides) }
 
-    fun buildCurrentConfig(): ScheduleConfig {
+    fun buildBaseConfig(): ScheduleConfig {
         return ScheduleConfig(
             dailyLessonCount = lessonCount,
             firstLessonStartTime = startTime,
@@ -236,17 +238,32 @@ fun ScheduleSettingsScreen(
         )
     }
 
+    fun buildCurrentConfig(): ScheduleConfig {
+        val base = buildBaseConfig()
+        val sanitizedOverrides = dayOverrides.mapNotNull { (dayKey, ov) ->
+            val cleaned = DayScheduleOverride(
+                dailyLessonCount = ov.dailyLessonCount?.takeIf { it != base.dailyLessonCount },
+                firstLessonStartTime = ov.firstLessonStartTime?.takeIf { it != base.firstLessonStartTime },
+                lessonDurationMinutes = ov.lessonDurationMinutes?.takeIf { it != base.lessonDurationMinutes },
+                recessDurations = ov.recessDurations?.takeIf { list ->
+                    val needed = maxOf(0, (ov.dailyLessonCount ?: base.dailyLessonCount) - 1)
+                    val baseNeeded = base.recessDurations.toMutableList().apply {
+                        while (size < needed) add(15)
+                    }.take(needed)
+                    list.take(needed) != baseNeeded
+                },
+                isLunchBreakActive = ov.isLunchBreakActive?.takeIf { it != base.isLunchBreakActive },
+                lunchAfterLessonIndex = ov.lunchAfterLessonIndex?.takeIf { it != base.lunchAfterLessonIndex },
+                lunchDurationMinutes = ov.lunchDurationMinutes?.takeIf { it != base.lunchDurationMinutes }
+            )
+            if (cleaned.hasAnyCustomSetting()) dayKey to cleaned else null
+        }.toMap()
+        return base.copy(dayOverrides = sanitizedOverrides)
+    }
+
     // Canlı Öğle Arası Saat Önizlemesi
     val lunchPreviewTimes = remember(startTime, lessonCount, lessonDuration, recessList, isLunchActive, lunchAfterLesson, lunchDuration) {
-        val previewConfig = ScheduleConfig(
-            dailyLessonCount = lessonCount,
-            firstLessonStartTime = startTime,
-            lessonDurationMinutes = lessonDuration,
-            recessDurations = recessList,
-            isLunchBreakActive = isLunchActive,
-            lunchAfterLessonIndex = minOf(lunchAfterLesson, maxOf(1, lessonCount - 1)),
-            lunchDurationMinutes = lunchDuration
-        )
+        val previewConfig = buildBaseConfig()
         ScheduleHelper.calculateLunchTimesPreview(previewConfig)
     }
 
@@ -888,6 +905,14 @@ fun ScheduleSettingsScreen(
             }
         }
 
+        // --- 2B. KART: ÖZEL GÜN AYARI (İSTEĞE BAĞLI) ---
+        ScheduleSpecialDaySettingsCard(
+            baseConfig = buildBaseConfig(),
+            dayOverrides = dayOverrides,
+            isDarkTheme = isDarkTheme,
+            onUpdateDayOverrides = { dayOverrides = it }
+        )
+
         // --- 3. İŞLEM BUTONU: PROGRAMI OLUŞTUR VE DÜZENLE ---
         val createBtnColor = if (isDarkTheme) BirizNavyDark else Color.White
         Button(
@@ -950,9 +975,12 @@ fun ScheduleTableScreen(
         lessons.filter { ScheduleHelper.isSameScheduleDay(it.dayOfWeek, activeDay) }
     }
 
-    // Zaman Akışını (Timeline) Hesapla
-    val timelineItems = remember(config, currentDayLessons) {
-        ScheduleHelper.calculateTimeline(config, currentDayLessons)
+    // Zaman Akışını (Timeline) Seçili Güne Özel Ayarlarla Hesapla
+    val timelineItems = remember(config, currentDayLessons, activeDay) {
+        ScheduleHelper.calculateTimeline(config, currentDayLessons, activeDay)
+    }
+    val activeDayOverrideDesc = remember(config, activeDay) {
+        ScheduleHelper.describeDayOverride(config, activeDay)
     }
 
     // Canlı "Şu Anki Ders" & Teneffüs Durumunu Dinamik Yenile (5 saniyede bir)
@@ -1155,6 +1183,7 @@ fun ScheduleTableScreen(
             ) {
                 ScheduleHelper.DAYS_OF_WEEK.forEach { dayKey ->
                     val isSelected = activeDay == dayKey
+                    val hasSpecialTiming = config.hasOverrideForDay(dayKey)
                     Surface(
                         onClick = { onSelectDay(dayKey) },
                         shape = RoundedCornerShape(8.dp),
@@ -1167,7 +1196,11 @@ fun ScheduleTableScreen(
                             .height(32.dp)
                             .testTag("tab_day_$dayKey")
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Text(
                                 text = dayKey,
                                 fontSize = 12.sp,
@@ -1176,7 +1209,57 @@ fun ScheduleTableScreen(
                                     BirizNavyDark
                                 } else if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
                             )
+                            if (hasSpecialTiming) {
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .size(5.5.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isSelected) BirizNavyPrimary else BirizAmber)
+                                )
+                            }
                         }
+                    }
+                }
+            }
+        }
+
+        // Seçili gün için özel zamanlama tanımlıysa bilgilendirici şerit göster
+        if (activeDayOverrideDesc != null) {
+            item {
+                val activeDayFullName = ScheduleHelper.DAY_NAMES[activeDay] ?: activeDay
+                Surface(
+                    onClick = onOpenSettings,
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isDarkTheme) Color(0x28F59E0B) else Color(0xFFFEF3C7),
+                    border = BorderStroke(1.dp, BirizAmber.copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("schedule_special_day_banner")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "✨ $activeDayFullName Özel Saat: $activeDayOverrideDesc",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFF92400E),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Düzenle →",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (isDarkTheme) BirizAmber else Color(0xFFB45309)
+                        )
                     }
                 }
             }

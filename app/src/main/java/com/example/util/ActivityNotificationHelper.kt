@@ -823,7 +823,10 @@ object ActivityNotificationHelper {
 
     private fun scheduleSignature(config: ScheduleConfig?, lessons: List<ScheduleLesson>): String {
         val cPart = config?.let {
-            "${it.dailyLessonCount}_${it.firstLessonStartTime}_${it.lessonDurationMinutes}_${it.recessDurations.joinToString("-")}_${it.isLunchBreakActive}_${it.lunchAfterLessonIndex}_${it.lunchDurationMinutes}"
+            val ovPart = it.dayOverrides.entries.sortedBy { e -> e.key }.joinToString(";") { (k, ov) ->
+                "$k:${ov.dailyLessonCount}:${ov.firstLessonStartTime}:${ov.lessonDurationMinutes}:${ov.recessDurations?.joinToString("-")}:${ov.isLunchBreakActive}:${ov.lunchAfterLessonIndex}:${ov.lunchDurationMinutes}"
+            }
+            "${it.dailyLessonCount}_${it.firstLessonStartTime}_${it.lessonDurationMinutes}_${it.recessDurations.joinToString("-")}_${it.isLunchBreakActive}_${it.lunchAfterLessonIndex}_${it.lunchDurationMinutes}_$ovPart"
         } ?: "nocfg"
         val lPart = lessons.sortedWith(compareBy({ it.dayOfWeek }, { it.lessonIndex }))
             .joinToString("|") { "${it.dayOfWeek}:${it.lessonIndex}:${it.subjectName}:${it.topicOrNotes}" }

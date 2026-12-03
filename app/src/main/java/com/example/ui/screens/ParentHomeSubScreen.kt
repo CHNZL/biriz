@@ -156,6 +156,22 @@ fun ParentDashboardHomeView(
     // Gün / Hafta sonu akıllı başlığı (Hafta sonu Pazartesi çanta hazırlığı gösterir)
     val dayOfWeek = remember { Calendar.getInstance().get(Calendar.DAY_OF_WEEK) }
     val isWeekend = dayOfWeek == Calendar.SATURDAY || dayOfWeek == Calendar.SUNDAY
+    val scheduleDayCode = remember(dayOfWeek) {
+        when (dayOfWeek) {
+            Calendar.MONDAY -> "PZT"
+            Calendar.TUESDAY -> "SAL"
+            Calendar.WEDNESDAY -> "ÇAR"
+            Calendar.THURSDAY -> "PER"
+            Calendar.FRIDAY -> "CUM"
+            else -> "PZT"
+        }
+    }
+    val effectiveDaySchedule = remember(scheduleConfig, scheduleDayCode) {
+        scheduleConfig.effectiveForDay(scheduleDayCode)
+    }
+    val visibleTodayLessons = remember(todayLessons, effectiveDaySchedule.dailyLessonCount) {
+        todayLessons.filter { it.lessonIndex <= effectiveDaySchedule.dailyLessonCount }
+    }
     val scheduleDayTitle = remember(dayOfWeek) {
         when (dayOfWeek) {
             Calendar.MONDAY -> "Pazartesi"
@@ -548,8 +564,8 @@ fun ParentDashboardHomeView(
                                     ParentHeroMetricPill(
                                         emoji = "📅",
                                         label = if (isWeekend) "Pazartesi" else "Bugün",
-                                        value = "${todayLessons.size} Ders",
-                                        subLabel = scheduleConfig.firstLessonStartTime,
+                                        value = "${visibleTodayLessons.size} Ders",
+                                        subLabel = effectiveDaySchedule.firstLessonStartTime,
                                         accentColor = Color(0xFF7DD3FC),
                                         modifier = Modifier.weight(1f),
                                         onClick = { onNavigate(ParentPortalTab.SCHEDULE) }
@@ -893,8 +909,13 @@ fun ParentDashboardHomeView(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            val dayOverrideDesc = ScheduleHelper.describeDayOverride(scheduleConfig, scheduleDayCode)
                             Text(
-                                text = "$scheduleDayTitle • İlk Ders ${scheduleConfig.firstLessonStartTime} (${todayLessons.size} Ders)",
+                                text = if (dayOverrideDesc != null) {
+                                    "$scheduleDayTitle • ${effectiveDaySchedule.firstLessonStartTime} • $dayOverrideDesc"
+                                } else {
+                                    "$scheduleDayTitle • İlk Ders ${effectiveDaySchedule.firstLessonStartTime} (${visibleTodayLessons.size} Ders)"
+                                },
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = if (isDarkTheme) BirizDarkTextSecondary else Color(0xFF475569),
@@ -921,7 +942,7 @@ fun ParentDashboardHomeView(
 
                 Spacer(modifier = Modifier.height(6.dp))
 
-                if (todayLessons.isEmpty()) {
+                if (visibleTodayLessons.isEmpty()) {
                     Text(
                         text = "Bugün için henüz ders programı tanımlanmamış.",
                         fontSize = 11.sp,
@@ -933,7 +954,7 @@ fun ParentDashboardHomeView(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        todayLessons.forEach { lesson ->
+                        visibleTodayLessons.forEach { lesson ->
                             val (bgHex, _) = ScheduleHelper.getColorsForTheme(lesson.colorTheme)
                             val pillColor = try {
                                 Color(android.graphics.Color.parseColor(bgHex))

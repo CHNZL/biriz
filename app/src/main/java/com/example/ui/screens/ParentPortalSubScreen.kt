@@ -1633,14 +1633,21 @@ private fun ParentScheduleDetailView(
     val selectedFullDayName = remember(selectedDay, dayItems) {
         dayItems.firstOrNull { it.first == selectedDay }?.third ?: "Pazartesi"
     }
-    val dayLessons = remember(scheduleLessons, selectedDay) {
+    val effectiveDayConfig = remember(scheduleConfig, selectedDay) {
+        scheduleConfig.effectiveForDay(selectedDay)
+    }
+    val selectedDayOverrideDesc = remember(scheduleConfig, selectedDay) {
+        ScheduleHelper.describeDayOverride(scheduleConfig, selectedDay)
+    }
+    val dayLessons = remember(scheduleLessons, selectedDay, effectiveDayConfig.dailyLessonCount) {
         scheduleLessons.filter {
-            it.dayOfWeek == selectedDay ||
-                    (selectedDay in listOf("ÇAR", "CAR") && it.dayOfWeek in listOf("ÇAR", "CAR"))
+            (it.dayOfWeek == selectedDay ||
+                    (selectedDay in listOf("ÇAR", "CAR") && it.dayOfWeek in listOf("ÇAR", "CAR"))) &&
+                it.lessonIndex <= effectiveDayConfig.dailyLessonCount
         }.sortedBy { it.lessonIndex }
     }
-    val timeline = remember(scheduleConfig, dayLessons) {
-        ScheduleHelper.calculateTimeline(scheduleConfig, dayLessons)
+    val timeline = remember(scheduleConfig, dayLessons, selectedDay) {
+        ScheduleHelper.calculateTimeline(scheduleConfig, dayLessons, selectedDay)
     }
 
     var tickerTime by remember { mutableIntStateOf(0) }
@@ -1704,6 +1711,7 @@ private fun ParentScheduleDetailView(
             ) {
                 dayItems.forEach { (code, shortName, fullName) ->
                     val isSel = selectedDay == code
+                    val hasSpecialDay = scheduleConfig.hasOverrideForDay(code)
                     Surface(
                         onClick = { selectedDay = code },
                         shape = RoundedCornerShape(10.dp),
@@ -1714,8 +1722,9 @@ private fun ParentScheduleDetailView(
                             .heightIn(min = 44.dp)
                             .testTag("parent_schedule_day_$code")
                     ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
+                        Row(
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
                         ) {
                             Text(
@@ -1727,6 +1736,15 @@ private fun ParentScheduleDetailView(
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            if (hasSpecialDay) {
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isSel) Color(0xFFFACC15) else BirizAmber)
+                                )
+                            }
                         }
                     }
                 }
@@ -1738,6 +1756,25 @@ private fun ParentScheduleDetailView(
                 fontWeight = FontWeight.SemiBold,
                 color = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
             )
+            if (selectedDayOverrideDesc != null) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isDarkTheme) Color(0x28F59E0B) else Color(0xFFFEF3C7),
+                    border = BorderStroke(1.dp, BirizAmber.copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("parent_schedule_special_day_badge")
+                ) {
+                    Text(
+                        text = "✨ $selectedFullDayName Özel Saatler: $selectedDayOverrideDesc",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFF92400E),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+            }
         }
 
         if (dayLessons.isEmpty()) {
@@ -1760,10 +1797,81 @@ private fun ParentScheduleDetailView(
                 }
             }
         } else {
-            items(dayLessons) { lesson ->
-                val slot = timeline.filterIsInstance<ScheduleTimelineItem.LessonSlot>()
-                    .firstOrNull { it.lessonIndex == lesson.lessonIndex }
-                val timeRange = if (slot != null) "${slot.startTime} - ${slot.endTime}" else "${lesson.lessonIndex}. Ders"
+            val visibleTimelineItems = timeline.filter { item ->
+                when (item) {
+                    is ScheduleTimelineItem.LessonSlot -> item.lesson != null
+                    is ScheduleTimelineItem.LunchBreakSlot -> true
+                    is ScheduleTimelineItem.RecessSlot -> false
+                }
+            }
+            items(visibleTimelineItems) { slotItem ->
+                if (slotItem is ScheduleTimelineItem.LunchBreakSlot) {
+                    val isLunchLive = isViewingToday && liveStatus.isLive && liveStatus.iconType == "LUNCH"
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isLunchLive) {
+                            if (isDarkTheme) Color(0x38F59E0B) else Color(0xFFFEF3C7)
+                        } else {
+                            if (isDarkTheme) Color(0x22F59E0B) else Color(0xFFFFFBEB)
+                        },
+                        border = BorderStroke(
+                            width = if (isLunchLive) 2.dp else 1.dp,
+                            color = if (isLunchLive) BirizAmber else BirizAmber.copy(alpha = 0.55f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("parent_schedule_lunch_card")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(text = "🍽️", fontSize = 17.sp)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column {
+                                    Text(
+                                        text = "Öğle Arası (${slotItem.durationMinutes} dk)",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFF92400E)
+                                    )
+                                    if (isLunchLive) {
+                                        Text(
+                                            text = "🟡 ŞU AN ÖĞLE ARASI • Bitişe ${liveStatus.remainingMinutes ?: 0} dk",
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isDarkTheme) Color(0xFFFBBF24) else Color(0xFFB45309)
+                                        )
+                                    }
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = BirizAmber.copy(alpha = if (isDarkTheme) 0.28f else 0.18f)
+                            ) {
+                                Text(
+                                    text = "${slotItem.startTime} - ${slotItem.endTime}",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFF92400E),
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                    return@items
+                }
+
+                val slot = slotItem as ScheduleTimelineItem.LessonSlot
+                val lesson = slot.lesson ?: return@items
+                val timeRange = "${slot.startTime} - ${slot.endTime}"
                 val isLiveActive = isViewingToday &&
                     liveStatus.isLive &&
                     liveStatus.activeLessonIndex != null &&

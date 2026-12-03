@@ -185,6 +185,30 @@ data class BranchStatus(
 )
 
 /**
+ * Belirli bir güne özel ders programı zamanlama geçersiz kılma (override) ayarları.
+ * Null bırakılan alanlar genel haftalık ScheduleConfig değerlerini devralır.
+ */
+data class DayScheduleOverride(
+    val dailyLessonCount: Int? = null,
+    val firstLessonStartTime: String? = null,
+    val lessonDurationMinutes: Int? = null,
+    val recessDurations: List<Int>? = null,
+    val isLunchBreakActive: Boolean? = null,
+    val lunchAfterLessonIndex: Int? = null,
+    val lunchDurationMinutes: Int? = null
+) {
+    fun hasAnyCustomSetting(): Boolean {
+        return dailyLessonCount != null ||
+            firstLessonStartTime != null ||
+            lessonDurationMinutes != null ||
+            recessDurations != null ||
+            isLunchBreakActive != null ||
+            lunchAfterLessonIndex != null ||
+            lunchDurationMinutes != null
+    }
+}
+
+/**
  * Esnek Ders Programı Zaman ve Ders Ayarları
  */
 data class ScheduleConfig(
@@ -195,8 +219,59 @@ data class ScheduleConfig(
     val isLunchBreakActive: Boolean = true,
     val lunchAfterLessonIndex: Int = 4, // Kaçıncı dersten sonra öğle arası (Örn: 4. veya 3. ders)
     val lunchDurationMinutes: Int = 50,
-    val isConfigured: Boolean = true
-)
+    val isConfigured: Boolean = true,
+    val dayOverrides: Map<String, DayScheduleOverride> = emptyMap() // Örn: "CUM" -> DayScheduleOverride(lunchDurationMinutes = 65)
+) {
+    /**
+     * Verilen gün anahtarı ("PZT", "SAL", "ÇAR", "PER", "CUM") için etkin (birleştirilmiş) konfigürasyonu döndürür.
+     */
+    fun effectiveForDay(dayKey: String?): ScheduleConfig {
+        if (dayKey.isNullOrBlank() || dayOverrides.isEmpty()) return this
+        val normalizedKey = dayKey.trim().uppercase(java.util.Locale("tr", "TR")).let {
+            if (it == "CAR") "ÇAR" else it
+        }
+        val override = dayOverrides[normalizedKey]
+            ?: (if (normalizedKey == "ÇAR") dayOverrides["CAR"] else null)
+            ?: return this
+        if (!override.hasAnyCustomSetting()) return this
+
+        val effCount = (override.dailyLessonCount ?: dailyLessonCount).coerceIn(1, 10)
+        val effRecesses = (override.recessDurations ?: recessDurations).let { base ->
+            val needed = maxOf(0, effCount - 1)
+            val list = base.toMutableList()
+            while (list.size < needed) list.add(15)
+            list.take(needed)
+        }
+        val effLunchActive = override.isLunchBreakActive ?: isLunchBreakActive
+        val effLunchAfter = (override.lunchAfterLessonIndex ?: lunchAfterLessonIndex).coerceIn(1, maxOf(1, effCount - 1))
+        val effLunchDur = (override.lunchDurationMinutes ?: lunchDurationMinutes).coerceIn(5, 180)
+
+        return ScheduleConfig(
+            dailyLessonCount = effCount,
+            firstLessonStartTime = override.firstLessonStartTime ?: firstLessonStartTime,
+            lessonDurationMinutes = (override.lessonDurationMinutes ?: lessonDurationMinutes).coerceIn(15, 90),
+            recessDurations = effRecesses,
+            isLunchBreakActive = effLunchActive,
+            lunchAfterLessonIndex = effLunchAfter,
+            lunchDurationMinutes = effLunchDur,
+            isConfigured = isConfigured,
+            dayOverrides = emptyMap()
+        )
+    }
+
+    fun getOverrideForDay(dayKey: String?): DayScheduleOverride? {
+        if (dayKey.isNullOrBlank() || dayOverrides.isEmpty()) return null
+        val normalizedKey = dayKey.trim().uppercase(java.util.Locale("tr", "TR")).let {
+            if (it == "CAR") "ÇAR" else it
+        }
+        return dayOverrides[normalizedKey]
+            ?: (if (normalizedKey == "ÇAR") dayOverrides["CAR"] else null)
+    }
+
+    fun hasOverrideForDay(dayKey: String?): Boolean {
+        return getOverrideForDay(dayKey)?.hasAnyCustomSetting() == true
+    }
+}
 
 /**
  * Haftalık Ders Programındaki Tekil Ders Kaydı

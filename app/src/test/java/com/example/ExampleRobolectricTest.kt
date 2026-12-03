@@ -737,6 +737,51 @@ class ExampleRobolectricTest {
         org.junit.Assert.assertNull(fastDrafts[0].correctOptionIndex)
         assertEquals("", fastDrafts[0].explanation)
     }
+
+    @Test
+    fun `test special day schedule overrides json and persistence round trip`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val classId = "test_class_special_day"
+        val configWithOverrides = com.example.data.model.ScheduleConfig(
+            dailyLessonCount = 6,
+            firstLessonStartTime = "08:30",
+            lessonDurationMinutes = 40,
+            recessDurations = listOf(15, 15, 10, 15, 15),
+            isLunchBreakActive = true,
+            lunchAfterLessonIndex = 4,
+            lunchDurationMinutes = 50,
+            dayOverrides = mapOf(
+                "CUM" to com.example.data.model.DayScheduleOverride(
+                    lunchDurationMinutes = 65
+                ),
+                "ÇAR" to com.example.data.model.DayScheduleOverride(
+                    dailyLessonCount = 5,
+                    firstLessonStartTime = "09:00",
+                    recessDurations = listOf(10, 10, 10, 10)
+                )
+            ),
+            isConfigured = true
+        )
+
+        val encoded = com.example.util.SchedulePersistenceHelper.encodeScheduleConfigToJson(configWithOverrides)
+        val decoded = com.example.util.SchedulePersistenceHelper.decodeScheduleConfigFromJson(encoded)
+        assertEquals(65, decoded.effectiveForDay("CUM").lunchDurationMinutes)
+        assertEquals(5, decoded.effectiveForDay("ÇAR").dailyLessonCount)
+        assertEquals("09:00", decoded.effectiveForDay("ÇAR").firstLessonStartTime)
+        assertEquals(listOf(10, 10, 10, 10), decoded.effectiveForDay("ÇAR").recessDurations)
+        assertEquals(50, decoded.effectiveForDay("PZT").lunchDurationMinutes)
+        assertTrue(decoded.hasOverrideForDay("CUM"))
+        assertTrue(decoded.hasOverrideForDay("ÇAR"))
+        org.junit.Assert.assertFalse(decoded.hasOverrideForDay("PZT"))
+
+        com.example.util.SchedulePersistenceHelper.saveScheduleConfig(context, classId, configWithOverrides)
+        val loaded = com.example.util.SchedulePersistenceHelper.loadScheduleConfig(context, classId)
+        assertNotNull(loaded)
+        assertEquals(65, loaded!!.effectiveForDay("CUM").lunchDurationMinutes)
+        assertEquals(5, loaded.effectiveForDay("ÇAR").dailyLessonCount)
+        assertEquals("09:00", loaded.effectiveForDay("ÇAR").firstLessonStartTime)
+        assertEquals(50, loaded.effectiveForDay("SAL").lunchDurationMinutes)
+    }
 }
 
 

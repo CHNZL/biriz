@@ -5803,6 +5803,88 @@ class ExampleUnitTest {
     assertEquals("99", com.example.util.CommunicationBadgeHelper.formatBadgeLabel(99))
     assertEquals("99+", com.example.util.CommunicationBadgeHelper.formatBadgeLabel(100))
   }
+
+  @Test
+  fun testSpecialDayScheduleOverrideTimelineLiveStatusAndJsonRoundTrip() {
+    val baseConfig = com.example.data.model.ScheduleConfig(
+      dailyLessonCount = 6,
+      firstLessonStartTime = "08:30",
+      lessonDurationMinutes = 40,
+      recessDurations = listOf(15, 15, 10, 15, 15),
+      isLunchBreakActive = true,
+      lunchAfterLessonIndex = 4,
+      lunchDurationMinutes = 50,
+      dayOverrides = mapOf(
+        "CUM" to com.example.data.model.DayScheduleOverride(
+          lunchDurationMinutes = 65
+        ),
+        "ÇAR" to com.example.data.model.DayScheduleOverride(
+          dailyLessonCount = 5,
+          firstLessonStartTime = "09:00"
+        )
+      )
+    )
+
+    val allLessons = com.example.util.ScheduleHelper.generateDefaultWeeklySchedule()
+
+    // 1. Standart Pazartesi: 4. ders 11:50 biter, 50 dk öğle arası -> 11:50-12:40, 5. ders 12:40 başlar
+    val mondayTimeline = com.example.util.ScheduleHelper.calculateTimeline(
+      config = baseConfig,
+      lessonsForDay = allLessons.filter { it.dayOfWeek == "PZT" },
+      dayKey = "PZT"
+    )
+    val mondayLunch = mondayTimeline.filterIsInstance<com.example.data.model.ScheduleTimelineItem.LunchBreakSlot>().single()
+    val mondayLesson5 = mondayTimeline.filterIsInstance<com.example.data.model.ScheduleTimelineItem.LessonSlot>().first { it.lessonIndex == 5 }
+    assertEquals(50, mondayLunch.durationMinutes)
+    assertEquals("11:50", mondayLunch.startTime)
+    assertEquals("12:40", mondayLunch.endTime)
+    assertEquals("12:40", mondayLesson5.startTime)
+
+    // 2. Özel Cuma (+15 dk öğle arası = 65 dk): 11:50-12:55, 5. ders 12:55 başlar
+    val fridayTimeline = com.example.util.ScheduleHelper.calculateTimeline(
+      config = baseConfig,
+      lessonsForDay = allLessons.filter { it.dayOfWeek == "CUM" },
+      dayKey = "CUM"
+    )
+    val fridayLunch = fridayTimeline.filterIsInstance<com.example.data.model.ScheduleTimelineItem.LunchBreakSlot>().single()
+    val fridayLesson5 = fridayTimeline.filterIsInstance<com.example.data.model.ScheduleTimelineItem.LessonSlot>().first { it.lessonIndex == 5 }
+    assertEquals(65, fridayLunch.durationMinutes)
+    assertEquals("11:50", fridayLunch.startTime)
+    assertEquals("12:55", fridayLunch.endTime)
+    assertEquals("12:55", fridayLesson5.startTime)
+
+    // 3. Özel Çarşamba (5 ders, 09:00 başlangıç)
+    val wedTimeline = com.example.util.ScheduleHelper.calculateTimeline(
+      config = baseConfig,
+      lessonsForDay = allLessons.filter { it.dayOfWeek == "ÇAR" },
+      dayKey = "ÇAR"
+    )
+    val wedLessons = wedTimeline.filterIsInstance<com.example.data.model.ScheduleTimelineItem.LessonSlot>()
+    assertEquals(5, wedLessons.size)
+    assertEquals("09:00", wedLessons.first().startTime)
+
+    // 4. Canlı durum: Saat 12:48'de Pazartesi 5. derste, Cuma hâlâ öğle arasında olmalı
+    val mondayAt1248 = java.util.Calendar.getInstance().apply {
+      set(2026, java.util.Calendar.NOVEMBER, 30, 12, 48, 0) // Monday
+    }
+    val fridayAt1248 = java.util.Calendar.getInstance().apply {
+      set(2026, java.util.Calendar.DECEMBER, 4, 12, 48, 0) // Friday
+    }
+    val monStatus = com.example.util.ScheduleHelper.calculateLiveScheduleStatus(baseConfig, allLessons, mondayAt1248)
+    val friStatus = com.example.util.ScheduleHelper.calculateLiveScheduleStatus(baseConfig, allLessons, fridayAt1248)
+    assertEquals("LESSON", monStatus.iconType)
+    assertEquals(5, monStatus.activeLessonIndex)
+    assertEquals("LUNCH", friStatus.iconType)
+    assertEquals(7, friStatus.remainingMinutes)
+
+    // 5. İnsan dostu özet metni ve öğle arası önizleme
+    assertEquals("Öğle arası 65 dk (+15 dk)", com.example.util.ScheduleHelper.describeDayOverride(baseConfig, "CUM"))
+    assertNull(com.example.util.ScheduleHelper.describeDayOverride(baseConfig, "PZT"))
+    val monLunchPreview = com.example.util.ScheduleHelper.calculateLunchTimesPreview(baseConfig, "PZT")
+    val friLunchPreview = com.example.util.ScheduleHelper.calculateLunchTimesPreview(baseConfig, "CUM")
+    assertEquals(Pair("11:50", "12:40"), monLunchPreview)
+    assertEquals(Pair("11:50", "12:55"), friLunchPreview)
+  }
 }
 
 
