@@ -1009,6 +1009,40 @@ object SmartBoardHelper {
         }
     }
 
+    private fun buildScheduleConfigPayload(scheduleConfig: ScheduleConfig): Map<String, Any?> {
+        val dayOverridesMap = buildMap<String, Any?> {
+            scheduleConfig.dayOverrides.forEach { (rawKey, ov) ->
+                if (ov.hasAnyCustomSetting()) {
+                    val normalizedKey = rawKey.trim().uppercase(Locale("tr", "TR")).let {
+                        if (it == "CAR") "ÇAR" else it
+                    }
+                    val ovMap = buildMap<String, Any?> {
+                        ov.dailyLessonCount?.let { put("dailyLessonCount", it) }
+                        ov.firstLessonStartTime?.let { put("firstLessonStartTime", it) }
+                        ov.lessonDurationMinutes?.let { put("lessonDurationMinutes", it) }
+                        ov.recessDurations?.let { put("recessDurations", it) }
+                        ov.isLunchBreakActive?.let { put("isLunchBreakActive", it) }
+                        ov.lunchAfterLessonIndex?.let { put("lunchAfterLessonIndex", it) }
+                        ov.lunchDurationMinutes?.let { put("lunchDurationMinutes", it) }
+                    }
+                    if (ovMap.isNotEmpty()) {
+                        put(normalizedKey, ovMap)
+                    }
+                }
+            }
+        }
+        return mapOf(
+            "dailyLessonCount" to scheduleConfig.dailyLessonCount,
+            "firstLessonStartTime" to scheduleConfig.firstLessonStartTime,
+            "lessonDurationMinutes" to scheduleConfig.lessonDurationMinutes,
+            "recessDurations" to scheduleConfig.recessDurations,
+            "isLunchBreakActive" to scheduleConfig.isLunchBreakActive,
+            "lunchAfterLessonIndex" to scheduleConfig.lunchAfterLessonIndex,
+            "lunchDurationMinutes" to scheduleConfig.lunchDurationMinutes,
+            "dayOverrides" to dayOverridesMap
+        )
+    }
+
     private fun prepareTournamentData(context: Context, classId: String): Map<String, Any?> {
         return try {
             val tournaments = TournamentPersistenceHelper.loadTournaments(context, classId)
@@ -1387,15 +1421,7 @@ object SmartBoardHelper {
                 )
             }
 
-            val scheduleConfigData = mapOf(
-                "dailyLessonCount" to scheduleConfig.dailyLessonCount,
-                "firstLessonStartTime" to scheduleConfig.firstLessonStartTime,
-                "lessonDurationMinutes" to scheduleConfig.lessonDurationMinutes,
-                "recessDurations" to scheduleConfig.recessDurations,
-                "isLunchBreakActive" to scheduleConfig.isLunchBreakActive,
-                "lunchAfterLessonIndex" to scheduleConfig.lunchAfterLessonIndex,
-                "lunchDurationMinutes" to scheduleConfig.lunchDurationMinutes
-            )
+            val scheduleConfigData = buildScheduleConfigPayload(scheduleConfig)
 
             val seatingData = seatingPlanState?.let { plan ->
                 mapOf(
@@ -1577,15 +1603,7 @@ object SmartBoardHelper {
             )
         }
 
-        val scheduleConfigData = mapOf(
-            "dailyLessonCount" to scheduleConfig.dailyLessonCount,
-            "firstLessonStartTime" to scheduleConfig.firstLessonStartTime,
-            "lessonDurationMinutes" to scheduleConfig.lessonDurationMinutes,
-            "recessDurations" to scheduleConfig.recessDurations,
-            "isLunchBreakActive" to scheduleConfig.isLunchBreakActive,
-            "lunchAfterLessonIndex" to scheduleConfig.lunchAfterLessonIndex,
-            "lunchDurationMinutes" to scheduleConfig.lunchDurationMinutes
-        )
+        val scheduleConfigData = buildScheduleConfigPayload(scheduleConfig)
 
         val seatingData = effectiveSeating?.let { plan ->
             mapOf(

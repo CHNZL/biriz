@@ -4047,14 +4047,15 @@
         }
 
         // --- 1. CANLI GÜNLÜK DERS PROGRAMI (DİKEY) + BÜYÜK GERİ SAYIM SAYACI ---
-        var cfg = (stateData && stateData.scheduleConfig) ? stateData.scheduleConfig : {};
+        var rawCfg = (stateData && stateData.scheduleConfig) ? stateData.scheduleConfig : {};
+        var cfg = resolveEffectiveScheduleConfig(rawCfg, todayKey);
         var rawSchedule = (stateData && Array.isArray(stateData.schedule)) ? stateData.schedule : [];
-        var lessonMins = Number(cfg.lessonDurationMinutes) || 40;
-        var startTime = cfg.firstLessonStartTime || "08:30";
-        var recessList = Array.isArray(cfg.recessDurations) ? cfg.recessDurations : [15, 15, 15, 15, 15];
-        var lunchActive = cfg.isLunchBreakActive !== false;
-        var lunchAfter = Number(cfg.lunchAfterLessonIndex) || 4;
-        var lunchMins = Number(cfg.lunchDurationMinutes) || 50;
+        var lessonMins = cfg.lessonDurationMinutes;
+        var startTime = cfg.firstLessonStartTime;
+        var recessList = cfg.recessDurations;
+        var lunchActive = cfg.isLunchBreakActive;
+        var lunchAfter = cfg.lunchAfterLessonIndex;
+        var lunchMins = cfg.lunchDurationMinutes;
 
         var dayLessons = [];
         for (var dl = 0; dl < rawSchedule.length; dl++) {
@@ -4063,13 +4064,13 @@
           }
         }
         dayLessons.sort(function(a, b) { return (Number(a.lessonIndex) || 0) - (Number(b.lessonIndex) || 0); });
-        var dailyCount = Math.max(Number(cfg.dailyLessonCount) || 6, dayLessons.length);
-        if (dailyCount > 10) dailyCount = 10;
+        var dailyCount = cfg.dailyLessonCount;
 
         var nowMins = now.getHours() * 60 + now.getMinutes();
         var todayMidnightMs = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0).getTime();
         var nowMs = now.getTime();
         var cursorMins = 0;
+        var homeRecessCounter = 1;
         var liveBannerText = isWeekday ? "📚 Günlük Ders Akışı" : "📅 Hafta Sonu Dinlenme Zamanı";
         var liveBannerClass = "stat-pill";
         var timelineHtml = [];
@@ -4153,7 +4154,8 @@
 
           if (idx < dailyCount) {
             var isLunch = lunchActive && idx === lunchAfter;
-            var breakDur = isLunch ? lunchMins : Number(recessList[idx - 1] || 15);
+            var breakDur = isLunch ? lunchMins : Number(recessList[homeRecessCounter - 1] !== undefined ? recessList[homeRecessCounter - 1] : 15);
+            if (!isLunch) homeRecessCounter++;
             var bStart = addMinutesToTime(startTime, cursorMins);
             var bEnd = addMinutesToTime(startTime, cursorMins + breakDur);
             var bStartMin = parseMinutesOfDay(bStart);
@@ -4442,6 +4444,58 @@
           '</section>';
       }
 
+      function resolveEffectiveScheduleConfig(rawConfig, dayKey) {
+        var base = rawConfig || {};
+        var baseCount = Number(base.dailyLessonCount) || 6;
+        var baseStart = base.firstLessonStartTime || "08:30";
+        var baseLessonDur = Number(base.lessonDurationMinutes) || 40;
+        var baseRecesses = Array.isArray(base.recessDurations) ? base.recessDurations.slice() : [15, 15, 10, 15, 15];
+        var baseLunchActive = base.isLunchBreakActive !== false;
+        var baseLunchAfter = Number(base.lunchAfterLessonIndex) || 4;
+        var baseLunchDur = Number(base.lunchDurationMinutes) || 50;
+
+        var normDay = normalizeDayCode(dayKey);
+        var overrides = (base.dayOverrides && typeof base.dayOverrides === "object") ? base.dayOverrides : null;
+        var ov = null;
+        if (overrides && normDay) {
+          ov = overrides[normDay] || (normDay === "ÇAR" ? overrides["CAR"] : null) || null;
+        }
+
+        var hasCustom = Boolean(
+          ov && (
+            ov.dailyLessonCount !== undefined && ov.dailyLessonCount !== null ||
+            ov.firstLessonStartTime !== undefined && ov.firstLessonStartTime !== null && String(ov.firstLessonStartTime).trim() !== "" ||
+            ov.lessonDurationMinutes !== undefined && ov.lessonDurationMinutes !== null ||
+            Array.isArray(ov.recessDurations) ||
+            ov.isLunchBreakActive !== undefined && ov.isLunchBreakActive !== null ||
+            ov.lunchAfterLessonIndex !== undefined && ov.lunchAfterLessonIndex !== null ||
+            ov.lunchDurationMinutes !== undefined && ov.lunchDurationMinutes !== null
+          )
+        );
+
+        var effCount = Math.max(1, Math.min(10, Number(ov && ov.dailyLessonCount !== undefined && ov.dailyLessonCount !== null ? ov.dailyLessonCount : baseCount) || 6));
+        var effStart = (ov && ov.firstLessonStartTime && String(ov.firstLessonStartTime).trim() !== "") ? String(ov.firstLessonStartTime).trim() : baseStart;
+        var effLessonDur = Math.max(15, Math.min(90, Number(ov && ov.lessonDurationMinutes !== undefined && ov.lessonDurationMinutes !== null ? ov.lessonDurationMinutes : baseLessonDur) || 40));
+        var rawRec = (ov && Array.isArray(ov.recessDurations)) ? ov.recessDurations.slice() : baseRecesses.slice();
+        var neededRec = Math.max(0, effCount - 1);
+        while (rawRec.length < neededRec) rawRec.push(15);
+        var effRecesses = rawRec.slice(0, neededRec);
+        var effLunchActive = (ov && ov.isLunchBreakActive !== undefined && ov.isLunchBreakActive !== null) ? Boolean(ov.isLunchBreakActive) : baseLunchActive;
+        var effLunchAfter = Math.max(1, Math.min(Math.max(1, effCount - 1), Number(ov && ov.lunchAfterLessonIndex !== undefined && ov.lunchAfterLessonIndex !== null ? ov.lunchAfterLessonIndex : baseLunchAfter) || 4));
+        var effLunchDur = Math.max(5, Math.min(180, Number(ov && ov.lunchDurationMinutes !== undefined && ov.lunchDurationMinutes !== null ? ov.lunchDurationMinutes : baseLunchDur) || 50));
+
+        return {
+          dailyLessonCount: effCount,
+          firstLessonStartTime: effStart,
+          lessonDurationMinutes: effLessonDur,
+          recessDurations: effRecesses,
+          isLunchBreakActive: effLunchActive,
+          lunchAfterLessonIndex: effLunchAfter,
+          lunchDurationMinutes: effLunchDur,
+          hasDayOverride: hasCustom
+        };
+      }
+
       function renderSchedule(scheduleList, selectedDay, config) {
         var toolbar = document.getElementById("schedule-toolbar");
         var grid = document.getElementById("schedule-grid");
@@ -4454,40 +4508,44 @@
           { key: "PER", label: "Perşembe", jsDay: 4 },
           { key: "CUM", label: "Cuma", jsDay: 5 }
         ];
-        var activeDay = String(selectedDay || "PZT").toUpperCase();
-        var cfg = config || {};
-        var lessonMins = Number(cfg.lessonDurationMinutes) || 40;
-        var startTime = cfg.firstLessonStartTime || "08:30";
-        var recessList = Array.isArray(cfg.recessDurations) ? cfg.recessDurations : [15, 15, 15, 15, 15];
-        var lunchActive = cfg.isLunchBreakActive !== false;
-        var lunchAfter = Number(cfg.lunchAfterLessonIndex) || 4;
-        var lunchMins = Number(cfg.lunchDurationMinutes) || 50;
+        var activeDay = normalizeDayCode(selectedDay || "PZT");
+        var rawCfg = config || {};
+        var cfg = resolveEffectiveScheduleConfig(rawCfg, activeDay);
+        var lessonMins = cfg.lessonDurationMinutes;
+        var startTime = cfg.firstLessonStartTime;
+        var recessList = cfg.recessDurations;
+        var lunchActive = cfg.isLunchBreakActive;
+        var lunchAfter = cfg.lunchAfterLessonIndex;
+        var lunchMins = cfg.lunchDurationMinutes;
 
         var dayBtns = "";
         var activeDayJs = -1;
         for (var dIdx = 0; dIdx < dayMap.length; dIdx++) {
           var d = dayMap[dIdx];
           if (activeDay === d.key) activeDayJs = d.jsDay;
-          dayBtns += '<button class="sort-btn ' + (activeDay === d.key ? 'active' : '') + '" data-day="' + d.key + '" onclick="setBoardScheduleDay(this.getAttribute(\'data-day\'))">' + d.label + '</button>';
+          var dayEff = resolveEffectiveScheduleConfig(rawCfg, d.key);
+          var customMark = dayEff.hasDayOverride ? ' ⏱️' : '';
+          dayBtns += '<button class="sort-btn ' + (activeDay === d.key ? 'active' : '') + '" data-day="' + d.key + '" onclick="setBoardScheduleDay(this.getAttribute(\'data-day\'))">' + d.label + customMark + '</button>';
         }
 
         toolbar.innerHTML =
           '<div class="stats-bar">' +
-            '<div class="stat-pill">📅 Günlük Ders: <strong>' + (cfg.dailyLessonCount || 6) + ' Ders</strong></div>' +
+            '<div class="stat-pill">📅 Günlük Ders: <strong>' + cfg.dailyLessonCount + ' Ders</strong></div>' +
             '<div class="stat-pill star-stat">⏰ Başlangıç: <strong>' + escapeHtml(startTime) + '</strong> (' + lessonMins + ' dk)</div>' +
+            (cfg.hasDayOverride ? '<div class="stat-pill book-stat">⏱️ <strong>Güne Özel Saatler</strong></div>' : '') +
           '</div>' +
           '<div class="sort-controls">' + dayBtns + '</div>';
 
         var rawArr = Array.isArray(scheduleList) ? scheduleList : [];
         var filtered = [];
         for (var fIdx = 0; fIdx < rawArr.length; fIdx++) {
-          if (String(rawArr[fIdx].dayOfWeek || "").toUpperCase() === activeDay) {
+          if (normalizeDayCode(rawArr[fIdx].dayOfWeek) === activeDay) {
             filtered.push(rawArr[fIdx]);
           }
         }
         filtered.sort(function(a, b) { return (Number(a.lessonIndex) || 0) - (Number(b.lessonIndex) || 0); });
 
-        var dailyCount = Math.max(Number(cfg.dailyLessonCount) || 6, filtered.length);
+        var dailyCount = cfg.dailyLessonCount;
         if (filtered.length === 0) {
           grid.style.gridTemplateColumns = "1fr";
           grid.style.gridTemplateRows = "1fr";
@@ -4504,6 +4562,7 @@
         var nowMins = now.getHours() * 60 + now.getMinutes();
 
         var cursorMins = 0;
+        var recessCounter = 1;
         var slots = [];
         for (var i = 1; i <= dailyCount; i++) {
           var sTime = addMinutesToTime(startTime, cursorMins);
@@ -4517,6 +4576,7 @@
           var eMin = parseMinutesOfDay(eTime);
           var isCurrent = isTodaySelected && nowMins >= sMin && nowMins < eMin;
 
+          var isAfterLunch = lunchActive && i === lunchAfter && i < dailyCount;
           slots.push({
             lessonIndex: i,
             startTime: sTime,
@@ -4524,10 +4584,17 @@
             subjectName: (found && found.subjectName) ? found.subjectName : (i + ". Ders"),
             topicOrNotes: (found && found.topicOrNotes) ? found.topicOrNotes : "",
             colorTheme: (found && found.colorTheme) ? found.colorTheme : "NAVY",
-            isAfterLunch: lunchActive && i === lunchAfter,
+            isAfterLunch: isAfterLunch,
             isCurrent: isCurrent
           });
-          cursorMins += (lunchActive && i === lunchAfter) ? lunchMins : Number(recessList[i - 1] || 15);
+          if (i < dailyCount) {
+            if (isAfterLunch) {
+              cursorMins += lunchMins;
+            } else {
+              cursorMins += Number(recessList[recessCounter - 1] !== undefined ? recessList[recessCounter - 1] : 15);
+              recessCounter++;
+            }
+          }
         }
 
         var cols = slots.length <= 6 ? 3 : 4;
