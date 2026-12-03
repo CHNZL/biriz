@@ -961,7 +961,9 @@ private fun AnnouncementDetailView(
                     shape = RoundedCornerShape(8.dp),
                     color = if (isDarkTheme) Color(0x40334E68) else Color(0xFFEFF6FF),
                     border = BorderStroke(0.8.dp, if (isDarkTheme) Color(0xFF38BDF8) else Color(0xFF93C5FD)),
-                    modifier = Modifier.padding(end = 6.dp)
+                    modifier = Modifier
+                        .padding(end = 6.dp)
+                        .testTag("btn_announcement_report_top")
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -1001,7 +1003,6 @@ private fun AnnouncementDetailView(
                 fontOffset = fontOffset,
                 onEditClick = onEditClick,
                 onDeleteClick = onDeleteClick,
-                onReportClick = onReportClick,
                 onShareWhatsApp = {
                     val shareText = CommunicationPersistenceHelper.generateAnnouncementWhatsAppShareText(
                         announcement = announcement,
@@ -1031,11 +1032,10 @@ private fun AnnouncementItemCard(
     fontOffset: Int,
     onEditClick: () -> Unit,
     onDeleteClick: () -> Unit,
-    onReportClick: () -> Unit,
     onShareWhatsApp: () -> Unit,
     onVotePollOption: (String) -> Unit
 ) {
-    val (resolvedReadCount, resolvedDeliveredCount) = remember(announcement, students) {
+    val (_, resolvedDeliveredCount) = remember(announcement, students) {
         AnnouncementIdentityHelper.resolveAnnouncementReadSummary(announcement, students)
     }
     BentoCard(
@@ -1168,79 +1168,7 @@ private fun AnnouncementItemCard(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // 5. GÖRÜLDÜ / OKUNDU GÖSTERGE BANDI (WhatsApp Raporu)
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = if (isDarkTheme) Color(0x350F243E) else Color(0xFFF8FAFC),
-                border = BorderStroke(1.dp, if (isDarkTheme) BirizDarkCardBorder else BirizBorder),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        // WhatsApp Tarzı Çift Tik
-                        Icon(
-                            imageVector = Icons.Default.DoneAll,
-                            contentDescription = "Okundu",
-                            tint = if (resolvedReadCount > 0) Color(0xFF38BDF8) else Color.Gray, // Mavi çift tik
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Column {
-                            Text(
-                                text = "$resolvedReadCount / $resolvedDeliveredCount Veli Okudu",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isDarkTheme) BirizDarkTextPrimary else BirizNavyPrimary
-                            )
-                            val percent = if (resolvedDeliveredCount > 0) {
-                                (resolvedReadCount * 100) / resolvedDeliveredCount
-                            } else 0
-                            Text(
-                                text = "%$percent Görüldü Oranı",
-                                fontSize = 10.sp,
-                                color = if (isDarkTheme) BirizDarkTextMuted else BirizTextMuted
-                            )
-                        }
-                    }
-
-                    // "Raporu Gör 📊" Butonu
-                    Surface(
-                        onClick = onReportClick,
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (isDarkTheme) Color(0x40334E68) else Color(0xFFEFF6FF),
-                        border = BorderStroke(0.8.dp, if (isDarkTheme) Color(0xFF38BDF8) else Color(0xFF93C5FD))
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Visibility,
-                                contentDescription = null,
-                                tint = if (isDarkTheme) Color(0xFF38BDF8) else Color(0xFF1D4ED8),
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "Rapor 📊",
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isDarkTheme) Color(0xFF38BDF8) else Color(0xFF1D4ED8)
-                            )
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // 6. EYLEM BUTONLARI: WhatsApp Paylaş + Düzenle + Sil
+            // 5. EYLEM BUTONLARI: WhatsApp Paylaş + Düzenle + Sil
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1500,36 +1428,7 @@ private fun AnnouncementReadReportDialog(
     }
 
     val reportRows = remember(announcement, students) {
-        val targetStudents = if (announcement.targetType == AnnouncementTargetType.ALL_CLASS) {
-            students
-        } else {
-            students.filter { it.id in announcement.targetStudentIds }
-        }
-        if (targetStudents.isNotEmpty()) {
-            val studentRows = targetStudents.map { student ->
-                val primaryParent = student.allLinkedParents.firstOrNull()?.name ?: student.parentName
-                val formattedLabel = AnnouncementIdentityHelper.formatStudentParentLabel(student, primaryParent)
-                val ts = AnnouncementIdentityHelper.findStudentReadTimestamp(student, announcement.readReceipts)
-                Triple(formattedLabel, ts != null, ts)
-            }
-            val matchedStudentsSet = targetStudents.filter {
-                AnnouncementIdentityHelper.findStudentReadTimestamp(it, announcement.readReceipts) != null
-            }
-            val unmatchedReceipts = announcement.readReceipts.entries.filter { (key, _) ->
-                matchedStudentsSet.none { s ->
-                    AnnouncementIdentityHelper.findStudentReadTimestamp(s, mapOf(key to 1L)) != null
-                }
-            }.map { (key, ts) ->
-                Triple(AnnouncementIdentityHelper.resolveDisplayLabelForTeacher(key, students), true, ts as Long?)
-            }
-            (studentRows + unmatchedReceipts).sortedByDescending { it.second }
-        } else {
-            announcement.deliveredToParentNames.map { raw ->
-                val resolved = AnnouncementIdentityHelper.resolveDisplayLabelForTeacher(raw, students)
-                val ts = announcement.readReceipts[raw] ?: announcement.readReceipts[resolved]
-                Triple(resolved, ts != null, ts)
-            }.sortedByDescending { it.second }
-        }
+        AnnouncementIdentityHelper.buildReadReportRows(announcement, students)
     }
 
     Dialog(onDismissRequest = onDismiss) {

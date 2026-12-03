@@ -236,20 +236,58 @@ object AnnouncementIdentityHelper {
             }
         }.map { it.trim().lowercase() }.toSet()
 
+        var latestMatchTs: Long? = null
         readReceipts.forEach { (key, ts) ->
             val normKey = key.trim().lowercase()
-            if (normKey in candidateKeys) {
-                return ts
-            }
             val fullNameLower = student.fullName.trim().lowercase()
-            if (fullNameLower.isNotEmpty() && normKey.contains("$fullNameLower velisi")) {
-                return ts
-            }
-            if (fullNameLower.isNotEmpty() && normKey.contains(fullNameLower) && normKey.contains("velisi")) {
-                return ts
+            val isMatch = normKey in candidateKeys ||
+                (fullNameLower.isNotEmpty() && normKey.contains("$fullNameLower velisi")) ||
+                (fullNameLower.isNotEmpty() && normKey.contains(fullNameLower) && normKey.contains("velisi"))
+            if (isMatch && (latestMatchTs == null || ts > latestMatchTs!!)) {
+                latestMatchTs = ts
             }
         }
-        return null
+        return latestMatchTs
+    }
+
+    fun buildReadReportRows(
+        announcement: Announcement,
+        students: List<Student>
+    ): List<Triple<String, Boolean, Long?>> {
+        val comparator = compareByDescending<Triple<String, Boolean, Long?>> { it.second }
+            .thenByDescending { it.third ?: Long.MIN_VALUE }
+            .thenBy { it.first.lowercase() }
+
+        val targetStudents = if (announcement.targetType == AnnouncementTargetType.ALL_CLASS) {
+            students
+        } else {
+            students.filter { it.id in announcement.targetStudentIds }
+        }
+        return if (targetStudents.isNotEmpty()) {
+            val studentRows = targetStudents.map { student ->
+                val primaryParent = student.allLinkedParents.firstOrNull()?.name ?: student.parentName
+                val formattedLabel = formatStudentParentLabel(student, primaryParent)
+                val ts = findStudentReadTimestamp(student, announcement.readReceipts)
+                Triple(formattedLabel, ts != null, ts)
+            }
+            val matchedStudentsSet = targetStudents.filter {
+                findStudentReadTimestamp(it, announcement.readReceipts) != null
+            }
+            val unmatchedReceipts = announcement.readReceipts.entries.filter { (key, _) ->
+                matchedStudentsSet.none { s ->
+                    findStudentReadTimestamp(s, mapOf(key to 1L)) != null
+                }
+            }.map { (key, ts) ->
+                Triple(resolveDisplayLabelForTeacher(key, students), true, ts as Long?)
+            }
+            (studentRows + unmatchedReceipts).sortedWith(comparator)
+        } else {
+            announcement.deliveredToParentNames.map { raw ->
+                val resolved = resolveDisplayLabelForTeacher(raw, students)
+                val ts = announcement.readReceipts[raw] ?: announcement.readReceipts[resolved]
+                Triple(resolved, ts != null, ts)
+            }.sortedWith(comparator)
+        }
     }
 
     fun resolveAnnouncementReadSummary(

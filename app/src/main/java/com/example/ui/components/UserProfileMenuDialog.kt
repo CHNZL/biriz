@@ -227,6 +227,7 @@ fun UserProfileMenuDialog(
     val context = LocalContext.current
     var activeScreen by remember { mutableStateOf(ProfileMenuScreen.DROPDOWN_MENU) }
     var showParentQrDialog by remember { mutableStateOf(false) }
+    var showUserGuideDialog by remember { mutableStateOf(false) }
     var isExitQuickExpanded by remember { mutableStateOf(false) }
 
     val displayName = remember(currentUser, classRoom, currentRole) {
@@ -406,16 +407,26 @@ fun UserProfileMenuDialog(
                                         }
                                     }
 
-                                    IconButton(
-                                        onClick = onDismissRequest,
-                                        modifier = Modifier.size(32.dp)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Close,
-                                            contentDescription = "Menüyü Kapat",
-                                            tint = Color.White.copy(alpha = 0.85f),
-                                            modifier = Modifier.size(18.dp)
+                                        AppUserGuideIconButton(
+                                            onClick = { showUserGuideDialog = true },
+                                            showLabel = false,
+                                            testTagName = "profile_header_user_guide_button"
                                         )
+                                        IconButton(
+                                            onClick = onDismissRequest,
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Close,
+                                                contentDescription = "Menüyü Kapat",
+                                                tint = Color.White.copy(alpha = 0.85f),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1699,6 +1710,13 @@ fun UserProfileMenuDialog(
         ParentDownloadQrDialog(
             isDarkTheme = isDarkTheme,
             onDismiss = { showParentQrDialog = false }
+        )
+    }
+
+    if (showUserGuideDialog) {
+        AppUserGuideDialog(
+            isDarkTheme = isDarkTheme,
+            onDismissRequest = { showUserGuideDialog = false }
         )
     }
 }

@@ -56,6 +56,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.UserRole
+import com.example.ui.components.AppUserGuideDialog
+import com.example.ui.components.AppUserGuideIconButton
 import com.example.ui.components.BentoCard
 import com.example.ui.components.BirizOfficialLogo
 import com.example.ui.components.KvkkDialog
@@ -91,6 +93,7 @@ fun RoleSelectionScreen(
 ) {
     var showDeleteAccountDialog by remember { mutableStateOf(false) }
     var showTermsDialog by remember { mutableStateOf(false) }
+    var showUserGuideDialog by remember { mutableStateOf(false) }
 
     if (showDeleteAccountDialog) {
         AlertDialog(
@@ -159,6 +162,13 @@ fun RoleSelectionScreen(
         )
     }
 
+    if (showUserGuideDialog) {
+        AppUserGuideDialog(
+            isDarkTheme = isDarkTheme,
+            onDismissRequest = { showUserGuideDialog = false }
+        )
+    }
+
     val backgroundBrush = if (isDarkTheme) {
         Brush.verticalGradient(
             listOf(
@@ -220,6 +230,12 @@ fun RoleSelectionScreen(
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    AppUserGuideIconButton(
+                        onClick = { showUserGuideDialog = true },
+                        showLabel = false,
+                        testTagName = "role_screen_user_guide_button"
+                    )
+                    Spacer(modifier = Modifier.width(2.dp))
                     ThemeToggleIconButton(
                         isDark = isDarkTheme,
                         onToggle = onToggleTheme

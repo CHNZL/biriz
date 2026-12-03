@@ -61,6 +61,8 @@ import androidx.credentials.CredentialManager
 import com.example.BuildConfig
 import com.example.auth.GoogleAuthHelper
 import com.example.ui.components.AppUpdateDialog
+import com.example.ui.components.AppUserGuideDialog
+import com.example.ui.components.AppUserGuideIconButton
 import com.example.ui.components.BentoCard
 import com.example.ui.components.BirizOfficialLogo
 import com.example.ui.components.KvkkDialog
@@ -109,6 +111,7 @@ fun GoogleSignInScreen(
     var hasUpdateAvailable by remember { mutableStateOf(false) }
     var showTermsDialog by remember { mutableStateOf(false) }
     var showKvkkDialog by remember { mutableStateOf(false) }
+    var showUserGuideDialog by remember { mutableStateOf(false) }
 
     val isPreviewBuild = remember { AppUpdateManager.isPreviewBuild() }
     val isTestBuild = remember { AppUpdateManager.isTestChannelBuild() }
@@ -205,10 +208,21 @@ fun GoogleSignInScreen(
                 }
             }
 
-            ThemeToggleIconButton(
-                isDark = isDarkTheme,
-                onToggle = onToggleTheme
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                AppUserGuideIconButton(
+                    onClick = { showUserGuideDialog = true },
+                    showLabel = true,
+                    isDarkTheme = isDarkTheme,
+                    testTagName = "login_user_guide_button"
+                )
+                ThemeToggleIconButton(
+                    isDark = isDarkTheme,
+                    onToggle = onToggleTheme
+                )
+            }
         }
 
         Box(
@@ -601,6 +615,13 @@ fun GoogleSignInScreen(
             AppUpdateDialog(
                 isDarkTheme = isDarkTheme,
                 onDismiss = { showUpdateDialog = false }
+            )
+        }
+
+        if (showUserGuideDialog) {
+            AppUserGuideDialog(
+                isDarkTheme = isDarkTheme,
+                onDismissRequest = { showUserGuideDialog = false }
             )
         }
     }

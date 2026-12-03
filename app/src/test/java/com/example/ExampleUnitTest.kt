@@ -5885,6 +5885,39 @@ class ExampleUnitTest {
     assertEquals(Pair("11:50", "12:40"), monLunchPreview)
     assertEquals(Pair("11:50", "12:55"), friLunchPreview)
   }
+
+  @Test
+  fun testAnnouncementReadReportSortedNewestToOldest() {
+    val s1 = com.example.data.model.Student(id = "s1", studentNumber = "1", fullName = "Ali Yılmaz", gender = "Erkek", parentName = "Ayşe Yılmaz")
+    val s2 = com.example.data.model.Student(id = "s2", studentNumber = "2", fullName = "Beren Kaya", gender = "Kız", parentName = "Mehmet Kaya")
+    val s3 = com.example.data.model.Student(id = "s3", studentNumber = "3", fullName = "Can Demir", gender = "Erkek", parentName = "Fatma Demir")
+    val s4 = com.example.data.model.Student(id = "s4", studentNumber = "4", fullName = "Deniz Çelik", gender = "Kız", parentName = "Kemal Çelik")
+
+    val ann = com.example.data.model.Announcement(
+      id = "ann_1",
+      classId = "class_1",
+      title = "Kitap Duyurusu",
+      content = "İçerik",
+      targetType = com.example.data.model.AnnouncementTargetType.ALL_CLASS,
+      readReceipts = mapOf(
+        "1 Ali Yılmaz Velisi (Ayşe Yılmaz)" to 1_700_000_100_000L, // En eski
+        "3 Can Demir Velisi (Fatma Demir)" to 1_700_000_500_000L,   // En yeni
+        "2 Beren Kaya Velisi (Mehmet Kaya)" to 1_700_000_300_000L  // Orta
+      )
+    )
+
+    val rows = com.example.util.AnnouncementIdentityHelper.buildReadReportRows(ann, listOf(s1, s2, s3, s4))
+    assertEquals(4, rows.size)
+    assertTrue(rows[0].first.contains("Can Demir"))
+    assertEquals(1_700_000_500_000L, rows[0].third)
+    assertTrue(rows[1].first.contains("Beren Kaya"))
+    assertEquals(1_700_000_300_000L, rows[1].third)
+    assertTrue(rows[2].first.contains("Ali Yılmaz"))
+    assertEquals(1_700_000_100_000L, rows[2].third)
+    assertTrue(rows[3].first.contains("Deniz Çelik"))
+    assertFalse(rows[3].second)
+    assertNull(rows[3].third)
+  }
 }
 
 
