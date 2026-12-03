@@ -1051,6 +1051,64 @@
       text-overflow: ellipsis;
     }
 
+    /* KAYDIRILABİLİR KİTAPLIK & OKUMA KAYITLARI IZGARASI */
+    .library-scroll-wrap {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      overflow-x: hidden;
+      padding: 2px 8px 14px 2px;
+      -webkit-overflow-scrolling: touch;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(2, 132, 199, 0.55) rgba(226, 232, 240, 0.6);
+    }
+
+    .library-scroll-wrap::-webkit-scrollbar {
+      width: 10px;
+    }
+
+    .library-scroll-wrap::-webkit-scrollbar-track {
+      background: rgba(226, 232, 240, 0.6);
+      border-radius: 999px;
+    }
+
+    .library-scroll-wrap::-webkit-scrollbar-thumb {
+      background: linear-gradient(180deg, #38BDF8 0%, #0284C7 100%);
+      border-radius: 999px;
+      border: 2px solid rgba(255, 255, 255, 0.78);
+    }
+
+    .library-scroll-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(clamp(235px, 15vw, 300px), 1fr));
+      grid-auto-rows: minmax(clamp(112px, 15.2vh, 152px), auto);
+      gap: clamp(8px, 0.9vw, 14px);
+      align-content: start;
+      --card-pad-y: clamp(8px, 1.05vh, 13px);
+      --card-pad-x: clamp(10px, 0.95vw, 15px);
+      --name-size: clamp(0.95rem, 1.85vh, 1.24rem);
+      --no-size: clamp(0.74rem, 1.38vh, 0.94rem);
+      --metric-size: clamp(0.78rem, 1.45vh, 0.98rem);
+      --meta-size: clamp(0.74rem, 1.32vh, 0.9rem);
+    }
+
+    .library-scroll-grid .student-card {
+      height: 100%;
+    }
+
+    .library-scroll-grid .card-sub-meta.is-reader {
+      color: #9D174D;
+      font-weight: 800;
+    }
+
+    .library-record-date {
+      font-family: 'Nunito', sans-serif;
+      font-size: var(--meta-size);
+      font-weight: 800;
+      color: #64748B;
+      white-space: nowrap;
+    }
+
     /* SCHEDULE */
     .schedule-grid {
       flex: 1;
@@ -5104,25 +5162,40 @@
           return;
         }
 
+        var prevScrollWrap = document.getElementById("library-scroll-wrap");
+        var savedScrollTop = (prevScrollWrap && prevScrollWrap.getAttribute("data-lib-tab") === currentLibraryTab)
+          ? prevScrollWrap.scrollTop
+          : 0;
+
         if (currentLibraryTab === "KAYITLAR") {
-          var displayRecs = records.slice(0, 24);
-          if (displayRecs.length === 0) {
+          var sortedRecs = records.slice().sort(function(a, b) {
+            return (Number(b.endDate) || 0) - (Number(a.endDate) || 0);
+          });
+          if (sortedRecs.length === 0) {
             stage.innerHTML =
               '<div class="stage-panel" style="flex:1; align-items:center; justify-content:center; text-align:center;">' +
                 '<div style="font-size:3rem;">📖</div><h3 style="margin-top:8px;">Henüz Tamamlanan Okuma Kaydı Yok</h3>' +
               '</div>';
             return;
           }
-          var rDims = computeOptimalGrid(displayRecs.length);
-          var rDensity = getDensityTier(displayRecs.length);
           var recCards = [];
-          for (var rIdx = 0; rIdx < displayRecs.length; rIdx++) {
-            var r = displayRecs[rIdx];
+          for (var rIdx = 0; rIdx < sortedRecs.length; rIdx++) {
+            var r = sortedRecs[rIdx];
+            var endDateLabel = "";
+            if (r.endDate && Number(r.endDate) > 0) {
+              var dt = new Date(Number(r.endDate));
+              if (!isNaN(dt.getTime())) {
+                var dd = String(dt.getDate()).padStart(2, "0");
+                var mm = String(dt.getMonth() + 1).padStart(2, "0");
+                endDateLabel = dd + "." + mm + "." + dt.getFullYear();
+              }
+            }
             recCards.push(
               '<div class="student-card erkek-card">' +
                 '<div class="card-top-bar">' +
                   '<span class="student-no-badge">#' + escapeHtml(r.studentNumber || '📖') + '</span>' +
                   '<div class="student-metrics">' +
+                    (endDateLabel ? '<span class="library-record-date">' + escapeHtml(endDateLabel) + '</span>' : '') +
                     '<div class="metric-pill star-pill"><span class="metric-icon">⭐</span><span class="metric-val">+' + (r.earnedStars || 1) + '</span></div>' +
                   '</div>' +
                 '</div>' +
@@ -5133,12 +5206,19 @@
               '</div>'
             );
           }
-          stage.innerHTML = '<div class="students-grid" data-density="' + rDensity + '" style="grid-template-columns:repeat(' + rDims.cols + ', minmax(0, 1fr)); grid-template-rows:repeat(' + rDims.rows + ', minmax(0, 1fr));">' + recCards.join("") + '</div>';
+          stage.innerHTML =
+            '<div id="library-scroll-wrap" class="library-scroll-wrap" data-lib-tab="KAYITLAR">' +
+              '<div class="library-scroll-grid">' + recCards.join("") + '</div>' +
+            '</div>';
+          var newRecWrap = document.getElementById("library-scroll-wrap");
+          if (newRecWrap && savedScrollTop > 0) newRecWrap.scrollTop = savedScrollTop;
           return;
         }
 
-        var displayBooks = books.slice(0, 30);
-        if (displayBooks.length === 0) {
+        var sortedBooks = books.slice().sort(function(a, b) {
+          return (Number(a.registrationNo) || 0) - (Number(b.registrationNo) || 0);
+        });
+        if (sortedBooks.length === 0) {
           stage.innerHTML =
             '<div class="stage-panel" style="flex:1; align-items:center; justify-content:center; text-align:center;">' +
               '<div style="font-size:3rem;">📚</div><h3 style="margin-top:8px;">Sınıf Kitaplığına Henüz Kitap Eklenmemiş</h3>' +
@@ -5146,16 +5226,22 @@
           return;
         }
 
-        var bDims = computeOptimalGrid(displayBooks.length);
-        var bDensity = getDensityTier(displayBooks.length);
         var bookCards = [];
-        for (var k = 0; k < displayBooks.length; k++) {
-          var b = displayBooks[k];
-          var readerName = b.currentStudentName || "";
-          if (!readerName && Array.isArray(b.activeAssignments) && b.activeAssignments.length > 0) {
-            readerName = b.activeAssignments[0].studentName || "";
+        for (var k = 0; k < sortedBooks.length; k++) {
+          var b = sortedBooks[k];
+          var readerNames = [];
+          if (Array.isArray(b.activeAssignments) && b.activeAssignments.length > 0) {
+            for (var aIdx = 0; aIdx < b.activeAssignments.length; aIdx++) {
+              var aName = String((b.activeAssignments[aIdx] && b.activeAssignments[aIdx].studentName) || "").trim();
+              if (aName && readerNames.indexOf(aName) === -1) readerNames.push(aName);
+            }
           }
-          var isLoaned = String(b.status || "").toLowerCase() === "okunuyor" || Boolean(readerName);
+          var singleName = String(b.currentStudentName || "").trim();
+          if (singleName && readerNames.indexOf(singleName) === -1) {
+            readerNames.push(singleName);
+          }
+          var readerLabel = readerNames.join(", ");
+          var isLoaned = String(b.status || "").toLowerCase() === "okunuyor" || Boolean(readerLabel);
           bookCards.push(
             '<div class="student-card ' + (isLoaned ? 'kiz-card' : 'erkek-card') + '">' +
               '<div class="card-top-bar">' +
@@ -5170,11 +5256,20 @@
               '<div class="card-hero-name">' +
                 '<h4>' + escapeHtml(b.name || '') + '</h4>' +
               '</div>' +
-              '<div class="card-sub-meta">' + (isLoaned ? ('📖 Okuyan: ' + escapeHtml(readerName)) : ('🟢 ' + (b.pageCount || 0) + ' Sayfa')) + '</div>' +
+              '<div class="card-sub-meta' + (isLoaned ? ' is-reader' : '') + '">' +
+                (isLoaned
+                  ? ('📖 Okuyan: ' + escapeHtml(readerLabel || 'Öğrenci'))
+                  : ('🟢 ' + (b.pageCount || 0) + ' Sayfa')) +
+              '</div>' +
             '</div>'
           );
         }
-        stage.innerHTML = '<div class="students-grid" data-density="' + bDensity + '" style="grid-template-columns:repeat(' + bDims.cols + ', minmax(0, 1fr)); grid-template-rows:repeat(' + bDims.rows + ', minmax(0, 1fr));">' + bookCards.join("") + '</div>';
+        stage.innerHTML =
+          '<div id="library-scroll-wrap" class="library-scroll-wrap" data-lib-tab="LISTE">' +
+            '<div class="library-scroll-grid">' + bookCards.join("") + '</div>' +
+          '</div>';
+        var newBookWrap = document.getElementById("library-scroll-wrap");
+        if (newBookWrap && savedScrollTop > 0) newBookWrap.scrollTop = savedScrollTop;
       }
 
       /* 9. SINIF TURNUVASI */

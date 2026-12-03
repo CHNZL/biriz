@@ -963,45 +963,45 @@ object SmartBoardHelper {
     private fun prepareLibraryData(context: Context, classId: String): Map<String, Any?> {
         return try {
             val books = LibraryPersistenceHelper.loadBooks(context, classId)
+                .sortedBy { it.registrationNo }
             val records = LibraryPersistenceHelper.loadReadingRecords(context, classId)
+                .sortedByDescending { maxOf(it.endDate, it.createdAt) }
             val activeLoans = books.count { it.status.equals("Okunuyor", ignoreCase = true) || it.activeAssignments.isNotEmpty() }
             mapOf(
                 "totalBooksCount" to books.size,
                 "activeLoansCount" to activeLoans,
                 "totalCompletedCount" to records.size,
-                "books" to books.take(80).map { b ->
-                    mapOf(
-                        "id" to b.id,
-                        "registrationNo" to b.registrationNo,
-                        "name" to b.name,
-                        "author" to b.author,
-                        "pageCount" to b.pageCount,
-                        "status" to b.status,
-                        "currentStudentId" to b.currentStudentId,
-                        "currentStudentName" to b.currentStudentName,
-                        "assignmentDate" to b.assignmentDate,
-                        "activeAssignments" to b.activeAssignments.take(12).map { a ->
-                            mapOf(
-                                "studentId" to a.studentId,
-                                "studentName" to a.studentName,
-                                "assignmentDate" to a.assignmentDate
+                "books" to books.take(1000).map { b ->
+                    buildMap<String, Any?> {
+                        put("id", b.id)
+                        put("registrationNo", b.registrationNo)
+                        put("name", b.name)
+                        if (b.author.isNotBlank()) put("author", b.author)
+                        put("pageCount", b.pageCount)
+                        put("status", b.status)
+                        if (!b.currentStudentName.isNullOrBlank()) {
+                            put("currentStudentName", b.currentStudentName)
+                        }
+                        if (b.activeAssignments.isNotEmpty()) {
+                            put(
+                                "activeAssignments",
+                                b.activeAssignments.take(12).map { a ->
+                                    mapOf("studentName" to a.studentName)
+                                }
                             )
                         }
-                    )
+                    }
                 },
-                "recentRecords" to records.take(20).map { r ->
-                    mapOf(
-                        "id" to r.id,
-                        "bookId" to r.bookId,
-                        "bookName" to r.bookName,
-                        "pageCount" to r.pageCount,
-                        "studentId" to r.studentId,
-                        "studentName" to r.studentName,
-                        "studentNumber" to r.studentNumber,
-                        "startDate" to r.startDate,
-                        "endDate" to r.endDate,
-                        "earnedStars" to r.earnedStars
-                    )
+                "recentRecords" to records.take(600).map { r ->
+                    buildMap<String, Any?> {
+                        put("id", r.id)
+                        put("bookName", r.bookName)
+                        put("pageCount", r.pageCount)
+                        put("studentName", r.studentName)
+                        if (r.studentNumber.isNotBlank()) put("studentNumber", r.studentNumber)
+                        if (r.endDate > 0L) put("endDate", r.endDate)
+                        put("earnedStars", r.earnedStars)
+                    }
                 }
             )
         } catch (_: Exception) {
