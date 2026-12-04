@@ -709,13 +709,17 @@ private fun TeacherDailyReportSection(
                         }
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = Color(0xFFF59E0B).copy(alpha = 0.15f)
+                            color = if (sub.isLateSubmission) {
+                                Color(0xFF64748B).copy(alpha = 0.14f)
+                            } else {
+                                Color(0xFFF59E0B).copy(alpha = 0.15f)
+                            }
                         ) {
                             Text(
-                                text = "+${sub.totalStarsEarned} ⭐",
-                                fontSize = 13.sp,
+                                text = if (sub.isLateSubmission) "Telafi • 0 ⭐" else "+${sub.totalStarsEarned} ⭐",
+                                fontSize = 12.5.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = Color(0xFFD97706),
+                                color = if (sub.isLateSubmission) textSecondary else Color(0xFFD97706),
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                             )
                         }

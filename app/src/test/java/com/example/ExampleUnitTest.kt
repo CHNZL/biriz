@@ -6012,6 +6012,132 @@ class ExampleUnitTest {
     assertEquals("turkce", c3.categoryId)
     assertEquals(3, c3.starReward)
   }
+
+  @Test
+  fun testDailyQuizLateSubmissionZeroStarsStatisticsAndStreakFairness() {
+    val student = com.example.data.model.Student(
+      id = "stu_1",
+      studentNumber = "10",
+      fullName = "Ece Kaya",
+      gender = "Kız"
+    )
+    val qMat = com.example.data.model.DailyQuizQuestion(
+      id = "q_mat",
+      type = com.example.data.model.DailyQuestionType.SHORT_ANSWER,
+      prompt = "5 + 7 kaçtır?",
+      correctTextAnswer = "12",
+      categoryId = "matematik",
+      starReward = 2
+    )
+    val qFen = com.example.data.model.DailyQuizQuestion(
+      id = "q_fen",
+      type = com.example.data.model.DailyQuestionType.SHORT_ANSWER,
+      prompt = "Su kaç derecede kaynar?",
+      correctTextAnswer = "100",
+      categoryId = "fen_bilimleri",
+      starReward = 3
+    )
+
+    val yesterdayQuiz = com.example.data.model.DailyQuiz(
+      id = "quiz_yesterday",
+      classId = "cls_1",
+      title = "Dünün Soruları",
+      publishDateKey = "2026-12-02",
+      questions = listOf(qMat, qFen),
+      bonusEnabled = true,
+      bonusStars = 2,
+      createdAt = 1000L
+    )
+    val todayQuizOld = com.example.data.model.DailyQuiz(
+      id = "quiz_today_1",
+      classId = "cls_1",
+      title = "Sabah Grubu",
+      publishDateKey = "2026-12-03",
+      questions = listOf(qMat),
+      bonusEnabled = true,
+      bonusStars = 2,
+      createdAt = 2000L,
+      updatedAt = 2000L
+    )
+    val todayQuizNew = com.example.data.model.DailyQuiz(
+      id = "quiz_today_2",
+      classId = "cls_1",
+      title = "Öğleden Sonra Grubu",
+      publishDateKey = "2026-12-03",
+      questions = listOf(qFen),
+      bonusEnabled = true,
+      bonusStars = 2,
+      createdAt = 3000L,
+      updatedAt = 3000L
+    )
+
+    // 1. Dünün görevini bugün (2026-12-03) çözerse: 0 yıldız, 0 bonus, 0 starRecords, ama istatistikler tam!
+    val latePlan = com.example.util.DailyQuizAnalyticsHelper.buildSubmissionAndStarPlan(
+      quiz = yesterdayQuiz,
+      student = student,
+      answers = listOf(
+        com.example.data.model.DailyQuestionAnswerRecord("q_mat", "matematik", isCorrect = true, earnedStars = 2),
+        com.example.data.model.DailyQuestionAnswerRecord("q_fen", "fen_bilimleri", isCorrect = true, earnedStars = 3)
+      ),
+      parentEmail = "veli@example.com",
+      parentName = "Ayşe Kaya",
+      referenceDateKey = "2026-12-03"
+    )
+    assertTrue("Past quiz solved later must be marked late", latePlan.submission.isLateSubmission)
+    assertEquals("Late submission must award 0 question stars", 0, latePlan.submission.questionStarsEarned)
+    assertEquals("Late submission must award 0 bonus stars", 0, latePlan.submission.bonusStarsEarned)
+    assertEquals("Late submission must award 0 total stars", 0, latePlan.submission.totalStarsEarned)
+    assertTrue("Late submission must emit NO StarRewardRecord entries", latePlan.starRecords.isEmpty())
+    assertEquals("Late submission must preserve correct count", 2, latePlan.submission.correctCount)
+    assertEquals("Late submission must preserve accuracy", 100, latePlan.submission.accuracyPercent)
+
+    // 2. Bugünün görevini bugün çözerse: tam yıldız + bonus + starRecords!
+    val onTimePlan = com.example.util.DailyQuizAnalyticsHelper.buildSubmissionAndStarPlan(
+      quiz = todayQuizNew,
+      student = student,
+      answers = listOf(
+        com.example.data.model.DailyQuestionAnswerRecord("q_fen", "fen_bilimleri", isCorrect = true, earnedStars = 3)
+      ),
+      parentEmail = "veli@example.com",
+      parentName = "Ayşe Kaya",
+      referenceDateKey = "2026-12-03"
+    )
+    assertFalse("Today quiz solved today must not be late", onTimePlan.submission.isLateSubmission)
+    assertEquals(3, onTimePlan.submission.questionStarsEarned)
+    assertEquals(2, onTimePlan.submission.bonusStarsEarned)
+    assertEquals(5, onTimePlan.submission.totalStarsEarned)
+    assertEquals(2, onTimePlan.starRecords.size)
+
+    // 3. Birikimli istatistikte hem telafi hem bugünkü cevaplar görünmeli; seri yalnızca zamanında çözülen 1 günü saymalı!
+    val allSubs = listOf(latePlan.submission, onTimePlan.submission)
+    val mastery = com.example.util.DailyQuizAnalyticsHelper.computeStudentMastery(
+      student = student,
+      allSubmissions = allSubs
+    )
+    assertEquals("Both late and on-time questions must count in stats", 3, mastery.totalQuestions)
+    assertEquals(3, mastery.correctCount)
+    assertEquals(100, mastery.accuracyPercent)
+    assertEquals("Only on-time stars should be summed", 5, mastery.totalStarsEarned)
+
+    val streak = com.example.util.DailyQuizAnalyticsHelper.calculateStreakDays(allSubs, todayKey = "2026-12-03")
+    assertEquals("Late submission from yesterday must NOT artificially extend streak", 1, streak)
+
+    // 4. Veli sıralaması: Bugünün çözülmemişleri en üstte (yeni üstte), çözülen altta; kaçırılanlar ayrı listede
+    val sortedToday = com.example.util.DailyQuizAnalyticsHelper.sortTodayQuizzesForParent(
+      todayQuizzes = listOf(todayQuizOld, todayQuizNew),
+      solvedQuizIds = setOf(todayQuizNew.id)
+    )
+    assertEquals("Unsolved today quiz must appear first", todayQuizOld.id, sortedToday.first().id)
+    assertEquals("Solved today quiz must appear below unsolved", todayQuizNew.id, sortedToday.last().id)
+
+    val missed = com.example.util.DailyQuizAnalyticsHelper.findMissedPastQuizzes(
+      quizzes = listOf(yesterdayQuiz, todayQuizOld, todayQuizNew),
+      solvedQuizIds = setOf(todayQuizNew.id),
+      todayKey = "2026-12-03"
+    )
+    assertEquals(1, missed.size)
+    assertEquals(yesterdayQuiz.id, missed.first().id)
+  }
 }
 
 

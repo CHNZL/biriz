@@ -168,6 +168,44 @@ object DailyQuizAnalyticsHelper {
     }
 
     /**
+     * Görevin yayın günü geçmiş mi (telafi çözümü mü) kontrol eder.
+     */
+    fun isQuizLate(
+        publishDateKey: String,
+        referenceDateKey: String = todayDateKey()
+    ): Boolean {
+        return publishDateKey.isNotBlank() && publishDateKey < referenceDateKey
+    }
+
+    /**
+     * Aynı gün birden fazla görev oluşturulduğunda veli ekranında henüz çözülmemiş
+     * yıldızlı görevleri her zaman en üstte (en yeni eklenen en başta) sıralar.
+     */
+    fun sortTodayQuizzesForParent(
+        todayQuizzes: List<DailyQuiz>,
+        solvedQuizIds: Set<String>
+    ): List<DailyQuiz> {
+        return todayQuizzes.sortedWith(
+            compareBy<DailyQuiz> { it.id in solvedQuizIds }
+                .thenByDescending { it.createdAt }
+                .thenByDescending { it.updatedAt }
+        )
+    }
+
+    /**
+     * Günü geçmiş ancak öğrenci tarafından henüz çözülmemiş telafi görevlerini
+     * en yeniden eskiye sıralı olarak döndürür.
+     */
+    fun findMissedPastQuizzes(
+        quizzes: List<DailyQuiz>,
+        solvedQuizIds: Set<String>,
+        todayKey: String = todayDateKey()
+    ): List<DailyQuiz> {
+        return findPastPublishedQuizzes(quizzes, todayKey)
+            .filterNot { it.id in solvedQuizIds }
+    }
+
+    /**
      * Metin tabanlı kısa cevabı Türkçe duyarlı biçimde normalize eder.
      */
     fun normalizeShortAnswer(raw: String): String {
@@ -209,6 +247,9 @@ object DailyQuizAnalyticsHelper {
      * Tamamlanan bir quizin cevap listesinden Submission kaydını ve her sorunun kendi
      * kategorisine (+ tam puan bonusu varsa bonus kategorisine) işlenecek StarRewardRecord
      * listesini tek seferde oluşturur.
+     *
+     * Kural: Görevin yayın günü geçmişse (telafi çözümü) tüm doğru/yanlış cevaplar
+     * öğrencinin başarı istatistiklerine işlenir; ancak yıldız ve bonus ödülü 0 verilir.
      */
     fun buildSubmissionAndStarPlan(
         quiz: DailyQuiz,
@@ -216,12 +257,14 @@ object DailyQuizAnalyticsHelper {
         answers: List<DailyQuestionAnswerRecord>,
         parentEmail: String,
         parentName: String,
-        completedAt: Long = System.currentTimeMillis()
+        completedAt: Long = System.currentTimeMillis(),
+        referenceDateKey: String = todayDateKey(completedAt)
     ): SubmissionAwardPlan {
+        val isLate = isQuizLate(quiz.publishDateKey, referenceDateKey)
         val questionById = quiz.questions.associateBy { it.id }
         val normalizedAnswers = answers.distinctBy { it.questionId }.map { rec ->
             val q = questionById[rec.questionId]
-            val stars = if (rec.isCorrect) (q?.starReward ?: rec.earnedStars).coerceAtLeast(1) else 0
+            val stars = if (!isLate && rec.isCorrect) (q?.starReward ?: rec.earnedStars).coerceAtLeast(1) else 0
             rec.copy(
                 categoryId = q?.categoryId ?: rec.categoryId,
                 earnedStars = stars
@@ -231,8 +274,9 @@ object DailyQuizAnalyticsHelper {
         val totalQuestions = quiz.questions.size
         val correctCount = normalizedAnswers.count { it.isCorrect }
         val wrongCount = (totalQuestions - correctCount).coerceAtLeast(0)
-        val questionStarsEarned = normalizedAnswers.sumOf { it.earnedStars }
-        val earnedFullBonus = quiz.bonusEnabled &&
+        val questionStarsEarned = if (isLate) 0 else normalizedAnswers.sumOf { it.earnedStars }
+        val earnedFullBonus = !isLate &&
+            quiz.bonusEnabled &&
             quiz.bonusStars > 0 &&
             totalQuestions > 0 &&
             correctCount == totalQuestions
@@ -257,54 +301,57 @@ object DailyQuizAnalyticsHelper {
             questionStarsEarned = questionStarsEarned,
             bonusStarsEarned = bonusStarsEarned,
             totalStarsEarned = totalStarsEarned,
+            isLateSubmission = isLate,
             completedAt = completedAt
         )
 
         val starRecords = mutableListOf<StarRewardRecord>()
-        val displayDate = formatDateKeyForDisplay(quiz.publishDateKey)
+        if (!isLate) {
+            val displayDate = formatDateKeyForDisplay(quiz.publishDateKey)
 
-        // Her soru kategorisinden kazanılan yıldızları ilgili kategoriye ayrı ayrı işle
-        normalizedAnswers
-            .filter { it.isCorrect && it.earnedStars > 0 }
-            .groupBy { it.categoryId }
-            .forEach { (categoryId, catAnswers) ->
-                val cat = StarCategory.findById(categoryId)
-                val catStars = catAnswers.sumOf { it.earnedStars }
+            // Her soru kategorisinden kazanılan yıldızları ilgili kategoriye ayrı ayrı işle
+            normalizedAnswers
+                .filter { it.isCorrect && it.earnedStars > 0 }
+                .groupBy { it.categoryId }
+                .forEach { (categoryId, catAnswers) ->
+                    val cat = StarCategory.findById(categoryId)
+                    val catStars = catAnswers.sumOf { it.earnedStars }
+                    starRecords.add(
+                        StarRewardRecord(
+                            id = "dqstar_${quiz.id}_${student.id}_${cat.id}",
+                            classId = quiz.classId,
+                            studentId = student.id,
+                            studentName = student.fullName,
+                            studentNumber = student.studentNumber,
+                            categoryId = cat.id,
+                            categoryName = cat.name,
+                            starCount = catStars,
+                            note = "Günün Soruları ($displayDate • ${catAnswers.size} doğru)",
+                            isLuckyBonus = false,
+                            timestamp = completedAt
+                        )
+                    )
+                }
+
+            // Tam Puan Bonus Yıldızı
+            if (bonusStarsEarned > 0) {
+                val bonusCat = StarCategory.findById(quiz.bonusCategoryId)
                 starRecords.add(
                     StarRewardRecord(
-                        id = "dqstar_${quiz.id}_${student.id}_${cat.id}",
+                        id = "dqbonus_${quiz.id}_${student.id}",
                         classId = quiz.classId,
                         studentId = student.id,
                         studentName = student.fullName,
                         studentNumber = student.studentNumber,
-                        categoryId = cat.id,
-                        categoryName = cat.name,
-                        starCount = catStars,
-                        note = "Günün Soruları ($displayDate • ${catAnswers.size} doğru)",
-                        isLuckyBonus = false,
-                        timestamp = completedAt
+                        categoryId = bonusCat.id,
+                        categoryName = bonusCat.name,
+                        starCount = bonusStarsEarned,
+                        note = "Günün Soruları Tam Puan Bonusu ($displayDate • $correctCount/$totalQuestions)",
+                        isLuckyBonus = true,
+                        timestamp = completedAt + 1L
                     )
                 )
             }
-
-        // Tam Puan Bonus Yıldızı
-        if (bonusStarsEarned > 0) {
-            val bonusCat = StarCategory.findById(quiz.bonusCategoryId)
-            starRecords.add(
-                StarRewardRecord(
-                    id = "dqbonus_${quiz.id}_${student.id}",
-                    classId = quiz.classId,
-                    studentId = student.id,
-                    studentName = student.fullName,
-                    studentNumber = student.studentNumber,
-                    categoryId = bonusCat.id,
-                    categoryName = bonusCat.name,
-                    starCount = bonusStarsEarned,
-                    note = "Günün Soruları Tam Puan Bonusu ($displayDate • $correctCount/$totalQuestions)",
-                    isLuckyBonus = true,
-                    timestamp = completedAt + 1L
-                )
-            )
         }
 
         return SubmissionAwardPlan(submission = submission, starRecords = starRecords)
@@ -345,13 +392,15 @@ object DailyQuizAnalyticsHelper {
     }
 
     /**
-     * Bir öğrencinin tüm çözümleri üzerinden kaç gün üst üste Günün Sorusu çözdüğünü hesaplar.
+     * Bir öğrencinin yalnızca gününde (zamanında) çözdüğü görevler üzerinden kaç gün üst üste
+     * Günün Sorusu çözdüğünü hesaplar. Sonradan yapılan telafi çözümleri seriyi etkilemez.
      */
     fun calculateStreakDays(
         studentSubmissions: List<DailyQuizSubmission>,
         todayKey: String = todayDateKey()
     ): Int {
         val dateKeys = studentSubmissions
+            .filterNot { it.isLateSubmission }
             .mapNotNull { it.publishDateKey.takeIf { k -> k.length == 10 } }
             .distinct()
             .sortedDescending()

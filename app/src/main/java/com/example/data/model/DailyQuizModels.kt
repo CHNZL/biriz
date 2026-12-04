@@ -97,6 +97,7 @@ data class DailyQuizSubmission(
     val questionStarsEarned: Int = 0,
     val bonusStarsEarned: Int = 0,
     val totalStarsEarned: Int = 0,
+    val isLateSubmission: Boolean = false,
     val completedAt: Long = System.currentTimeMillis()
 ) {
     val accuracyPercent: Int

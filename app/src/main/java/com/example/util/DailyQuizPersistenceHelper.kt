@@ -301,6 +301,8 @@ object DailyQuizPersistenceHelper {
         }
 
         val msg = when {
+            plan.submission.isLateSubmission ->
+                "Telafi çözümü tamamlandı! Cevapların başarı istatistiklerine işlendi (süresi geçtiği için yıldız eklenmedi)."
             plan.submission.bonusStarsEarned > 0 ->
                 "Tebrikler! Tüm soruları doğru bildin ve bonusla birlikte +${plan.submission.totalStarsEarned} ⭐ kazandın!"
             plan.submission.totalStarsEarned > 0 ->
@@ -340,6 +342,7 @@ object DailyQuizPersistenceHelper {
                     "questionStarsEarned" to submission.questionStarsEarned,
                     "bonusStarsEarned" to submission.bonusStarsEarned,
                     "totalStarsEarned" to submission.totalStarsEarned,
+                    "isLateSubmission" to submission.isLateSubmission,
                     "completedAt" to submission.completedAt,
                     "answersJson" to serializeAnswers(submission.answers).toString()
                 )
@@ -688,6 +691,7 @@ object DailyQuizPersistenceHelper {
             put("questionStarsEarned", sub.questionStarsEarned)
             put("bonusStarsEarned", sub.bonusStarsEarned)
             put("totalStarsEarned", sub.totalStarsEarned)
+            put("isLateSubmission", sub.isLateSubmission)
             put("completedAt", sub.completedAt)
         }
     }
@@ -710,6 +714,7 @@ object DailyQuizPersistenceHelper {
             questionStarsEarned = obj.optInt("questionStarsEarned", 0),
             bonusStarsEarned = obj.optInt("bonusStarsEarned", 0),
             totalStarsEarned = obj.optInt("totalStarsEarned", 0),
+            isLateSubmission = obj.optBoolean("isLateSubmission", false),
             completedAt = obj.optLong("completedAt", System.currentTimeMillis())
         )
     }
@@ -741,6 +746,7 @@ object DailyQuizPersistenceHelper {
             questionStarsEarned = (doc.getLong("questionStarsEarned") ?: 0L).toInt(),
             bonusStarsEarned = (doc.getLong("bonusStarsEarned") ?: 0L).toInt(),
             totalStarsEarned = (doc.getLong("totalStarsEarned") ?: 0L).toInt(),
+            isLateSubmission = doc.getBoolean("isLateSubmission") ?: false,
             completedAt = doc.getLong("completedAt") ?: System.currentTimeMillis()
         )
     }

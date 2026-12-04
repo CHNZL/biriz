@@ -28,10 +28,10 @@ object AppUserGuideContent {
             "Sınıf listesi, oturma planı, yıldızlar sınıfı, kitaplık okuma takibi, günlük testler, turnuvalar, duyuru-anket ve güvenli mesajlaşma araçlarının tamamı tek çatı altında sunulur."
 
     val LATEST_HIGHLIGHTS: List<String> = listOf(
+        "Günün Soruları veli ekranında bugünün yıldızlı görevleri en üstte altın vurgulu kartlarla öne çıkar; günü geçen görevler ise yıldızsız telafi olarak çözülüp başarı grafiğine işlenir.",
         "Günün Soruları ekranına Çoktan Seçmeli, Doğru/Yanlış ve Kısa Cevap türlerini destekleyen Excel (.xlsx) şablon indirme ve toplu soru yükleme eklendi.",
         "Günün Soruları ekranında kamera veya galeriden fotoğraf seçerek soru ve şıkları doğrudan cihaz üzerinden hızlıca metne aktarma eklendi.",
-        "Haftalık Ders Programında güne özel ders saatleri hem uygulamada hem Akıllı Tahta ekranında anlık senkronize çalışır.",
-        "Akıllı Tahta Kitaplık ve Okuma Kayıtları listeleri tüm kayıtları gösterecek şekilde kaydırılabilir hale getirildi."
+        "Haftalık Ders Programında güne özel ders saatleri hem uygulamada hem Akıllı Tahta ekranında anlık senkronize çalışır."
     )
 
     data class GuideFeatureItem(
@@ -135,7 +135,7 @@ object AppUserGuideContent {
                 ),
                 GuideFeatureItem(
                     heading = "Günlük Test (Mini Sınav), Excel'den Yükleme ve Fotoğraftan Tarama",
-                    description = "Öğretmenler günlük konu pekiştirme sorularını elle yazabilir, hazır Excel (.xlsx) şablonunu indirip Çoktan Seçmeli, Doğru/Yanlış ve Kısa Cevap türlerinde topluca yükleyebilir veya test sayfasının fotoğrafını seçerek hızlıca metne aktarabilir; öğrenciler veli panelindeki Günlük Test bölümünden soruları çözerek anlık geri bildirim ve başarı takibi alabilir."
+                    description = "Öğretmenler günlük konu pekiştirme sorularını elle yazabilir, hazır Excel (.xlsx) şablonunu indirip Çoktan Seçmeli, Doğru/Yanlış ve Kısa Cevap türlerinde topluca yükleyebilir veya test sayfasının fotoğrafını seçerek hızlıca metne aktarabilir. Veliler bugünün yıldızlı görevlerini en üstte altın vurgulu kartlarla görür; günü geçen görevler de yıldız ödülü olmadan telafi amaçlı çözülerek öğrencinin ders başarı istatistiklerine işlenir."
                 ),
                 GuideFeatureItem(
                     heading = "Akıllı Tahta Yansıtma",
