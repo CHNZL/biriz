@@ -50,24 +50,138 @@ object BackgroundNotificationSyncHelper {
 
     private const val TAG = "BirizBgNotifSync"
     private const val PERIODIC_WORK_NAME = "biriz_bg_notification_sync"
+    private const val SLOT_WORK_NAME = "biriz_bg_slot_notification_sync"
     private const val QUIET_FLUSH_WORK_NAME = "biriz_quiet_hours_digest_flush"
-    private const val PERIODIC_INTERVAL_MINUTES = 120L
+    private const val PERIODIC_INTERVAL_HOURS = 4L
     private const val BG_SYNC_GUARD_PREFS = "biriz_bg_sync_guard"
     private const val KEY_LAST_BG_SYNC_PREFIX = "last_bg_sync_ms_"
+    private const val KEY_COMPLETED_SLOT_PREFIX = "completed_slot_key_"
+    private const val KEY_LAST_FOREGROUND_MS = "last_foreground_seen_ms"
+    private const val KEY_DEVICE_JITTER_MS = "device_jitter_ms"
     private const val KEY_TOURNEY_UPDATED_PREFIX = "last_tourney_updated_at_"
-    private const val MIN_BG_SYNC_INTERVAL_MS = 90L * 60_000L
+    private const val MIN_BG_SYNC_INTERVAL_MS = 180L * 60_000L
+    private const val FOREGROUND_FRESHNESS_SKIP_MS = 120L * 60_000L
+    private const val MAX_JITTER_MS = 7L * 60_000L
     internal const val INPUT_VIEWER_KEY = "input_viewer_key"
 
-    fun schedulePeriodicSync(context: Context) {
+    /**
+     * Günde en fazla 3 sabit tarama penceresi (12:00, 16:00, 20:00).
+     * Her pencere Doze gecikmeleri için 3 saat tolerans tanır; gün içinde aynı pencere iki kez çalışmaz.
+     */
+    val DAILY_SYNC_SLOT_HOURS: List<Int> = listOf(12, 16, 20)
+
+    fun markAppForegroundActive(context: Context, nowMillis: Long = System.currentTimeMillis()) {
+        val appCtx = context.applicationContext ?: context
+        try {
+            appCtx.getSharedPreferences(BG_SYNC_GUARD_PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .putLong(KEY_LAST_FOREGROUND_MS, nowMillis)
+                .apply()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun getOrCreateDeviceJitterMs(context: Context): Long {
+        val prefs = context.getSharedPreferences(BG_SYNC_GUARD_PREFS, Context.MODE_PRIVATE)
+        val existing = prefs.getLong(KEY_DEVICE_JITTER_MS, -1L)
+        if (existing in 0L..MAX_JITTER_MS) return existing
+        val generated = (Math.random() * MAX_JITTER_MS).toLong().coerceIn(0L, MAX_JITTER_MS)
+        prefs.edit().putLong(KEY_DEVICE_JITTER_MS, generated).apply()
+        return generated
+    }
+
+    /**
+     * Bir sonraki 12:00 / 16:00 / 20:00 tarama penceresine kalan milisaniyeyi hesaplar.
+     */
+    fun computeNextBackgroundSlotDelayMs(
+        nowMillis: Long,
+        slotHours: List<Int> = DAILY_SYNC_SLOT_HOURS,
+        jitterMillis: Long = 0L
+    ): Long {
+        val sortedHours = slotHours.filter { it in 0..23 }.distinct().sorted()
+            .ifEmpty { DAILY_SYNC_SLOT_HOURS }
+        val safeJitter = jitterMillis.coerceIn(0L, MAX_JITTER_MS)
+        val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+
+        for (hour in sortedHours) {
+            val candidate = (cal.clone() as Calendar).apply {
+                set(Calendar.HOUR_OF_DAY, hour)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+                add(Calendar.MILLISECOND, safeJitter.toInt())
+            }
+            if (candidate.timeInMillis > nowMillis + 60_000L) {
+                return (candidate.timeInMillis - nowMillis).coerceAtLeast(60_000L)
+            }
+        }
+
+        // Bugünün tüm pencereleri geçti -> yarının ilk penceresi (12:00 + jitter)
+        val tomorrowFirst = (cal.clone() as Calendar).apply {
+            add(Calendar.DAY_OF_YEAR, 1)
+            set(Calendar.HOUR_OF_DAY, sortedHours.first())
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            add(Calendar.MILLISECOND, safeJitter.toInt())
+        }
+        return (tomorrowFirst.timeInMillis - nowMillis).coerceAtLeast(60_000L)
+    }
+
+    /**
+     * Şu anki saatin 12:00 (12-14), 16:00 (16-18) veya 20:00 (20-22) pencerelerinden
+     * hangisinde olduğunu döndürür. Pencere dışındaysa null döner (gereksiz taramayı engeller).
+     */
+    fun resolveActiveDailySlotKey(
+        nowMillis: Long,
+        slotHours: List<Int> = DAILY_SYNC_SLOT_HOURS
+    ): String? {
+        val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+        val hour = cal.get(Calendar.HOUR_OF_DAY)
+        val matchedSlot = slotHours.firstOrNull { slot -> hour in slot..(slot + 2) } ?: return null
+        val y = cal.get(Calendar.YEAR)
+        val m = cal.get(Calendar.MONTH) + 1
+        val d = cal.get(Calendar.DAY_OF_MONTH)
+        return String.format(java.util.Locale.US, "%04d-%02d-%02d_%02d", y, m, d, matchedSlot)
+    }
+
+    fun scheduleNextDailySlot(context: Context, replaceExisting: Boolean = false) {
         val appCtx = context.applicationContext ?: context
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build()
+        val jitterMs = getOrCreateDeviceJitterMs(appCtx)
+        val delayMs = computeNextBackgroundSlotDelayMs(
+            nowMillis = System.currentTimeMillis(),
+            slotHours = DAILY_SYNC_SLOT_HOURS,
+            jitterMillis = jitterMs
+        )
+        val request = OneTimeWorkRequestBuilder<BirizBackgroundNotificationWorker>()
+            .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
+            .setConstraints(constraints)
+            .build()
+        try {
+            WorkManager.getInstance(appCtx).enqueueUniqueWork(
+                SLOT_WORK_NAME,
+                if (replaceExisting) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,
+                request
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to schedule next daily notification slot", e)
+        }
+    }
+
+    fun schedulePeriodicSync(context: Context) {
+        val appCtx = context.applicationContext ?: context
+        scheduleNextDailySlot(appCtx, replaceExisting = false)
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .build()
         val request = PeriodicWorkRequestBuilder<BirizBackgroundNotificationWorker>(
-            PERIODIC_INTERVAL_MINUTES, TimeUnit.MINUTES
+            PERIODIC_INTERVAL_HOURS, TimeUnit.HOURS
         )
             .setConstraints(constraints)
-            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 5, TimeUnit.MINUTES)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.MINUTES)
             .build()
 
         try {
@@ -133,6 +247,7 @@ object BackgroundNotificationSyncHelper {
         try {
             val wm = WorkManager.getInstance(appCtx)
             wm.cancelUniqueWork(PERIODIC_WORK_NAME)
+            wm.cancelUniqueWork(SLOT_WORK_NAME)
             wm.cancelUniqueWork(QUIET_FLUSH_WORK_NAME)
         } catch (_: Exception) {
         }
@@ -218,28 +333,42 @@ object BackgroundNotificationSyncHelper {
         }
 
         val nowMs = System.currentTimeMillis()
-        // Gece 00:00 - 06:59 arasında arka plan Firestore sorgulaması yapma (kota ve pil tasarrufu)
+        val guardPrefs = appCtx.getSharedPreferences(BG_SYNC_GUARD_PREFS, Context.MODE_PRIVATE)
         if (!allowWhenForeground) {
-            val hour = Calendar.getInstance().apply { timeInMillis = nowMs }.get(Calendar.HOUR_OF_DAY)
-            if (hour in 0..6) {
-                flushQuietHoursDigestIfDue(appCtx, viewerKey, nowMillis = nowMs)
-                return
-            }
-            // Kota dolduğunda veya son 90 dakikada zaten tarama yapıldıysa Firestore'a dokunma
+            // Kota dolduğunda Firestore'a hiç dokunma
             if (FirestoreQuotaGuard.isBackgroundCoolingDown(nowMs)) {
                 flushQuietHoursDigestIfDue(appCtx, viewerKey, nowMillis = nowMs)
                 return
             }
-        }
-
-        val guardPrefs = appCtx.getSharedPreferences(BG_SYNC_GUARD_PREFS, Context.MODE_PRIVATE)
-        if (!allowWhenForeground) {
+            // Yalnızca günde 3 sabit pencerede (12:00, 16:00, 20:00) çalış
+            val activeSlotKey = resolveActiveDailySlotKey(nowMs)
+            if (activeSlotKey == null) {
+                flushQuietHoursDigestIfDue(appCtx, viewerKey, nowMillis = nowMs)
+                return
+            }
+            val completedSlot = guardPrefs.getString("$KEY_COMPLETED_SLOT_PREFIX$classId", "")
+            if (completedSlot == activeSlotKey) {
+                flushQuietHoursDigestIfDue(appCtx, viewerKey, nowMillis = nowMs)
+                return
+            }
+            // Kullanıcı son 2 saat içinde uygulamayı zaten açtıysa canlı veriyi gördü — arka plan okuması yapma!
+            val lastFgMs = guardPrefs.getLong(KEY_LAST_FOREGROUND_MS, 0L)
+            if (lastFgMs > 0L && (nowMs - lastFgMs) < FOREGROUND_FRESHNESS_SKIP_MS) {
+                guardPrefs.edit()
+                    .putString("$KEY_COMPLETED_SLOT_PREFIX$classId", activeSlotKey)
+                    .apply()
+                flushQuietHoursDigestIfDue(appCtx, viewerKey, nowMillis = nowMs)
+                return
+            }
             val lastSyncMs = guardPrefs.getLong("$KEY_LAST_BG_SYNC_PREFIX$classId", 0L)
             if (lastSyncMs > 0L && (nowMs - lastSyncMs) < MIN_BG_SYNC_INTERVAL_MS) {
                 flushQuietHoursDigestIfDue(appCtx, viewerKey, nowMillis = nowMs)
                 return
             }
-            guardPrefs.edit().putLong("$KEY_LAST_BG_SYNC_PREFIX$classId", nowMs).apply()
+            guardPrefs.edit()
+                .putLong("$KEY_LAST_BG_SYNC_PREFIX$classId", nowMs)
+                .putString("$KEY_COMPLETED_SLOT_PREFIX$classId", activeSlotKey)
+                .apply()
         }
 
         val db = try {
@@ -988,6 +1117,8 @@ class BirizBackgroundNotificationWorker(
             } else {
                 Result.retry()
             }
+        } finally {
+            BackgroundNotificationSyncHelper.scheduleNextDailySlot(applicationContext, replaceExisting = true)
         }
     }
 }

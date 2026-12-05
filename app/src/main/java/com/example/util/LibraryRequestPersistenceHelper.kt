@@ -311,6 +311,16 @@ object LibraryRequestPersistenceHelper {
         val updatedList = listOf(request) + currentRequests.filter { it.id != request.id }
         saveRequestsLocalOnly(context, classId, updatedList)
         uploadRequestToFirestore(context, classId, request)
+        CloudflarePushRelayHelper.notifyPush(
+            classId = classId,
+            targetRole = "teacher",
+            title = "📚 Yeni Kitap Okuma Talebi",
+            body = "${student.fullName} • ${request.bookName}",
+            type = com.example.data.model.NotificationType.LIBRARY,
+            notifId = "lib_req_${request.id}",
+            targetSubPage = "KITAPLIK",
+            targetId = request.id
+        )
 
         val submitMsg = if (alreadyReadBefore) {
             "📚 Tekrar okuma talebiniz öğretmeninize gönderildi (yıldız yalnızca ilk okumada verilir • 0 ⭐)."
@@ -386,6 +396,16 @@ object LibraryRequestPersistenceHelper {
         val updatedList = listOf(request) + currentRequests.filter { it.id != request.id }
         saveRequestsLocalOnly(context, classId, updatedList)
         uploadRequestToFirestore(context, classId, request)
+        CloudflarePushRelayHelper.notifyPush(
+            classId = classId,
+            targetRole = "teacher",
+            title = "🏁 Kitap Bitirme Onay Talebi",
+            body = "${student.fullName} • ${request.bookName}",
+            type = com.example.data.model.NotificationType.LIBRARY,
+            notifId = "lib_req_${request.id}",
+            targetSubPage = "KITAPLIK",
+            targetId = request.id
+        )
 
         val finishSubmitMsg = if (alreadyReadBefore) {
             "🏁 Tekrar okuma bitirme talebiniz öğretmeninize gönderildi (tekrar okumada yıldız eklenmez • 0 ⭐)."
@@ -602,6 +622,30 @@ object LibraryRequestPersistenceHelper {
         }
         saveRequestsLocalOnly(context, classId, current)
         uploadRequestToFirestore(context, classId, updated)
+        if (updated.status == LibraryRequestStatus.APPROVED || updated.status == LibraryRequestStatus.REJECTED) {
+            val isApproved = updated.status == LibraryRequestStatus.APPROVED
+            val title = if (isApproved) "✅ Kitap Talebi Onaylandı" else "📚 Kitap Talebi Sonuçlandı"
+            val body = if (isApproved) {
+                val starSuffix = if (updated.requestType == LibraryRequestType.FINISH_BOOK && updated.earnedStarsPreview > 0) {
+                    " (+${updated.earnedStarsPreview} ⭐)"
+                } else ""
+                "${updated.studentName} • ${updated.bookName}$starSuffix"
+            } else {
+                val reasonSuffix = updated.rejectionReason.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""
+                "${updated.bookName} talebi reddedildi$reasonSuffix"
+            }
+            CloudflarePushRelayHelper.notifyPush(
+                classId = classId,
+                targetRole = "parent",
+                targetStudentIds = listOf(updated.studentId),
+                title = title,
+                body = body,
+                type = com.example.data.model.NotificationType.LIBRARY,
+                notifId = "lib_res_${updated.id}_${updated.status.name}",
+                targetSubPage = "KITAPLIK",
+                targetId = updated.id
+            )
+        }
     }
 
     private fun uploadRequestToFirestore(context: Context, classId: String, request: LibraryBookRequest) {
@@ -676,6 +720,61 @@ object LibraryRequestPersistenceHelper {
                         }
                 } catch (e: Exception) {
                     Log.e(TAG, "Error subscribing to library requests for $classId", e)
+                    null
+                }
+            },
+            onUpdate = onUpdate
+        )
+    }
+
+    /**
+     * Veli rolü için yalnızca bağlı öğrencilerinin kitaplık taleplerini dinler.
+     */
+    fun observeFirestoreRequestsForStudents(
+        context: Context,
+        classId: String,
+        studentIds: Collection<String>,
+        onUpdate: (List<LibraryBookRequest>) -> Unit
+    ): ListenerRegistration? {
+        if (classId.isBlank() || classId == "default") return null
+        val cleanIds = studentIds.map { it.trim() }.filter { it.isNotBlank() }.distinct().sorted()
+        if (cleanIds.isEmpty() || cleanIds.size > 10) {
+            return observeFirestoreRequests(context, classId, onUpdate)
+        }
+        val db = getFirestore(context) ?: return null
+        val appCtx = context.applicationContext ?: context
+        val scopedKey = "library_requests_students:$classId:${cleanIds.joinToString(",")}"
+        return FirestoreListenerHub.subscribe(
+            key = scopedKey,
+            keepAliveMs = FirestoreListenerHub.DEFAULT_SCREEN_KEEP_ALIVE_MS,
+            createUpstream = { dispatch ->
+                try {
+                    db.collection("classrooms").document(classId)
+                        .collection(COLLECTION_NAME)
+                        .whereIn("studentId", cleanIds)
+                        .addSnapshotListener { snapshot, error ->
+                            if (error != null || snapshot == null) {
+                                if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
+                                    FirestoreQuotaGuard.recordQuotaExceeded(scopedKey)
+                                }
+                                return@addSnapshotListener
+                            }
+                            try {
+                                val list = snapshot.documents.mapNotNull { parseDocument(it, classId) }
+                                    .distinctBy { it.id }
+                                    .sortedByDescending { it.createdAt }
+                                val scopedSet = cleanIds.toSet()
+                                val mergedLocal = (
+                                    loadRequests(appCtx, classId).filterNot { it.studentId in scopedSet } + list
+                                    ).distinctBy { it.id }.sortedByDescending { it.createdAt }
+                                saveRequestsLocalOnly(appCtx, classId, mergedLocal)
+                                dispatch(list)
+                            } catch (e: Exception) {
+                                Log.e(TAG, "Error parsing scoped library requests snapshot", e)
+                            }
+                        }
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error subscribing to scoped library requests for $classId", e)
                     null
                 }
             },

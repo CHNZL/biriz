@@ -25,8 +25,11 @@ object FirestoreListenerHub {
     /**
      * Ekran / sekme geçişlerinde gereksiz koleksiyon yeniden okumalarını önleyen
      * varsayılan sıcak tutma (grace keep-alive) süresi.
+     * Uygulama ön plandayken bu değerle açılan kanallar oturum boyunca sıcak kalır;
+     * uygulama arka plana atıldığında [BACKGROUND_IDLE_CLOSE_MS] sonunda otomatik kapanır.
      */
-    const val DEFAULT_SCREEN_KEEP_ALIVE_MS = 60_000L
+    const val DEFAULT_SCREEN_KEEP_ALIVE_MS = 5L * 60_000L
+    const val BACKGROUND_IDLE_CLOSE_MS = 5L * 60_000L
 
     private class SharedChannel<T>(
         val key: String
@@ -42,8 +45,57 @@ object FirestoreListenerHub {
     private val lock = Any()
     private val channels = HashMap<String, SharedChannel<Any?>>()
     private val nextToken = AtomicLong(1L)
+    @Volatile
+    private var isAppInForeground: Boolean = false
     private val keepAliveExecutor = Executors.newSingleThreadScheduledExecutor { runnable ->
         Thread(runnable, "biriz-firestore-hub-keepalive").apply { isDaemon = true }
+    }
+
+    fun isInForeground(): Boolean = isAppInForeground
+
+    /**
+     * Uygulama ön plana geçtiğinde bekleyen tüm kapatma zamanlayıcılarını iptal eder (0 ek okuma).
+     * Uygulama arka plana atıldığında aktif abonesi kalmayan sıcak kanalları [BACKGROUND_IDLE_CLOSE_MS]
+     * sonra temizce kapatır.
+     */
+    fun onAppForegroundChanged(inForeground: Boolean) {
+        val toCloseNow = mutableListOf<ListenerRegistration>()
+        synchronized(lock) {
+            isAppInForeground = inForeground
+            if (inForeground) {
+                channels.values.forEach { ch ->
+                    ch.pendingClose?.cancel(false)
+                    ch.pendingClose = null
+                }
+            } else {
+                val keysToRemove = mutableListOf<String>()
+                channels.forEach { (key, ch) ->
+                    if (ch.subscribers.isEmpty() && ch.upstream != null) {
+                        if (ch.keepAliveMs > 0L) {
+                            if (ch.pendingClose == null) {
+                                val delayMs = ch.keepAliveMs.coerceAtMost(BACKGROUND_IDLE_CLOSE_MS)
+                                ch.pendingClose = keepAliveExecutor.schedule({
+                                    closeChannelIfStillIdle(key)
+                                }, delayMs, TimeUnit.MILLISECONDS)
+                            }
+                        } else {
+                            ch.pendingClose?.cancel(false)
+                            ch.pendingClose = null
+                            ch.upstream?.let { toCloseNow.add(it) }
+                            ch.upstream = null
+                            keysToRemove.add(key)
+                        }
+                    }
+                }
+                keysToRemove.forEach { channels.remove(it) }
+            }
+        }
+        toCloseNow.forEach {
+            try {
+                it.remove()
+            } catch (_: Exception) {
+            }
+        }
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -167,9 +219,14 @@ object FirestoreListenerHub {
                 val delayMs = channel.keepAliveMs
                 if (delayMs > 0L && channel.upstream != null) {
                     channel.pendingClose?.cancel(false)
-                    channel.pendingClose = keepAliveExecutor.schedule({
-                        closeChannelIfStillIdle(key)
-                    }, delayMs, TimeUnit.MILLISECONDS)
+                    if (isAppInForeground) {
+                        // Uygulama açıkken sekme geçişlerinde dinleyiciyi sıcak tut (0 ek okuma)
+                        channel.pendingClose = null
+                    } else {
+                        channel.pendingClose = keepAliveExecutor.schedule({
+                            closeChannelIfStillIdle(key)
+                        }, delayMs, TimeUnit.MILLISECONDS)
+                    }
                 } else {
                     channel.pendingClose?.cancel(false)
                     channel.pendingClose = null
@@ -190,7 +247,10 @@ object FirestoreListenerHub {
     private fun closeChannelIfStillIdle(key: String) {
         val toClose: ListenerRegistration? = synchronized(lock) {
             val channel = channels[key] ?: return
-            if (channel.subscribers.isNotEmpty()) return
+            if (channel.subscribers.isNotEmpty() || (isAppInForeground && channel.keepAliveMs > 0L)) {
+                channel.pendingClose = null
+                return
+            }
             channel.pendingClose = null
             channels.remove(key)
             channel.upstream.also { channel.upstream = null }

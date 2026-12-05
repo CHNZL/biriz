@@ -168,9 +168,26 @@ object DailyQuizPersistenceHelper {
 
         val current = loadQuizzes(context, classId).toMutableList()
         val idx = current.indexOfFirst { it.id == cleanQuiz.id }
+        val isNewlyCreated = idx < 0
         if (idx >= 0) current[idx] = cleanQuiz else current.add(0, cleanQuiz)
         saveQuizzesLocalOnly(context, classId, current)
         uploadQuizToFirestore(context, classId, cleanQuiz)
+        if (isNewlyCreated &&
+            DailyQuizAnalyticsHelper.getQuizLifecycleStatus(cleanQuiz) == DailyQuizAnalyticsHelper.QuizLifecycleStatus.ACTIVE_TODAY &&
+            classId.isNotBlank() &&
+            classId != "default"
+        ) {
+            CloudflarePushRelayHelper.notifyPush(
+                classId = classId,
+                targetRole = "parent",
+                title = "Günün Yıldızlı Soruları Yayında! ⭐",
+                body = "${cleanQuiz.title} (${cleanQuiz.questions.size} soru) — Süresi içinde çöz, yıldızları topla!",
+                type = com.example.data.model.NotificationType.ANNOUNCEMENT,
+                notifId = "daily_quiz_${cleanQuiz.id}",
+                targetSubPage = "DAILY_QUIZ",
+                targetId = cleanQuiz.id
+            )
+        }
         return loadQuizzes(context, classId)
     }
 
@@ -804,6 +821,147 @@ object DailyQuizPersistenceHelper {
                             emit(list)
                         } catch (e: Exception) {
                             Log.e(TAG, "Quiz çözümleri snapshot okunamadı: ${e.message}")
+                        }
+                    }
+
+                ListenerRegistration {
+                    fallbackJob.cancel()
+                    upstream.remove()
+                }
+            },
+            onUpdate = onUpdate
+        )
+    }
+
+    /**
+     * Veli rolü için yalnızca kendi bağlı öğrencilerinin Günün Soruları çözümlerini sunucudan çeker.
+     * Tüm sınıfın yüzlerce çözümünü okumak yerine sadece ilgili öğrencinin belgelerini okur.
+     */
+    suspend fun refreshSubmissionsForStudentsFromCloud(
+        context: Context,
+        classId: String,
+        studentIds: Collection<String>,
+        force: Boolean = false
+    ): Result<List<DailyQuizSubmission>> = withContext(Dispatchers.IO) {
+        if (classId.isBlank() || classId == "default") {
+            return@withContext Result.success(loadSubmissions(context, classId))
+        }
+        val cleanIds = studentIds.map { it.trim() }.filter { it.isNotBlank() }.distinct().sorted()
+        if (cleanIds.isEmpty() || cleanIds.size > 10) {
+            return@withContext refreshSubmissionsFromCloud(context, classId, force = force)
+        }
+        val appCtx = context.applicationContext ?: context
+        if (FirestoreQuotaGuard.isForegroundCoolingDown()) {
+            return@withContext Result.failure(IllegalStateException(FirestoreQuotaGuard.QUOTA_USER_MESSAGE))
+        }
+        val cacheKey = "$classId:${cleanIds.joinToString(",")}"
+        val now = System.currentTimeMillis()
+        val lastAt = lastSubCloudRefreshAtMs[cacheKey] ?: 0L
+        if (!force && (now - lastAt) < MIN_CLOUD_REFRESH_COOLDOWN_MS) {
+            val scopedSet = cleanIds.toSet()
+            val cached = loadSubmissions(appCtx, classId).filter { it.studentId in scopedSet }
+            if (cached.isNotEmpty()) {
+                return@withContext Result.success(cached)
+            }
+        }
+        lastSubCloudRefreshAtMs[cacheKey] = now
+
+        try {
+            val db = getFirestore(appCtx) ?: return@withContext Result.failure(IllegalStateException("Firestore hazır değil"))
+            val snap = withTimeoutOrNull(6000L) {
+                db.collection("classrooms").document(classId)
+                    .collection(COLL_SUBMISSIONS)
+                    .whereIn("studentId", cleanIds)
+                    .get(Source.SERVER)
+                    .await()
+            }
+            if (snap != null) {
+                val list = snap.documents.mapNotNull { parseSubmissionDocument(it, classId) }
+                    .distinctBy { it.id }
+                    .sortedByDescending { it.completedAt }
+                val scopedSet = cleanIds.toSet()
+                val mergedLocal = (
+                    loadSubmissions(appCtx, classId).filterNot { it.studentId in scopedSet } + list
+                    ).distinctBy { it.id }.sortedByDescending { it.completedAt }
+                saveSubmissionsLocalOnly(appCtx, classId, mergedLocal)
+                return@withContext Result.success(list)
+            }
+        } catch (e: Exception) {
+            if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                FirestoreQuotaGuard.recordQuotaExceeded("DailyQuiz.refreshScopedSubmissionsSDK")
+                return@withContext Result.failure(IllegalStateException(FirestoreQuotaGuard.QUOTA_USER_MESSAGE))
+            }
+            Log.w(TAG, "SDK scoped submissions fetch error: ${e.message}")
+        }
+        Result.failure(IllegalStateException("Çözümler sunucudan alınamadı"))
+    }
+
+    /**
+     * Veli rolü için yalnızca kendi bağlı öğrencilerinin Günün Soruları çözümlerini canlı dinler.
+     */
+    fun observeFirestoreSubmissionsForStudents(
+        context: Context,
+        classId: String,
+        studentIds: Collection<String>,
+        onUpdate: (List<DailyQuizSubmission>) -> Unit
+    ): ListenerRegistration? {
+        if (classId.isBlank() || classId == "default") return null
+        val cleanIds = studentIds.map { it.trim() }.filter { it.isNotBlank() }.distinct().sorted()
+        if (cleanIds.isEmpty() || cleanIds.size > 10) {
+            return observeFirestoreSubmissions(context, classId, onUpdate)
+        }
+        val appCtx = context.applicationContext ?: context
+        val db = getFirestore(appCtx) ?: return null
+        val scopedKey = "daily_quiz_submissions_students:$classId:${cleanIds.joinToString(",")}"
+        val scopedSet = cleanIds.toSet()
+
+        return FirestoreListenerHub.subscribe<List<DailyQuizSubmission>>(
+            key = scopedKey,
+            keepAliveMs = FirestoreListenerHub.DEFAULT_SCREEN_KEEP_ALIVE_MS,
+            createUpstream = { emit ->
+                val receivedServerSnapshot = AtomicBoolean(false)
+                val fallbackJob = syncScope.launch {
+                    delay(GRPC_FALLBACK_WAIT_MS)
+                    if (!receivedServerSnapshot.get() && !FirestoreQuotaGuard.isForegroundCoolingDown()) {
+                        refreshSubmissionsForStudentsFromCloud(appCtx, classId, cleanIds, force = false).onSuccess { fetched ->
+                            withContext(Dispatchers.Main) { emit(fetched) }
+                        }
+                    }
+                }
+
+                val upstream = db.collection("classrooms").document(classId)
+                    .collection(COLL_SUBMISSIONS)
+                    .whereIn("studentId", cleanIds)
+                    .addSnapshotListener { snapshot, error ->
+                        if (error != null || snapshot == null) {
+                            if (error != null && FirestoreQuotaGuard.isQuotaExceededError(error)) {
+                                FirestoreQuotaGuard.recordQuotaExceeded("DailyQuiz.observeScopedSubmissions")
+                                return@addSnapshotListener
+                            }
+                            Log.w(TAG, "Scoped quiz çözümleri snapshot hatası ($classId): ${error?.message}")
+                            return@addSnapshotListener
+                        }
+                        if (!snapshot.metadata.isFromCache) {
+                            receivedServerSnapshot.set(true)
+                            fallbackJob.cancel()
+                        }
+                        if (snapshot.metadata.isFromCache && snapshot.documents.isEmpty()) {
+                            val cached = loadSubmissions(appCtx, classId).filter { it.studentId in scopedSet }
+                            if (cached.isNotEmpty()) {
+                                return@addSnapshotListener
+                            }
+                        }
+                        try {
+                            val list = snapshot.documents.mapNotNull { parseSubmissionDocument(it, classId) }
+                                .distinctBy { it.id }
+                                .sortedByDescending { it.completedAt }
+                            val mergedLocal = (
+                                loadSubmissions(appCtx, classId).filterNot { it.studentId in scopedSet } + list
+                                ).distinctBy { it.id }.sortedByDescending { it.completedAt }
+                            saveSubmissionsLocalOnly(appCtx, classId, mergedLocal)
+                            emit(list)
+                        } catch (e: Exception) {
+                            Log.e(TAG, "Scoped quiz çözümleri snapshot okunamadı: ${e.message}")
                         }
                     }
 

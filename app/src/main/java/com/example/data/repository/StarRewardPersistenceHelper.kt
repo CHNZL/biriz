@@ -119,6 +119,19 @@ object StarRewardPersistenceHelper {
         syncScope.launch {
             uploadRecordToFirestore(context, classId, record)
         }
+        if (classId.isNotBlank() && classId != "default" && record.starCount > 0 && record.studentId.isNotBlank()) {
+            com.example.util.CloudflarePushRelayHelper.notifyPush(
+                classId = classId,
+                targetRole = "parent",
+                targetStudentIds = listOf(record.studentId),
+                title = "Yeni Yıldız Kazandı! ⭐",
+                body = "${record.studentName} (${record.categoryName}): +${record.starCount} yıldız${if (record.note.isNotBlank()) " — ${record.note.take(80)}" else ""}",
+                type = com.example.data.model.NotificationType.STAR_REWARD,
+                notifId = "star_${record.id}",
+                targetSubPage = "STARS",
+                targetId = record.studentId
+            )
+        }
         return current
     }
 
@@ -355,6 +368,76 @@ object StarRewardPersistenceHelper {
                                 // Firestore SSOT: Boş olsa bile yerel önbelleği Firestore ile birebir eşitle (sıfırlanan yıldızları geri yükleme!)
                                 saveStarRecords(appCtx, classId, cloudRecords)
                                 dispatch(cloudRecords)
+                            }
+                        }
+                } catch (e: Exception) {
+                    handleFirestoreError(e, OperationType.LIST, path)
+                    null
+                }
+            },
+            onUpdate = onUpdate
+        )
+    }
+
+    /**
+     * Veli rolü için yalnızca kendi bağlı öğrencilerinin yıldız kayıtlarını dinler.
+     * Tek alanlı yerleşik studentId indeksiyle tüm sınıf yerine yalnızca ~10-25 belge okur.
+     */
+    fun observeFirestoreStarsForStudents(
+        context: Context,
+        classId: String,
+        studentIds: Collection<String>,
+        onUpdate: (List<StarRewardRecord>) -> Unit
+    ): ListenerRegistration? {
+        if (classId.isBlank() || classId == "default") return null
+        val cleanIds = studentIds.map { it.trim() }.filter { it.isNotBlank() }.distinct().sorted()
+        if (cleanIds.isEmpty() || cleanIds.size > 10) {
+            return observeFirestoreStars(context, classId, onUpdate)
+        }
+        val db = getFirestore(context) ?: return null
+        val appCtx = context.applicationContext ?: context
+        val path = "classrooms/$classId/stars"
+        val scopedKey = "stars_students:$classId:${cleanIds.joinToString(",")}"
+        return com.example.util.FirestoreListenerHub.subscribe(
+            key = scopedKey,
+            keepAliveMs = com.example.util.FirestoreListenerHub.DEFAULT_SCREEN_KEEP_ALIVE_MS,
+            createUpstream = { dispatch ->
+                try {
+                    db.collection("classrooms").document(classId).collection("stars")
+                        .whereIn("studentId", cleanIds)
+                        .addSnapshotListener { snapshot, error ->
+                            if (error != null) {
+                                handleFirestoreError(error, OperationType.LIST, path)
+                                return@addSnapshotListener
+                            }
+                            if (snapshot != null) {
+                                val scopedRecords = snapshot.documents.mapNotNull { doc ->
+                                    val sId = doc.getString("studentId")?.trim()
+                                    val count = (doc.getLong("starCount") ?: 0L).toInt()
+                                    if (sId.isNullOrBlank() || count <= 0) return@mapNotNull null
+                                    StarRewardRecord(
+                                        id = doc.id,
+                                        classId = classId,
+                                        studentId = sId,
+                                        studentName = doc.getString("studentName") ?: "",
+                                        studentNumber = doc.getString("studentNumber") ?: "",
+                                        categoryId = doc.getString("categoryId") ?: "",
+                                        categoryName = doc.getString("categoryName") ?: "",
+                                        starCount = count,
+                                        note = doc.getString("note") ?: "",
+                                        isLuckyBonus = doc.getBoolean("isLuckyBonus") ?: false,
+                                        timestamp = doc.getLong("timestamp") ?: System.currentTimeMillis()
+                                    )
+                                }.sortedByDescending { it.timestamp }
+
+                                // Yerel önbellekteki diğer öğrencileri silmeden yalnızca bu öğrencilerin kayıtlarını güncelle
+                                val scopedSet = cleanIds.toSet()
+                                val mergedLocal = (
+                                    loadStarRecords(appCtx, classId).filterNot { it.studentId in scopedSet } +
+                                        scopedRecords
+                                    ).distinctBy { it.id }.sortedByDescending { it.timestamp }
+                                saveStarRecords(appCtx, classId, mergedLocal)
+                                dispatch(scopedRecords)
                             }
                         }
                 } catch (e: Exception) {

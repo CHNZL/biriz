@@ -6464,4 +6464,149 @@ class ExampleUnitTest {
     assertEquals(2, upstreamRemovals)
     assertEquals(0, com.example.util.FirestoreListenerHub.activeChannelCount())
   }
+
+  @Test
+  fun testFirestoreListenerHubForegroundWarmCacheAndBackgroundDetach() {
+    com.example.util.FirestoreListenerHub.clearAll()
+    try {
+      var upstreamCreations = 0
+      var upstreamRemovals = 0
+      var emitFn: ((List<String>) -> Unit)? = null
+
+      // Uygulama ön plandayken idle kanallar keepAliveMs dolsa dahi oturum boyunca açık kalmalı
+      com.example.util.FirestoreListenerHub.onAppForegroundChanged(true)
+      val reg1 = com.example.util.FirestoreListenerHub.subscribe<List<String>>(
+        key = "stars_students:class_fg:std_1",
+        keepAliveMs = 150L,
+        createUpstream = { emit ->
+          upstreamCreations++
+          emitFn = emit
+          com.google.firebase.firestore.ListenerRegistration { upstreamRemovals++ }
+        },
+        onUpdate = {}
+      )
+      emitFn?.invoke(listOf("star_1"))
+      reg1?.remove()
+
+      Thread.sleep(250L)
+      assertEquals(0, upstreamRemovals)
+      assertEquals(1, com.example.util.FirestoreListenerHub.activeChannelCount())
+
+      // Sekmeye geri dönüldüğünde yeni Firestore okuması olmadan sıcak veri verilmeli
+      val receivedOnReturn = mutableListOf<List<String>>()
+      val reg2 = com.example.util.FirestoreListenerHub.subscribe<List<String>>(
+        key = "stars_students:class_fg:std_1",
+        keepAliveMs = 150L,
+        createUpstream = { _ ->
+          upstreamCreations++
+          com.google.firebase.firestore.ListenerRegistration { upstreamRemovals++ }
+        },
+        onUpdate = { receivedOnReturn.add(it) }
+      )
+      assertEquals(1, upstreamCreations)
+      assertEquals(listOf(listOf("star_1")), receivedOnReturn)
+      reg2?.remove()
+
+      // Uygulama arka plana alındığında idle kanal keepAliveMs (<= 45s) sonrası temizce kapanmalı
+      com.example.util.FirestoreListenerHub.onAppForegroundChanged(false)
+      Thread.sleep(280L)
+      assertEquals(1, upstreamRemovals)
+      assertEquals(0, com.example.util.FirestoreListenerHub.activeChannelCount())
+    } finally {
+      com.example.util.FirestoreListenerHub.onAppForegroundChanged(false)
+      com.example.util.FirestoreListenerHub.clearAll()
+    }
+  }
+
+  @Test
+  fun testBackgroundSyncDailySlotsAndJitter() {
+    fun millisAt(year: Int, month: Int, day: Int, hour: Int, minute: Int): Long {
+      return java.util.Calendar.getInstance().apply {
+        set(year, month, day, hour, minute, 0)
+        set(java.util.Calendar.MILLISECOND, 0)
+      }.timeInMillis
+    }
+
+    // 1. 09:30 -> bir sonraki slot 12:00 (+3 dk jitter = 12:03 -> 153 dk)
+    val t0930 = millisAt(2026, java.util.Calendar.DECEMBER, 5, 9, 30)
+    val delayTo12 = com.example.util.BackgroundNotificationSyncHelper.computeNextBackgroundSlotDelayMs(
+      nowMillis = t0930,
+      jitterMillis = 3L * 60_000L
+    )
+    assertEquals(153L * 60_000L, delayTo12)
+
+    // 2. 12:10 -> bir sonraki slot 16:00 (+2 dk jitter = 16:02 -> 232 dk)
+    val t1210 = millisAt(2026, java.util.Calendar.DECEMBER, 5, 12, 10)
+    val delayTo16 = com.example.util.BackgroundNotificationSyncHelper.computeNextBackgroundSlotDelayMs(
+      nowMillis = t1210,
+      jitterMillis = 2L * 60_000L
+    )
+    assertEquals(232L * 60_000L, delayTo16)
+
+    // 3. 16:30 -> bir sonraki slot 20:00 (+0 dk jitter = 20:00 -> 210 dk)
+    val t1630 = millisAt(2026, java.util.Calendar.DECEMBER, 5, 16, 30)
+    val delayTo20 = com.example.util.BackgroundNotificationSyncHelper.computeNextBackgroundSlotDelayMs(
+      nowMillis = t1630,
+      jitterMillis = 0L
+    )
+    assertEquals(210L * 60_000L, delayTo20)
+
+    // 4. 20:15 -> bir sonraki slot yarın 12:00 (+0 dk jitter -> 15 saat 45 dk = 945 dk)
+    val t2015 = millisAt(2026, java.util.Calendar.DECEMBER, 5, 20, 15)
+    val delayNextDay12 = com.example.util.BackgroundNotificationSyncHelper.computeNextBackgroundSlotDelayMs(
+      nowMillis = t2015,
+      jitterMillis = 0L
+    )
+    assertEquals(945L * 60_000L, delayNextDay12)
+
+    // 5. Aktif slot anahtarı sadece 12/16/20 penceresinde dolu dönmeli, gece veya 09:30'da null dönmeli
+    assertNull(com.example.util.BackgroundNotificationSyncHelper.resolveActiveDailySlotKey(t0930))
+    assertEquals(
+      "2026-12-05_12",
+      com.example.util.BackgroundNotificationSyncHelper.resolveActiveDailySlotKey(t1210)
+    )
+    assertEquals(
+      "2026-12-05_16",
+      com.example.util.BackgroundNotificationSyncHelper.resolveActiveDailySlotKey(t1630)
+    )
+    assertEquals(
+      "2026-12-05_20",
+      com.example.util.BackgroundNotificationSyncHelper.resolveActiveDailySlotKey(t2015)
+    )
+  }
+
+  @Test
+  fun testCloudflarePushRelayPayloadBuilders() {
+    val registerPayload = com.example.util.CloudflarePushRelayHelper.buildRegisterRequest(
+      classId = "class_4D/test",
+      token = "fcm_sample_token_1234567890",
+      role = "PARENT",
+      email = " Veli@Example.COM ",
+      studentIds = listOf("std_1", "std_1", " ", "std_2")
+    )
+    assertEquals("class_4Dtest", registerPayload.classId)
+    assertEquals("fcm_sample_token_1234567890", registerPayload.token)
+    assertEquals("parent", registerPayload.role)
+    assertEquals("veli@example.com", registerPayload.email)
+    assertEquals(listOf("std_1", "std_2"), registerPayload.studentIds)
+
+    val notifyPayload = com.example.util.CloudflarePushRelayHelper.buildNotifyRequest(
+      classId = "class_4D",
+      targetRole = "parent",
+      targetStudentIds = listOf("std_1"),
+      title = "⭐ Yeni Yıldız Ödülü",
+      body = "Ali +2 yıldız kazandı",
+      type = com.example.data.model.NotificationType.STAR_REWARD,
+      notifId = "star_99",
+      targetSubPage = "YILDIZLAR",
+      targetId = "std_1"
+    )
+    assertEquals("class_4D", notifyPayload.classId)
+    assertEquals("parent", notifyPayload.targetRole)
+    assertEquals("STAR_REWARD", notifyPayload.type)
+    assertEquals("star_99", notifyPayload.notifId)
+    assertEquals("YILDIZLAR", notifyPayload.targetSubPage)
+    assertEquals("std_1", notifyPayload.targetId)
+    assertEquals(listOf("std_1"), notifyPayload.targetStudentIds)
+  }
 }

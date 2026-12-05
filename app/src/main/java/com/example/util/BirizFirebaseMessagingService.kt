@@ -45,6 +45,28 @@ class BirizFirebaseMessagingService : FirebaseMessagingService() {
             } catch (e: Exception) {
                 Log.w("BirizFCM", "Skipped saving refreshed FCM token: ${e.message}")
             }
+            try {
+                val appPrefs = applicationContext.getSharedPreferences("biriz_app_settings", MODE_PRIVATE)
+                val classId = appPrefs.getString("key_linked_classroom_id", "")?.trim().orEmpty()
+                val roleCode = appPrefs.getString("key_saved_role", "")?.trim().orEmpty()
+                val role = UserRole.fromCode(roleCode)
+                if (classId.isNotBlank() && (role == UserRole.TEACHER || role == UserRole.PARENT)) {
+                    val email = appPrefs.getString("key_user_email", "")?.trim().orEmpty()
+                    val linkedIds = appPrefs.getString("key_linked_student_ids", "")
+                        ?.split(",")
+                        ?.map { it.trim() }
+                        ?.filter { it.isNotBlank() }
+                        .orEmpty()
+                    CloudflarePushRelayHelper.registerDeviceToken(
+                        classId = classId,
+                        token = token,
+                        role = if (role == UserRole.TEACHER) "teacher" else "parent",
+                        email = email,
+                        studentIds = linkedIds
+                    )
+                }
+            } catch (_: Exception) {
+            }
         }
     }
 

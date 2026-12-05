@@ -350,19 +350,44 @@ fun ParentPortalSubScreen(
         activeTab = ParentPortalTab.HOME
     }
 
-    // Aktif sınıf kimliği
+    // Aktif sınıf kimliği ve bağlı öğrenci kümesi
     val classRoomId = classRoom?.id ?: ""
+    val linkedStudentIdsKey = remember(linkedStudentIds) {
+        linkedStudentIds.map { it.trim() }.filter { it.isNotBlank() }.distinct().sorted().joinToString(",")
+    }
 
-    // Tüm sınıfın yıldız kayıtları (Firestore canlı dinleyici ile anlık güncellenir)
+    // Yıldız kayıtları: Ana Sayfa'da yerel önbellek + yalnızca velinin kendi öğrencilerinin yıldızları canlı dinlenir;
+    // Tüm sınıf sıralaması (STARS sekmesi) yalnızca veli Yıldızlar sekmesini açtığında tembel (lazy) yüklenir.
     var allClassStars by remember(classRoomId) {
         mutableStateOf(
             if (classRoom != null) StarRewardPersistenceHelper.loadStarRecords(context, classRoom.id) else emptyList()
         )
     }
 
-    DisposableEffect(classRoomId) {
-        if (classRoom != null) {
-            val reg = StarRewardPersistenceHelper.observeFirestoreStars(context, classRoom.id) { updated ->
+    DisposableEffect(classRoomId, linkedStudentIdsKey) {
+        val cid = classRoom?.id
+        if (!cid.isNullOrBlank() && linkedStudentIds.isNotEmpty()) {
+            val reg = StarRewardPersistenceHelper.observeFirestoreStarsForStudents(
+                context = context,
+                classId = cid,
+                studentIds = linkedStudentIds
+            ) { scopedUpdated ->
+                val scopedSet = linkedStudentIds.toSet()
+                allClassStars = (
+                    allClassStars.filterNot { it.studentId in scopedSet } + scopedUpdated
+                    ).distinctBy { it.id }.sortedByDescending { it.timestamp }
+            }
+            onDispose { reg?.remove() }
+        } else {
+            onDispose {}
+        }
+    }
+
+    // Sınıf geneli yıldız sıralaması yalnızca Yıldızlar sekmesine girildiğinde canlı yüklenir (ön planda sıcak kalır)
+    DisposableEffect(classRoomId, activeTab == ParentPortalTab.STARS) {
+        val cid = classRoom?.id
+        if (!cid.isNullOrBlank() && activeTab == ParentPortalTab.STARS) {
+            val reg = StarRewardPersistenceHelper.observeFirestoreStars(context, cid) { updated ->
                 allClassStars = updated
             }
             onDispose { reg?.remove() }
@@ -379,7 +404,7 @@ fun ParentPortalSubScreen(
     }
     val totalStars = remember(activeStudentStars) { activeStudentStars.sumOf { it.starCount } }
 
-    // Aktif öğrencinin kütüphane ve turnuva verilerini Firestore'dan canlı dinle
+    // Kitaplık, turnuva ve Günün Soruları durumları (açılışta anında yerel önbellekten yüklenir; ağır dinleyiciler tembel açılır)
     var classBooks by remember { mutableStateOf(emptyList<Book>()) }
     var rawReadingRecords by remember { mutableStateOf(emptyList<com.example.data.model.ReadingRecord>()) }
     var classLibraryRequests by remember { mutableStateOf(emptyList<com.example.data.model.LibraryBookRequest>()) }
@@ -401,8 +426,12 @@ fun ParentPortalSubScreen(
             try {
                 com.example.util.DailyQuizPersistenceHelper.refreshQuizzesFromCloud(context, targetClassId, force = force)
                     .onSuccess { classDailyQuizzes = it }
-                com.example.util.DailyQuizPersistenceHelper.refreshSubmissionsFromCloud(context, targetClassId, force = force)
-                    .onSuccess { classDailyQuizSubmissions = it }
+                com.example.util.DailyQuizPersistenceHelper.refreshSubmissionsForStudentsFromCloud(
+                    context = context,
+                    classId = targetClassId,
+                    studentIds = linkedStudentIds,
+                    force = force
+                ).onSuccess { classDailyQuizSubmissions = it }
             } finally {
                 isDailyQuizSyncing = false
             }
@@ -416,39 +445,31 @@ fun ParentPortalSubScreen(
         }
     }
 
-    DisposableEffect(classRoom?.id) {
+    // 1) Açılışta yerel önbellekleri anında doldur (0 Firestore okuması) + yalnızca hafif Günün Soruları ve
+    // velinin kendi çocuğuna ait çözüm dinleyicilerini başlat
+    DisposableEffect(classRoom?.id, linkedStudentIdsKey) {
         val cid = classRoom?.id
         if (!cid.isNullOrBlank()) {
+            val scopedSet = linkedStudentIds.toSet()
             classBooks = LibraryPersistenceHelper.loadBooks(context, cid)
             rawReadingRecords = LibraryPersistenceHelper.loadReadingRecords(context, cid)
             classLibraryRequests = com.example.util.LibraryRequestPersistenceHelper.loadRequests(context, cid)
             classTournaments = TournamentPersistenceHelper.loadTournaments(context, cid)
             classDailyQuizzes = com.example.util.DailyQuizPersistenceHelper.loadQuizzes(context, cid)
             classDailyQuizSubmissions = com.example.util.DailyQuizPersistenceHelper.loadSubmissions(context, cid)
+                .let { all -> if (scopedSet.isNotEmpty()) all.filter { it.studentId in scopedSet } else all }
 
-            val booksListener = LibraryPersistenceHelper.observeFirestoreBooks(context, cid) { updated ->
-                classBooks = updated
-            }
-            val recordsListener = LibraryPersistenceHelper.observeFirestoreReadingRecords(context, cid) { updated ->
-                rawReadingRecords = updated
-            }
-            val requestsListener = com.example.util.LibraryRequestPersistenceHelper.observeFirestoreRequests(context, cid) { updated ->
-                classLibraryRequests = updated
-            }
-            val tourneysListener = TournamentPersistenceHelper.observeFirestoreTournaments(context, cid) { updated ->
-                classTournaments = updated
-            }
             val dailyQuizListener = com.example.util.DailyQuizPersistenceHelper.observeFirestoreQuizzes(context, cid) { updated ->
                 classDailyQuizzes = updated
             }
-            val dailySubListener = com.example.util.DailyQuizPersistenceHelper.observeFirestoreSubmissions(context, cid) { updated ->
+            val dailySubListener = com.example.util.DailyQuizPersistenceHelper.observeFirestoreSubmissionsForStudents(
+                context = context,
+                classId = cid,
+                studentIds = linkedStudentIds
+            ) { updated ->
                 classDailyQuizSubmissions = updated
             }
             onDispose {
-                booksListener?.remove()
-                recordsListener?.remove()
-                requestsListener?.remove()
-                tourneysListener?.remove()
                 dailyQuizListener?.remove()
                 dailySubListener?.remove()
             }
@@ -459,6 +480,53 @@ fun ParentPortalSubScreen(
             classTournaments = emptyList()
             classDailyQuizzes = emptyList()
             classDailyQuizSubmissions = emptyList()
+            onDispose {}
+        }
+    }
+
+    // 2) Tembel Yükleme (Lazy Loading): Kitaplık canlı dinleyicileri yalnızca Kitaplık sekmesine girilince açılır
+    // ve uygulama ön planda kaldığı sürece FirestoreListenerHub'da sıcak tutulduğu için geri dönünce 0 okuma harcar.
+    DisposableEffect(classRoom?.id, linkedStudentIdsKey, activeTab == ParentPortalTab.READING) {
+        val cid = classRoom?.id
+        if (!cid.isNullOrBlank() && activeTab == ParentPortalTab.READING) {
+            val booksListener = LibraryPersistenceHelper.observeFirestoreBooks(context, cid) { updated ->
+                classBooks = updated
+            }
+            val recordsListener = LibraryPersistenceHelper.observeFirestoreReadingRecordsForStudents(
+                context = context,
+                classId = cid,
+                studentIds = linkedStudentIds
+            ) { updated ->
+                rawReadingRecords = updated
+            }
+            val requestsListener = com.example.util.LibraryRequestPersistenceHelper.observeFirestoreRequestsForStudents(
+                context = context,
+                classId = cid,
+                studentIds = linkedStudentIds
+            ) { updated ->
+                classLibraryRequests = updated
+            }
+            onDispose {
+                booksListener?.remove()
+                recordsListener?.remove()
+                requestsListener?.remove()
+            }
+        } else {
+            onDispose {}
+        }
+    }
+
+    // 3) Tembel Yükleme (Lazy Loading): Turnuva listesi yalnızca Turnuva sekmesine girilince canlı dinlenir.
+    DisposableEffect(classRoom?.id, activeTab == ParentPortalTab.TOURNAMENT) {
+        val cid = classRoom?.id
+        if (!cid.isNullOrBlank() && activeTab == ParentPortalTab.TOURNAMENT) {
+            val tourneysListener = TournamentPersistenceHelper.observeFirestoreTournaments(context, cid) { updated ->
+                classTournaments = updated
+            }
+            onDispose {
+                tourneysListener?.remove()
+            }
+        } else {
             onDispose {}
         }
     }
@@ -483,13 +551,16 @@ fun ParentPortalSubScreen(
         selectedTournamentId?.let { id -> classTournaments.find { it.id == id } } ?: activeTournament
     }
 
-    DisposableEffect(selectedPortalTournament?.id) {
+    // Turnuva maçları da yalnızca Turnuva sekmesi açıkken Firestore'dan canlı dinlenir; Ana Sayfa'da yerel önbellekten okunur
+    DisposableEffect(selectedPortalTournament?.id, activeTab == ParentPortalTab.TOURNAMENT) {
         val tid = selectedPortalTournament?.id
         if (!tid.isNullOrBlank()) {
             tournamentMatches = TournamentPersistenceHelper.loadMatches(context, tid)
-            val matchesListener = TournamentPersistenceHelper.observeFirestoreMatches(context, tid) { updated ->
-                tournamentMatches = updated
-            }
+            val matchesListener = if (activeTab == ParentPortalTab.TOURNAMENT) {
+                TournamentPersistenceHelper.observeFirestoreMatches(context, tid) { updated ->
+                    tournamentMatches = updated
+                }
+            } else null
             onDispose {
                 matchesListener?.remove()
             }

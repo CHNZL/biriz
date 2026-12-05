@@ -43,6 +43,85 @@ function parseStudentIdsParam(raw) {
   );
 }
 
+// =========================================================================
+// ÜCRETSİZ ANLIK PUSH BİLDİRİMİ (FCM HTTP v1 - Sıfır Firestore Kotası)
+// Cloudflare Secret: FCM_SERVICE_ACCOUNT_JSON (Firebase Service Account JSON)
+// =========================================================================
+let cachedFcmAccessToken = null;
+let cachedFcmAccessTokenExpMs = 0;
+
+function base64UrlEncodeBytes(bytes) {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+function base64UrlEncodeStr(str) {
+  return base64UrlEncodeBytes(new TextEncoder().encode(str));
+}
+
+function pemToArrayBuffer(pem) {
+  const b64 = String(pem || "")
+    .replace(/-----BEGIN PRIVATE KEY-----/g, "")
+    .replace(/-----END PRIVATE KEY-----/g, "")
+    .replace(/\s+/g, "");
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes.buffer;
+}
+
+async function getFcmOAuthToken(serviceAccount) {
+  const nowMs = Date.now();
+  if (cachedFcmAccessToken && nowMs < cachedFcmAccessTokenExpMs - 60_000) {
+    return cachedFcmAccessToken;
+  }
+  const iat = Math.floor(nowMs / 1000);
+  const exp = iat + 3600;
+  const header = base64UrlEncodeStr(JSON.stringify({ alg: "RS256", typ: "JWT" }));
+  const claimSet = base64UrlEncodeStr(
+    JSON.stringify({
+      iss: serviceAccount.client_email,
+      scope: "https://www.googleapis.com/auth/firebase.messaging",
+      aud: "https://oauth2.googleapis.com/token",
+      iat,
+      exp
+    })
+  );
+  const unsignedJwt = `${header}.${claimSet}`;
+  const key = await crypto.subtle.importKey(
+    "pkcs8",
+    pemToArrayBuffer(serviceAccount.private_key),
+    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const sigBuf = await crypto.subtle.sign(
+    "RSASSA-PKCS1-v1_5",
+    key,
+    new TextEncoder().encode(unsignedJwt)
+  );
+  const assertion = `${unsignedJwt}.${base64UrlEncodeBytes(new Uint8Array(sigBuf))}`;
+
+  const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+      assertion
+    })
+  });
+  if (!tokenRes.ok) {
+    throw new Error(`OAuth token error ${tokenRes.status}`);
+  }
+  const tokenJson = await tokenRes.json();
+  cachedFcmAccessToken = tokenJson.access_token;
+  cachedFcmAccessTokenExpMs = nowMs + Math.min(Number(tokenJson.expires_in || 3500), 3500) * 1000;
+  return cachedFcmAccessToken;
+}
+
 export class BoardRoom extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
@@ -348,9 +427,147 @@ export class BoardRoom extends DurableObject {
     }
   }
 
+  async handlePushRegister(body) {
+    const token = String(body?.token || "").trim();
+    if (token.length < 10) return jsonResponse({ ok: false, error: "Invalid token" }, 400);
+    const role = String(body?.role || "").toLowerCase() === "teacher" ? "teacher" : "parent";
+    const email = String(body?.email || "").trim().toLowerCase();
+    const studentIds = parseStudentIdsParam(body?.studentIds);
+    const now = Date.now();
+    const tokensMap = this.loadJsonKv("push_tokens", {});
+    tokensMap[token] = { role, email, studentIds, updatedAt: now };
+
+    // 90 günden eski veya 150 cihazı aşan kayıtları temizle
+    const cutoff = now - 90 * 24 * 60 * 60 * 1000;
+    const entries = Object.entries(tokensMap).filter(([, v]) => Number(v?.updatedAt || 0) >= cutoff);
+    entries.sort((a, b) => Number(b[1]?.updatedAt || 0) - Number(a[1]?.updatedAt || 0));
+    const pruned = {};
+    for (const [k, v] of entries.slice(0, 150)) {
+      pruned[k] = v;
+    }
+    this.setKv("push_tokens", JSON.stringify(pruned));
+    return jsonResponse({ ok: true, registeredCount: Object.keys(pruned).length });
+  }
+
+  async handlePushUnregister(body) {
+    const token = String(body?.token || "").trim();
+    if (!token) return jsonResponse({ ok: true });
+    const tokensMap = this.loadJsonKv("push_tokens", {});
+    if (tokensMap[token]) {
+      delete tokensMap[token];
+      this.setKv("push_tokens", JSON.stringify(tokensMap));
+    }
+    return jsonResponse({ ok: true });
+  }
+
+  async handlePushNotify(body) {
+    const targetRole = String(body?.targetRole || "parent").trim().toLowerCase();
+    const targetStudentIds = parseStudentIdsParam(body?.targetStudentIds);
+    const targetEmail = String(body?.targetEmail || "").trim().toLowerCase();
+    const title = String(body?.title || "").trim();
+    const msgBody = String(body?.body || "").trim();
+    if (!title) return jsonResponse({ ok: false, error: "Missing title" }, 400);
+
+    const tokensMap = this.loadJsonKv("push_tokens", {});
+    const targetTokens = [];
+    for (const [tok, info] of Object.entries(tokensMap || {})) {
+      if (!info) continue;
+      if (targetRole !== "all" && info.role !== targetRole) continue;
+      if (targetEmail && info.email && info.email !== targetEmail) continue;
+      if (targetRole === "parent" && targetStudentIds.length > 0) {
+        const sIds = Array.isArray(info.studentIds) ? info.studentIds : [];
+        if (!sIds.some((id) => targetStudentIds.includes(id))) continue;
+      }
+      targetTokens.push(tok);
+    }
+
+    if (!this.env || !this.env.FCM_SERVICE_ACCOUNT_JSON) {
+      return jsonResponse({ ok: true, configured: false, matchedTokens: targetTokens.length });
+    }
+    if (targetTokens.length === 0) {
+      return jsonResponse({ ok: true, configured: true, sent: 0 });
+    }
+
+    let sa;
+    try {
+      sa = JSON.parse(this.env.FCM_SERVICE_ACCOUNT_JSON);
+    } catch (_e) {
+      return jsonResponse({ ok: false, error: "Invalid FCM_SERVICE_ACCOUNT_JSON secret" }, 500);
+    }
+    if (!sa?.project_id || !sa?.client_email || !sa?.private_key) {
+      return jsonResponse({ ok: false, error: "Incomplete FCM service account fields" }, 500);
+    }
+
+    const accessToken = await getFcmOAuthToken(sa);
+    const fcmUrl = `https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`;
+    const dataPayload = {
+      title: title.slice(0, 120),
+      body: msgBody.slice(0, 240),
+      type: String(body?.type || "ANNOUNCEMENT"),
+      notifId: String(body?.notifId || `push_${Date.now()}`),
+      targetSubPage: String(body?.targetSubPage || "HOME"),
+      targetId: String(body?.targetId || "")
+    };
+
+    let sent = 0;
+    const staleTokens = [];
+    await Promise.all(
+      targetTokens.map(async (tok) => {
+        try {
+          const resp = await fetch(fcmUrl, {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              "Content-Type": "application/json; charset=utf-8"
+            },
+            body: JSON.stringify({
+              message: {
+                token: tok,
+                android: { priority: "HIGH" },
+                data: dataPayload
+              }
+            })
+          });
+          if (resp.ok) {
+            sent++;
+          } else {
+            const errText = await resp.text();
+            if (resp.status === 404 || errText.includes("UNREGISTERED") || errText.includes("INVALID_ARGUMENT")) {
+              staleTokens.push(tok);
+            }
+          }
+        } catch (_e) {}
+      })
+    );
+
+    if (staleTokens.length > 0) {
+      for (const st of staleTokens) delete tokensMap[st];
+      this.setKv("push_tokens", JSON.stringify(tokensMap));
+    }
+    return jsonResponse({ ok: true, configured: true, sent, pruned: staleTokens.length });
+  }
+
   async fetch(request) {
     const url = new URL(request.url);
     const subPath = url.pathname;
+
+    if (subPath.endsWith("/push/register") && request.method === "POST") {
+      let body = {};
+      try { body = await request.json(); } catch (_e) { return jsonResponse({ ok: false, error: "Invalid JSON" }, 400); }
+      return this.handlePushRegister(body);
+    }
+
+    if (subPath.endsWith("/push/unregister") && request.method === "POST") {
+      let body = {};
+      try { body = await request.json(); } catch (_e) { return jsonResponse({ ok: false, error: "Invalid JSON" }, 400); }
+      return this.handlePushUnregister(body);
+    }
+
+    if (subPath.endsWith("/push/notify") && request.method === "POST") {
+      let body = {};
+      try { body = await request.json(); } catch (_e) { return jsonResponse({ ok: false, error: "Invalid JSON" }, 400); }
+      return this.handlePushNotify(body);
+    }
 
     if (subPath.endsWith("/presence/snapshot")) {
       const classId = cleanPresenceClassId(url.searchParams.get("classId"));
@@ -637,7 +854,13 @@ export default {
         return jsonResponse({ ok: false, error: "Durable Object binding missing" }, 503);
       }
 
-      if (pathname === "/tahta/api/presence/ws" || pathname === "/tahta/api/presence/snapshot") {
+      if (
+        pathname === "/tahta/api/presence/ws" ||
+        pathname === "/tahta/api/presence/snapshot" ||
+        pathname === "/tahta/api/push/register" ||
+        pathname === "/tahta/api/push/unregister" ||
+        pathname === "/tahta/api/push/notify"
+      ) {
         const classId = cleanPresenceClassId(url.searchParams.get("classId"));
         if (classId.length < 2) {
           return jsonResponse({ ok: false, error: "Invalid classId" }, 400);

@@ -646,10 +646,23 @@ class BirizViewModel(
         }
         val uid = try { Firebase.auth.currentUser?.uid } catch (_: Throwable) { null } ?: return
         try {
+            val activeClassId = resolveActiveClassId()
+            val roleStr = if (state.currentRole == UserRole.TEACHER) "teacher" else "parent"
+            val emailStr = state.currentUser.email.trim()
+            val linkedIds = if (state.currentRole == UserRole.PARENT) state.linkedParentStudentIds else emptyList()
             FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
                 if (!token.isNullOrBlank()) {
                     viewModelScope.launch {
                         repository.saveFcmToken(uid, token)
+                    }
+                    if (activeClassId.isNotBlank() && activeClassId != "default") {
+                        com.example.util.CloudflarePushRelayHelper.registerDeviceToken(
+                            classId = activeClassId,
+                            token = token,
+                            role = roleStr,
+                            email = emailStr,
+                            studentIds = linkedIds
+                        )
                     }
                 }
             }
@@ -1515,12 +1528,14 @@ class BirizViewModel(
     fun onAppForegrounded() {
         val wasInForeground = isAppInForeground
         isAppInForeground = true
+        com.example.util.FirestoreListenerHub.onAppForegroundChanged(true)
         val state = _uiState.value
         if (state.isDeleting || repository.isAccountDeleting) return
         val now = System.currentTimeMillis()
         syncLivePresenceSocket(state)
 
         appContext?.let { ctx ->
+            BackgroundNotificationSyncHelper.markAppForegroundActive(ctx, now)
             flushPendingMorningDigest(ctx, currentViewerKey(state), forceEvenIfWithinWindow = false)
         }
         evaluateDueScheduledMessages()
@@ -1576,6 +1591,10 @@ class BirizViewModel(
     fun onAppBackgrounded() {
         val wasInForeground = isAppInForeground
         isAppInForeground = false
+        com.example.util.FirestoreListenerHub.onAppForegroundChanged(false)
+        appContext?.let { ctx ->
+            BackgroundNotificationSyncHelper.markAppForegroundActive(ctx)
+        }
         foregroundPresenceFallbackJob?.cancel()
         foregroundPresenceFallbackJob = null
         val wasWsLive = PresenceSocketManager.isLiveConnected(resolveActiveClassId())
@@ -2364,57 +2383,92 @@ class BirizViewModel(
             }
         }
 
+        val currentRoleForSync = _uiState.value.currentRole
+        val parentScopedIds = if (currentRoleForSync == UserRole.PARENT) {
+            _uiState.value.linkedParentStudentIds.filter { it.isNotBlank() }.distinct()
+        } else {
+            emptyList()
+        }
+
         if (classChanged || starsNotificationListener == null) {
             starsNotificationListener?.remove()
-            starsNotificationListener = StarRewardPersistenceHelper.observeFirestoreStars(ctx, classId) { cloudStars ->
-                latestStars = cloudStars
-                hasCloudStars = true
-                triggerSmartBoardSync()
-                evaluateActivityNotifications(classId)
-            }
-        }
-
-        if (classChanged || libraryBooksNotificationListener == null) {
-            libraryBooksNotificationListener?.remove()
-            libraryBooksNotificationListener = LibraryPersistenceHelper.observeFirestoreBooks(ctx, classId) { cloudBooks ->
-                latestBooks = cloudBooks
-                hasCloudBooks = true
-                triggerSmartBoardSync()
-                evaluateActivityNotifications(classId)
-            }
-        }
-
-        if (classChanged || libraryRecordsNotificationListener == null) {
-            libraryRecordsNotificationListener?.remove()
-            libraryRecordsNotificationListener = LibraryPersistenceHelper.observeFirestoreReadingRecords(ctx, classId) { cloudRecords ->
-                latestReadingRecords = cloudRecords
-                hasCloudReadingRecords = true
-                triggerSmartBoardSync()
-                evaluateActivityNotifications(classId)
-            }
-        }
-
-        if (classChanged || libraryRequestsNotificationListener == null) {
-            libraryRequestsNotificationListener?.remove()
-            libraryRequestsNotificationListener = LibraryRequestPersistenceHelper.observeFirestoreRequests(ctx, classId) { cloudRequests ->
-                latestLibraryRequests = cloudRequests
-                hasCloudLibraryRequests = true
-                val pendingCount = cloudRequests.count { it.status == LibraryRequestStatus.PENDING }
-                if (_uiState.value.pendingLibraryRequestsCount != pendingCount) {
-                    _uiState.value = _uiState.value.copy(pendingLibraryRequestsCount = pendingCount)
+            starsNotificationListener = if (currentRoleForSync == UserRole.PARENT && parentScopedIds.isNotEmpty()) {
+                // Veli rolü: açılışta yalnızca kendi çocuğunun yıldızlarını dinle (~10-20 belge)
+                StarRewardPersistenceHelper.observeFirestoreStarsForStudents(ctx, classId, parentScopedIds) { scopedStars ->
+                    val scopedSet = parentScopedIds.toSet()
+                    latestStars = (latestStars.filterNot { it.studentId in scopedSet } + scopedStars)
+                        .distinctBy { it.id }
+                        .sortedByDescending { it.timestamp }
+                    hasCloudStars = true
+                    evaluateActivityNotifications(classId)
                 }
-                evaluateActivityNotifications(classId)
+            } else {
+                StarRewardPersistenceHelper.observeFirestoreStars(ctx, classId) { cloudStars ->
+                    latestStars = cloudStars
+                    hasCloudStars = true
+                    triggerSmartBoardSync()
+                    evaluateActivityNotifications(classId)
+                }
             }
         }
 
-        if (classChanged || tournamentsNotificationListener == null) {
-            tournamentsNotificationListener?.remove()
-            tournamentsNotificationListener = TournamentPersistenceHelper.observeFirestoreTournaments(ctx, classId) { cloudTournaments ->
-                latestTournaments = cloudTournaments
-                hasCloudTournaments = true
-                syncTournamentMatchListeners(ctx, classId, cloudTournaments)
-                evaluateActivityNotifications(classId)
+        // Öğretmen rolünde kitaplık/turnuva/talep canlı akışı Akıllı Tahta ve talep rozeti için açık kalır.
+        // Veli rolünde ise bu ağır koleksiyonlar açılışta gereksiz 250-400 okuma yapmaması için tembel (lazy)
+        // olarak ilgili sekmeye (Kitaplık / Turnuva) girildiğinde açılır.
+        if (currentRoleForSync != UserRole.PARENT) {
+            if (classChanged || libraryBooksNotificationListener == null) {
+                libraryBooksNotificationListener?.remove()
+                libraryBooksNotificationListener = LibraryPersistenceHelper.observeFirestoreBooks(ctx, classId) { cloudBooks ->
+                    latestBooks = cloudBooks
+                    hasCloudBooks = true
+                    triggerSmartBoardSync()
+                    evaluateActivityNotifications(classId)
+                }
             }
+
+            if (classChanged || libraryRecordsNotificationListener == null) {
+                libraryRecordsNotificationListener?.remove()
+                libraryRecordsNotificationListener = LibraryPersistenceHelper.observeFirestoreReadingRecords(ctx, classId) { cloudRecords ->
+                    latestReadingRecords = cloudRecords
+                    hasCloudReadingRecords = true
+                    triggerSmartBoardSync()
+                    evaluateActivityNotifications(classId)
+                }
+            }
+
+            if (classChanged || libraryRequestsNotificationListener == null) {
+                libraryRequestsNotificationListener?.remove()
+                libraryRequestsNotificationListener = LibraryRequestPersistenceHelper.observeFirestoreRequests(ctx, classId) { cloudRequests ->
+                    latestLibraryRequests = cloudRequests
+                    hasCloudLibraryRequests = true
+                    val pendingCount = cloudRequests.count { it.status == LibraryRequestStatus.PENDING }
+                    if (_uiState.value.pendingLibraryRequestsCount != pendingCount) {
+                        _uiState.value = _uiState.value.copy(pendingLibraryRequestsCount = pendingCount)
+                    }
+                    evaluateActivityNotifications(classId)
+                }
+            }
+
+            if (classChanged || tournamentsNotificationListener == null) {
+                tournamentsNotificationListener?.remove()
+                tournamentsNotificationListener = TournamentPersistenceHelper.observeFirestoreTournaments(ctx, classId) { cloudTournaments ->
+                    latestTournaments = cloudTournaments
+                    hasCloudTournaments = true
+                    syncTournamentMatchListeners(ctx, classId, cloudTournaments)
+                    evaluateActivityNotifications(classId)
+                }
+            }
+        } else {
+            libraryBooksNotificationListener?.remove()
+            libraryBooksNotificationListener = null
+            libraryRecordsNotificationListener?.remove()
+            libraryRecordsNotificationListener = null
+            libraryRequestsNotificationListener?.remove()
+            libraryRequestsNotificationListener = null
+            tournamentsNotificationListener?.remove()
+            tournamentsNotificationListener = null
+            tournamentMatchListeners.values.forEach { it.remove() }
+            tournamentMatchListeners.clear()
         }
     }
 
@@ -2452,6 +2506,21 @@ class BirizViewModel(
             CommunicationPersistenceHelper.unmarkAnnouncementDeleted(it, classId, savedAnnouncement.id)
             CommunicationPersistenceHelper.saveAnnouncementsLocalOnly(it, classId, updatedList)
             CommunicationPersistenceHelper.uploadAnnouncementToFirestore(it, classId, savedAnnouncement)
+            com.example.util.CloudflarePushRelayHelper.notifyPush(
+                classId = classId,
+                targetRole = "parent",
+                targetStudentIds = if (savedAnnouncement.targetType == com.example.data.model.AnnouncementTargetType.ALL_CLASS) {
+                    emptyList()
+                } else {
+                    savedAnnouncement.targetStudentIds
+                },
+                title = "Yeni Sınıf Duyurusu 📢",
+                body = "${savedAnnouncement.title}: ${savedAnnouncement.content.take(120)}",
+                type = NotificationType.ANNOUNCEMENT,
+                notifId = "ann_${savedAnnouncement.id}",
+                targetSubPage = "COMMUNICATION",
+                targetId = savedAnnouncement.id
+            )
             if (allowAnnNotif) {
                 CommunicationPersistenceHelper.saveNotifications(it, classId, updatedNotifs, currentViewerKey())
                 dispatchSystemNotifications(it, listOf(newNotif), isRecipientTeacher = true)
@@ -2786,6 +2855,24 @@ class BirizViewModel(
                 CommunicationPersistenceHelper.uploadChatMessageToFirestore(ctx, classId, newMsg) { err ->
                     _uiState.value = _uiState.value.copy(
                         snackbarMessage = "⚠️ Mesaj buluta gönderilemedi: ${err.localizedMessage ?: "Bağlantı hatası"}"
+                    )
+                }
+                if (effectiveScheduledFor == null) {
+                    com.example.util.CloudflarePushRelayHelper.notifyPush(
+                        classId = classId,
+                        targetRole = if (isFromTeacher) "parent" else "teacher",
+                        targetStudentIds = if (isFromTeacher) listOf(studentId) else emptyList(),
+                        targetEmail = if (isFromTeacher) resolvedEmail else "",
+                        title = if (isFromTeacher) "Öğretmenden Yeni Mesaj 💬" else "Yeni Veli Mesajı 💬",
+                        body = if (isFromTeacher) {
+                            "${newMsg.senderName}: ${cleanText.take(140)}"
+                        } else {
+                            "${newMsg.parentName} ($studentNo $studentName): ${cleanText.take(120)}"
+                        },
+                        type = NotificationType.MESSAGE,
+                        notifId = "msg_notif_$studentId",
+                        targetSubPage = if (isFromTeacher) "COMMUNICATION" else "ILETISIM_MESAJLAR",
+                        targetId = studentId
                     )
                 }
             }

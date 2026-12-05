@@ -1964,4 +1964,89 @@ object LibraryPersistenceHelper {
             onUpdate = onUpdate
         )
     }
+
+    /**
+     * Veli rolü için yalnızca kendi bağlı öğrencilerinin okuma kayıtlarını dinler.
+     * Tüm sınıfın okuma geçmişi yerine yalnızca ilgili öğrencinin belgelerini okur.
+     */
+    fun observeFirestoreReadingRecordsForStudents(
+        context: Context,
+        classId: String,
+        studentIds: Collection<String>,
+        onUpdate: (List<ReadingRecord>) -> Unit
+    ): ListenerRegistration? {
+        if (classId.isBlank() || classId == "default") return null
+        val cleanIds = studentIds.map { it.trim() }.filter { it.isNotBlank() }.distinct().sorted()
+        if (cleanIds.isEmpty() || cleanIds.size > 10) {
+            return observeFirestoreReadingRecords(context, classId, onUpdate)
+        }
+        val db = getFirestore(context) ?: return null
+        val appCtx = context.applicationContext ?: context
+        val scopedKey = "reading_students:$classId:${cleanIds.joinToString(",")}"
+        return FirestoreListenerHub.subscribe(
+            key = scopedKey,
+            keepAliveMs = FirestoreListenerHub.DEFAULT_SCREEN_KEEP_ALIVE_MS,
+            createUpstream = { dispatch ->
+                try {
+                    db.collection("classrooms").document(classId).collection("reading_records")
+                        .whereIn("studentId", cleanIds)
+                        .addSnapshotListener { snapshot, error ->
+                            if (error != null || snapshot == null) {
+                                if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
+                                    FirestoreQuotaGuard.recordQuotaExceeded(scopedKey)
+                                }
+                                return@addSnapshotListener
+                            }
+                            try {
+                                val list = snapshot.documents.mapNotNull { doc ->
+                                    try {
+                                        val jsonStr = safeDocString(doc, "json", "")
+                                        if (jsonStr.isNotBlank()) {
+                                            val obj = JSONObject(jsonStr)
+                                            val docStudentNum = safeDocString(doc, "studentNumber", "")
+                                            val docTeacherUid = safeDocString(doc, "teacherUid", "")
+                                            deserializeReadingRecord(obj, fallbackId = doc.id).let { base ->
+                                                base.copy(
+                                                    studentNumber = docStudentNum.ifBlank { base.studentNumber },
+                                                    teacherUid = docTeacherUid.ifBlank { base.teacherUid }
+                                                )
+                                            }
+                                        } else {
+                                            ReadingRecord(
+                                                id = doc.id,
+                                                bookId = safeDocString(doc, "bookId", ""),
+                                                bookName = safeDocString(doc, "bookName", ""),
+                                                pageCount = safeDocLong(doc, "pageCount", 0L).toInt(),
+                                                studentId = safeDocString(doc, "studentId", ""),
+                                                studentName = safeDocString(doc, "studentName", ""),
+                                                studentNumber = safeDocString(doc, "studentNumber", ""),
+                                                startDate = safeDocLong(doc, "startDate", System.currentTimeMillis()),
+                                                endDate = safeDocLong(doc, "endDate", System.currentTimeMillis()),
+                                                earnedStars = safeDocLong(doc, "earnedStars", 1L).toInt()
+                                            )
+                                        }
+                                    } catch (_: Exception) {
+                                        null
+                                    }
+                                }.filter { it.bookName.isNotBlank() && it.studentId.isNotBlank() }
+                                    .distinctBy { it.id }
+                                    .sortedByDescending { it.endDate }
+
+                                val scopedSet = cleanIds.toSet()
+                                val mergedLocal = (
+                                    loadReadingRecords(appCtx, classId).filterNot { it.studentId in scopedSet } + list
+                                    ).distinctBy { it.id }.sortedByDescending { it.endDate }
+                                saveRecordsToLocalPrefsOnly(appCtx, classId, mergedLocal)
+                                dispatch(list)
+                            } catch (e: Exception) {
+                                Log.e(TAG, "Error in observeFirestoreReadingRecordsForStudents", e)
+                            }
+                        }
+                } catch (_: Exception) {
+                    null
+                }
+            },
+            onUpdate = onUpdate
+        )
+    }
 }
