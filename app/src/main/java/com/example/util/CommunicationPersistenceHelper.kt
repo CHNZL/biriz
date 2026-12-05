@@ -366,12 +366,20 @@ object CommunicationPersistenceHelper {
         val appCtx = context.applicationContext ?: context
         return FirestoreListenerHub.subscribe(
             key = "announcements:$classId",
+            keepAliveMs = FirestoreListenerHub.DEFAULT_SCREEN_KEEP_ALIVE_MS,
             createUpstream = { dispatch ->
                 try {
                     db.collection("classrooms").document(classId)
                         .collection("announcements")
+                        .orderBy("createdAt", Query.Direction.DESCENDING)
+                        .limit(60L)
                         .addSnapshotListener { snapshot, error ->
-                            if (error != null || snapshot == null) return@addSnapshotListener
+                            if (error != null || snapshot == null) {
+                                if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
+                                    FirestoreQuotaGuard.recordQuotaExceeded("announcements:$classId")
+                                }
+                                return@addSnapshotListener
+                            }
                             try {
                                 val deletedIds = getDeletedIdsForClass(appCtx, classId)
                                 val isServerConfirmed = !snapshot.metadata.isFromCache && !snapshot.metadata.hasPendingWrites()
@@ -738,6 +746,7 @@ object CommunicationPersistenceHelper {
         val appCtx = context.applicationContext ?: context
         return FirestoreListenerHub.subscribe(
             key = "messages:$classId",
+            keepAliveMs = FirestoreListenerHub.DEFAULT_SCREEN_KEEP_ALIVE_MS,
             createUpstream = { dispatch ->
                 try {
                     db.collection("classrooms").document(classId)
@@ -746,6 +755,9 @@ object CommunicationPersistenceHelper {
                         .limit(LIVE_CHAT_WINDOW_LIMIT)
                         .addSnapshotListener { snapshot, error ->
                             if (error != null || snapshot == null) {
+                                if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
+                                    FirestoreQuotaGuard.recordQuotaExceeded("messages:$classId")
+                                }
                                 if (error != null) Log.e(TAG, "Chat messages snapshot error", error)
                                 return@addSnapshotListener
                             }

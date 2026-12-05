@@ -786,7 +786,7 @@ class BirizViewModel(
         val activeIds = cloudTournaments
             .filter { it.status == TournamentStatus.DEVAM_EDIYOR }
             .sortedByDescending { it.updatedAt }
-            .take(5)
+            .take(2)
             .map { it.id }
             .toSet()
 
@@ -1616,8 +1616,11 @@ class BirizViewModel(
         if (classId.isBlank() || classId == "default") return
 
         val nowMillis = System.currentTimeMillis()
+        if (isOnline && com.example.util.FirestoreQuotaGuard.isForegroundCoolingDown(nowMillis)) {
+            return
+        }
         val writeKey = "$classId|$isOnline"
-        if (lastTeacherPresenceWriteKey == writeKey && (nowMillis - lastTeacherPresenceWriteMs) < if (isOnline) 15_000L else 4_000L) {
+        if (lastTeacherPresenceWriteKey == writeKey && (nowMillis - lastTeacherPresenceWriteMs) < if (isOnline) 60_000L else 4_000L) {
             return
         }
         lastTeacherPresenceWriteKey = writeKey
@@ -1671,8 +1674,11 @@ class BirizViewModel(
         val name = state.currentUser.fullName.ifBlank { "Öğrenci Velisi" }
 
         val nowMillis = System.currentTimeMillis()
+        if (isOnline && com.example.util.FirestoreQuotaGuard.isForegroundCoolingDown(nowMillis)) {
+            return
+        }
         val writeKey = "$classId|${linkedIds.sorted().joinToString(",")}|$isOnline"
-        if (lastParentPresenceWriteKey == writeKey && (nowMillis - lastParentPresenceWriteMs) < if (isOnline) 15_000L else 4_000L) {
+        if (lastParentPresenceWriteKey == writeKey && (nowMillis - lastParentPresenceWriteMs) < if (isOnline) 60_000L else 4_000L) {
             return
         }
         lastParentPresenceWriteKey = writeKey
@@ -4373,18 +4379,23 @@ class BirizViewModel(
                     else -> {
                         // Mevcut rol doğrulanamadıysa kullanıcıyı ASLA rol seçim ekranına düşürme ve yeniden denemeyi kilitleme
                         lastResolvedUid = null
+                        val userFacingMsg = if (com.example.util.FirestoreQuotaGuard.isForegroundCoolingDown()) {
+                            com.example.util.FirestoreQuotaGuard.QUOTA_USER_MESSAGE
+                        } else {
+                            "Sunucu yanıtı gecikti, rolünüz doğrulanamadı. Bağlantınızı kontrol edip yeniden deneyebilirsiniz."
+                        }
                         _uiState.value = _uiState.value.copy(
                             currentScreen = ScreenState.GOOGLE_SIGN_IN,
                             isAuthResolving = false,
-                            snackbarMessage = "Sunucu yanıtı gecikti, rolünüz doğrulanamadı. Bağlantınızı kontrol edip yeniden deneyebilirsiniz."
+                            snackbarMessage = userFacingMsg
                         )
                     }
                 }
             }
 
             suspend fun executeSingleCloudResolutionAttempt(): Boolean {
-                val completed = withTimeoutOrNull(14_000L) {
-                    withTimeoutOrNull(1500L) {
+                val completed = withTimeoutOrNull(18_000L) {
+                    withTimeoutOrNull(2500L) {
                         try { fbUser.getIdToken(false).await() } catch (_: Exception) {}
                     }
 

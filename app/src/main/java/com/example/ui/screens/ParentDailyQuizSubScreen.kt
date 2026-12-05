@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Quiz
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Star
@@ -74,6 +75,8 @@ fun ParentDailyQuizSubScreen(
     submissions: List<DailyQuizSubmission>,
     isDarkTheme: Boolean,
     initialTab: Int = 0,
+    isSyncing: Boolean = false,
+    onRefreshFromCloud: (() -> Unit)? = null,
     onSubmissionSaved: (DailyQuizSubmission) -> Unit,
     onBack: () -> Unit
 ) {
@@ -144,7 +147,7 @@ fun ParentDailyQuizSubScreen(
     val subByQuizId = remember(studentSubmissions) {
         studentSubmissions.associateBy { it.quizId }
     }
-    val todayKey = remember { DailyQuizAnalyticsHelper.todayDateKey() }
+    val todayKey = DailyQuizAnalyticsHelper.todayDateKey()
     val todayQuizzes = remember(quizzes, todayKey, subByQuizId) {
         val rawToday = DailyQuizAnalyticsHelper.findActiveTodayQuizzes(quizzes, todayKey)
         DailyQuizAnalyticsHelper.sortTodayQuizzesForParent(rawToday, subByQuizId.keys)
@@ -197,6 +200,26 @@ fun ParentDailyQuizSubScreen(
                     fontSize = 12.sp,
                     color = textSecondary
                 )
+            }
+            if (onRefreshFromCloud != null) {
+                IconButton(
+                    onClick = { if (!isSyncing) onRefreshFromCloud() },
+                    modifier = Modifier.testTag("parent_daily_quiz_refresh_button")
+                ) {
+                    if (isSyncing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.2.dp,
+                            color = Color(0xFF0EA5E9)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Soruları sunucudan yenile",
+                            tint = textPrimary
+                        )
+                    }
+                }
             }
         }
 
@@ -279,7 +302,7 @@ fun ParentDailyQuizSubScreen(
                             }
                             Column {
                                 Text(
-                                    text = "Bugünün Yıldızlı Görevleri",
+                                    text = "Aktif Yıldızlı Görevler",
                                     fontSize = 14.5.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = textPrimary
@@ -328,27 +351,65 @@ fun ParentDailyQuizSubScreen(
                                     .fillMaxWidth()
                                     .padding(22.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = Color(0xFF0EA5E9),
-                                    modifier = Modifier.size(36.dp)
-                                )
-                                Text(
-                                    text = "Bugün için henüz yeni soru eklenmedi",
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = textPrimary,
-                                    textAlign = TextAlign.Center
-                                )
-                                Text(
-                                    text = "Öğretmeniniz günün sorularını paylaştığında burada yıldızlı kart olarak hemen görünecektir.",
-                                    fontSize = 12.sp,
-                                    color = textSecondary,
-                                    textAlign = TextAlign.Center
-                                )
+                                if (isSyncing) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(32.dp),
+                                        strokeWidth = 3.dp,
+                                        color = Color(0xFF0EA5E9)
+                                    )
+                                    Text(
+                                        text = "Günün soruları sunucudan yükleniyor...",
+                                        fontSize = 14.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = textPrimary,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Text(
+                                        text = "Lütfen kısa bir süre bekleyin, sorularınız kontrol ediliyor.",
+                                        fontSize = 12.sp,
+                                        color = textSecondary,
+                                        textAlign = TextAlign.Center
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = Color(0xFF0EA5E9),
+                                        modifier = Modifier.size(36.dp)
+                                    )
+                                    Text(
+                                        text = "Aktif yıldızlı görev bulunmuyor",
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = textPrimary,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Text(
+                                        text = "Öğretmeniniz günün sorularını paylaştığında burada yıldızlı kart olarak hemen görünecektir.",
+                                        fontSize = 12.sp,
+                                        color = textSecondary,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    if (onRefreshFromCloud != null) {
+                                        OutlinedButton(
+                                            onClick = onRefreshFromCloud,
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier
+                                                .heightIn(min = 44.dp)
+                                                .testTag("empty_daily_quiz_refresh_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Refresh,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Soruları Yenile", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -359,6 +420,7 @@ fun ParentDailyQuizSubScreen(
                             quiz = quiz,
                             submission = existingSub,
                             isToday = true,
+                            todayKey = todayKey,
                             isDarkTheme = isDarkTheme,
                             onStart = { activeQuizToRun = quiz },
                             onReview = {
@@ -412,6 +474,7 @@ fun ParentDailyQuizSubScreen(
                             quiz = quiz,
                             submission = null,
                             isToday = false,
+                            todayKey = todayKey,
                             isDarkTheme = isDarkTheme,
                             onStart = { activeQuizToRun = quiz },
                             onReview = {}
@@ -474,6 +537,7 @@ fun ParentDailyQuizSubScreen(
                             quiz = quiz,
                             submission = sub,
                             isToday = false,
+                            todayKey = todayKey,
                             isDarkTheme = isDarkTheme,
                             onStart = {},
                             onReview = { reviewPair = quiz to sub }
@@ -497,6 +561,7 @@ private fun ParentDailyQuizCard(
     quiz: DailyQuiz,
     submission: DailyQuizSubmission?,
     isToday: Boolean,
+    todayKey: String = DailyQuizAnalyticsHelper.todayDateKey(),
     isDarkTheme: Boolean,
     onStart: () -> Unit,
     onReview: () -> Unit
@@ -506,6 +571,8 @@ private fun ParentDailyQuizCard(
     val isSolved = submission != null
     val isStarEarningToday = isToday && !isSolved
     val isMissedPast = !isToday && !isSolved
+    val dateRangeLabel = DailyQuizAnalyticsHelper.formatDateRangeForDisplay(quiz.publishDateKey, quiz.effectiveEndDateKey)
+    val countdownLabel = DailyQuizAnalyticsHelper.formatDeadlineCountdownLabel(quiz.effectiveEndDateKey, todayKey)
 
     val cardBg = when {
         isStarEarningToday -> if (isDarkTheme) Color(0xFF282012) else Color(0xFFFFFBEB)
@@ -531,7 +598,7 @@ private fun ParentDailyQuizCard(
         elevation = CardDefaults.cardElevation(defaultElevation = if (isStarEarningToday) 3.dp else 0.dp)
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
-            // Bugünün aktif yıldızlı görev kartlarında gözden kaçmaması için zarif yarı saydam yıldız filigranı
+            // Aktif yıldızlı görev kartlarında gözden kaçmaması için zarif yarı saydam yıldız filigranı
             if (isStarEarningToday) {
                 Icon(
                     imageVector = Icons.Default.Star,
@@ -562,13 +629,13 @@ private fun ParentDailyQuizCard(
                         Text(
                             text = when {
                                 isSolved && submission!!.isLateSubmission ->
-                                    "✅ Telafi Tamamlandı • ${DailyQuizAnalyticsHelper.formatDateKeyForDisplay(quiz.publishDateKey)}"
+                                    "✅ Telafi Tamamlandı • $dateRangeLabel"
                                 isSolved ->
-                                    "✅ Tamamlandı • ${DailyQuizAnalyticsHelper.formatDateKeyForDisplay(quiz.publishDateKey)}"
+                                    "✅ Tamamlandı • $dateRangeLabel"
                                 isStarEarningToday ->
-                                    "⭐ Bugünün Yıldızlı Görevi"
+                                    "⭐ Yıldızlı Görev • $countdownLabel"
                                 else ->
-                                    "🕒 Süresi Geçti • ${DailyQuizAnalyticsHelper.formatDateKeyForDisplay(quiz.publishDateKey)}"
+                                    "🕒 Süresi Doldu • Son Gün: ${DailyQuizAnalyticsHelper.formatDateKeyForDisplay(quiz.effectiveEndDateKey)}"
                             },
                             fontSize = 11.sp,
                             fontWeight = FontWeight.ExtraBold,
@@ -642,19 +709,20 @@ private fun ParentDailyQuizCard(
 
                 val catNames = quiz.questions.map { StarCategory.findById(it.categoryId).name }.distinct().joinToString(" • ")
                 Text(
-                    text = "${quiz.questions.size} Soru • $catNames",
+                    text = "${quiz.questions.size} Soru • $catNames" +
+                        if (quiz.isMultiDay && isStarEarningToday) " • 📅 $dateRangeLabel" else "",
                     fontSize = 12.sp,
                     color = textSecondary
                 )
 
-                // Bugünün aktif görevinde tam puan bonusu duyurusu (telafi görevinde gösterilmez)
+                // Aktif yıldızlı görevde tam puan bonusu duyurusu (telafi görevinde gösterilmez)
                 if (isStarEarningToday && quiz.bonusEnabled && quiz.bonusStars > 0) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = Color(0xFFF59E0B).copy(alpha = if (isDarkTheme) 0.20f else 0.16f)
                     ) {
                         Text(
-                            text = "🎁 Tüm soruları bugün doğru bilirsen +${quiz.bonusStars} Bonus Yıldız daha kazanırsın!",
+                            text = "🎁 Tüm soruları süre bitmeden doğru bilirsen +${quiz.bonusStars} Bonus Yıldız daha kazanırsın!",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFF92400E),
@@ -672,7 +740,7 @@ private fun ParentDailyQuizCard(
                         color = Color(0xFF64748B).copy(alpha = if (isDarkTheme) 0.18f else 0.10f)
                     ) {
                         Text(
-                            text = "Bu görev günü geçtiği için yıldız kazandırmaz; ancak çözümlerin başarı istatistiklerine işlenir.",
+                            text = "Bu görevin yıldızlı süresi dolduğu için yıldız kazandırmaz; ancak çözümlerin başarı istatistiklerine işlenir.",
                             fontSize = 11.5.sp,
                             color = textSecondary,
                             lineHeight = 16.sp,
@@ -807,9 +875,7 @@ private fun ParentQuizRunnerView(
     }
 
     val isLastQuestion = currentIndex == questions.lastIndex
-    val isLateMode = remember(quiz.publishDateKey) {
-        DailyQuizAnalyticsHelper.isQuizLate(quiz.publishDateKey)
-    }
+    val isLateMode = DailyQuizAnalyticsHelper.isQuizLate(quiz)
 
     Column(
         modifier = Modifier
@@ -1365,7 +1431,7 @@ private fun ParentQuizCelebrationScreen(
                 if (isLate) {
                     HorizontalDivider()
                     Text(
-                        text = "Doğru ve yanlışların ders bazlı Genel Başarı grafiğine işlendi. Yıldız ödülleri yalnızca gününde çözülen görevlerde kazanılır.",
+                        text = "Doğru ve yanlışların ders bazlı Genel Başarı grafiğine işlendi. Yıldız ödülleri yalnızca belirlenen tarih aralığında çözülen görevlerde kazanılır.",
                         fontSize = 12.5.sp,
                         color = textSecondary,
                         lineHeight = 18.sp

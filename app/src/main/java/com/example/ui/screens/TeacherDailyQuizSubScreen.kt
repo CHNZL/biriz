@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Assessment
@@ -18,12 +19,14 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.Quiz
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.TrendingUp
@@ -44,8 +47,10 @@ import com.example.data.model.DailyQuiz
 import com.example.data.model.DailyQuizSubmission
 import com.example.data.model.StarCategory
 import com.example.data.model.Student
+import com.example.ui.components.DailyQuizDatePickerCard
 import com.example.util.DailyQuizAnalyticsHelper
 import com.example.util.DailyQuizPersistenceHelper
+import kotlinx.coroutines.launch
 import java.util.UUID
 
 /**
@@ -85,20 +90,26 @@ fun TeacherDailyQuizSubScreen(
         }
     }
 
+    val coroutineScope = rememberCoroutineScope()
+    var isRefreshing by remember { mutableStateOf(false) }
+
     var selectedTab by remember { mutableIntStateOf(0) } // 0: Sorular & Planla, 1: Günlük Rapor, 2: Genel Başarı
     var editorQuiz by remember { mutableStateOf<DailyQuiz?>(null) }
     var isEditorOpen by remember { mutableStateOf(false) }
     var deleteConfirmQuiz by remember { mutableStateOf<DailyQuiz?>(null) }
+    var deadlineEditQuiz by remember { mutableStateOf<DailyQuiz?>(null) }
     var selectedReportQuizId by remember { mutableStateOf<String?>(null) }
     var selectedStudentMastery by remember { mutableStateOf<DailyQuizAnalyticsHelper.StudentMasterySummary?>(null) }
 
     // Tam ekran soru düzenleyici açıksa onu göster
     if (isEditorOpen) {
+        val currentSolvedCount = editorQuiz?.let { eq -> submissions.count { it.quizId == eq.id } } ?: 0
         TeacherDailyQuizEditorScreen(
             classId = classId,
             teacherName = teacherName,
             initialQuiz = editorQuiz,
             isDarkTheme = isDarkTheme,
+            existingSubmissionCount = currentSolvedCount,
             onDismiss = {
                 isEditorOpen = false
                 editorQuiz = null
@@ -107,11 +118,15 @@ fun TeacherDailyQuizSubScreen(
                 quizzes = DailyQuizPersistenceHelper.saveQuiz(context, classId, savedQuiz, pendingAssets)
                 isEditorOpen = false
                 editorQuiz = null
-                val status = DailyQuizAnalyticsHelper.getQuizLifecycleStatus(savedQuiz.publishDateKey)
+                val status = DailyQuizAnalyticsHelper.getQuizLifecycleStatus(savedQuiz)
+                val rangeText = DailyQuizAnalyticsHelper.formatDateRangeForDisplay(
+                    savedQuiz.publishDateKey,
+                    savedQuiz.effectiveEndDateKey
+                )
                 val msg = if (status == DailyQuizAnalyticsHelper.QuizLifecycleStatus.SCHEDULED) {
-                    "📅 İleri tarih (${DailyQuizAnalyticsHelper.formatDateKeyForDisplay(savedQuiz.publishDateKey)}) için planlandı!"
+                    "📅 İleri tarih ($rangeText) için planlandı!"
                 } else {
-                    "⭐ Günün Yıldızlı Soruları yayınlandı!"
+                    "⭐ Günün Yıldızlı Soruları yayınlandı ($rangeText)!"
                 }
                 Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
             }
@@ -183,19 +198,44 @@ fun TeacherDailyQuizSubScreen(
                 submissions = submissions,
                 totalStudents = students.size,
                 isDarkTheme = isDarkTheme,
+                isRefreshing = isRefreshing,
+                onRefresh = {
+                    if (!isRefreshing) {
+                        isRefreshing = true
+                        coroutineScope.launch {
+                            val quizRes = DailyQuizPersistenceHelper.refreshQuizzesFromCloud(context, classId, force = true)
+                            quizRes.onSuccess { quizzes = it }
+                            val subRes = DailyQuizPersistenceHelper.refreshSubmissionsFromCloud(context, classId, force = true)
+                            subRes.onSuccess { submissions = it }
+                            isRefreshing = false
+                            val msg = when {
+                                com.example.util.FirestoreQuotaGuard.isForegroundCoolingDown() ->
+                                    com.example.util.FirestoreQuotaGuard.QUOTA_USER_MESSAGE
+                                quizRes.isSuccess || subRes.isSuccess -> "Günün soruları güncellendi."
+                                else -> "Sunucuya ulaşılamadı, yerel kayıtlar gösteriliyor."
+                            }
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                },
                 onCreateNew = {
                     editorQuiz = null
                     isEditorOpen = true
+                },
+                onEditDateRange = { quiz ->
+                    deadlineEditQuiz = quiz
                 },
                 onEditQuiz = { quiz ->
                     editorQuiz = quiz
                     isEditorOpen = true
                 },
                 onDuplicateQuiz = { quiz ->
+                    val today = DailyQuizAnalyticsHelper.todayDateKey()
                     editorQuiz = quiz.copy(
                         id = "dq_${UUID.randomUUID().toString().replace("-", "").take(14)}",
                         title = "${quiz.title} (Kopya)",
-                        publishDateKey = DailyQuizAnalyticsHelper.todayDateKey(),
+                        publishDateKey = today,
+                        endDateKey = today,
                         createdAt = System.currentTimeMillis(),
                         updatedAt = System.currentTimeMillis()
                     )
@@ -256,6 +296,35 @@ fun TeacherDailyQuizSubScreen(
         )
     }
 
+    // Mevcut / Cevaplanmış Etkinlik İçin Hızlı Bitiş Süresi Düzenleme Diyaloğu
+    val quickDateQuiz = deadlineEditQuiz
+    if (quickDateQuiz != null) {
+        val solvedCountForQuiz = submissions.count { it.quizId == quickDateQuiz.id }
+        QuickQuizDateRangeDialog(
+            quiz = quickDateQuiz,
+            solvedCount = solvedCountForQuiz,
+            totalStudents = students.size,
+            isDarkTheme = isDarkTheme,
+            onDismiss = { deadlineEditQuiz = null },
+            onSaveRange = { newStart, newEnd ->
+                quizzes = DailyQuizPersistenceHelper.updateQuizDateRange(
+                    context = context,
+                    classId = classId,
+                    quizId = quickDateQuiz.id,
+                    publishDateKey = newStart,
+                    endDateKey = newEnd
+                )
+                deadlineEditQuiz = null
+                val rangeStr = DailyQuizAnalyticsHelper.formatDateRangeForDisplay(newStart, newEnd)
+                Toast.makeText(
+                    context,
+                    "✅ Yıldızlı etkinlik süresi güncellendi ($rangeStr)",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        )
+    }
+
     // Öğrenci Kişisel Birikimli Başarı Karnesi Diyaloğu
     val detailStudent = selectedStudentMastery
     if (detailStudent != null) {
@@ -273,7 +342,10 @@ private fun TeacherQuizListSection(
     submissions: List<DailyQuizSubmission>,
     totalStudents: Int,
     isDarkTheme: Boolean,
+    isRefreshing: Boolean,
+    onRefresh: () -> Unit,
     onCreateNew: () -> Unit,
+    onEditDateRange: (DailyQuiz) -> Unit,
     onEditQuiz: (DailyQuiz) -> Unit,
     onDuplicateQuiz: (DailyQuiz) -> Unit,
     onOpenReport: (DailyQuiz) -> Unit,
@@ -283,31 +355,55 @@ private fun TeacherQuizListSection(
     val borderCol = if (isDarkTheme) Color(0xFF334155) else Color(0xFFE2E8F0)
     val textPrimary = if (isDarkTheme) Color.White else Color(0xFF0F172A)
     val textSecondary = if (isDarkTheme) Color(0xFF94A3B8) else Color(0xFF64748B)
-    val todayKey = remember { DailyQuizAnalyticsHelper.todayDateKey() }
+    val todayKey = DailyQuizAnalyticsHelper.todayDateKey()
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         contentPadding = PaddingValues(bottom = 84.dp)
     ) {
-        // Yeni Soru Paketi Oluşturma Butonu
+        // Yeni Soru Paketi Oluşturma Butonu + Yenile
         item {
-            Button(
-                onClick = onCreateNew,
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0EA5E9)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 50.dp)
-                    .testTag("create_daily_quiz_button")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Default.Add, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "Yeni Günün Soruları Hazırla / Planla",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                Button(
+                    onClick = onCreateNew,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0EA5E9)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 50.dp)
+                        .testTag("create_daily_quiz_button")
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Yeni Günün Soruları Hazırla",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                FilledTonalIconButton(
+                    onClick = onRefresh,
+                    enabled = !isRefreshing,
+                    modifier = Modifier
+                        .size(50.dp)
+                        .testTag("teacher_daily_quiz_refresh_button")
+                ) {
+                    if (isRefreshing) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Sunucudan yenile"
+                        )
+                    }
+                }
             }
         }
 
@@ -347,12 +443,16 @@ private fun TeacherQuizListSection(
             }
         } else {
             items(quizzes, key = { it.id }) { quiz ->
-                val status = DailyQuizAnalyticsHelper.getQuizLifecycleStatus(quiz.publishDateKey, todayKey)
+                val status = DailyQuizAnalyticsHelper.getQuizLifecycleStatus(quiz, todayKey)
                 val statusColor = when (status) {
                     DailyQuizAnalyticsHelper.QuizLifecycleStatus.ACTIVE_TODAY -> Color(0xFF10B981)
                     DailyQuizAnalyticsHelper.QuizLifecycleStatus.SCHEDULED -> Color(0xFF0EA5E9)
                     DailyQuizAnalyticsHelper.QuizLifecycleStatus.PAST -> Color(0xFF64748B)
                 }
+                val dateRangeLabel = DailyQuizAnalyticsHelper.formatDateRangeForDisplay(
+                    quiz.publishDateKey,
+                    quiz.effectiveEndDateKey
+                )
                 val solvedCount = submissions.count { it.quizId == quiz.id }
                 val hasImages = quiz.questions.any { q -> q.imageMediaId != null || q.options.any { it.imageMediaId != null } }
                 val hasAudio = quiz.questions.any { q -> q.audioMediaId != null || q.options.any { it.audioMediaId != null } }
@@ -374,7 +474,10 @@ private fun TeacherQuizListSection(
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
-                                color = statusColor.copy(alpha = 0.14f)
+                                color = statusColor.copy(alpha = 0.14f),
+                                modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .clickable { onEditDateRange(quiz) }
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -390,13 +493,16 @@ private fun TeacherQuizListSection(
                                         modifier = Modifier.size(13.dp)
                                     )
                                     Text(
-                                        text = "${DailyQuizAnalyticsHelper.formatDateKeyForDisplay(quiz.publishDateKey)} • ${status.label}",
+                                        text = "$dateRangeLabel • ${status.label}",
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = statusColor
+                                        color = statusColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
+                            Spacer(Modifier.width(8.dp))
                             Text(
                                 text = "$solvedCount / $totalStudents Çözdü",
                                 fontSize = 12.sp,
@@ -460,23 +566,41 @@ private fun TeacherQuizListSection(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             FilledTonalButton(
+                                onClick = { onEditDateRange(quiz) },
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = Color(0xFFF59E0B).copy(alpha = if (isDarkTheme) 0.24f else 0.15f),
+                                    contentColor = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFFB45309)
+                                ),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .weight(1.1f)
+                                    .testTag("extend_quiz_deadline_button_${quiz.id}")
+                            ) {
+                                Icon(Icons.Default.DateRange, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Süreyi Uzat", fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+                            }
+                            FilledTonalButton(
                                 onClick = { onOpenReport(quiz) },
                                 shape = RoundedCornerShape(10.dp),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.weight(0.9f)
                             ) {
                                 Icon(Icons.Default.Assessment, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Rapor", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Text("Rapor", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                             }
-                            OutlinedButton(
+                            IconButton(
                                 onClick = { onEditQuiz(quiz) },
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                modifier = Modifier.size(40.dp)
                             ) {
-                                Icon(Icons.Default.Edit, contentDescription = "Düzenle", modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Düzenle", fontSize = 12.sp)
+                                Icon(
+                                    imageVector = Icons.Default.Edit,
+                                    contentDescription = "Soruları düzenle",
+                                    tint = Color(0xFF0EA5E9),
+                                    modifier = Modifier.size(19.dp)
+                                )
                             }
                             IconButton(
                                 onClick = { onDuplicateQuiz(quiz) },
@@ -554,7 +678,7 @@ private fun TeacherDailyReportSection(
                         onClick = { onSelectQuizId(q.id) },
                         label = {
                             Text(
-                                text = "${DailyQuizAnalyticsHelper.formatDateKeyForDisplay(q.publishDateKey)} • ${q.title}",
+                                text = "${DailyQuizAnalyticsHelper.formatDateRangeForDisplay(q.publishDateKey, q.effectiveEndDateKey)} • ${q.title}",
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 fontSize = 12.sp
@@ -1217,3 +1341,165 @@ internal fun masteryLevelColor(level: DailyQuizAnalyticsHelper.MasteryLevel): Co
         DailyQuizAnalyticsHelper.MasteryLevel.NO_DATA -> Color(0xFF94A3B8)
     }
 }
+
+/**
+ * Mevcut ve kısmen cevaplanmış bir Günün Soruları paketinin başlangıç ve özellikle
+ * bitiş (son yıldız) tarihini tek ekranda güvenle uzatmak için hızlı düzenleme diyaloğu.
+ * Mevcut sorulara ve öğrenci çözümlerine/yıldızlarına dokunmaz.
+ */
+@Composable
+private fun QuickQuizDateRangeDialog(
+    quiz: DailyQuiz,
+    solvedCount: Int,
+    totalStudents: Int,
+    isDarkTheme: Boolean,
+    onDismiss: () -> Unit,
+    onSaveRange: (String, String) -> Unit
+) {
+    val todayKey = DailyQuizAnalyticsHelper.todayDateKey()
+    var startDateKey by remember(quiz.id) { mutableStateOf(quiz.publishDateKey) }
+    var endDateKey by remember(quiz.id) { mutableStateOf(quiz.effectiveEndDateKey) }
+
+    val textPrimary = if (isDarkTheme) Color.White else Color(0xFF0F172A)
+    val textSecondary = if (isDarkTheme) Color(0xFF94A3B8) else Color(0xFF64748B)
+
+    val quickExtendOptions = remember(todayKey, startDateKey) {
+        val baseEndToday = if (todayKey < startDateKey) startDateKey else todayKey
+        listOf(
+            "Bugün Dahil" to baseEndToday,
+            "Yarına Uzat" to DailyQuizAnalyticsHelper.addDaysToDateKey(baseEndToday, 1),
+            "+2 Gün" to DailyQuizAnalyticsHelper.addDaysToDateKey(baseEndToday, 2),
+            "+3 Gün" to DailyQuizAnalyticsHelper.addDaysToDateKey(baseEndToday, 3),
+            "+1 Hafta" to DailyQuizAnalyticsHelper.addDaysToDateKey(baseEndToday, 7)
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "Yıldızlı Süreyi Düzenle / Uzat",
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 17.sp,
+                    color = textPrimary
+                )
+                Text(
+                    text = quiz.title,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = textSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFF10B981).copy(alpha = if (isDarkTheme) 0.18f else 0.11f),
+                    border = BorderStroke(1.dp, Color(0xFF10B981).copy(alpha = 0.35f))
+                ) {
+                    Text(
+                        text = if (solvedCount > 0) {
+                            "🛡️ Bu etkinliği $solvedCount / $totalStudents öğrenci tamamladı. Bitiş tarihini uzattığınızda mevcut öğrenci cevapları ve kazanılan yıldızlar aynen korunur; henüz çözmeyen öğrenciler yeni bitiş tarihine kadar yıldız kazanabilir."
+                        } else {
+                            "⭐ Başlangıç ve bitiş tarihleri arasında (dahil) çözen öğrenciler yıldız kazanır; bitiş tarihinden sonra çözseler de yıldız alamazlar."
+                        },
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isDarkTheme) Color(0xFFA7F3D0) else Color(0xFF065F46),
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+
+                // Acil tek dokunuşla uzatma kısayolları
+                Text(
+                    text = "Hızlı Uzat (Bugüne Göre):",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = textSecondary
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    quickExtendOptions.forEach { (label, targetEnd) ->
+                        val isSelected = endDateKey == targetEnd
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (isSelected) Color(0xFFF59E0B) else Color(0xFFF59E0B).copy(alpha = 0.13f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (isSelected) Color(0xFFF59E0B) else Color(0xFFF59E0B).copy(alpha = 0.35f)
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 38.dp)
+                                .testTag("quick_extend_chip_$label")
+                                .clickable {
+                                    endDateKey = targetEnd
+                                    if (endDateKey < startDateKey) {
+                                        startDateKey = endDateKey
+                                    }
+                                }
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (isSelected) Color.White else if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFF92400E)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                DailyQuizDatePickerCard(
+                    publishDateKey = startDateKey,
+                    endDateKey = endDateKey,
+                    isDarkTheme = isDarkTheme,
+                    onDateSelected = { pickedStart ->
+                        startDateKey = pickedStart
+                        if (endDateKey < pickedStart) {
+                            endDateKey = pickedStart
+                        }
+                    },
+                    onEndDateSelected = { pickedEnd ->
+                        endDateKey = if (pickedEnd < startDateKey) startDateKey else pickedEnd
+                    }
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val normalizedEnd = DailyQuizAnalyticsHelper.resolveEffectiveEndDateKey(startDateKey, endDateKey)
+                    onSaveRange(startDateKey, normalizedEnd)
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
+                modifier = Modifier.testTag("save_quick_deadline_button")
+            ) {
+                Text("Süreyi Kaydet", fontWeight = FontWeight.ExtraBold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Vazgeç")
+            }
+        }
+    )
+}
+

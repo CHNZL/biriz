@@ -111,6 +111,7 @@ fun TeacherDailyQuizEditorScreen(
     teacherName: String,
     initialQuiz: DailyQuiz?,
     isDarkTheme: Boolean,
+    existingSubmissionCount: Int = 0,
     onDismiss: () -> Unit,
     onSave: (DailyQuiz, Map<String, QuizMediaAsset>) -> Unit,
     scannerViewModel: DailyQuizScannerViewModel = viewModel()
@@ -141,6 +142,9 @@ fun TeacherDailyQuizEditorScreen(
     }
     var publishDateKey by remember(initialQuiz?.id) {
         mutableStateOf(initialQuiz?.publishDateKey ?: DailyQuizAnalyticsHelper.todayDateKey())
+    }
+    var endDateKey by remember(initialQuiz?.id) {
+        mutableStateOf(initialQuiz?.effectiveEndDateKey ?: publishDateKey)
     }
     var defaultCategoryId by remember(initialQuiz?.id) {
         mutableStateOf(initialQuiz?.defaultCategoryId ?: "matematik")
@@ -542,11 +546,13 @@ fun TeacherDailyQuizEditorScreen(
             }
         }
 
+        val normalizedEnd = DailyQuizAnalyticsHelper.resolveEffectiveEndDateKey(publishDateKey, endDateKey)
         val quiz = DailyQuiz(
             id = initialQuiz?.id ?: "dq_${UUID.randomUUID().toString().replace("-", "").take(14)}",
             classId = classId,
             title = title.trim().ifBlank { "Günün Yıldızlı Soruları" },
             publishDateKey = publishDateKey,
+            endDateKey = normalizedEnd,
             questions = cleanedQuestions,
             bonusEnabled = bonusEnabled,
             bonusStars = if (bonusEnabled) bonusStars.coerceAtLeast(1) else 0,
@@ -721,7 +727,17 @@ fun TeacherDailyQuizEditorScreen(
                         title = title,
                         onTitleChange = { title = it },
                         publishDateKey = publishDateKey,
-                        onDateSelected = { publishDateKey = it },
+                        endDateKey = endDateKey,
+                        existingSubmissionCount = existingSubmissionCount,
+                        onDateSelected = { pickedStart ->
+                            publishDateKey = pickedStart
+                            if (endDateKey < pickedStart) {
+                                endDateKey = pickedStart
+                            }
+                        },
+                        onEndDateSelected = { pickedEnd ->
+                            endDateKey = DailyQuizAnalyticsHelper.resolveEffectiveEndDateKey(publishDateKey, pickedEnd)
+                        },
                         defaultCategoryId = defaultCategoryId,
                         defaultStarReward = defaultStarReward,
                         onDefaultStarsChange = { defaultStarReward = it },
@@ -794,6 +810,7 @@ fun TeacherDailyQuizEditorScreen(
                         readyCount = questions.count { isQuestionReady(it) },
                         maxStars = maxStars,
                         publishDateKey = publishDateKey,
+                        endDateKey = endDateKey,
                         isDarkTheme = isDarkTheme,
                         onAddEmptyQuestion = { addEmptyQuestionAndScroll() },
                         onOpenAiScanner = { openScanDialogFor(null) },
@@ -1236,7 +1253,10 @@ private fun SettingsDeckCard(
     title: String,
     onTitleChange: (String) -> Unit,
     publishDateKey: String,
+    endDateKey: String,
+    existingSubmissionCount: Int,
     onDateSelected: (String) -> Unit,
+    onEndDateSelected: (String) -> Unit,
     defaultCategoryId: String,
     defaultStarReward: Int,
     onDefaultStarsChange: (Int) -> Unit,
@@ -1399,10 +1419,30 @@ private fun SettingsDeckCard(
                     .testTag("quiz_title_input")
             )
 
+            if (existingSubmissionCount > 0) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFF0EA5E9).copy(alpha = if (isDarkTheme) 0.18f else 0.10f),
+                    border = BorderStroke(1.dp, Color(0xFF0EA5E9).copy(alpha = 0.45f))
+                ) {
+                    Text(
+                        text = "ℹ️ Bu paketi şu ana kadar $existingSubmissionCount öğrenci cevapladı. Bitiş tarihini güvenle uzatabilirsiniz; mevcut öğrenci yanıtları ve kazanılan yıldızlar korunur.",
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp,
+                        color = if (isDarkTheme) Color(0xFFBAE6FD) else Color(0xFF0369A1),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 9.dp)
+                    )
+                }
+            }
+
             DailyQuizDatePickerCard(
                 publishDateKey = publishDateKey,
+                endDateKey = endDateKey,
                 isDarkTheme = isDarkTheme,
-                onDateSelected = onDateSelected
+                onDateSelected = onDateSelected,
+                onEndDateSelected = onEndDateSelected
             )
 
             HorizontalDivider(color = borderCol)
@@ -1966,6 +2006,7 @@ private fun AddOrScanFinalDeckCard(
     readyCount: Int,
     maxStars: Int,
     publishDateKey: String,
+    endDateKey: String,
     isDarkTheme: Boolean,
     onAddEmptyQuestion: () -> Unit,
     onOpenAiScanner: () -> Unit,
@@ -2009,7 +2050,7 @@ private fun AddOrScanFinalDeckCard(
                 color = textPrimary
             )
             Text(
-                text = "$readyCount / $questionCount soru hazır • Maks. $maxStars ⭐ • ${DailyQuizAnalyticsHelper.formatDateKeyForDisplay(publishDateKey)}",
+                text = "$readyCount / $questionCount soru hazır • Maks. $maxStars ⭐ • ${DailyQuizAnalyticsHelper.formatDateRangeForDisplay(publishDateKey, endDateKey)}",
                 fontSize = 12.5.sp,
                 color = textSecondary,
                 textAlign = TextAlign.Center

@@ -1,6 +1,9 @@
 package com.example.util
 
 import com.google.firebase.firestore.ListenerRegistration
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -11,9 +14,19 @@ import java.util.concurrent.atomic.AtomicLong
  * - İlk abone Firestore'dan canlı dinleyiciyi başlatır.
  * - Aynı kanala katılan sonraki ekranlar ek Firestore okuması yapmadan son anlık görüntüyü
  *   hemen alır ve canlı güncellemeleri paylaşır.
- * - Tüm aboneler ayrıldığında gerçek Firestore ListenerRegistration kapatılır.
+ * - İsteğe bağlı [keepAliveMs] (örn. 60 sn) verildiğinde son abone ekrandan ayrıldığında
+ *   dinleyici kısa bir süre sıcak tutulur; kullanıcı sekmeler arasında geri döndüğünde
+ *   sıfır ek Firestore okumasıyla anında kaldığı yerden devam eder.
+ * - Oturum kapatma / sınıf değişikliğinde [clearClass] veya [clearAll] tüm bekleyen
+ *   zamanlayıcıları iptal edip dinleyicileri anında kapatır.
  */
 object FirestoreListenerHub {
+
+    /**
+     * Ekran / sekme geçişlerinde gereksiz koleksiyon yeniden okumalarını önleyen
+     * varsayılan sıcak tutma (grace keep-alive) süresi.
+     */
+    const val DEFAULT_SCREEN_KEEP_ALIVE_MS = 60_000L
 
     private class SharedChannel<T>(
         val key: String
@@ -21,21 +34,28 @@ object FirestoreListenerHub {
         var upstream: ListenerRegistration? = null
         var hasLatest: Boolean = false
         var latestValue: T? = null
+        var keepAliveMs: Long = 0L
+        var pendingClose: ScheduledFuture<*>? = null
         val subscribers = LinkedHashMap<Long, (T) -> Unit>()
     }
 
     private val lock = Any()
     private val channels = HashMap<String, SharedChannel<Any?>>()
     private val nextToken = AtomicLong(1L)
+    private val keepAliveExecutor = Executors.newSingleThreadScheduledExecutor { runnable ->
+        Thread(runnable, "biriz-firestore-hub-keepalive").apply { isDaemon = true }
+    }
 
     @Suppress("UNCHECKED_CAST")
     fun <T> subscribe(
         key: String,
         createUpstream: ((T) -> Unit) -> ListenerRegistration?,
-        onUpdate: (T) -> Unit
+        onUpdate: (T) -> Unit,
+        keepAliveMs: Long = 0L
     ): ListenerRegistration? {
         if (key.isBlank()) return null
 
+        val safeKeepAlive = keepAliveMs.coerceAtLeast(0L)
         val token = nextToken.getAndIncrement()
         var needsUpstream = false
         var cachedValue: Any? = null
@@ -50,6 +70,13 @@ object FirestoreListenerHub {
                     channels[key] = created as SharedChannel<Any?>
                 }
             }
+            // Yeni abone geldiği için varsa bekleyen kapatma zamanlayıcısını iptal et (0 ek okuma!)
+            channel.pendingClose?.cancel(false)
+            channel.pendingClose = null
+            if (safeKeepAlive > channel.keepAliveMs) {
+                channel.keepAliveMs = safeKeepAlive
+            }
+
             channel.subscribers[token] = onUpdate
             if (channel.upstream == null) {
                 needsUpstream = true
@@ -81,6 +108,8 @@ object FirestoreListenerHub {
                     if (channel != null) {
                         channel.subscribers.remove(token)
                         if (channel.subscribers.isEmpty() && channel.upstream == null) {
+                            channel.pendingClose?.cancel(false)
+                            channel.pendingClose = null
                             channels.remove(key)
                         }
                     }
@@ -130,15 +159,41 @@ object FirestoreListenerHub {
     }
 
     private fun unsubscribe(key: String, token: Long) {
-        val toClose: ListenerRegistration? = synchronized(lock) {
+        var toCloseNow: ListenerRegistration? = null
+        synchronized(lock) {
             val channel = channels[key] ?: return
             channel.subscribers.remove(token)
             if (channel.subscribers.isEmpty()) {
-                channels.remove(key)
-                channel.upstream.also { channel.upstream = null }
-            } else {
-                null
+                val delayMs = channel.keepAliveMs
+                if (delayMs > 0L && channel.upstream != null) {
+                    channel.pendingClose?.cancel(false)
+                    channel.pendingClose = keepAliveExecutor.schedule({
+                        closeChannelIfStillIdle(key)
+                    }, delayMs, TimeUnit.MILLISECONDS)
+                } else {
+                    channel.pendingClose?.cancel(false)
+                    channel.pendingClose = null
+                    channels.remove(key)
+                    toCloseNow = channel.upstream
+                    channel.upstream = null
+                }
             }
+        }
+        if (toCloseNow != null) {
+            try {
+                toCloseNow?.remove()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun closeChannelIfStillIdle(key: String) {
+        val toClose: ListenerRegistration? = synchronized(lock) {
+            val channel = channels[key] ?: return
+            if (channel.subscribers.isNotEmpty()) return
+            channel.pendingClose = null
+            channels.remove(key)
+            channel.upstream.also { channel.upstream = null }
         }
         if (toClose != null) {
             try {
@@ -160,6 +215,13 @@ object FirestoreListenerHub {
         }
     }
 
+    fun hasWarmCachedValue(key: String): Boolean {
+        synchronized(lock) {
+            val ch = channels[key] ?: return false
+            return ch.upstream != null && ch.hasLatest
+        }
+    }
+
     fun clearClass(classId: String) {
         if (classId.isBlank()) return
         val suffix = ":$classId"
@@ -168,6 +230,8 @@ object FirestoreListenerHub {
             val keys = channels.keys.filter { it.endsWith(suffix) || it.contains("$suffix:") }
             keys.forEach { k ->
                 val ch = channels.remove(k)
+                ch?.pendingClose?.cancel(false)
+                ch?.pendingClose = null
                 ch?.subscribers?.clear()
                 ch?.upstream?.let { toClose.add(it) }
             }
@@ -184,6 +248,8 @@ object FirestoreListenerHub {
         val toClose = mutableListOf<ListenerRegistration>()
         synchronized(lock) {
             channels.values.forEach { ch ->
+                ch.pendingClose?.cancel(false)
+                ch.pendingClose = null
                 ch.subscribers.clear()
                 ch.upstream?.let { toClose.add(it) }
             }
@@ -197,3 +263,4 @@ object FirestoreListenerHub {
         }
     }
 }
+

@@ -18,7 +18,7 @@ object AppUserGuideContent {
     /**
      * Kılavuzun son güncellenme tarihi. İlk sayfada ve PDF kapağında görünür.
      */
-    const val LAST_UPDATED_DATE = "4 Aralık 2026"
+    const val LAST_UPDATED_DATE = "5 Aralık 2026"
 
     val appVersionLabel: String
         get() = "v${BuildConfig.VERSION_NAME}"
@@ -28,10 +28,11 @@ object AppUserGuideContent {
             "Sınıf listesi, oturma planı, yıldızlar sınıfı, kitaplık okuma takibi, günlük testler, turnuvalar, duyuru-anket ve güvenli mesajlaşma araçlarının tamamı tek çatı altında sunulur."
 
     val LATEST_HIGHLIGHTS: List<String> = listOf(
-        "Günün Soruları veli ekranında bugünün yıldızlı görevleri en üstte altın vurgulu kartlarla öne çıkar; günü geçen görevler ise yıldızsız telafi olarak çözülüp başarı grafiğine işlenir.",
+        "Günün Soruları için başlangıç ve bitiş tarihi aralığı eklendi: Öğrenciler belirlenen tarihler arasında çözdüklerinde yıldız kazanır; öğretmenler mevcut ve kısmen cevaplanmış etkinliklerin bitiş tarihini 'Süreyi Uzat' butonuyla mevcut cevap ve yıldızları koruyarak anında uzatabilir.",
+        "Sınıf Kitaplığında öğrenciler sevdikleri kitapları diledikleri kadar tekrar okuyabilir; ancak Kitap Kurdu yıldız ödülü her kitapta yalnızca ilk okumada verilir ve daha önce okunan kitaplar açıkça işaretlenir.",
+        "Günün Soruları veli ekranında aktif yıldızlı görevler en üstte altın vurgulu kartlarla öne çıkar; süresi dolan görevler ise yıldızsız telafi olarak çözülüp başarı grafiğine işlenir.",
         "Günün Soruları ekranına Çoktan Seçmeli, Doğru/Yanlış ve Kısa Cevap türlerini destekleyen Excel (.xlsx) şablon indirme ve toplu soru yükleme eklendi.",
-        "Günün Soruları ekranında kamera veya galeriden fotoğraf seçerek soru ve şıkları doğrudan cihaz üzerinden hızlıca metne aktarma eklendi.",
-        "Haftalık Ders Programında güne özel ders saatleri hem uygulamada hem Akıllı Tahta ekranında anlık senkronize çalışır."
+        "Günün Soruları ekranında kamera veya galeriden fotoğraf seçerek soru ve şıkları doğrudan cihaz üzerinden hızlıca metne aktarma eklendi."
     )
 
     data class GuideFeatureItem(
@@ -134,8 +135,8 @@ object AppUserGuideContent {
                     description = "Okuma, sınav veya grup etkinliği sürelerini görsel geri sayım sayacı ile kolayca yönetebilirsiniz."
                 ),
                 GuideFeatureItem(
-                    heading = "Günlük Test (Mini Sınav), Excel'den Yükleme ve Fotoğraftan Tarama",
-                    description = "Öğretmenler günlük konu pekiştirme sorularını elle yazabilir, hazır Excel (.xlsx) şablonunu indirip Çoktan Seçmeli, Doğru/Yanlış ve Kısa Cevap türlerinde topluca yükleyebilir veya test sayfasının fotoğrafını seçerek hızlıca metne aktarabilir. Veliler bugünün yıldızlı görevlerini en üstte altın vurgulu kartlarla görür; günü geçen görevler de yıldız ödülü olmadan telafi amaçlı çözülerek öğrencinin ders başarı istatistiklerine işlenir."
+                    heading = "Günlük Test (Mini Sınav), Tarih Aralığı, Excel'den Yükleme ve Fotoğraftan Tarama",
+                    description = "Öğretmenler konu pekiştirme sorularını elle yazabilir, hazır Excel (.xlsx) şablonunu indirip Çoktan Seçmeli, Doğru/Yanlış ve Kısa Cevap türlerinde topluca yükleyebilir veya test sayfasının fotoğrafını seçerek hızlıca metne aktarabilir. Her etkinlik için başlangıç ve bitiş (son yıldız) tarihi belirlenebilir; mevcut ve kısmen cevaplanmış etkinliklerin bitiş süresi kart üzerindeki 'Süreyi Uzat' butonuyla öğrenci cevap ve yıldızları korunarak anında güncellenebilir. Veliler aktif yıldızlı görevleri en üstte altın vurgulu kartlarla görür; süresi dolan görevler de yıldız ödülü olmadan telafi amaçlı çözülerek öğrencinin ders başarı istatistiklerine işlenir."
                 ),
                 GuideFeatureItem(
                     heading = "Akıllı Tahta Yansıtma",
@@ -192,12 +193,17 @@ object AppUserGuideContent {
                     description = "Öğrenciler ve veliler, Kitaplık bölümünden okudukları kitapları 'Bitti' olarak işaretleyip bitirme tarihini girebilir, yeni başladıkları kitapları ekleyebilir veya öğretmen onayına talep gönderebilir."
                 ),
                 GuideFeatureItem(
+                    heading = "Tekrar Okuma ve İlk Okuma Yıldız Kuralı",
+                    description = "Öğrenciler sevdikleri bir kitabı diledikleri kadar tekrar ödünç alıp okuyabilirler. Ödünç verme, iade alma ve veli talep ekranlarında öğrencinin kitabı daha önce okuduğu açıkça belirtilir; Kitap Kurdu yıldız ödülü her kitapta yalnızca ilk okumada verilir, 2. ve sonraki okumalarda okuma kaydı işlenir ancak yıldız eklenmez (0 ⭐)."
+                ),
+                GuideFeatureItem(
                     heading = "Okuma Karnesi ve PDF / Excel Raporları",
                     description = "En çok kitap okuyanlar, en çok sayfa okuyanlar, günlük ortalama okuma sayfası ve öğrenci bazlı okuma karneleri tek tıkla PDF veya Excel olarak oluşturulabilir."
                 )
             ),
             tips = listOf(
-                "Kitap bitiş tarihlerini düzenli girmek aylık ve dönemlik okuma raporlarının tam doğru çıkmasını sağlar."
+                "Kitap bitiş tarihlerini düzenli girmek aylık ve dönemlik okuma raporlarının tam doğru çıkmasını sağlar.",
+                "Aynı kitabı tekrar okuyan öğrenciler okuma alışkanlığını pekiştirmeye devam ederken, ilk okuma yıldız kuralı sayesinde sınıf içi yıldız dengesi adil biçimde korunur."
             )
         ),
         GuideSection(

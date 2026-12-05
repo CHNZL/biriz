@@ -446,7 +446,7 @@ fun BirizApp(viewModel: BirizViewModel) {
                             lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
                                 viewModel.syncLivePresenceSocket()
                                 while (true) {
-                                    kotlinx.coroutines.delay(75_000L)
+                                    kotlinx.coroutines.delay(180_000L)
                                     viewModel.sendTeacherPresenceHeartbeatIfNeeded()
                                 }
                             }
@@ -623,7 +623,7 @@ fun BirizApp(viewModel: BirizViewModel) {
                         lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
                             viewModel.syncLivePresenceSocket()
                             while (true) {
-                                kotlinx.coroutines.delay(75_000L)
+                                kotlinx.coroutines.delay(180_000L)
                                 viewModel.sendParentPresenceHeartbeatIfNeeded()
                             }
                         }

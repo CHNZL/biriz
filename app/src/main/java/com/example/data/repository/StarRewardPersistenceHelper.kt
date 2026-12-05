@@ -291,6 +291,7 @@ object StarRewardPersistenceHelper {
         val path = "classrooms/$classId/stars"
         return com.example.util.FirestoreListenerHub.subscribe(
             key = "stars:$classId",
+            keepAliveMs = com.example.util.FirestoreListenerHub.DEFAULT_SCREEN_KEEP_ALIVE_MS,
             createUpstream = { dispatch ->
                 try {
                     db.collection("classrooms").document(classId).collection("stars")

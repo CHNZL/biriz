@@ -387,6 +387,34 @@ fun ParentPortalSubScreen(
     var tournamentMatches by remember { mutableStateOf(emptyList<TournamentMatch>()) }
     var classDailyQuizzes by remember { mutableStateOf(emptyList<com.example.data.model.DailyQuiz>()) }
     var classDailyQuizSubmissions by remember { mutableStateOf(emptyList<com.example.data.model.DailyQuizSubmission>()) }
+    var isDailyQuizSyncing by remember { mutableStateOf(false) }
+    val dailyQuizSyncScope = rememberCoroutineScope()
+
+    fun refreshDailyQuizzesNow(
+        targetClassId: String = classRoom?.id.orEmpty(),
+        force: Boolean = false
+    ) {
+        if (targetClassId.isBlank() || targetClassId == "default") return
+        if (isDailyQuizSyncing) return
+        dailyQuizSyncScope.launch {
+            isDailyQuizSyncing = true
+            try {
+                com.example.util.DailyQuizPersistenceHelper.refreshQuizzesFromCloud(context, targetClassId, force = force)
+                    .onSuccess { classDailyQuizzes = it }
+                com.example.util.DailyQuizPersistenceHelper.refreshSubmissionsFromCloud(context, targetClassId, force = force)
+                    .onSuccess { classDailyQuizSubmissions = it }
+            } finally {
+                isDailyQuizSyncing = false
+            }
+        }
+    }
+
+    LaunchedEffect(activeTab, classRoom?.id) {
+        val cid = classRoom?.id
+        if (!cid.isNullOrBlank() && activeTab == ParentPortalTab.DAILY_QUIZ && classDailyQuizzes.isEmpty()) {
+            refreshDailyQuizzesNow(cid, force = false)
+        }
+    }
 
     DisposableEffect(classRoom?.id) {
         val cid = classRoom?.id
@@ -759,6 +787,8 @@ fun ParentPortalSubScreen(
                                 submissions = classDailyQuizSubmissions,
                                 isDarkTheme = isDarkTheme,
                                 initialTab = dailyQuizInitialTab,
+                                isSyncing = isDailyQuizSyncing,
+                                onRefreshFromCloud = { refreshDailyQuizzesNow(classRoomId, force = true) },
                                 onSubmissionSaved = { newSub ->
                                     classDailyQuizSubmissions = listOf(newSub) + classDailyQuizSubmissions.filterNot { it.id == newSub.id }
                                     if (classRoomId.isNotBlank()) {

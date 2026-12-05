@@ -13,17 +13,24 @@ import com.example.data.model.QuizMediaAsset
 import com.example.data.model.QuizMediaKind
 import com.example.data.model.Student
 import com.example.data.repository.StarRewardPersistenceHelper
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.SetOptions
+import com.google.firebase.firestore.Source
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class DailyQuizSubmitResult(
     val success: Boolean,
@@ -52,9 +59,14 @@ object DailyQuizPersistenceHelper {
     private const val COLL_SUBMISSIONS = "daily_quiz_submissions"
     private const val COLL_MEDIA = "daily_quiz_media"
 
+    private const val MIN_CLOUD_REFRESH_COOLDOWN_MS = 20_000L
+    private const val GRPC_FALLBACK_WAIT_MS = 4_500L
+
     private val syncScope = CoroutineScope(Dispatchers.IO)
     private val prefsLock = Any()
     private val mediaMemoryCache = ConcurrentHashMap<String, QuizMediaAsset>()
+    private val lastQuizCloudRefreshAtMs = ConcurrentHashMap<String, Long>()
+    private val lastSubCloudRefreshAtMs = ConcurrentHashMap<String, Long>()
 
     private fun getFirestore(context: Context): FirebaseFirestore? {
         return try {
@@ -64,8 +76,27 @@ object DailyQuizPersistenceHelper {
         }
     }
 
+    private suspend fun getQuickBearerToken(): String? {
+        return try {
+            withTimeoutOrNull(1800L) {
+                Firebase.auth.currentUser?.getIdToken(false)?.await()?.token
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun sortQuizzesCanonical(quizzes: List<DailyQuiz>): List<DailyQuiz> {
+        return quizzes.distinctBy { it.id }
+            .sortedWith(
+                compareByDescending<DailyQuiz> { it.publishDateKey }
+                    .thenByDescending { it.createdAt }
+                    .thenByDescending { it.updatedAt }
+            )
+    }
+
     // -------------------------------------------------------------------------
-    // 1. QUIZZES (Yerel Önbellek + Firestore)
+    // 1. QUIZZES (Yerel Önbellek + Çift Kanallı Firestore SDK & HTTPS REST v1)
     // -------------------------------------------------------------------------
 
     fun loadQuizzes(context: Context, classId: String): List<DailyQuiz> {
@@ -83,8 +114,7 @@ object DailyQuizPersistenceHelper {
                 val quiz = deserializeQuiz(obj, classId)
                 if (quiz.id.isNotBlank()) list.add(quiz)
             }
-            list.distinctBy { it.id }
-                .sortedWith(compareByDescending<DailyQuiz> { it.publishDateKey }.thenByDescending { it.updatedAt })
+            sortQuizzesCanonical(list)
         } catch (e: Exception) {
             Log.e(TAG, "Günlük sorular önbellekten okunamadı: ${e.message}")
             emptyList()
@@ -93,8 +123,7 @@ object DailyQuizPersistenceHelper {
 
     private fun saveQuizzesLocalOnly(context: Context, classId: String, quizzes: List<DailyQuiz>) {
         if (classId.isBlank()) return
-        val sorted = quizzes.distinctBy { it.id }
-            .sortedWith(compareByDescending<DailyQuiz> { it.publishDateKey }.thenByDescending { it.updatedAt })
+        val sorted = sortQuizzesCanonical(quizzes)
         val arr = JSONArray()
         sorted.forEach { arr.put(serializeQuiz(it)) }
         synchronized(prefsLock) {
@@ -112,9 +141,11 @@ object DailyQuizPersistenceHelper {
         pendingMediaAssets: Map<String, QuizMediaAsset> = emptyMap()
     ): List<DailyQuiz> {
         val nowMs = System.currentTimeMillis()
+        val normalizedEnd = DailyQuizAnalyticsHelper.resolveEffectiveEndDateKey(quiz.publishDateKey, quiz.endDateKey)
         val cleanQuiz = quiz.copy(
             classId = classId,
             title = quiz.title.trim().ifBlank { "Günün Yıldızlı Soruları" },
+            endDateKey = normalizedEnd,
             updatedAt = nowMs
         )
 
@@ -143,6 +174,74 @@ object DailyQuizPersistenceHelper {
         return loadQuizzes(context, classId)
     }
 
+    /**
+     * Mevcut ve kısmen cevaplanmış bir Günün Soruları paketinin yalnızca başlangıç/bitiş
+     * tarih aralığını güvenle günceller. Mevcut sorulara ve öğrenci yanıtlarına dokunmaz.
+     */
+    fun updateQuizDateRange(
+        context: Context,
+        classId: String,
+        quizId: String,
+        publishDateKey: String,
+        endDateKey: String
+    ): List<DailyQuiz> {
+        if (classId.isBlank() || quizId.isBlank()) return loadQuizzes(context, classId)
+        val normalizedEnd = DailyQuizAnalyticsHelper.resolveEffectiveEndDateKey(publishDateKey, endDateKey)
+        val nowMs = System.currentTimeMillis()
+        val current = loadQuizzes(context, classId).toMutableList()
+        val idx = current.indexOfFirst { it.id == quizId }
+        if (idx >= 0) {
+            current[idx] = current[idx].copy(
+                publishDateKey = publishDateKey,
+                endDateKey = normalizedEnd,
+                updatedAt = nowMs
+            )
+            saveQuizzesLocalOnly(context, classId, current)
+        }
+
+        if (classId != "default") {
+            val appCtx = context.applicationContext ?: context
+            syncScope.launch {
+                val updates = hashMapOf<String, Any>(
+                    "publishDateKey" to publishDateKey,
+                    "endDateKey" to normalizedEnd,
+                    "updatedAt" to nowMs
+                )
+                val sdkOk = try {
+                    val db = getFirestore(appCtx)
+                    if (db != null) {
+                        withTimeoutOrNull(4500L) {
+                            db.collection("classrooms").document(classId)
+                                .collection(COLL_QUIZZES).document(quizId)
+                                .set(updates, SetOptions.merge())
+                                .await()
+                            true
+                        } == true
+                    } else false
+                } catch (e: Exception) {
+                    Log.w(TAG, "Quiz tarih aralığı SDK ile güncellenemedi ($quizId): ${e.message}")
+                    false
+                }
+
+                // gRPC takıldıysa veya teyit edilmediyse doğrudan HTTPS REST PATCH ile anında buluta yaz
+                if (!sdkOk) {
+                    val fields = JSONObject()
+                        .put("publishDateKey", FirestoreAuthRestHelper.restStringValue(publishDateKey))
+                        .put("endDateKey", FirestoreAuthRestHelper.restStringValue(normalizedEnd))
+                        .put("updatedAt", FirestoreAuthRestHelper.restIntValue(nowMs))
+                    FirestoreAuthRestHelper.patchDocumentFields(
+                        context = appCtx,
+                        pathSegments = listOf("classrooms", classId, COLL_QUIZZES, quizId),
+                        fieldsJson = fields,
+                        updateMaskFieldPaths = listOf("publishDateKey", "endDateKey", "updatedAt"),
+                        bearerToken = getQuickBearerToken()
+                    )
+                }
+            }
+        }
+        return loadQuizzes(context, classId)
+    }
+
     fun deleteQuiz(context: Context, classId: String, quizId: String): List<DailyQuiz> {
         if (classId.isBlank() || quizId.isBlank()) return loadQuizzes(context, classId)
         val filtered = loadQuizzes(context, classId).filterNot { it.id == quizId }
@@ -165,32 +264,155 @@ object DailyQuizPersistenceHelper {
 
     private fun uploadQuizToFirestore(context: Context, classId: String, quiz: DailyQuiz) {
         if (classId.isBlank() || classId == "default") return
+        val appCtx = context.applicationContext ?: context
         syncScope.launch {
-            try {
-                val db = getFirestore(context) ?: return@launch
-                val data = hashMapOf<String, Any?>(
-                    "id" to quiz.id,
-                    "classId" to classId,
-                    "title" to quiz.title,
-                    "publishDateKey" to quiz.publishDateKey,
-                    "bonusEnabled" to quiz.bonusEnabled,
-                    "bonusStars" to quiz.bonusStars,
-                    "bonusCategoryId" to quiz.bonusCategoryId,
-                    "defaultCategoryId" to quiz.defaultCategoryId,
-                    "defaultStarReward" to quiz.defaultStarReward,
-                    "shuffleOptions" to quiz.shuffleOptions,
-                    "teacherName" to quiz.teacherName,
-                    "createdAt" to quiz.createdAt,
-                    "updatedAt" to quiz.updatedAt,
-                    "questionsJson" to serializeQuestions(quiz.questions).toString()
-                )
-                db.collection("classrooms").document(classId)
-                    .collection(COLL_QUIZZES).document(quiz.id)
-                    .set(data, SetOptions.merge())
+            val normalizedEnd = quiz.effectiveEndDateKey
+            val questionsJsonStr = serializeQuestions(quiz.questions).toString()
+            val data = hashMapOf<String, Any?>(
+                "id" to quiz.id,
+                "classId" to classId,
+                "title" to quiz.title,
+                "publishDateKey" to quiz.publishDateKey,
+                "endDateKey" to normalizedEnd,
+                "bonusEnabled" to quiz.bonusEnabled,
+                "bonusStars" to quiz.bonusStars,
+                "bonusCategoryId" to quiz.bonusCategoryId,
+                "defaultCategoryId" to quiz.defaultCategoryId,
+                "defaultStarReward" to quiz.defaultStarReward,
+                "shuffleOptions" to quiz.shuffleOptions,
+                "teacherName" to quiz.teacherName,
+                "createdAt" to quiz.createdAt,
+                "updatedAt" to quiz.updatedAt,
+                "questionsJson" to questionsJsonStr
+            )
+            val sdkOk = try {
+                val db = getFirestore(appCtx)
+                if (db != null) {
+                    withTimeoutOrNull(4500L) {
+                        db.collection("classrooms").document(classId)
+                            .collection(COLL_QUIZZES).document(quiz.id)
+                            .set(data, SetOptions.merge())
+                            .await()
+                        true
+                    } == true
+                } else false
             } catch (e: Exception) {
-                Log.e(TAG, "Quiz Firestore'a yüklenemedi (${quiz.id}): ${e.message}")
+                Log.w(TAG, "Quiz SDK ile yüklenemedi (${quiz.id}): ${e.message}")
+                false
+            }
+
+            // gRPC gecikmesi/kopmasında doğrudan HTTPS REST PATCH ile yüklemeyi garantile
+            if (!sdkOk) {
+                val fields = JSONObject()
+                    .put("id", FirestoreAuthRestHelper.restStringValue(quiz.id))
+                    .put("classId", FirestoreAuthRestHelper.restStringValue(classId))
+                    .put("title", FirestoreAuthRestHelper.restStringValue(quiz.title))
+                    .put("publishDateKey", FirestoreAuthRestHelper.restStringValue(quiz.publishDateKey))
+                    .put("endDateKey", FirestoreAuthRestHelper.restStringValue(normalizedEnd))
+                    .put("bonusEnabled", FirestoreAuthRestHelper.restBoolValue(quiz.bonusEnabled))
+                    .put("bonusStars", FirestoreAuthRestHelper.restIntValue(quiz.bonusStars.toLong()))
+                    .put("bonusCategoryId", FirestoreAuthRestHelper.restStringValue(quiz.bonusCategoryId))
+                    .put("defaultCategoryId", FirestoreAuthRestHelper.restStringValue(quiz.defaultCategoryId))
+                    .put("defaultStarReward", FirestoreAuthRestHelper.restIntValue(quiz.defaultStarReward.toLong()))
+                    .put("shuffleOptions", FirestoreAuthRestHelper.restBoolValue(quiz.shuffleOptions))
+                    .put("teacherName", FirestoreAuthRestHelper.restStringValue(quiz.teacherName))
+                    .put("createdAt", FirestoreAuthRestHelper.restIntValue(quiz.createdAt))
+                    .put("updatedAt", FirestoreAuthRestHelper.restIntValue(quiz.updatedAt))
+                    .put("questionsJson", FirestoreAuthRestHelper.restStringValue(questionsJsonStr))
+                FirestoreAuthRestHelper.patchDocumentFields(
+                    context = appCtx,
+                    pathSegments = listOf("classrooms", classId, COLL_QUIZZES, quiz.id),
+                    fieldsJson = fields,
+                    updateMaskFieldPaths = listOf(
+                        "id", "classId", "title", "publishDateKey", "endDateKey",
+                        "bonusEnabled", "bonusStars", "bonusCategoryId", "defaultCategoryId",
+                        "defaultStarReward", "shuffleOptions", "teacherName",
+                        "createdAt", "updatedAt", "questionsJson"
+                    ),
+                    bearerToken = getQuickBearerToken()
+                )
             }
         }
+    }
+
+    /**
+     * Sunucudan (önce hızlı HTTPS REST v1, gerekirse Firestore SDK Source.SERVER) güncel
+     * Günün Soruları listesini çeker. Gereksiz kota tüketimini önlemek için 20 sn soğuma süresi
+     * ve kota devre kesicisi uygular ([force] = true yalnızca kullanıcı manuel yenilediğinde kullanılır).
+     */
+    suspend fun refreshQuizzesFromCloud(
+        context: Context,
+        classId: String,
+        force: Boolean = false
+    ): Result<List<DailyQuiz>> = withContext(Dispatchers.IO) {
+        if (classId.isBlank() || classId == "default") {
+            return@withContext Result.success(loadQuizzes(context, classId))
+        }
+        val appCtx = context.applicationContext ?: context
+        if (FirestoreQuotaGuard.isForegroundCoolingDown()) {
+            return@withContext Result.failure(IllegalStateException(FirestoreQuotaGuard.QUOTA_USER_MESSAGE))
+        }
+        val now = System.currentTimeMillis()
+        val lastAt = lastQuizCloudRefreshAtMs[classId] ?: 0L
+        if (!force && (now - lastAt) < MIN_CLOUD_REFRESH_COOLDOWN_MS) {
+            val cached = loadQuizzes(appCtx, classId)
+            if (cached.isNotEmpty()) {
+                return@withContext Result.success(cached)
+            }
+        }
+        lastQuizCloudRefreshAtMs[classId] = now
+        val token = getQuickBearerToken()
+
+        // 1) Hızlı HTTPS REST v1 (gRPC akışından bağımsız, ~250-500ms)
+        when (
+            val restRes = FirestoreAuthRestHelper.fetchSubcollectionDocuments(
+                context = appCtx,
+                pathSegments = listOf("classrooms", classId, COLL_QUIZZES),
+                pageSize = 60,
+                bearerToken = token
+            )
+        ) {
+            is FirestoreAuthRestHelper.RestFetchResult.Found -> {
+                val parsed = sortQuizzesCanonical(restRes.data.mapNotNull { parseQuizRestDocument(it, classId) })
+                saveQuizzesLocalOnly(appCtx, classId, parsed)
+                return@withContext Result.success(parsed)
+            }
+            is FirestoreAuthRestHelper.RestFetchResult.NotFound -> {
+                saveQuizzesLocalOnly(appCtx, classId, emptyList())
+                return@withContext Result.success(emptyList())
+            }
+            is FirestoreAuthRestHelper.RestFetchResult.Error -> {
+                Log.w(TAG, "REST quiz fetch error (${restRes.httpCode}): ${restRes.detail}")
+                if (FirestoreQuotaGuard.isQuotaHttpCode(restRes.httpCode)) {
+                    FirestoreQuotaGuard.recordQuotaExceeded("DailyQuiz.refreshQuizzesREST")
+                    return@withContext Result.failure(IllegalStateException(FirestoreQuotaGuard.QUOTA_USER_MESSAGE))
+                }
+            }
+        }
+
+        // 2) Yedek: Firestore SDK Source.SERVER
+        try {
+            val db = getFirestore(appCtx) ?: return@withContext Result.failure(IllegalStateException("Firestore hazır değil"))
+            val snap = withTimeoutOrNull(6000L) {
+                db.collection("classrooms").document(classId)
+                    .collection(COLL_QUIZZES)
+                    .get(Source.SERVER)
+                    .await()
+            }
+            if (snap != null) {
+                val list = sortQuizzesCanonical(snap.documents.mapNotNull { parseQuizDocument(it, classId) })
+                saveQuizzesLocalOnly(appCtx, classId, list)
+                return@withContext Result.success(list)
+            }
+        } catch (e: Exception) {
+            if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                FirestoreQuotaGuard.recordQuotaExceeded("DailyQuiz.refreshQuizzesSDK")
+                return@withContext Result.failure(IllegalStateException(FirestoreQuotaGuard.QUOTA_USER_MESSAGE))
+            }
+            Log.w(TAG, "SDK server quiz fetch error: ${e.message}")
+        }
+
+        Result.failure(IllegalStateException("Sunucuya ulaşılamadı"))
     }
 
     fun observeFirestoreQuizzes(
@@ -199,22 +421,69 @@ object DailyQuizPersistenceHelper {
         onUpdate: (List<DailyQuiz>) -> Unit
     ): ListenerRegistration? {
         if (classId.isBlank() || classId == "default") return null
-        val db = getFirestore(context) ?: return null
         val appCtx = context.applicationContext ?: context
-        return db.collection("classrooms").document(classId)
-            .collection(COLL_QUIZZES)
-            .addSnapshotListener { snapshot, error ->
-                if (error != null || snapshot == null) return@addSnapshotListener
-                try {
-                    val list = snapshot.documents.mapNotNull { parseQuizDocument(it, classId) }
-                        .distinctBy { it.id }
-                        .sortedWith(compareByDescending<DailyQuiz> { it.publishDateKey }.thenByDescending { it.updatedAt })
-                    saveQuizzesLocalOnly(appCtx, classId, list)
-                    onUpdate(list)
-                } catch (e: Exception) {
-                    Log.e(TAG, "Quiz snapshot okunamadı: ${e.message}")
+        val db = getFirestore(appCtx) ?: return null
+
+        return FirestoreListenerHub.subscribe<List<DailyQuiz>>(
+            key = "daily_quizzes:$classId",
+            keepAliveMs = FirestoreListenerHub.DEFAULT_SCREEN_KEEP_ALIVE_MS,
+            createUpstream = { emit ->
+                val receivedServerSnapshot = AtomicBoolean(false)
+                val fallbackJob = syncScope.launch {
+                    delay(GRPC_FALLBACK_WAIT_MS)
+                    if (!receivedServerSnapshot.get() && !FirestoreQuotaGuard.isForegroundCoolingDown()) {
+                        refreshQuizzesFromCloud(appCtx, classId, force = false).onSuccess { fetched ->
+                            withContext(Dispatchers.Main) { emit(fetched) }
+                        }
+                    }
                 }
-            }
+
+                val upstream = db.collection("classrooms").document(classId)
+                    .collection(COLL_QUIZZES)
+                    .addSnapshotListener { snapshot, error ->
+                        if (error != null || snapshot == null) {
+                            if (error != null && FirestoreQuotaGuard.isQuotaExceededError(error)) {
+                                FirestoreQuotaGuard.recordQuotaExceeded("DailyQuiz.observeQuizzes")
+                                return@addSnapshotListener
+                            }
+                            Log.w(TAG, "Quiz snapshot hatası ($classId): ${error?.message}")
+                            if (!FirestoreQuotaGuard.isForegroundCoolingDown()) {
+                                syncScope.launch {
+                                    refreshQuizzesFromCloud(appCtx, classId, force = false).onSuccess { fetched ->
+                                        withContext(Dispatchers.Main) { emit(fetched) }
+                                    }
+                                }
+                            }
+                            return@addSnapshotListener
+                        }
+                        if (!snapshot.metadata.isFromCache) {
+                            receivedServerSnapshot.set(true)
+                            fallbackJob.cancel()
+                        }
+                        // KRİTİK KORUMA: Firestore SDK çevrimdışı/bağlanırken ilk anda boş bir önbellek
+                        // anlık görüntüsü (isFromCache && isEmpty) yayarsa yerel önbelleği ve ekranı SİLME!
+                        if (snapshot.metadata.isFromCache && snapshot.documents.isEmpty()) {
+                            val cached = loadQuizzes(appCtx, classId)
+                            if (cached.isNotEmpty()) {
+                                return@addSnapshotListener
+                            }
+                        }
+                        try {
+                            val list = sortQuizzesCanonical(snapshot.documents.mapNotNull { parseQuizDocument(it, classId) })
+                            saveQuizzesLocalOnly(appCtx, classId, list)
+                            emit(list)
+                        } catch (e: Exception) {
+                            Log.e(TAG, "Quiz snapshot okunamadı: ${e.message}")
+                        }
+                    }
+
+                ListenerRegistration {
+                    fallbackJob.cancel()
+                    upstream.remove()
+                }
+            },
+            onUpdate = onUpdate
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -323,36 +592,157 @@ object DailyQuizPersistenceHelper {
 
     private fun uploadSubmissionToFirestore(context: Context, classId: String, submission: DailyQuizSubmission) {
         if (classId.isBlank() || classId == "default") return
+        val appCtx = context.applicationContext ?: context
         syncScope.launch {
-            try {
-                val db = getFirestore(context) ?: return@launch
-                val data = hashMapOf<String, Any?>(
-                    "id" to submission.id,
-                    "quizId" to submission.quizId,
-                    "classId" to classId,
-                    "publishDateKey" to submission.publishDateKey,
-                    "studentId" to submission.studentId,
-                    "studentName" to submission.studentName,
-                    "studentNumber" to submission.studentNumber,
-                    "submittedByParentEmail" to submission.submittedByParentEmail,
-                    "submittedByParentName" to submission.submittedByParentName,
-                    "correctCount" to submission.correctCount,
-                    "wrongCount" to submission.wrongCount,
-                    "totalQuestions" to submission.totalQuestions,
-                    "questionStarsEarned" to submission.questionStarsEarned,
-                    "bonusStarsEarned" to submission.bonusStarsEarned,
-                    "totalStarsEarned" to submission.totalStarsEarned,
-                    "isLateSubmission" to submission.isLateSubmission,
-                    "completedAt" to submission.completedAt,
-                    "answersJson" to serializeAnswers(submission.answers).toString()
-                )
-                db.collection("classrooms").document(classId)
-                    .collection(COLL_SUBMISSIONS).document(submission.id)
-                    .set(data, SetOptions.merge())
+            val answersJsonStr = serializeAnswers(submission.answers).toString()
+            val data = hashMapOf<String, Any?>(
+                "id" to submission.id,
+                "quizId" to submission.quizId,
+                "classId" to classId,
+                "publishDateKey" to submission.publishDateKey,
+                "studentId" to submission.studentId,
+                "studentName" to submission.studentName,
+                "studentNumber" to submission.studentNumber,
+                "submittedByParentEmail" to submission.submittedByParentEmail,
+                "submittedByParentName" to submission.submittedByParentName,
+                "correctCount" to submission.correctCount,
+                "wrongCount" to submission.wrongCount,
+                "totalQuestions" to submission.totalQuestions,
+                "questionStarsEarned" to submission.questionStarsEarned,
+                "bonusStarsEarned" to submission.bonusStarsEarned,
+                "totalStarsEarned" to submission.totalStarsEarned,
+                "isLateSubmission" to submission.isLateSubmission,
+                "completedAt" to submission.completedAt,
+                "answersJson" to answersJsonStr
+            )
+            val sdkOk = try {
+                val db = getFirestore(appCtx)
+                if (db != null) {
+                    withTimeoutOrNull(4500L) {
+                        db.collection("classrooms").document(classId)
+                            .collection(COLL_SUBMISSIONS).document(submission.id)
+                            .set(data, SetOptions.merge())
+                            .await()
+                        true
+                    } == true
+                } else false
             } catch (e: Exception) {
-                Log.e(TAG, "Quiz çözümü Firestore'a yüklenemedi (${submission.id}): ${e.message}")
+                Log.w(TAG, "Quiz çözümü SDK ile yüklenemedi (${submission.id}): ${e.message}")
+                false
+            }
+
+            if (!sdkOk) {
+                val fields = JSONObject()
+                    .put("id", FirestoreAuthRestHelper.restStringValue(submission.id))
+                    .put("quizId", FirestoreAuthRestHelper.restStringValue(submission.quizId))
+                    .put("classId", FirestoreAuthRestHelper.restStringValue(classId))
+                    .put("publishDateKey", FirestoreAuthRestHelper.restStringValue(submission.publishDateKey))
+                    .put("studentId", FirestoreAuthRestHelper.restStringValue(submission.studentId))
+                    .put("studentName", FirestoreAuthRestHelper.restStringValue(submission.studentName))
+                    .put("studentNumber", FirestoreAuthRestHelper.restStringValue(submission.studentNumber))
+                    .put("submittedByParentEmail", FirestoreAuthRestHelper.restStringValue(submission.submittedByParentEmail))
+                    .put("submittedByParentName", FirestoreAuthRestHelper.restStringValue(submission.submittedByParentName))
+                    .put("correctCount", FirestoreAuthRestHelper.restIntValue(submission.correctCount.toLong()))
+                    .put("wrongCount", FirestoreAuthRestHelper.restIntValue(submission.wrongCount.toLong()))
+                    .put("totalQuestions", FirestoreAuthRestHelper.restIntValue(submission.totalQuestions.toLong()))
+                    .put("questionStarsEarned", FirestoreAuthRestHelper.restIntValue(submission.questionStarsEarned.toLong()))
+                    .put("bonusStarsEarned", FirestoreAuthRestHelper.restIntValue(submission.bonusStarsEarned.toLong()))
+                    .put("totalStarsEarned", FirestoreAuthRestHelper.restIntValue(submission.totalStarsEarned.toLong()))
+                    .put("isLateSubmission", FirestoreAuthRestHelper.restBoolValue(submission.isLateSubmission))
+                    .put("completedAt", FirestoreAuthRestHelper.restIntValue(submission.completedAt))
+                    .put("answersJson", FirestoreAuthRestHelper.restStringValue(answersJsonStr))
+                FirestoreAuthRestHelper.patchDocumentFields(
+                    context = appCtx,
+                    pathSegments = listOf("classrooms", classId, COLL_SUBMISSIONS, submission.id),
+                    fieldsJson = fields,
+                    updateMaskFieldPaths = listOf(
+                        "id", "quizId", "classId", "publishDateKey", "studentId",
+                        "studentName", "studentNumber", "submittedByParentEmail",
+                        "submittedByParentName", "correctCount", "wrongCount",
+                        "totalQuestions", "questionStarsEarned", "bonusStarsEarned",
+                        "totalStarsEarned", "isLateSubmission", "completedAt", "answersJson"
+                    ),
+                    bearerToken = getQuickBearerToken()
+                )
             }
         }
+    }
+
+    suspend fun refreshSubmissionsFromCloud(
+        context: Context,
+        classId: String,
+        force: Boolean = false
+    ): Result<List<DailyQuizSubmission>> = withContext(Dispatchers.IO) {
+        if (classId.isBlank() || classId == "default") {
+            return@withContext Result.success(loadSubmissions(context, classId))
+        }
+        val appCtx = context.applicationContext ?: context
+        if (FirestoreQuotaGuard.isForegroundCoolingDown()) {
+            return@withContext Result.failure(IllegalStateException(FirestoreQuotaGuard.QUOTA_USER_MESSAGE))
+        }
+        val now = System.currentTimeMillis()
+        val lastAt = lastSubCloudRefreshAtMs[classId] ?: 0L
+        if (!force && (now - lastAt) < MIN_CLOUD_REFRESH_COOLDOWN_MS) {
+            val cached = loadSubmissions(appCtx, classId)
+            if (cached.isNotEmpty()) {
+                return@withContext Result.success(cached)
+            }
+        }
+        lastSubCloudRefreshAtMs[classId] = now
+        val token = getQuickBearerToken()
+
+        when (
+            val restRes = FirestoreAuthRestHelper.fetchSubcollectionDocuments(
+                context = appCtx,
+                pathSegments = listOf("classrooms", classId, COLL_SUBMISSIONS),
+                pageSize = 200,
+                bearerToken = token
+            )
+        ) {
+            is FirestoreAuthRestHelper.RestFetchResult.Found -> {
+                val parsed = restRes.data.mapNotNull { parseSubmissionRestDocument(it, classId) }
+                    .distinctBy { it.id }
+                    .sortedByDescending { it.completedAt }
+                saveSubmissionsLocalOnly(appCtx, classId, parsed)
+                return@withContext Result.success(parsed)
+            }
+            is FirestoreAuthRestHelper.RestFetchResult.NotFound -> {
+                saveSubmissionsLocalOnly(appCtx, classId, emptyList())
+                return@withContext Result.success(emptyList())
+            }
+            is FirestoreAuthRestHelper.RestFetchResult.Error -> {
+                Log.w(TAG, "REST submissions fetch error (${restRes.httpCode}): ${restRes.detail}")
+                if (FirestoreQuotaGuard.isQuotaHttpCode(restRes.httpCode)) {
+                    FirestoreQuotaGuard.recordQuotaExceeded("DailyQuiz.refreshSubmissionsREST")
+                    return@withContext Result.failure(IllegalStateException(FirestoreQuotaGuard.QUOTA_USER_MESSAGE))
+                }
+            }
+        }
+
+        try {
+            val db = getFirestore(appCtx) ?: return@withContext Result.failure(IllegalStateException("Firestore hazır değil"))
+            val snap = withTimeoutOrNull(6000L) {
+                db.collection("classrooms").document(classId)
+                    .collection(COLL_SUBMISSIONS)
+                    .get(Source.SERVER)
+                    .await()
+            }
+            if (snap != null) {
+                val list = snap.documents.mapNotNull { parseSubmissionDocument(it, classId) }
+                    .distinctBy { it.id }
+                    .sortedByDescending { it.completedAt }
+                saveSubmissionsLocalOnly(appCtx, classId, list)
+                return@withContext Result.success(list)
+            }
+        } catch (e: Exception) {
+            if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                FirestoreQuotaGuard.recordQuotaExceeded("DailyQuiz.refreshSubmissionsSDK")
+                return@withContext Result.failure(IllegalStateException(FirestoreQuotaGuard.QUOTA_USER_MESSAGE))
+            }
+            Log.w(TAG, "SDK server submissions fetch error: ${e.message}")
+        }
+
+        Result.failure(IllegalStateException("Çözümler sunucudan alınamadı"))
     }
 
     fun observeFirestoreSubmissions(
@@ -361,49 +751,122 @@ object DailyQuizPersistenceHelper {
         onUpdate: (List<DailyQuizSubmission>) -> Unit
     ): ListenerRegistration? {
         if (classId.isBlank() || classId == "default") return null
-        val db = getFirestore(context) ?: return null
         val appCtx = context.applicationContext ?: context
-        return db.collection("classrooms").document(classId)
-            .collection(COLL_SUBMISSIONS)
-            .addSnapshotListener { snapshot, error ->
-                if (error != null || snapshot == null) return@addSnapshotListener
-                try {
-                    val list = snapshot.documents.mapNotNull { parseSubmissionDocument(it, classId) }
-                        .distinctBy { it.id }
-                        .sortedByDescending { it.completedAt }
-                    saveSubmissionsLocalOnly(appCtx, classId, list)
-                    onUpdate(list)
-                } catch (e: Exception) {
-                    Log.e(TAG, "Quiz çözümleri snapshot okunamadı: ${e.message}")
+        val db = getFirestore(appCtx) ?: return null
+
+        return FirestoreListenerHub.subscribe<List<DailyQuizSubmission>>(
+            key = "daily_quiz_submissions:$classId",
+            keepAliveMs = FirestoreListenerHub.DEFAULT_SCREEN_KEEP_ALIVE_MS,
+            createUpstream = { emit ->
+                val receivedServerSnapshot = AtomicBoolean(false)
+                val fallbackJob = syncScope.launch {
+                    delay(GRPC_FALLBACK_WAIT_MS)
+                    if (!receivedServerSnapshot.get() && !FirestoreQuotaGuard.isForegroundCoolingDown()) {
+                        refreshSubmissionsFromCloud(appCtx, classId, force = false).onSuccess { fetched ->
+                            withContext(Dispatchers.Main) { emit(fetched) }
+                        }
+                    }
                 }
-            }
+
+                val upstream = db.collection("classrooms").document(classId)
+                    .collection(COLL_SUBMISSIONS)
+                    .addSnapshotListener { snapshot, error ->
+                        if (error != null || snapshot == null) {
+                            if (error != null && FirestoreQuotaGuard.isQuotaExceededError(error)) {
+                                FirestoreQuotaGuard.recordQuotaExceeded("DailyQuiz.observeSubmissions")
+                                return@addSnapshotListener
+                            }
+                            Log.w(TAG, "Quiz çözümleri snapshot hatası ($classId): ${error?.message}")
+                            if (!FirestoreQuotaGuard.isForegroundCoolingDown()) {
+                                syncScope.launch {
+                                    refreshSubmissionsFromCloud(appCtx, classId, force = false).onSuccess { fetched ->
+                                        withContext(Dispatchers.Main) { emit(fetched) }
+                                    }
+                                }
+                            }
+                            return@addSnapshotListener
+                        }
+                        if (!snapshot.metadata.isFromCache) {
+                            receivedServerSnapshot.set(true)
+                            fallbackJob.cancel()
+                        }
+                        if (snapshot.metadata.isFromCache && snapshot.documents.isEmpty()) {
+                            val cached = loadSubmissions(appCtx, classId)
+                            if (cached.isNotEmpty()) {
+                                return@addSnapshotListener
+                            }
+                        }
+                        try {
+                            val list = snapshot.documents.mapNotNull { parseSubmissionDocument(it, classId) }
+                                .distinctBy { it.id }
+                                .sortedByDescending { it.completedAt }
+                            saveSubmissionsLocalOnly(appCtx, classId, list)
+                            emit(list)
+                        } catch (e: Exception) {
+                            Log.e(TAG, "Quiz çözümleri snapshot okunamadı: ${e.message}")
+                        }
+                    }
+
+                ListenerRegistration {
+                    fallbackJob.cancel()
+                    upstream.remove()
+                }
+            },
+            onUpdate = onUpdate
+        )
     }
 
     // -------------------------------------------------------------------------
-    // 3. MEDIA ASSETS (Fotoğraf & Ses Kayıtları — Bellek + Disk + Firestore)
+    // 3. MEDIA ASSETS (Fotoğraf & Ses Kayıtları — Bellek + Disk + Çift Kanallı Bulut)
     // -------------------------------------------------------------------------
 
     fun cacheAndUploadMediaAsset(context: Context, classId: String, asset: QuizMediaAsset) {
         mediaMemoryCache[asset.id] = asset
         QuizMediaHelper.writeAssetToLocalCache(context, asset)
         if (classId.isBlank() || classId == "default") return
+        val appCtx = context.applicationContext ?: context
         syncScope.launch {
-            try {
-                val db = getFirestore(context) ?: return@launch
-                val payload = hashMapOf<String, Any?>(
-                    "id" to asset.id,
-                    "classId" to classId,
-                    "kind" to asset.kind.name,
-                    "mimeType" to asset.mimeType,
-                    "base64Data" to asset.base64Data,
-                    "durationMs" to asset.durationMs,
-                    "createdAt" to asset.createdAt
-                )
-                db.collection("classrooms").document(classId)
-                    .collection(COLL_MEDIA).document(asset.id)
-                    .set(payload, SetOptions.merge())
+            val payload = hashMapOf<String, Any?>(
+                "id" to asset.id,
+                "classId" to classId,
+                "kind" to asset.kind.name,
+                "mimeType" to asset.mimeType,
+                "base64Data" to asset.base64Data,
+                "durationMs" to asset.durationMs,
+                "createdAt" to asset.createdAt
+            )
+            val sdkOk = try {
+                val db = getFirestore(appCtx)
+                if (db != null) {
+                    withTimeoutOrNull(5000L) {
+                        db.collection("classrooms").document(classId)
+                            .collection(COLL_MEDIA).document(asset.id)
+                            .set(payload, SetOptions.merge())
+                            .await()
+                        true
+                    } == true
+                } else false
             } catch (e: Exception) {
-                Log.e(TAG, "Quiz medyası yüklenemedi (${asset.id}): ${e.message}")
+                Log.w(TAG, "Quiz medyası SDK ile yüklenemedi (${asset.id}): ${e.message}")
+                false
+            }
+
+            if (!sdkOk) {
+                val fields = JSONObject()
+                    .put("id", FirestoreAuthRestHelper.restStringValue(asset.id))
+                    .put("classId", FirestoreAuthRestHelper.restStringValue(classId))
+                    .put("kind", FirestoreAuthRestHelper.restStringValue(asset.kind.name))
+                    .put("mimeType", FirestoreAuthRestHelper.restStringValue(asset.mimeType))
+                    .put("base64Data", FirestoreAuthRestHelper.restStringValue(asset.base64Data))
+                    .put("durationMs", FirestoreAuthRestHelper.restIntValue(asset.durationMs))
+                    .put("createdAt", FirestoreAuthRestHelper.restIntValue(asset.createdAt))
+                FirestoreAuthRestHelper.patchDocumentFields(
+                    context = appCtx,
+                    pathSegments = listOf("classrooms", classId, COLL_MEDIA, asset.id),
+                    fieldsJson = fields,
+                    updateMaskFieldPaths = listOf("id", "classId", "kind", "mimeType", "base64Data", "durationMs", "createdAt"),
+                    bearerToken = getQuickBearerToken()
+                )
             }
         }
     }
@@ -445,50 +908,69 @@ object DailyQuizPersistenceHelper {
                 } catch (_: Exception) {}
             }
 
-            // 2) Firestore'dan indir
             if (classId.isBlank() || classId == "default") {
                 withContext(Dispatchers.Main) { onResult(null) }
                 return@launch
             }
-            val db = getFirestore(appCtx)
-            if (db == null) {
-                withContext(Dispatchers.Main) { onResult(null) }
+
+            // 2) Hızlı HTTPS REST v1 ile doğrudan indir (gRPC kanalı takılı olsa bile çalışır)
+            val restAsset = when (
+                val restRes = FirestoreAuthRestHelper.fetchDocumentRawJson(
+                    context = appCtx,
+                    pathSegments = listOf("classrooms", classId, COLL_MEDIA, mediaId),
+                    bearerToken = getQuickBearerToken()
+                )
+            ) {
+                is FirestoreAuthRestHelper.RestFetchResult.Found -> {
+                    parseMediaRestDocument(restRes.data, classId, mediaId, expectedKind)
+                }
+                else -> null
+            }
+            if (restAsset != null) {
+                mediaMemoryCache[mediaId] = restAsset
+                QuizMediaHelper.writeAssetToLocalCache(appCtx, restAsset)
+                withContext(Dispatchers.Main) { onResult(restAsset) }
                 return@launch
             }
-            db.collection("classrooms").document(classId)
-                .collection(COLL_MEDIA).document(mediaId)
-                .get()
-                .addOnSuccessListener { doc ->
-                    if (doc != null && doc.exists()) {
-                        val b64 = doc.getString("base64Data") ?: ""
-                        if (b64.isNotBlank()) {
-                            val kindStr = doc.getString("kind") ?: expectedKind.name
-                            val kind = QuizMediaKind.entries.firstOrNull { it.name == kindStr } ?: expectedKind
-                            val asset = QuizMediaAsset(
-                                id = mediaId,
-                                classId = classId,
-                                kind = kind,
-                                mimeType = doc.getString("mimeType")
-                                    ?: if (kind == QuizMediaKind.IMAGE) "image/jpeg" else "audio/mp4",
-                                base64Data = b64,
-                                durationMs = doc.getLong("durationMs") ?: 0L,
-                                createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis()
-                            )
-                            mediaMemoryCache[mediaId] = asset
-                            syncScope.launch {
-                                QuizMediaHelper.writeAssetToLocalCache(appCtx, asset)
-                            }
-                            onResult(asset)
-                        } else {
-                            onResult(null)
-                        }
-                    } else {
-                        onResult(null)
+
+            // 3) Yedek: Firestore SDK'dan indir
+            val sdkAsset = try {
+                val db = getFirestore(appCtx)
+                val doc = if (db != null) {
+                    withTimeoutOrNull(5000L) {
+                        db.collection("classrooms").document(classId)
+                            .collection(COLL_MEDIA).document(mediaId)
+                            .get()
+                            .await()
                     }
-                }
-                .addOnFailureListener {
-                    onResult(null)
-                }
+                } else null
+                if (doc != null && doc.exists()) {
+                    val b64 = doc.getString("base64Data") ?: ""
+                    if (b64.isNotBlank()) {
+                        val kindStr = doc.getString("kind") ?: expectedKind.name
+                        val kind = QuizMediaKind.entries.firstOrNull { it.name == kindStr } ?: expectedKind
+                        QuizMediaAsset(
+                            id = mediaId,
+                            classId = classId,
+                            kind = kind,
+                            mimeType = doc.getString("mimeType")
+                                ?: if (kind == QuizMediaKind.IMAGE) "image/jpeg" else "audio/mp4",
+                            base64Data = b64,
+                            durationMs = doc.getLong("durationMs") ?: 0L,
+                            createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis()
+                        )
+                    } else null
+                } else null
+            } catch (e: Exception) {
+                Log.w(TAG, "Quiz medyası SDK ile indirilemedi ($mediaId): ${e.message}")
+                null
+            }
+
+            if (sdkAsset != null) {
+                mediaMemoryCache[mediaId] = sdkAsset
+                QuizMediaHelper.writeAssetToLocalCache(appCtx, sdkAsset)
+            }
+            withContext(Dispatchers.Main) { onResult(sdkAsset) }
         }
     }
 
@@ -576,6 +1058,7 @@ object DailyQuizPersistenceHelper {
             put("classId", quiz.classId)
             put("title", quiz.title)
             put("publishDateKey", quiz.publishDateKey)
+            put("endDateKey", quiz.effectiveEndDateKey)
             put("questions", serializeQuestions(quiz.questions))
             put("bonusEnabled", quiz.bonusEnabled)
             put("bonusStars", quiz.bonusStars)
@@ -590,11 +1073,14 @@ object DailyQuizPersistenceHelper {
     }
 
     private fun deserializeQuiz(obj: JSONObject, fallbackClassId: String): DailyQuiz {
+        val publishDate = obj.optString("publishDateKey", DailyQuizAnalyticsHelper.todayDateKey())
+        val rawEndDate = obj.optString("endDateKey", "")
         return DailyQuiz(
             id = obj.optString("id", ""),
             classId = obj.optString("classId", fallbackClassId).ifBlank { fallbackClassId },
             title = obj.optString("title", "Günün Yıldızlı Soruları"),
-            publishDateKey = obj.optString("publishDateKey", DailyQuizAnalyticsHelper.todayDateKey()),
+            publishDateKey = publishDate,
+            endDateKey = DailyQuizAnalyticsHelper.resolveEffectiveEndDateKey(publishDate, rawEndDate),
             questions = deserializeQuestions(obj.optJSONArray("questions")),
             bonusEnabled = obj.optBoolean("bonusEnabled", false),
             bonusStars = obj.optInt("bonusStars", 2).coerceAtLeast(0),
@@ -617,11 +1103,14 @@ object DailyQuizPersistenceHelper {
         } catch (_: Exception) {
             emptyList()
         }
+        val publishDate = doc.getString("publishDateKey") ?: DailyQuizAnalyticsHelper.todayDateKey()
+        val rawEndDate = doc.getString("endDateKey").orEmpty()
         return DailyQuiz(
             id = id,
             classId = doc.getString("classId")?.takeIf { it.isNotBlank() } ?: classId,
             title = doc.getString("title") ?: "Günün Yıldızlı Soruları",
-            publishDateKey = doc.getString("publishDateKey") ?: DailyQuizAnalyticsHelper.todayDateKey(),
+            publishDateKey = publishDate,
+            endDateKey = DailyQuizAnalyticsHelper.resolveEffectiveEndDateKey(publishDate, rawEndDate),
             questions = questions,
             bonusEnabled = doc.getBoolean("bonusEnabled") ?: false,
             bonusStars = (doc.getLong("bonusStars") ?: 2L).toInt().coerceAtLeast(0),
@@ -633,6 +1122,108 @@ object DailyQuizPersistenceHelper {
             createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis(),
             updatedAt = doc.getLong("updatedAt") ?: System.currentTimeMillis()
         )
+    }
+
+    internal fun parseQuizRestDocument(docObj: JSONObject, fallbackClassId: String): DailyQuiz? {
+        return try {
+            val fields = docObj.optJSONObject("fields") ?: return null
+            val docId = FirestoreAuthRestHelper.extractDocumentId(docObj.optString("name"))
+            val id = FirestoreAuthRestHelper.readStringField(fields, "id")?.takeIf { it.isNotBlank() } ?: docId
+            if (id.isBlank()) return null
+            val questionsJson = FirestoreAuthRestHelper.readStringField(fields, "questionsJson") ?: "[]"
+            val questions = try {
+                deserializeQuestions(JSONArray(questionsJson))
+            } catch (_: Exception) {
+                emptyList()
+            }
+            val publishDate = FirestoreAuthRestHelper.readStringField(fields, "publishDateKey")
+                ?.takeIf { it.isNotBlank() } ?: DailyQuizAnalyticsHelper.todayDateKey()
+            val rawEndDate = FirestoreAuthRestHelper.readStringField(fields, "endDateKey").orEmpty()
+            DailyQuiz(
+                id = id,
+                classId = FirestoreAuthRestHelper.readStringField(fields, "classId")?.takeIf { it.isNotBlank() } ?: fallbackClassId,
+                title = FirestoreAuthRestHelper.readStringField(fields, "title")?.takeIf { it.isNotBlank() } ?: "Günün Yıldızlı Soruları",
+                publishDateKey = publishDate,
+                endDateKey = DailyQuizAnalyticsHelper.resolveEffectiveEndDateKey(publishDate, rawEndDate),
+                questions = questions,
+                bonusEnabled = FirestoreAuthRestHelper.readBooleanField(fields, "bonusEnabled") ?: false,
+                bonusStars = (FirestoreAuthRestHelper.readLongField(fields, "bonusStars") ?: 2L).toInt().coerceAtLeast(0),
+                bonusCategoryId = FirestoreAuthRestHelper.readStringField(fields, "bonusCategoryId")?.takeIf { it.isNotBlank() } ?: "ogretmen_ozel",
+                defaultCategoryId = FirestoreAuthRestHelper.readStringField(fields, "defaultCategoryId")?.takeIf { it.isNotBlank() } ?: "matematik",
+                defaultStarReward = (FirestoreAuthRestHelper.readLongField(fields, "defaultStarReward") ?: 1L).toInt().coerceAtLeast(1),
+                shuffleOptions = FirestoreAuthRestHelper.readBooleanField(fields, "shuffleOptions") ?: false,
+                teacherName = FirestoreAuthRestHelper.readStringField(fields, "teacherName") ?: "",
+                createdAt = FirestoreAuthRestHelper.readLongField(fields, "createdAt") ?: System.currentTimeMillis(),
+                updatedAt = FirestoreAuthRestHelper.readLongField(fields, "updatedAt") ?: System.currentTimeMillis()
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    internal fun parseSubmissionRestDocument(docObj: JSONObject, fallbackClassId: String): DailyQuizSubmission? {
+        return try {
+            val fields = docObj.optJSONObject("fields") ?: return null
+            val docId = FirestoreAuthRestHelper.extractDocumentId(docObj.optString("name"))
+            val id = FirestoreAuthRestHelper.readStringField(fields, "id")?.takeIf { it.isNotBlank() } ?: docId
+            val studentId = FirestoreAuthRestHelper.readStringField(fields, "studentId").orEmpty()
+            if (id.isBlank() || studentId.isBlank()) return null
+            val answersJson = FirestoreAuthRestHelper.readStringField(fields, "answersJson") ?: "[]"
+            val answers = try {
+                deserializeAnswers(JSONArray(answersJson))
+            } catch (_: Exception) {
+                emptyList()
+            }
+            DailyQuizSubmission(
+                id = id,
+                quizId = FirestoreAuthRestHelper.readStringField(fields, "quizId") ?: "",
+                classId = FirestoreAuthRestHelper.readStringField(fields, "classId")?.takeIf { it.isNotBlank() } ?: fallbackClassId,
+                publishDateKey = FirestoreAuthRestHelper.readStringField(fields, "publishDateKey") ?: "",
+                studentId = studentId,
+                studentName = FirestoreAuthRestHelper.readStringField(fields, "studentName") ?: "",
+                studentNumber = FirestoreAuthRestHelper.readStringField(fields, "studentNumber") ?: "",
+                submittedByParentEmail = FirestoreAuthRestHelper.readStringField(fields, "submittedByParentEmail") ?: "",
+                submittedByParentName = FirestoreAuthRestHelper.readStringField(fields, "submittedByParentName") ?: "",
+                answers = answers,
+                correctCount = (FirestoreAuthRestHelper.readLongField(fields, "correctCount") ?: 0L).toInt(),
+                wrongCount = (FirestoreAuthRestHelper.readLongField(fields, "wrongCount") ?: 0L).toInt(),
+                totalQuestions = (FirestoreAuthRestHelper.readLongField(fields, "totalQuestions") ?: answers.size.toLong()).toInt(),
+                questionStarsEarned = (FirestoreAuthRestHelper.readLongField(fields, "questionStarsEarned") ?: 0L).toInt(),
+                bonusStarsEarned = (FirestoreAuthRestHelper.readLongField(fields, "bonusStarsEarned") ?: 0L).toInt(),
+                totalStarsEarned = (FirestoreAuthRestHelper.readLongField(fields, "totalStarsEarned") ?: 0L).toInt(),
+                isLateSubmission = FirestoreAuthRestHelper.readBooleanField(fields, "isLateSubmission") ?: false,
+                completedAt = FirestoreAuthRestHelper.readLongField(fields, "completedAt") ?: System.currentTimeMillis()
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun parseMediaRestDocument(
+        docObj: JSONObject,
+        classId: String,
+        mediaId: String,
+        expectedKind: QuizMediaKind
+    ): QuizMediaAsset? {
+        return try {
+            val fields = docObj.optJSONObject("fields") ?: return null
+            val b64 = FirestoreAuthRestHelper.readStringField(fields, "base64Data").orEmpty()
+            if (b64.isBlank()) return null
+            val kindStr = FirestoreAuthRestHelper.readStringField(fields, "kind") ?: expectedKind.name
+            val kind = QuizMediaKind.entries.firstOrNull { it.name == kindStr } ?: expectedKind
+            QuizMediaAsset(
+                id = mediaId,
+                classId = classId,
+                kind = kind,
+                mimeType = FirestoreAuthRestHelper.readStringField(fields, "mimeType")
+                    ?: if (kind == QuizMediaKind.IMAGE) "image/jpeg" else "audio/mp4",
+                base64Data = b64,
+                durationMs = FirestoreAuthRestHelper.readLongField(fields, "durationMs") ?: 0L,
+                createdAt = FirestoreAuthRestHelper.readLongField(fields, "createdAt") ?: System.currentTimeMillis()
+            )
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun serializeAnswers(answers: List<DailyQuestionAnswerRecord>): JSONArray {

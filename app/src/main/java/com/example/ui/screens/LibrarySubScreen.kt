@@ -416,6 +416,7 @@ fun LibrarySubScreen(
                         requests = libraryRequests,
                         books = books,
                         students = students,
+                        records = records,
                         isDarkTheme = isDarkTheme,
                         onApprove = { req ->
                             val result = LibraryRequestPersistenceHelper.approveRequest(
@@ -519,6 +520,7 @@ fun LibrarySubScreen(
             BorrowBookDialog(
                 book = targetBook,
                 students = students,
+                records = records,
                 isDarkTheme = isDarkTheme,
                 onDismiss = {
                     showBorrowDialog = false
@@ -538,10 +540,23 @@ fun LibrarySubScreen(
                         students = selectedStudents,
                         assignmentDate = assignDateMs
                     )
+                    val repeatBorrowedCount = selectedStudents.count { st ->
+                        LibraryPersistenceHelper.hasStudentPreviouslyReadBook(
+                            records = records,
+                            studentId = st.id,
+                            bookId = targetBook.id,
+                            bookName = targetBook.name
+                        )
+                    }
                     refreshData()
                     showBorrowDialog = false
                     bookToBorrow = null
-                    Toast.makeText(context, "📖 Kitap başarıyla ödünç verildi.", Toast.LENGTH_SHORT).show()
+                    val borrowToast = if (repeatBorrowedCount > 0) {
+                        "📖 Kitap ödünç verildi ($repeatBorrowedCount öğrenci daha önce okuduğu için iadede yıldız eklenmez)."
+                    } else {
+                        "📖 Kitap başarıyla ödünç verildi."
+                    }
+                    Toast.makeText(context, borrowToast, Toast.LENGTH_LONG).show()
                 }
             )
         }
@@ -551,6 +566,7 @@ fun LibrarySubScreen(
             ReturnBookDialog(
                 book = bookToReturn!!,
                 students = students,
+                records = records,
                 isDarkTheme = isDarkTheme,
                 onDismiss = {
                     showReturnDialog = false
@@ -573,18 +589,23 @@ fun LibrarySubScreen(
                     bookToReturn = null
                     if (result.returnedCount == 1) {
                         val name = result.returnedStudentNames.firstOrNull() ?: "Öğrenci"
-                        Toast.makeText(
-                            context,
-                            "🎉 Kitap iade alındı! $name +${result.starsPerStudent} ⭐ kazandı!",
-                            Toast.LENGTH_LONG
-                        ).show()
+                        val toastMsg = if (result.totalStarsAwarded > 0) {
+                            "🎉 Kitap iade alındı! $name +${result.totalStarsAwarded} ⭐ kazandı!"
+                        } else {
+                            "✅ Kitap iade alındı! $name bu kitabı daha önce okuduğu için tekrar yıldız eklenmedi (0 ⭐)."
+                        }
+                        Toast.makeText(context, toastMsg, Toast.LENGTH_LONG).show()
                     } else if (result.returnedCount > 1) {
                         val shelfNote = if (result.remainingReaderCount == 0) " (Kitap rafa döndü)" else ""
-                        Toast.makeText(
-                            context,
-                            "🎉 ${result.returnedCount} öğrenciden iade alındı! Her biri +${result.starsPerStudent} ⭐ (Toplam +${result.totalStarsAwarded} ⭐)$shelfNote",
-                            Toast.LENGTH_LONG
-                        ).show()
+                        val toastMsg = when {
+                            result.repeatReadCount == 0 ->
+                                "🎉 ${result.returnedCount} öğrenciden iade alındı! Her biri +${result.starsPerStudent} ⭐ (Toplam +${result.totalStarsAwarded} ⭐)$shelfNote"
+                            result.firstTimeReadCount == 0 ->
+                                "✅ ${result.returnedCount} öğrenciden iade alındı (tümü tekrar okuma • 0 ⭐)$shelfNote"
+                            else ->
+                                "🎉 ${result.returnedCount} öğrenciden iade alındı! ${result.firstTimeReadCount} ilk okuma (+${result.totalStarsAwarded} ⭐), ${result.repeatReadCount} tekrar okuma (0 ⭐)$shelfNote"
+                        }
+                        Toast.makeText(context, toastMsg, Toast.LENGTH_LONG).show()
                     }
                 }
             )
@@ -595,9 +616,18 @@ fun LibrarySubScreen(
             BatchClassReadDialog(
                 books = books,
                 students = students,
+                records = records,
                 isDarkTheme = isDarkTheme,
                 onDismiss = { showBatchClassReadDialog = false },
                 onConfirm = { selectedBook, dateStr ->
+                    val alreadyReadBeforeCount = students.count { st ->
+                        LibraryPersistenceHelper.hasStudentPreviouslyReadBook(
+                            records = records,
+                            studentId = st.id,
+                            bookId = selectedBook.id,
+                            bookName = selectedBook.name
+                        )
+                    }
                     val totalAwarded = LibraryPersistenceHelper.recordBatchClassReading(
                         context = context,
                         classRoomId = classRoom.id,
@@ -607,7 +637,12 @@ fun LibrarySubScreen(
                     )
                     refreshData()
                     showBatchClassReadDialog = false
-                    Toast.makeText(context, "👏 Tüm sınıfa (${students.size} öğrenci) $totalAwarded yıldız dağıtıldı!", Toast.LENGTH_LONG).show()
+                    val batchToast = if (alreadyReadBeforeCount > 0) {
+                        "👏 ${students.size} öğrenciye okuma işlendi! İlk kez okuyanlara toplam +$totalAwarded ⭐ verildi ($alreadyReadBeforeCount tekrar okuma • 0 ⭐)."
+                    } else {
+                        "👏 Tüm sınıfa (${students.size} öğrenci) $totalAwarded yıldız dağıtıldı!"
+                    }
+                    Toast.makeText(context, batchToast, Toast.LENGTH_LONG).show()
                 }
             )
         }
@@ -620,9 +655,7 @@ fun LibrarySubScreen(
             }
             val activeReaders = book.activeAssignments
             val totalStarsRevoked = remember(bookRecords) {
-                bookRecords.sumOf {
-                    if (it.earnedStars > 0) it.earnedStars else LibraryPersistenceHelper.calculateReadingStars(it.pageCount)
-                }
+                bookRecords.sumOf { it.earnedStars.coerceAtLeast(0) }
             }
             val affectedStudentNames = remember(bookRecords) {
                 bookRecords.map { it.studentName }.distinct()
@@ -761,15 +794,19 @@ fun LibrarySubScreen(
         // 6. Okuma Kaydı Silme Onay Diyaloğu
         if (recordToDelete != null) {
             val record = recordToDelete!!
-            val starsEarned = if (record.earnedStars > 0) record.earnedStars else LibraryPersistenceHelper.calculateReadingStars(record.pageCount)
+            val starsEarned = record.earnedStars.coerceAtLeast(0)
 
             AlertDialog(
                 onDismissRequest = { recordToDelete = null },
                 title = { Text("Okuma Kaydını Sil?", fontWeight = FontWeight.Bold) },
                 text = {
+                    val starImpactNote = if (starsEarned > 0) {
+                        "⚠️ Bu kayıt silindiğinde öğrencinin kazandığı +$starsEarned ⭐ Kitap Kurdu yıldızı da geri alınacaktır."
+                    } else {
+                        "ℹ️ Bu kayıt tekrar okuma kaydıdır (0 ⭐). Silindiğinde öğrencinin mevcut yıldızları etkilenmez."
+                    }
                     Text(
-                        "${record.studentName} öğrencisinin \"${record.bookName}\" okuma kaydını silmek istediğinize emin misiniz?\n\n" +
-                                "⚠️ Bu kayıt silindiğinde öğrencinin kazandığı +$starsEarned ⭐ Kitap Kurdu yıldızı da geri alınacaktır.",
+                        "${record.studentName} öğrencisinin \"${record.bookName}\" okuma kaydını silmek istediğinize emin misiniz?\n\n$starImpactNote",
                         fontSize = 13.5.sp
                     )
                 },
@@ -779,7 +816,12 @@ fun LibrarySubScreen(
                             val revoked = LibraryPersistenceHelper.deleteReadingRecord(context, classRoom.id, record.id)
                             refreshData()
                             recordToDelete = null
-                            Toast.makeText(context, "Kayıt ve ilgili $revoked ⭐ yıldız silindi.", Toast.LENGTH_SHORT).show()
+                            val deletedMsg = if (revoked > 0) {
+                                "Kayıt ve ilgili $revoked ⭐ yıldız silindi."
+                            } else {
+                                "Tekrar okuma kaydı silindi (yıldızlar etkilenmedi)."
+                            }
+                            Toast.makeText(context, deletedMsg, Toast.LENGTH_SHORT).show()
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = BirizError)
                     ) {
@@ -854,9 +896,7 @@ fun LibrarySubScreen(
         // 9. Tüm Sınıfın Okuma Geçmişini Güvenlikli Silme Diyaloğu
         if (showClearReadingHistoryDialog) {
             val totalStarsToRevoke = remember(records) {
-                records.sumOf {
-                    if (it.earnedStars > 0) it.earnedStars else LibraryPersistenceHelper.calculateReadingStars(it.pageCount)
-                }
+                records.sumOf { it.earnedStars.coerceAtLeast(0) }
             }
             val affectedStudentsCount = remember(records) { records.map { it.studentId }.distinct().size }
             val activeLoansCount = remember(books) { books.sumOf { it.activeAssignments.size } }
@@ -2419,7 +2459,8 @@ private fun ReadingMovementsView(
                     }
 
                     items(filteredRecords, key = { it.id }) { record ->
-                        val stars = LibraryPersistenceHelper.calculateReadingStars(record.pageCount)
+                        val stars = record.earnedStars.coerceAtLeast(0)
+                        val isRepeatReadRecord = stars == 0
                         Card(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(10.dp),
@@ -2446,14 +2487,25 @@ private fun ReadingMovementsView(
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Surface(
                                             shape = RoundedCornerShape(4.dp),
-                                            color = BirizGold.copy(alpha = 0.2f),
-                                            border = BorderStroke(1.dp, BirizGold)
+                                            color = if (isRepeatReadRecord) {
+                                                if (isDarkTheme) Color(0x3064748B) else Color(0xFFF1F5F9)
+                                            } else {
+                                                BirizGold.copy(alpha = 0.2f)
+                                            },
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (isRepeatReadRecord) {
+                                                    if (isDarkTheme) Color(0xFF64748B) else Color(0xFFCBD5E1)
+                                                } else BirizGold
+                                            )
                                         ) {
                                             Text(
-                                                text = "+$stars ⭐",
+                                                text = if (isRepeatReadRecord) "Tekrar • 0 ⭐" else "+$stars ⭐",
                                                 fontSize = 10.5.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = BirizGold,
+                                                color = if (isRepeatReadRecord) {
+                                                    if (isDarkTheme) BirizDarkTextSecondary else Color(0xFF475569)
+                                                } else BirizGold,
                                                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                                             )
                                         }
@@ -2546,7 +2598,7 @@ private fun ReadingAnalyticsView(
             val stRecords = records.filter { it.studentId == student.id }
             val readCount = stRecords.size
             val pages = stRecords.sumOf { it.pageCount }
-            val stars = stRecords.sumOf { LibraryPersistenceHelper.calculateReadingStars(it.pageCount) }
+            val stars = stRecords.sumOf { it.earnedStars.coerceAtLeast(0) }
             val isCurrentlyReading = books.any { b -> b.activeAssignments.any { it.studentId == student.id } }
             Triple(student, readCount, Pair(pages, stars)) to isCurrentlyReading
         }.sortedWith(
@@ -3777,6 +3829,7 @@ private fun AddEditBookDialog(
 private fun BorrowBookDialog(
     book: Book,
     students: List<Student>,
+    records: List<ReadingRecord> = emptyList(),
     isDarkTheme: Boolean,
     onDismiss: () -> Unit,
     onConfirm: (selectedStudents: List<Student>, date: String) -> Unit
@@ -3787,6 +3840,19 @@ private fun BorrowBookDialog(
     var assignmentDate by remember { mutableStateOf(todayDateStr) }
 
     val earnedStars = LibraryPersistenceHelper.calculateReadingStars(book.pageCount)
+    val previousReadsByStudent = remember(records, book.id, book.name, students) {
+        students.associate { st ->
+            st.id to LibraryPersistenceHelper.countPreviousReadsForBook(
+                records = records,
+                studentId = st.id,
+                bookId = book.id,
+                bookName = book.name
+            )
+        }
+    }
+    val selectedRepeatCount = remember(selectedStudents.value, previousReadsByStudent) {
+        selectedStudents.value.count { (previousReadsByStudent[it] ?: 0) > 0 }
+    }
 
     val filteredStudents = remember(students, searchQuery) {
         val base = if (searchQuery.isBlank()) students else {
@@ -3843,32 +3909,58 @@ private fun BorrowBookDialog(
                     isDarkTheme = isDarkTheme
                 )
 
-                // Canlı Motivasyon & Teşvik Kartı (İade Al penceresiyle uyumlu)
+                // Canlı Motivasyon & İlk Okuma Yıldız Kuralı Kartı
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = BirizGold.copy(alpha = 0.12f),
+                    color = BirizGold.copy(alpha = if (isDarkTheme) 0.16f else 0.12f),
                     border = BorderStroke(1.dp, BirizGold)
                 ) {
                     Row(
                         modifier = Modifier.padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("⭐", fontSize = 26.sp)
+                        Text("⭐", fontSize = 24.sp)
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
                             Text(
-                                text = "Kitap Kurdu Ödünç Kaydı",
+                                text = "Kitap Kurdu Yıldız Kuralı",
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 12.5.sp,
-                                color = Color(0xFFB45309)
+                                color = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFFB45309)
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = "Kitap okunduktan sonra iade edildiğinde öğrenci hanesine +$earnedStars ⭐ eklenecektir.",
+                                text = "İlk kez okuyan öğrenci iadede +$earnedStars ⭐ kazanır. Sevdiği kitabı tekrar okuyabilir; ancak 2. ve sonraki okumalarda yıldız verilmez (0 ⭐).",
                                 fontSize = 11.sp,
-                                color = Color(0xFF92400E)
+                                lineHeight = 14.5.sp,
+                                color = if (isDarkTheme) Color(0xFFFEF3C7) else Color(0xFF92400E)
                             )
                         }
+                    }
+                }
+
+                // Seçili öğrenciler arasında kitabı daha önce okumuş olan varsa belirgin bilgilendirme bandı
+                if (selectedRepeatCount > 0) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isDarkTheme) Color(0x30D97706) else Color(0xFFFFF7ED),
+                        border = BorderStroke(1.dp, if (isDarkTheme) Color(0xFFF59E0B) else Color(0xFFFDBA74)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("borrow_repeat_read_notice")
+                    ) {
+                        Text(
+                            text = if (selectedRepeatCount == 1 && selectedStudents.value.size == 1) {
+                                "ℹ️ Seçilen öğrenci bu kitabı daha önce okudu. Tekrar ödünç verebilirsiniz; ancak yıldız yalnızca ilk okumada verilir (0 ⭐)."
+                            } else {
+                                "ℹ️ Seçili $selectedRepeatCount öğrenci bu kitabı daha önce okudu. Tekrar ödünç verebilirsiniz; ancak bu öğrencilere iadede yıldız eklenmez (0 ⭐)."
+                            },
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            lineHeight = 15.sp,
+                            color = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFF9A3412),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                        )
                     }
                 }
 
@@ -3926,6 +4018,7 @@ private fun BorrowBookDialog(
                             items(filteredStudents, key = { it.id }) { st ->
                                 val isChecked = selectedStudents.value.contains(st.id)
                                 val isAlreadyReading = book.activeAssignments.any { it.studentId == st.id }
+                                val previousReadCount = previousReadsByStudent[st.id] ?: 0
 
                                 Row(
                                     modifier = Modifier
@@ -3988,20 +4081,31 @@ private fun BorrowBookDialog(
 
                                     Spacer(modifier = Modifier.width(8.dp))
 
-                                    // Öğrenci Adı
-                                    Text(
-                                        text = st.fullName,
-                                        fontSize = 12.5.sp,
-                                        fontWeight = if (isChecked) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (isDarkTheme) {
-                                            if (isChecked) Color.White else BirizDarkTextPrimary
-                                        } else {
-                                            if (isChecked) BirizNavyPrimary else BirizTextPrimary
-                                        },
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
+                                    // Öğrenci Adı ve Daha Önce Okudu Bilgisi
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = st.fullName,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = if (isChecked) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (isDarkTheme) {
+                                                if (isChecked) Color.White else BirizDarkTextPrimary
+                                            } else {
+                                                if (isChecked) BirizNavyPrimary else BirizTextPrimary
+                                            },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (previousReadCount > 0) {
+                                            Text(
+                                                text = "Daha önce ${previousReadCount}x okudu • 0 ⭐",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (isDarkTheme) Color(0xFFFBBF24) else Color(0xFFB45309),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
 
                                     if (isAlreadyReading) {
                                         Surface(
@@ -4014,6 +4118,20 @@ private fun BorrowBookDialog(
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = Color(0xFFB45309),
                                                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    } else if (previousReadCount > 0) {
+                                        Surface(
+                                            shape = RoundedCornerShape(4.dp),
+                                            color = if (isDarkTheme) Color(0x35F59E0B) else Color(0xFFFFF7ED),
+                                            border = BorderStroke(0.6.dp, if (isDarkTheme) Color(0x80F59E0B) else Color(0xFFFDBA74))
+                                        ) {
+                                            Text(
+                                                text = "Okudu",
+                                                fontSize = 9.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFFC2410C),
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                             )
                                         }
                                     } else if (isChecked) {
@@ -4066,6 +4184,7 @@ private fun BorrowBookDialog(
 private fun ReturnBookDialog(
     book: Book,
     students: List<Student>,
+    records: List<ReadingRecord> = emptyList(),
     isDarkTheme: Boolean,
     onDismiss: () -> Unit,
     onConfirm: (selectedStudentIds: Set<String>, returnDate: String) -> Unit
@@ -4105,6 +4224,17 @@ private fun ReturnBookDialog(
     val pageCount = book.pageCount
     val earnedStars = LibraryPersistenceHelper.calculateReadingStars(pageCount)
 
+    val previousReadsByStudent = remember(records, book.id, book.name, activeList) {
+        activeList.associate { item ->
+            item.studentId to LibraryPersistenceHelper.countPreviousReadsForBook(
+                records = records,
+                studentId = item.studentId,
+                bookId = book.id,
+                bookName = book.name
+            )
+        }
+    }
+
     val returnDateMs = remember(returnDateStr) {
         try {
             SimpleDateFormat("dd.MM.yyyy", Locale("tr")).parse(returnDateStr)?.time ?: System.currentTimeMillis()
@@ -4125,7 +4255,11 @@ private fun ReturnBookDialog(
     }
 
     val selectedCount = selectedStudentIds.size
-    val totalStarsToAward = selectedCount * earnedStars
+    val selectedRepeatCount = remember(selectedStudentIds, previousReadsByStudent) {
+        selectedStudentIds.count { (previousReadsByStudent[it] ?: 0) > 0 }
+    }
+    val selectedFirstTimeCount = (selectedCount - selectedRepeatCount).coerceAtLeast(0)
+    val totalStarsToAward = selectedFirstTimeCount * earnedStars
     val filteredIds = remember(filteredAssignments) { filteredAssignments.map { it.studentId }.toSet() }
     val allFilteredSelected = filteredIds.isNotEmpty() && filteredIds.all { it in selectedStudentIds }
 
@@ -4135,6 +4269,7 @@ private fun ReturnBookDialog(
             activeList.firstOrNull { it.studentId == targetId }
         } else null
     }
+    val singleSelectedPrevReads = singleSelectedItem?.let { previousReadsByStudent[it.studentId] ?: 0 } ?: 0
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -4201,27 +4336,41 @@ private fun ReturnBookDialog(
                 )
 
                 // 2. Canlı Süreç ve Motivasyon Yıldızı Özet Kutusu
+                val isAllSelectedRepeat = selectedCount > 0 && selectedFirstTimeCount == 0
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = BirizGold.copy(alpha = if (isDarkTheme) 0.16f else 0.12f),
-                    border = BorderStroke(1.dp, BirizGold)
+                    color = if (isAllSelectedRepeat) {
+                        if (isDarkTheme) Color(0x2864748B) else Color(0xFFF1F5F9)
+                    } else {
+                        BirizGold.copy(alpha = if (isDarkTheme) 0.16f else 0.12f)
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (isAllSelectedRepeat) {
+                            if (isDarkTheme) Color(0xFF64748B) else Color(0xFFCBD5E1)
+                        } else BirizGold
+                    )
                 ) {
                     Row(
                         modifier = Modifier.padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("⭐", fontSize = 26.sp)
+                        Text(if (isAllSelectedRepeat) "🔁" else "⭐", fontSize = 24.sp)
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
                             Text(
-                                text = if (selectedCount > 1) {
-                                    "Toplu İade • $selectedCount Öğrenci Seçildi"
-                                } else {
-                                    "Kitap Kurdu Motivasyon Yıldızı"
+                                text = when {
+                                    isAllSelectedRepeat -> "Tekrar Okuma İadesi • 0 ⭐"
+                                    selectedCount > 1 -> "Toplu İade • $selectedCount Öğrenci Seçildi"
+                                    else -> "Kitap Kurdu Motivasyon Yıldızı"
                                 },
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 12.5.sp,
-                                color = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFFB45309)
+                                color = if (isAllSelectedRepeat) {
+                                    if (isDarkTheme) BirizDarkTextPrimary else Color(0xFF334155)
+                                } else {
+                                    if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFFB45309)
+                                }
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             when {
@@ -4230,32 +4379,62 @@ private fun ReturnBookDialog(
                                     Text(
                                         text = "Süreç: ${formatTimestamp(singleSelectedItem.assignmentDate)} ➔ $returnDateStr ($days gün)",
                                         fontSize = 11.sp,
-                                        color = if (isDarkTheme) Color(0xFFFEF3C7) else Color(0xFF92400E)
+                                        color = if (isAllSelectedRepeat) {
+                                            if (isDarkTheme) BirizDarkTextSecondary else Color(0xFF475569)
+                                        } else {
+                                            if (isDarkTheme) Color(0xFFFEF3C7) else Color(0xFF92400E)
+                                        }
                                     )
                                     Text(
-                                        text = "${singleSelectedItem.studentName} hanesine +$earnedStars ⭐ eklenecektir.",
-                                        fontSize = 11.5.sp,
+                                        text = if (singleSelectedPrevReads > 0) {
+                                            "${singleSelectedItem.studentName} bu kitabı daha önce ${singleSelectedPrevReads}x okudu. Okuma geçmişine eklenir; yıldız yalnızca ilk okumada verilir (0 ⭐)."
+                                        } else {
+                                            "${singleSelectedItem.studentName} hanesine +$earnedStars ⭐ eklenecektir."
+                                        },
+                                        fontSize = 11.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFFB45309)
+                                        lineHeight = 14.5.sp,
+                                        color = if (singleSelectedPrevReads > 0) {
+                                            if (isDarkTheme) Color(0xFFFBBF24) else Color(0xFF9A3412)
+                                        } else {
+                                            if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFFB45309)
+                                        }
                                     )
                                 }
                                 selectedCount > 1 -> {
                                     Text(
                                         text = "Her öğrencinin kendi başlangıç tarihi korunur, iade tarihi $returnDateStr işlenir.",
                                         fontSize = 11.sp,
-                                        color = if (isDarkTheme) Color(0xFFFEF3C7) else Color(0xFF92400E)
+                                        color = if (isAllSelectedRepeat) {
+                                            if (isDarkTheme) BirizDarkTextSecondary else Color(0xFF475569)
+                                        } else {
+                                            if (isDarkTheme) Color(0xFFFEF3C7) else Color(0xFF92400E)
+                                        }
                                     )
                                     Text(
-                                        text = "Her öğrenci +$earnedStars ⭐ kazanır (Toplam +$totalStarsToAward ⭐).",
-                                        fontSize = 11.5.sp,
+                                        text = when {
+                                            selectedRepeatCount == 0 ->
+                                                "Her öğrenci +$earnedStars ⭐ kazanır (Toplam +$totalStarsToAward ⭐)."
+                                            selectedFirstTimeCount == 0 ->
+                                                "Seçili $selectedRepeatCount öğrenci de bu kitabı daha önce okudu; tekrar okumalarda yıldız eklenmez (0 ⭐)."
+                                            else ->
+                                                "$selectedFirstTimeCount ilk okuma (+$totalStarsToAward ⭐) • $selectedRepeatCount tekrar okuma (0 ⭐)."
+                                        },
+                                        fontSize = 11.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFFB45309)
+                                        lineHeight = 14.5.sp,
+                                        color = if (isAllSelectedRepeat) {
+                                            if (isDarkTheme) Color(0xFFFBBF24) else Color(0xFF9A3412)
+                                        } else {
+                                            if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFFB45309)
+                                        }
                                     )
                                 }
                                 else -> {
                                     Text(
-                                        text = "Aşağıdan tek tek ya da toplu olarak iade eden öğrencileri seçin (her biri +$earnedStars ⭐).",
+                                        text = "Aşağıdan iade eden öğrencileri seçin. İlk okumada +$earnedStars ⭐ verilir; daha önce okuyanlara 0 ⭐ işlenir.",
                                         fontSize = 11.sp,
+                                        lineHeight = 14.5.sp,
                                         color = if (isDarkTheme) Color(0xFFFEF3C7) else Color(0xFF92400E)
                                     )
                                 }
@@ -4373,6 +4552,7 @@ private fun ReturnBookDialog(
                                     val isChecked = item.studentId in selectedStudentIds
                                     val studentNo = studentsById[item.studentId]?.studentNumber.orEmpty()
                                     val daysRead = calculateDateDiffDays(item.assignmentDate, returnDateMs).coerceAtLeast(1)
+                                    val prevReads = previousReadsByStudent[item.studentId] ?: 0
 
                                     Row(
                                         modifier = Modifier
@@ -4440,31 +4620,50 @@ private fun ReturnBookDialog(
                                             Spacer(modifier = Modifier.width(7.dp))
                                         }
 
-                                        Text(
-                                            text = item.studentName,
-                                            fontSize = 12.sp,
-                                            fontWeight = if (isChecked) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (isDarkTheme) {
-                                                if (isChecked) Color.White else BirizDarkTextPrimary
-                                            } else {
-                                                if (isChecked) Color(0xFF78350F) else BirizTextPrimary
-                                            },
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f)
-                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = item.studentName,
+                                                fontSize = 12.sp,
+                                                fontWeight = if (isChecked) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (isDarkTheme) {
+                                                    if (isChecked) Color.White else BirizDarkTextPrimary
+                                                } else {
+                                                    if (isChecked) Color(0xFF78350F) else BirizTextPrimary
+                                                },
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (prevReads > 0) {
+                                                Text(
+                                                    text = "Daha önce ${prevReads}x okudu • 0 ⭐",
+                                                    fontSize = 9.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = if (isDarkTheme) Color(0xFFFBBF24) else Color(0xFFB45309),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
 
                                         Spacer(modifier = Modifier.width(6.dp))
 
                                         Surface(
                                             shape = RoundedCornerShape(5.dp),
-                                            color = if (isDarkTheme) Color(0x301E293B) else Color(0xFFE2E8F0)
+                                            color = if (prevReads > 0) {
+                                                if (isDarkTheme) Color(0x3064748B) else Color(0xFFE2E8F0)
+                                            } else {
+                                                if (isDarkTheme) Color(0x301E293B) else Color(0xFFE2E8F0)
+                                            }
                                         ) {
                                             Text(
-                                                text = "$daysRead gün",
-                                                fontSize = 10.sp,
+                                                text = if (prevReads > 0) "0 ⭐ • $daysRead g" else "+$earnedStars ⭐ • $daysRead g",
+                                                fontSize = 9.5.sp,
                                                 fontWeight = FontWeight.SemiBold,
-                                                color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary,
+                                                color = if (prevReads > 0) {
+                                                    if (isDarkTheme) BirizDarkTextSecondary else Color(0xFF475569)
+                                                } else {
+                                                    if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFFB45309)
+                                                },
                                                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
                                             )
                                         }
@@ -4481,6 +4680,7 @@ private fun ReturnBookDialog(
                 } else {
                     val onlyReader = activeList.firstOrNull()
                     val onlyNo = onlyReader?.let { studentsById[it.studentId]?.studentNumber }.orEmpty()
+                    val onlyPrevReads = onlyReader?.let { previousReadsByStudent[it.studentId] ?: 0 } ?: 0
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = if (isDarkTheme) Color(0x30334E68) else Color(0xFFF1F5F9),
@@ -4508,6 +4708,21 @@ private fun ReturnBookDialog(
                                     )
                                 }
                             }
+                            if (onlyPrevReads > 0) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = if (isDarkTheme) Color(0x35F59E0B) else Color(0xFFFFF7ED),
+                                    border = BorderStroke(0.8.dp, if (isDarkTheme) Color(0xFFF59E0B) else Color(0xFFFDBA74))
+                                ) {
+                                    Text(
+                                        text = "Tekrar (${onlyPrevReads}x) • 0 ⭐",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFF9A3412),
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -4531,7 +4746,9 @@ private fun ReturnBookDialog(
                 Text(
                     text = when {
                         selectedCount == 0 -> "Öğrenci Seçin (0)"
-                        selectedCount == 1 -> "İade Al (+$earnedStars ⭐)"
+                        selectedCount == 1 && totalStarsToAward == 0 -> "İade Al (Tekrar • 0 ⭐)"
+                        selectedCount == 1 -> "İade Al (+$totalStarsToAward ⭐)"
+                        totalStarsToAward == 0 -> "$selectedCount İade Al (0 ⭐)"
                         else -> "$selectedCount İade Al (+$totalStarsToAward ⭐)"
                     },
                     fontWeight = FontWeight.Bold,
@@ -4554,6 +4771,7 @@ private fun ReturnBookDialog(
 private fun BatchClassReadDialog(
     books: List<Book>,
     students: List<Student>,
+    records: List<ReadingRecord> = emptyList(),
     isDarkTheme: Boolean,
     onDismiss: () -> Unit,
     onConfirm: (Book, String) -> Unit
@@ -4564,6 +4782,17 @@ private fun BatchClassReadDialog(
 
     val selectedBook = books.firstOrNull { it.id == selectedBookId }
     val earnedStars = LibraryPersistenceHelper.calculateReadingStars(selectedBook?.pageCount ?: 0)
+    val alreadyReadCount = remember(selectedBook?.id, selectedBook?.name, students, records) {
+        if (selectedBook == null) 0 else students.count { st ->
+            LibraryPersistenceHelper.hasStudentPreviouslyReadBook(
+                records = records,
+                studentId = st.id,
+                bookId = selectedBook.id,
+                bookName = selectedBook.name
+            )
+        }
+    }
+    val firstTimeReadersCount = (students.size - alreadyReadCount).coerceAtLeast(0)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -4618,7 +4847,11 @@ private fun BatchClassReadDialog(
 
                 if (selectedBook != null) {
                     Text(
-                        text = "💡 Her öğrenci +$earnedStars ⭐ kazanacaktır.",
+                        text = if (alreadyReadCount > 0) {
+                            "💡 İlk kez okuyan $firstTimeReadersCount öğrenci +$earnedStars ⭐ kazanır. Daha önce okuyan $alreadyReadCount öğrenciye tekrar yıldız eklenmez (0 ⭐)."
+                        } else {
+                            "💡 Her öğrenci +$earnedStars ⭐ kazanacaktır (yıldız yalnızca ilk okumada verilir)."
+                        },
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = BirizGold

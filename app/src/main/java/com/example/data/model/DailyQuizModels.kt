@@ -39,13 +39,15 @@ data class DailyQuizQuestion(
 )
 
 /**
- * Öğretmenin belirli bir güne (bugün veya ileri tarihli) hazırladığı Günün Soruları görevi.
+ * Öğretmenin belirli bir tarih aralığına (başlangıç–bitiş günü dahil) hazırladığı Günün Soruları görevi.
+ * Bitiş tarihi (endDateKey) boş bırakılan eski kayıtlar geriye dönük uyumlulukla tek gün (publishDateKey) sayılır.
  */
 data class DailyQuiz(
     val id: String,
     val classId: String,
     val title: String,
-    val publishDateKey: String, // "yyyy-MM-dd"
+    val publishDateKey: String, // "yyyy-MM-dd" (Başlangıç Tarihi)
+    val endDateKey: String = "", // "yyyy-MM-dd" (Son Yıldız Günü — dahil; boşsa publishDateKey)
     val questions: List<DailyQuizQuestion> = emptyList(),
     val bonusEnabled: Boolean = false,
     val bonusStars: Int = 2,
@@ -57,6 +59,14 @@ data class DailyQuiz(
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 ) {
+    /** Etkin son yıldız günü (endDateKey boşsa veya başlangıçtan önceyse publishDateKey döner). */
+    val effectiveEndDateKey: String
+        get() = endDateKey.trim().takeIf { it.length == 10 && it >= publishDateKey } ?: publishDateKey
+
+    /** Görev birden fazla güne yayılmış mı? */
+    val isMultiDay: Boolean
+        get() = effectiveEndDateKey > publishDateKey
+
     val totalQuestionStars: Int get() = questions.sumOf { it.starReward.coerceAtLeast(1) }
     val maxEarnableStars: Int get() = totalQuestionStars + if (bonusEnabled) bonusStars.coerceAtLeast(0) else 0
 }

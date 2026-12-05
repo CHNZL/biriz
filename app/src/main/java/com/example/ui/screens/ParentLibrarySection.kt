@@ -389,6 +389,7 @@ fun ParentReadingDetailView(
                     ParentActiveReadingTabContent(
                         student = student,
                         activeReadingBooks = activeReadingBooks,
+                        studentRecords = records,
                         studentRequests = studentRequests,
                         canSendRequests = classId.isNotBlank(),
                         isDarkTheme = isDarkTheme,
@@ -449,6 +450,7 @@ fun ParentReadingDetailView(
         ParentAddBookRequestDialog(
             student = student,
             classBooks = classBooks,
+            studentRecords = records,
             existingRequests = studentRequests,
             isDarkTheme = isDarkTheme,
             onDismiss = { showAddBookRequestDialog = false },
@@ -481,6 +483,7 @@ fun ParentReadingDetailView(
             student = student,
             book = targetBook,
             startDateMs = startDateMs,
+            studentRecords = records,
             existingRequests = studentRequests,
             isDarkTheme = isDarkTheme,
             onDismiss = { finishBookTarget = null },
@@ -509,6 +512,7 @@ fun ParentReadingDetailView(
 private fun ParentActiveReadingTabContent(
     student: Student,
     activeReadingBooks: List<Book>,
+    studentRecords: List<ReadingRecord> = emptyList(),
     studentRequests: List<LibraryBookRequest>,
     canSendRequests: Boolean,
     isDarkTheme: Boolean,
@@ -719,6 +723,16 @@ private fun ParentActiveReadingTabContent(
 
                         Spacer(modifier = Modifier.height(8.dp))
 
+                        val previousReadCount = remember(studentRecords, student.id, book.id, book.name) {
+                            LibraryPersistenceHelper.countPreviousReadsForBook(
+                                records = studentRecords,
+                                studentId = student.id,
+                                bookId = book.id,
+                                bookName = book.name
+                            )
+                        }
+                        val isRepeatRead = previousReadCount > 0
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -736,17 +750,41 @@ private fun ParentActiveReadingTabContent(
 
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
-                                color = BirizGold.copy(alpha = 0.2f),
-                                border = BorderStroke(1.dp, BirizGold)
+                                color = if (isRepeatRead) {
+                                    if (isDarkTheme) Color(0x3564748B) else Color(0xFFE2E8F0)
+                                } else {
+                                    BirizGold.copy(alpha = 0.2f)
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isRepeatRead) {
+                                        if (isDarkTheme) Color(0xFF94A3B8) else Color(0xFF94A3B8)
+                                    } else BirizGold
+                                )
                             ) {
                                 Text(
-                                    text = "Tamamlanınca +$targetStars ⭐",
+                                    text = if (isRepeatRead) "Tekrar • 0 ⭐" else "Tamamlanınca +$targetStars ⭐",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (isDarkTheme) Color(0xFFFCD34D) else Color(0xFFB45309),
+                                    color = if (isRepeatRead) {
+                                        if (isDarkTheme) BirizDarkTextPrimary else Color(0xFF334155)
+                                    } else {
+                                        if (isDarkTheme) Color(0xFFFCD34D) else Color(0xFFB45309)
+                                    },
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }
+                        }
+
+                        if (isRepeatRead) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "🔁 Daha önce ${previousReadCount}x okudu • Sevdiği kitabı tekrar okuyabilir; yıldız ödülü yalnızca ilk okumada verilir (0 ⭐).",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                lineHeight = 14.sp,
+                                color = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFF9A3412)
+                            )
                         }
 
                         // Her aktif kitap için ayrı 'Kitap Bitti' butonu veya bekleyen onay bilgisi
@@ -1119,16 +1157,28 @@ private fun ParentReadingHistoryTabContent(
                                 )
                             }
                             Spacer(modifier = Modifier.width(8.dp))
+                            val isRepeatRecord = rec.earnedStars <= 0
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
-                                color = BirizAmber.copy(alpha = 0.18f),
-                                border = BorderStroke(1.dp, BirizAmber.copy(alpha = 0.5f))
+                                color = if (isRepeatRecord) {
+                                    if (isDarkTheme) Color(0x3064748B) else Color(0xFFF1F5F9)
+                                } else {
+                                    BirizAmber.copy(alpha = 0.18f)
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isRepeatRecord) {
+                                        if (isDarkTheme) Color(0xFF64748B) else Color(0xFFCBD5E1)
+                                    } else BirizAmber.copy(alpha = 0.5f)
+                                )
                             ) {
                                 Text(
-                                    text = "+${rec.earnedStars} ⭐",
-                                    fontSize = 13.sp,
+                                    text = if (isRepeatRecord) "Tekrar • 0 ⭐" else "+${rec.earnedStars} ⭐",
+                                    fontSize = if (isRepeatRecord) 11.sp else 13.sp,
                                     fontWeight = FontWeight.Black,
-                                    color = BirizAmber,
+                                    color = if (isRepeatRecord) {
+                                        if (isDarkTheme) BirizDarkTextSecondary else Color(0xFF475569)
+                                    } else BirizAmber,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                 )
                             }

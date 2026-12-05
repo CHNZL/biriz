@@ -298,78 +298,94 @@ object SchedulePersistenceHelper {
         onUpdate: (ScheduleConfig?, List<ScheduleLesson>?) -> Unit
     ): ListenerRegistration? {
         if (classId.isBlank() || classId == "default") return null
-        val db = getFirestore(context) ?: return null
-        return try {
-            db.collection("classrooms").document(classId).collection("schedule").document("current")
-                .addSnapshotListener { snapshot, error ->
-                    if (error != null || snapshot == null) return@addSnapshotListener
-                    if (!snapshot.exists()) {
-                        // Firestore'da henüz ders programı yoksa, bu cihazdaki mevcut yerel programı buluta yükle
-                        val localConfig = loadScheduleConfig(context, classId)
-                        val localLessons = loadScheduleLessons(context, classId)
-                        if (localConfig != null || !localLessons.isNullOrEmpty()) {
-                            uploadScheduleToFirestore(context, classId, localConfig, localLessons)
-                        }
-                        return@addSnapshotListener
-                    }
-                    try {
-                        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                        var parsedConfig: ScheduleConfig? = null
-                        val configJsonStr = snapshot.getString("configJson")
-                        if (!configJsonStr.isNullOrBlank()) {
-                            parsedConfig = decodeScheduleConfigFromJson(JSONObject(configJsonStr))
-                            prefs.edit()
-                                .putString(KEY_CONFIG_PREFIX + classId, configJsonStr)
-                                .putString(KEY_CONFIG_PREFIX + "default", configJsonStr)
-                                .apply()
-                        } else {
-                            val localConfig = loadScheduleConfig(context, classId)
-                            if (localConfig != null) {
-                                uploadScheduleToFirestore(context, classId, localConfig, null)
+        val appCtx = context.applicationContext ?: context
+        val db = getFirestore(appCtx) ?: return null
+        return FirestoreListenerHub.subscribe<Triple<ScheduleConfig?, List<ScheduleLesson>?, Long>>(
+            key = "schedule:$classId",
+            keepAliveMs = FirestoreListenerHub.DEFAULT_SCREEN_KEEP_ALIVE_MS,
+            createUpstream = { emit ->
+                try {
+                    db.collection("classrooms").document(classId).collection("schedule").document("current")
+                        .addSnapshotListener { snapshot, error ->
+                            if (error != null) {
+                                if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
+                                    FirestoreQuotaGuard.recordQuotaExceeded("Schedule.observe")
+                                }
+                                return@addSnapshotListener
                             }
-                        }
+                            if (snapshot == null) return@addSnapshotListener
+                            if (!snapshot.exists()) {
+                                // Firestore'da henüz ders programı yoksa, bu cihazdaki mevcut yerel programı buluta yükle
+                                val localConfig = loadScheduleConfig(appCtx, classId)
+                                val localLessons = loadScheduleLessons(appCtx, classId)
+                                if (localConfig != null || !localLessons.isNullOrEmpty()) {
+                                    uploadScheduleToFirestore(appCtx, classId, localConfig, localLessons)
+                                }
+                                return@addSnapshotListener
+                            }
+                            try {
+                                val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                                var parsedConfig: ScheduleConfig? = null
+                                val configJsonStr = snapshot.getString("configJson")
+                                if (!configJsonStr.isNullOrBlank()) {
+                                    parsedConfig = decodeScheduleConfigFromJson(JSONObject(configJsonStr))
+                                    prefs.edit()
+                                        .putString(KEY_CONFIG_PREFIX + classId, configJsonStr)
+                                        .putString(KEY_CONFIG_PREFIX + "default", configJsonStr)
+                                        .apply()
+                                } else {
+                                    val localConfig = loadScheduleConfig(appCtx, classId)
+                                    if (localConfig != null) {
+                                        uploadScheduleToFirestore(appCtx, classId, localConfig, null)
+                                    }
+                                }
 
-                        var parsedLessons: List<ScheduleLesson>? = null
-                        val lessonsJsonStr = snapshot.getString("lessonsJson")
-                        if (!lessonsJsonStr.isNullOrBlank()) {
-                            val array = JSONArray(lessonsJsonStr)
-                            val list = mutableListOf<ScheduleLesson>()
-                            for (i in 0 until array.length()) {
-                                val obj = array.getJSONObject(i)
-                                list.add(
-                                    ScheduleLesson(
-                                        dayOfWeek = obj.getString("dayOfWeek"),
-                                        lessonIndex = obj.getInt("lessonIndex"),
-                                        subjectName = obj.getString("subjectName"),
-                                        topicOrNotes = obj.optString("topicOrNotes", ""),
-                                        teacherName = obj.optString("teacherName", ""),
-                                        colorTheme = obj.optString("colorTheme", "NAVY")
-                                    )
-                                )
-                            }
-                            if (list.isNotEmpty()) {
-                                parsedLessons = list
-                                prefs.edit()
-                                    .putString(KEY_LESSONS_PREFIX + classId, lessonsJsonStr)
-                                    .putString(KEY_LESSONS_PREFIX + "default", lessonsJsonStr)
-                                    .apply()
-                            }
-                        } else {
-                            val localLessons = loadScheduleLessons(context, classId)
-                            if (!localLessons.isNullOrEmpty()) {
-                                uploadScheduleToFirestore(context, classId, null, localLessons)
+                                var parsedLessons: List<ScheduleLesson>? = null
+                                val lessonsJsonStr = snapshot.getString("lessonsJson")
+                                if (!lessonsJsonStr.isNullOrBlank()) {
+                                    val array = JSONArray(lessonsJsonStr)
+                                    val list = mutableListOf<ScheduleLesson>()
+                                    for (i in 0 until array.length()) {
+                                        val obj = array.getJSONObject(i)
+                                        list.add(
+                                            ScheduleLesson(
+                                                dayOfWeek = obj.getString("dayOfWeek"),
+                                                lessonIndex = obj.getInt("lessonIndex"),
+                                                subjectName = obj.getString("subjectName"),
+                                                topicOrNotes = obj.optString("topicOrNotes", ""),
+                                                teacherName = obj.optString("teacherName", ""),
+                                                colorTheme = obj.optString("colorTheme", "NAVY")
+                                            )
+                                        )
+                                    }
+                                    if (list.isNotEmpty()) {
+                                        parsedLessons = list
+                                        prefs.edit()
+                                            .putString(KEY_LESSONS_PREFIX + classId, lessonsJsonStr)
+                                            .putString(KEY_LESSONS_PREFIX + "default", lessonsJsonStr)
+                                            .apply()
+                                    }
+                                } else {
+                                    val localLessons = loadScheduleLessons(appCtx, classId)
+                                    if (!localLessons.isNullOrEmpty()) {
+                                        uploadScheduleToFirestore(appCtx, classId, null, localLessons)
+                                    }
+                                }
+
+                                val updatedAtMs = snapshot.getTimestamp("updatedAt")?.toDate()?.time ?: 0L
+                                emit(Triple(parsedConfig, parsedLessons, updatedAtMs))
+                            } catch (e: Exception) {
+                                Log.e(TAG, "Failed to parse schedule snapshot", e)
                             }
                         }
-
-                        val updatedAtMs = snapshot.getTimestamp("updatedAt")?.toDate()?.time ?: 0L
-                        onUpdatedAtMillis(updatedAtMs)
-                        onUpdate(parsedConfig, parsedLessons)
-                    } catch (e: Exception) {
-                        Log.e(TAG, "Failed to parse schedule snapshot", e)
-                    }
+                } catch (_: Exception) {
+                    null
                 }
-        } catch (_: Exception) {
-            null
-        }
+            },
+            onUpdate = { (cfg, lessons, updatedAtMs) ->
+                onUpdatedAtMillis(updatedAtMs)
+                onUpdate(cfg, lessons)
+            }
+        )
     }
 }

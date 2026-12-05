@@ -202,40 +202,55 @@ object GroupMakerPersistenceHelper {
     ): ListenerRegistration? {
         if (classId.isBlank() || classId == "default") return null
         val db = getFirestore(context) ?: return null
-        return try {
-            db.collection("classrooms").document(classId)
-                .collection("groups").document("current")
-                .addSnapshotListener { snapshot, error ->
-                    if (error != null || snapshot == null) return@addSnapshotListener
-                    if (!snapshot.exists()) {
-                        val local = loadState(context, classId)
-                        if (local != null && local.groups.isNotEmpty()) {
-                            saveState(context, classId, local)
-                        }
-                        return@addSnapshotListener
-                    }
-                    try {
-                        val groupsJson = snapshot.getString("groupsJson")
-                        if (!groupsJson.isNullOrBlank()) {
-                            val state = deserializeState(JSONObject(groupsJson))
-                            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                            prefs.edit()
-                                .putString(KEY_PREFIX + classId, groupsJson)
-                                .putString(KEY_PREFIX + "default", groupsJson)
-                                .apply()
-                            val updatedAtMs = snapshot.getTimestamp("updatedAt")?.toDate()?.time ?: 0L
-                            onUpdatedAtMillis(updatedAtMs)
-                            onUpdate(state)
-                        } else {
-                            val local = loadState(context, classId)
-                            if (local != null && local.groups.isNotEmpty()) {
-                                saveState(context, classId, local)
+        val appCtx = context.applicationContext ?: context
+        return FirestoreListenerHub.subscribe<Pair<GroupMakerState, Long>>(
+            key = "groups:$classId",
+            keepAliveMs = FirestoreListenerHub.DEFAULT_SCREEN_KEEP_ALIVE_MS,
+            createUpstream = { dispatch ->
+                try {
+                    db.collection("classrooms").document(classId)
+                        .collection("groups").document("current")
+                        .addSnapshotListener { snapshot, error ->
+                            if (error != null || snapshot == null) {
+                                if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
+                                    FirestoreQuotaGuard.recordQuotaExceeded("groups:$classId")
+                                }
+                                return@addSnapshotListener
                             }
+                            if (!snapshot.exists()) {
+                                val local = loadState(appCtx, classId)
+                                if (local != null && local.groups.isNotEmpty()) {
+                                    saveState(appCtx, classId, local)
+                                }
+                                return@addSnapshotListener
+                            }
+                            try {
+                                val groupsJson = snapshot.getString("groupsJson")
+                                if (!groupsJson.isNullOrBlank()) {
+                                    val state = deserializeState(JSONObject(groupsJson))
+                                    val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                                    prefs.edit()
+                                        .putString(KEY_PREFIX + classId, groupsJson)
+                                        .putString(KEY_PREFIX + "default", groupsJson)
+                                        .apply()
+                                    val updatedAtMs = snapshot.getTimestamp("updatedAt")?.toDate()?.time ?: 0L
+                                    dispatch(state to updatedAtMs)
+                                } else {
+                                    val local = loadState(appCtx, classId)
+                                    if (local != null && local.groups.isNotEmpty()) {
+                                        saveState(appCtx, classId, local)
+                                    }
+                                }
+                            } catch (_: Exception) {}
                         }
-                    } catch (_: Exception) {}
+                } catch (_: Exception) {
+                    null
                 }
-        } catch (_: Exception) {
-            null
-        }
+            },
+            onUpdate = { (state, updatedAtMs) ->
+                onUpdatedAtMillis(updatedAtMs)
+                onUpdate(state)
+            }
+        )
     }
 }

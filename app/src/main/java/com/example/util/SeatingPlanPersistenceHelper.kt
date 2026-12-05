@@ -285,51 +285,66 @@ object SeatingPlanPersistenceHelper {
     ): ListenerRegistration? {
         if (classId.isBlank() || classId == "default") return null
         val db = getFirestore(context) ?: return null
-        return try {
-            db.collection("classrooms").document(classId).collection("seating").document("current")
-                .addSnapshotListener { snapshot, error ->
-                    if (error != null || snapshot == null) return@addSnapshotListener
-                    if (!snapshot.exists()) {
-                        val localPlan = loadActivePlan(context, classId)
-                        if (localPlan != null && localPlan.assignments.isNotEmpty()) {
-                            saveActivePlan(context, classId, localPlan)
-                        }
-                        return@addSnapshotListener
-                    }
-                    try {
-                        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                        val archivedJson = snapshot.getString("archivedPlansJson")
-                        if (!archivedJson.isNullOrBlank()) {
-                            prefs.edit()
-                                .putString(KEY_ARCHIVE_PREFIX + classId, archivedJson)
-                                .putString(KEY_ARCHIVE_PREFIX + "default", archivedJson)
-                                .apply()
-                        }
-
-                        val seatsJson = snapshot.getString("seatsJson")
-                        if (!seatsJson.isNullOrBlank()) {
-                            val state = deserializePlanState(JSONObject(seatsJson))
-                            val configStr = serializeConfig(state.config).toString()
-                            prefs.edit()
-                                .putString(KEY_ACTIVE_PREFIX + classId, seatsJson)
-                                .putString(KEY_ACTIVE_PREFIX + "default", seatsJson)
-                                .putString("config_" + classId, configStr)
-                                .putString("config_default", configStr)
-                                .apply()
-                            val updatedAtMs = snapshot.getTimestamp("updatedAt")?.toDate()?.time ?: 0L
-                            onUpdatedAtMillis(updatedAtMs)
-                            onUpdate(state)
-                        } else {
-                            val localPlan = loadActivePlan(context, classId)
-                            if (localPlan != null && localPlan.assignments.isNotEmpty()) {
-                                saveActivePlan(context, classId, localPlan)
+        val appCtx = context.applicationContext ?: context
+        return FirestoreListenerHub.subscribe<Pair<SeatingPlanState, Long>>(
+            key = "seating:$classId",
+            keepAliveMs = FirestoreListenerHub.DEFAULT_SCREEN_KEEP_ALIVE_MS,
+            createUpstream = { dispatch ->
+                try {
+                    db.collection("classrooms").document(classId).collection("seating").document("current")
+                        .addSnapshotListener { snapshot, error ->
+                            if (error != null || snapshot == null) {
+                                if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
+                                    FirestoreQuotaGuard.recordQuotaExceeded("seating:$classId")
+                                }
+                                return@addSnapshotListener
                             }
+                            if (!snapshot.exists()) {
+                                val localPlan = loadActivePlan(appCtx, classId)
+                                if (localPlan != null && localPlan.assignments.isNotEmpty()) {
+                                    saveActivePlan(appCtx, classId, localPlan)
+                                }
+                                return@addSnapshotListener
+                            }
+                            try {
+                                val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                                val archivedJson = snapshot.getString("archivedPlansJson")
+                                if (!archivedJson.isNullOrBlank()) {
+                                    prefs.edit()
+                                        .putString(KEY_ARCHIVE_PREFIX + classId, archivedJson)
+                                        .putString(KEY_ARCHIVE_PREFIX + "default", archivedJson)
+                                        .apply()
+                                }
+
+                                val seatsJson = snapshot.getString("seatsJson")
+                                if (!seatsJson.isNullOrBlank()) {
+                                    val state = deserializePlanState(JSONObject(seatsJson))
+                                    val configStr = serializeConfig(state.config).toString()
+                                    prefs.edit()
+                                        .putString(KEY_ACTIVE_PREFIX + classId, seatsJson)
+                                        .putString(KEY_ACTIVE_PREFIX + "default", seatsJson)
+                                        .putString("config_" + classId, configStr)
+                                        .putString("config_default", configStr)
+                                        .apply()
+                                    val updatedAtMs = snapshot.getTimestamp("updatedAt")?.toDate()?.time ?: 0L
+                                    dispatch(state to updatedAtMs)
+                                } else {
+                                    val localPlan = loadActivePlan(appCtx, classId)
+                                    if (localPlan != null && localPlan.assignments.isNotEmpty()) {
+                                        saveActivePlan(appCtx, classId, localPlan)
+                                    }
+                                }
+                            } catch (_: Exception) {}
                         }
-                    } catch (_: Exception) {}
+                } catch (_: Exception) {
+                    null
                 }
-        } catch (_: Exception) {
-            null
-        }
+            },
+            onUpdate = { (state, updatedAtMs) ->
+                onUpdatedAtMillis(updatedAtMs)
+                onUpdate(state)
+            }
+        )
     }
 
     fun loadActivePlan(context: Context, classId: String): SeatingPlanState? {

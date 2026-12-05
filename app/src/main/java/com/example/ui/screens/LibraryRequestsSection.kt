@@ -60,6 +60,7 @@ import com.example.data.model.Book
 import com.example.data.model.LibraryBookRequest
 import com.example.data.model.LibraryRequestStatus
 import com.example.data.model.LibraryRequestType
+import com.example.data.model.ReadingRecord
 import com.example.data.model.Student
 import com.example.ui.theme.BirizAmber
 import com.example.ui.theme.BirizBorder
@@ -100,6 +101,7 @@ internal fun LibraryRequestsManagementView(
     requests: List<LibraryBookRequest>,
     books: List<Book>,
     students: List<Student>,
+    records: List<ReadingRecord> = emptyList(),
     isDarkTheme: Boolean,
     onApprove: (LibraryBookRequest) -> Unit,
     onReject: (LibraryBookRequest, String) -> Unit
@@ -297,11 +299,20 @@ internal fun LibraryRequestsManagementView(
                     val matchedStudent = remember(students, req.studentId) {
                         students.firstOrNull { it.id == req.studentId }
                     }
+                    val previousReadCount = remember(records, req.studentId, matchedBook?.id, req.existingBookId, req.bookName) {
+                        LibraryPersistenceHelper.countPreviousReadsForBook(
+                            records = records,
+                            studentId = req.studentId,
+                            bookId = matchedBook?.id ?: req.existingBookId,
+                            bookName = matchedBook?.name ?: req.bookName
+                        )
+                    }
 
                     TeacherLibraryRequestCard(
                         request = req,
                         matchedBook = matchedBook,
                         matchedStudent = matchedStudent,
+                        previousReadCount = previousReadCount,
                         isDarkTheme = isDarkTheme,
                         cardBg = cardBg,
                         cardBorder = cardBorder,
@@ -424,6 +435,7 @@ private fun TeacherLibraryRequestCard(
     request: LibraryBookRequest,
     matchedBook: Book?,
     matchedStudent: Student?,
+    previousReadCount: Int = 0,
     isDarkTheme: Boolean,
     cardBg: Color,
     cardBorder: Color,
@@ -441,7 +453,14 @@ private fun TeacherLibraryRequestCard(
     val resolvedStudentNumber = matchedStudent?.studentNumber?.takeIf { it.isNotBlank() } ?: request.studentNumber
     val isGirl = matchedStudent?.gender.equals("KIZ", ignoreCase = true)
     val resolvedPages = matchedBook?.pageCount?.takeIf { it > 0 } ?: request.pageCount
-    val expectedStars = if (request.earnedStarsPreview > 0) {
+    val isRepeatRead = if (request.status == LibraryRequestStatus.PENDING) {
+        previousReadCount > 0
+    } else {
+        request.earnedStarsPreview == 0
+    }
+    val expectedStars = if (isRepeatRead) {
+        0
+    } else if (request.earnedStarsPreview > 0) {
         request.earnedStarsPreview
     } else {
         LibraryPersistenceHelper.calculateReadingStars(resolvedPages)
@@ -654,15 +673,47 @@ private fun TeacherLibraryRequestCard(
                         Spacer(modifier = Modifier.width(6.dp))
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = BirizGold.copy(alpha = 0.18f),
-                            border = BorderStroke(0.8.dp, BirizGold)
+                            color = if (isRepeatRead) {
+                                if (isDarkTheme) Color(0x3564748B) else Color(0xFFE2E8F0)
+                            } else {
+                                BirizGold.copy(alpha = 0.18f)
+                            },
+                            border = BorderStroke(
+                                0.8.dp,
+                                if (isRepeatRead) {
+                                    if (isDarkTheme) Color(0xFF64748B) else Color(0xFF94A3B8)
+                                } else BirizGold
+                            )
                         ) {
                             Text(
-                                text = "+$expectedStars ⭐",
+                                text = if (isRepeatRead) "Tekrar • 0 ⭐" else "+$expectedStars ⭐",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = if (isDarkTheme) Color(0xFFFCD34D) else Color(0xFFB45309),
+                                color = if (isRepeatRead) {
+                                    if (isDarkTheme) BirizDarkTextSecondary else Color(0xFF475569)
+                                } else {
+                                    if (isDarkTheme) Color(0xFFFCD34D) else Color(0xFFB45309)
+                                },
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+
+                    // Öğrenci kitabı daha önce okuduysa net uyarı şeridi
+                    if (request.status == LibraryRequestStatus.PENDING && previousReadCount > 0) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (isDarkTheme) Color(0x30D97706) else Color(0xFFFFF7ED),
+                            border = BorderStroke(1.dp, if (isDarkTheme) Color(0xFFF59E0B) else Color(0xFFFDBA74)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "🔁 Daha önce ${previousReadCount}x okudu: Öğrenci sevdiği kitabı tekrar okuyabilir; ancak Kitap Kurdu yıldız ödülü yalnızca ilk okumada verilir (0 ⭐).",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFF9A3412),
+                                lineHeight = 14.sp,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
                             )
                         }
                     }
@@ -670,9 +721,14 @@ private fun TeacherLibraryRequestCard(
                     // Onaylandığında ne olacağını özetleyen mini açıklama (sadece bekleyenlerde)
                     if (request.status == LibraryRequestStatus.PENDING) {
                         val impactInfo = when {
-                            isFinish -> "Onaylandığında okuma geçmişine eklenir ve öğrenciye +$expectedStars ⭐ Kitap Kurdu yıldızı verilir."
-                            matchedBook != null -> "Kitap kütüphanede zaten kayıtlı. Onaylandığında belirtilen tarihte öğrencinin okuma kaydı başlar."
-                            else -> "Onaylandığında kitap sınıf kitaplığına eklenir ve belirtilen tarihte öğrencinin okuma kaydı başlar."
+                            isFinish && isRepeatRead ->
+                                "Onaylandığında okuma geçmişine tekrar okuma olarak işlenir; yıldız yalnızca ilk okumada verildiği için 0 ⭐ eklenir."
+                            isFinish ->
+                                "Onaylandığında okuma geçmişine eklenir ve öğrenciye +$expectedStars ⭐ Kitap Kurdu yıldızı verilir."
+                            matchedBook != null ->
+                                "Kitap kütüphanede zaten kayıtlı. Onaylandığında belirtilen tarihte öğrencinin okuma kaydı başlar."
+                            else ->
+                                "Onaylandığında kitap sınıf kitaplığına eklenir ve belirtilen tarihte öğrencinin okuma kaydı başlar."
                         }
                         Text(
                             text = "ℹ️ $impactInfo",
@@ -753,7 +809,11 @@ private fun TeacherLibraryRequestCard(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = if (isFinish) "Onayla & Yıldız Ver" else "Onayla & Kaydet",
+                            text = when {
+                                isFinish && isRepeatRead -> "Onayla (Tekrar • 0 ⭐)"
+                                isFinish -> "Onayla & Yıldız Ver"
+                                else -> "Onayla & Kaydet"
+                            },
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = Color.White,

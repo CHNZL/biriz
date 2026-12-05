@@ -22,9 +22,9 @@ import kotlin.math.roundToInt
 object DailyQuizAnalyticsHelper {
 
     enum class QuizLifecycleStatus(val label: String) {
-        ACTIVE_TODAY("Bugün Yayında"),
+        ACTIVE_TODAY("Yıldızlı Süre Aktif"),
         SCHEDULED("İleri Tarihe Planlandı"),
-        PAST("Tamamlandı / Geçmiş")
+        PAST("Süresi Doldu")
     }
 
     enum class MasteryPeriod(val label: String) {
@@ -135,50 +135,158 @@ object DailyQuizAnalyticsHelper {
         }
     }
 
-    fun getQuizLifecycleStatus(publishDateKey: String, todayKey: String = todayDateKey()): QuizLifecycleStatus {
-        return when {
-            publishDateKey == todayKey -> QuizLifecycleStatus.ACTIVE_TODAY
-            publishDateKey > todayKey -> QuizLifecycleStatus.SCHEDULED
-            else -> QuizLifecycleStatus.PAST
+    fun resolveEffectiveEndDateKey(publishDateKey: String, endDateKey: String?): String {
+        val cleanEnd = endDateKey?.trim().orEmpty()
+        return if (cleanEnd.length == 10 && cleanEnd >= publishDateKey) cleanEnd else publishDateKey
+    }
+
+    fun addDaysToDateKey(dateKey: String, daysToAdd: Int): String {
+        return try {
+            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT)
+            val parsed = sdf.parse(dateKey) ?: return dateKey
+            val cal = Calendar.getInstance().apply {
+                time = parsed
+                add(Calendar.DAY_OF_YEAR, daysToAdd)
+            }
+            sdf.format(cal.time)
+        } catch (_: Exception) {
+            dateKey
         }
     }
 
     /**
-     * Veli ekranında bugün aktif olan görevleri döndürür (ileri tarihli planlanmışlar gizlenir).
+     * İki "yyyy-MM-dd" tarihi arasındaki gün farkını döndürür (end - start).
+     * Aynı gün ise 0, ertesi gün ise 1 döner.
+     */
+    fun daysBetweenDateKeys(startDateKey: String, endDateKey: String): Int {
+        return try {
+            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT)
+            val s = sdf.parse(startDateKey)?.time ?: return 0
+            val e = sdf.parse(endDateKey)?.time ?: return 0
+            ((e - s).toDouble() / 86_400_000.0).roundToInt()
+        } catch (_: Exception) {
+            0
+        }
+    }
+
+    fun formatDateRangeForDisplay(publishDateKey: String, endDateKey: String? = null): String {
+        val effectiveEnd = resolveEffectiveEndDateKey(publishDateKey, endDateKey)
+        val startDisp = formatDateKeyForDisplay(publishDateKey)
+        return if (effectiveEnd > publishDateKey) {
+            "$startDisp – ${formatDateKeyForDisplay(effectiveEnd)}"
+        } else {
+            startDisp
+        }
+    }
+
+    fun formatDeadlineCountdownLabel(endDateKey: String, todayKey: String = todayDateKey()): String {
+        val diff = daysBetweenDateKeys(todayKey, endDateKey)
+        return when {
+            diff < 0 -> "Süresi Doldu (${formatDateKeyForDisplay(endDateKey)})"
+            diff == 0 -> "Bugün Son Gün!"
+            diff == 1 -> "Yarın Son Gün (${formatDateKeyForDisplay(endDateKey)})"
+            else -> "Son Gün: ${formatDateKeyForDisplay(endDateKey)} ($diff gün kaldı)"
+        }
+    }
+
+    fun getQuizLifecycleStatus(publishDateKey: String, todayKey: String = todayDateKey()): QuizLifecycleStatus {
+        return getQuizLifecycleStatus(
+            publishDateKey = publishDateKey,
+            endDateKey = publishDateKey,
+            todayKey = todayKey
+        )
+    }
+
+    fun getQuizLifecycleStatus(
+        publishDateKey: String,
+        endDateKey: String?,
+        todayKey: String = todayDateKey()
+    ): QuizLifecycleStatus {
+        val effectiveEnd = resolveEffectiveEndDateKey(publishDateKey, endDateKey)
+        return when {
+            todayKey < publishDateKey -> QuizLifecycleStatus.SCHEDULED
+            todayKey <= effectiveEnd -> QuizLifecycleStatus.ACTIVE_TODAY
+            else -> QuizLifecycleStatus.PAST
+        }
+    }
+
+    fun getQuizLifecycleStatus(quiz: DailyQuiz, todayKey: String = todayDateKey()): QuizLifecycleStatus {
+        return getQuizLifecycleStatus(
+            publishDateKey = quiz.publishDateKey,
+            endDateKey = quiz.effectiveEndDateKey,
+            todayKey = todayKey
+        )
+    }
+
+    /**
+     * Veli ekranında bugün yıldızlı süresi aktif olan görevleri döndürür
+     * (publishDateKey <= todayKey <= effectiveEndDateKey; ileri tarihli planlanmışlar gizlenir).
      */
     fun findActiveTodayQuizzes(
         quizzes: List<DailyQuiz>,
         todayKey: String = todayDateKey()
     ): List<DailyQuiz> {
         return quizzes
-            .filter { it.publishDateKey == todayKey && it.questions.isNotEmpty() }
-            .sortedByDescending { it.updatedAt }
+            .filter {
+                it.questions.isNotEmpty() &&
+                    todayKey >= it.publishDateKey &&
+                    todayKey <= it.effectiveEndDateKey
+            }
+            .sortedWith(compareByDescending<DailyQuiz> { it.createdAt }.thenByDescending { it.updatedAt })
     }
 
     /**
-     * Veli arşivinde geçmişte yayınlanmış (bugünden önceki) görevleri döndürür.
+     * Veli arşivinde yıldızlı bitiş süresi dolmuş (effectiveEndDateKey < todayKey) görevleri döndürür.
      */
     fun findPastPublishedQuizzes(
         quizzes: List<DailyQuiz>,
         todayKey: String = todayDateKey()
     ): List<DailyQuiz> {
         return quizzes
-            .filter { it.publishDateKey < todayKey && it.questions.isNotEmpty() }
-            .sortedWith(compareByDescending<DailyQuiz> { it.publishDateKey }.thenByDescending { it.updatedAt })
+            .filter { it.questions.isNotEmpty() && it.effectiveEndDateKey < todayKey }
+            .sortedWith(
+                compareByDescending<DailyQuiz> { it.effectiveEndDateKey }
+                    .thenByDescending { it.publishDateKey }
+                    .thenByDescending { it.updatedAt }
+            )
     }
 
     /**
-     * Görevin yayın günü geçmiş mi (telafi çözümü mü) kontrol eder.
+     * Görevin yıldızlı bitiş günü geçmiş mi (telafi çözümü mü) kontrol eder.
      */
     fun isQuizLate(
         publishDateKey: String,
         referenceDateKey: String = todayDateKey()
     ): Boolean {
-        return publishDateKey.isNotBlank() && publishDateKey < referenceDateKey
+        return isQuizLate(
+            publishDateKey = publishDateKey,
+            endDateKey = publishDateKey,
+            referenceDateKey = referenceDateKey
+        )
+    }
+
+    fun isQuizLate(
+        publishDateKey: String,
+        endDateKey: String?,
+        referenceDateKey: String = todayDateKey()
+    ): Boolean {
+        val effectiveEnd = resolveEffectiveEndDateKey(publishDateKey, endDateKey)
+        return effectiveEnd.isNotBlank() && effectiveEnd < referenceDateKey
+    }
+
+    fun isQuizLate(
+        quiz: DailyQuiz,
+        referenceDateKey: String = todayDateKey()
+    ): Boolean {
+        return isQuizLate(
+            publishDateKey = quiz.publishDateKey,
+            endDateKey = quiz.effectiveEndDateKey,
+            referenceDateKey = referenceDateKey
+        )
     }
 
     /**
-     * Aynı gün birden fazla görev oluşturulduğunda veli ekranında henüz çözülmemiş
+     * Birden fazla aktif görev bulunduğunda veli ekranında henüz çözülmemiş
      * yıldızlı görevleri her zaman en üstte (en yeni eklenen en başta) sıralar.
      */
     fun sortTodayQuizzesForParent(
@@ -193,7 +301,7 @@ object DailyQuizAnalyticsHelper {
     }
 
     /**
-     * Günü geçmiş ancak öğrenci tarafından henüz çözülmemiş telafi görevlerini
+     * Yıldızlı süresi dolmuş ancak öğrenci tarafından henüz çözülmemiş telafi görevlerini
      * en yeniden eskiye sıralı olarak döndürür.
      */
     fun findMissedPastQuizzes(
@@ -248,8 +356,9 @@ object DailyQuizAnalyticsHelper {
      * kategorisine (+ tam puan bonusu varsa bonus kategorisine) işlenecek StarRewardRecord
      * listesini tek seferde oluşturur.
      *
-     * Kural: Görevin yayın günü geçmişse (telafi çözümü) tüm doğru/yanlış cevaplar
-     * öğrencinin başarı istatistiklerine işlenir; ancak yıldız ve bonus ödülü 0 verilir.
+     * Kural: Görev belirlenen başlangıç–bitiş tarihleri arasında (dahil) çözüldüğünde
+     * soru yıldızları ve varsa tam puan bonusu verilir. Bitiş tarihinden sonra yapılan
+     * çözümler telafi sayılır; başarı istatistiklerine işlenir ancak yıldız ödülü 0 verilir.
      */
     fun buildSubmissionAndStarPlan(
         quiz: DailyQuiz,
@@ -260,7 +369,7 @@ object DailyQuizAnalyticsHelper {
         completedAt: Long = System.currentTimeMillis(),
         referenceDateKey: String = todayDateKey(completedAt)
     ): SubmissionAwardPlan {
-        val isLate = isQuizLate(quiz.publishDateKey, referenceDateKey)
+        val isLate = isQuizLate(quiz, referenceDateKey)
         val questionById = quiz.questions.associateBy { it.id }
         val normalizedAnswers = answers.distinctBy { it.questionId }.map { rec ->
             val q = questionById[rec.questionId]

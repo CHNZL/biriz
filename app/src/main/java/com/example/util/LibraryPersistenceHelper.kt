@@ -539,17 +539,19 @@ object LibraryPersistenceHelper {
 
         relatedRecords.forEach { rec ->
             affectedStudentIds.add(rec.studentId)
-            val stars = if (rec.earnedStars > 0) rec.earnedStars else calculateReadingStars(rec.pageCount)
+            val stars = rec.earnedStars.coerceAtLeast(0)
             revokedStars += stars
 
-            val matchingStar = starRecords.firstOrNull { sr ->
-                !starIdsToRemove.contains(sr.id) &&
-                sr.studentId == rec.studentId &&
-                sr.categoryId == "cat_kitap_kurdu" &&
-                (sr.note.contains(bookName, ignoreCase = true) || Math.abs(sr.timestamp - rec.endDate) < 60000L)
-            }
-            if (matchingStar != null) {
-                starIdsToRemove.add(matchingStar.id)
+            if (stars > 0) {
+                val matchingStar = starRecords.firstOrNull { sr ->
+                    !starIdsToRemove.contains(sr.id) &&
+                    sr.studentId == rec.studentId &&
+                    sr.categoryId == "cat_kitap_kurdu" &&
+                    (sr.note.contains(bookName, ignoreCase = true) || Math.abs(sr.timestamp - rec.endDate) < 60000L)
+                }
+                if (matchingStar != null) {
+                    starIdsToRemove.add(matchingStar.id)
+                }
             }
         }
 
@@ -611,7 +613,7 @@ object LibraryPersistenceHelper {
 
         val readingStarIds = starRecords.filter { it.categoryId == "cat_kitap_kurdu" }.map { it.id }.toSet()
         val revokedStars = starRecords.filter { it.id in readingStarIds }.sumOf { it.starCount }
-            .coerceAtLeast(records.sumOf { if (it.earnedStars > 0) it.earnedStars else calculateReadingStars(it.pageCount) })
+            .coerceAtLeast(records.sumOf { it.earnedStars.coerceAtLeast(0) })
         val affectedStudents = records.map { it.studentId }.toSet().size
 
         // 1. Yerel tercihleri sıfırla (boş dizi yazarak senkron durumunu koru)
@@ -656,7 +658,7 @@ object LibraryPersistenceHelper {
         val starRecords = StarRewardPersistenceHelper.loadStarRecords(context, classRoomId)
         val readingStarIds = starRecords.filter { it.categoryId == "cat_kitap_kurdu" }.map { it.id }.toSet()
         val revokedStars = starRecords.filter { it.id in readingStarIds }.sumOf { it.starCount }
-            .coerceAtLeast(records.sumOf { if (it.earnedStars > 0) it.earnedStars else calculateReadingStars(it.pageCount) })
+            .coerceAtLeast(records.sumOf { it.earnedStars.coerceAtLeast(0) })
         val affectedStudents = records.map { it.studentId }.toSet().size
 
         // 1. Yerel okuma kayıtlarını sıfırla
@@ -903,8 +905,8 @@ object LibraryPersistenceHelper {
         }
 
         var revokedStars = 0
-        if (record != null) {
-            revokedStars = if (record.earnedStars > 0) record.earnedStars else calculateReadingStars(record.pageCount)
+        if (record != null && record.earnedStars > 0) {
+            revokedStars = record.earnedStars
             val starRecords = StarRewardPersistenceHelper.loadStarRecords(context, classRoomId)
             val matching = starRecords.firstOrNull { sr ->
                 sr.studentId == record.studentId &&
@@ -1005,7 +1007,46 @@ object LibraryPersistenceHelper {
     }
 
     /**
-     * Kitap İade Alma & Otomatik Motivasyon Yıldızı Verme
+     * Bir öğrencinin belirli bir kitabı daha önce kaç kez okuyup tamamladığını döndürür.
+     * Hem kitap ID'sine hem de Türkçe büyük/küçük harf duyarsız kitap adına göre eşleştirme yapar.
+     */
+    fun countPreviousReadsForBook(
+        records: List<ReadingRecord>,
+        studentId: String,
+        bookId: String? = null,
+        bookName: String = ""
+    ): Int {
+        val cleanStudentId = studentId.trim()
+        if (cleanStudentId.isBlank()) return 0
+        val cleanBookId = bookId?.trim().orEmpty()
+        val normalizedBookName = TurkishTextHelper.toTurkishUpperCase(bookName.trim())
+        if (cleanBookId.isBlank() && normalizedBookName.isBlank()) return 0
+
+        return records.count { rec ->
+            if (rec.studentId.trim() != cleanStudentId) return@count false
+            val idMatches = cleanBookId.isNotBlank() && rec.bookId.trim() == cleanBookId
+            val nameMatches = normalizedBookName.isNotBlank() &&
+                TurkishTextHelper.toTurkishUpperCase(rec.bookName.trim()) == normalizedBookName
+            idMatches || nameMatches
+        }
+    }
+
+    /**
+     * Bir öğrencinin ilgili kitabı daha önce en az bir kez tamamlayıp tamamlamadığını döndürür.
+     * Kural: Çocuk sevdiği bir kitabı dilediği kadar tekrar okuyabilir; ancak Kitap Kurdu
+     * yıldız ödülü her kitapta yalnızca İLK okumada verilir (2, 3, 4... okumalarda 0 ⭐).
+     */
+    fun hasStudentPreviouslyReadBook(
+        records: List<ReadingRecord>,
+        studentId: String,
+        bookId: String? = null,
+        bookName: String = ""
+    ): Boolean = countPreviousReadsForBook(records, studentId, bookId, bookName) > 0
+
+    /**
+     * Kitap İade Alma & İlk Okumada Otomatik Motivasyon Yıldızı Verme.
+     * Öğrenci bu kitabı daha önce en az 1 kez okuduysa iade ve okuma kaydı eklenir,
+     * ancak tekrar okumaya yıldız ödülü verilmez (0 ⭐).
      */
     fun returnBook(
         context: Context,
@@ -1018,7 +1059,7 @@ object LibraryPersistenceHelper {
     ): Int {
         val currentBooks = loadBooks(context, classRoomId).toMutableList()
         val currentRecords = loadReadingRecords(context, classRoomId).toMutableList()
-        var starsEarned = 1
+        var starsEarned = 0
 
         val bookIndex = currentBooks.indexOfFirst { it.id == bookId }
         if (bookIndex != -1) {
@@ -1027,21 +1068,30 @@ object LibraryPersistenceHelper {
             val realStartDate = if (startDate > 0) startDate else (matchingAssignment?.assignmentDate ?: book.assignmentDate ?: (returnDate - 86400000L * 3))
             val realStudentName = studentName ?: matchingAssignment?.studentName ?: book.currentStudentName ?: "Öğrenci"
 
-            starsEarned = calculateReadingStars(book.pageCount)
-            val starRecord = StarRewardRecord(
-                id = UUID.randomUUID().toString(),
-                classId = classRoomId,
+            val alreadyReadBefore = hasStudentPreviouslyReadBook(
+                records = currentRecords,
                 studentId = studentId,
-                studentName = realStudentName,
-                studentNumber = "",
-                categoryId = "cat_kitap_kurdu",
-                categoryName = "Kitap Kurdu 📚",
-                starCount = starsEarned,
-                note = "${book.name} okundu (${book.pageCount} sayfa)",
-                isLuckyBonus = false,
-                timestamp = returnDate
+                bookId = book.id,
+                bookName = book.name
             )
-            StarRewardPersistenceHelper.addStarRecord(context, classRoomId, starRecord)
+            starsEarned = if (alreadyReadBefore) 0 else calculateReadingStars(book.pageCount)
+
+            if (starsEarned > 0) {
+                val starRecord = StarRewardRecord(
+                    id = UUID.randomUUID().toString(),
+                    classId = classRoomId,
+                    studentId = studentId,
+                    studentName = realStudentName,
+                    studentNumber = "",
+                    categoryId = "cat_kitap_kurdu",
+                    categoryName = "Kitap Kurdu 📚",
+                    starCount = starsEarned,
+                    note = "${book.name} okundu (${book.pageCount} sayfa)",
+                    isLuckyBonus = false,
+                    timestamp = returnDate
+                )
+                StarRewardPersistenceHelper.addStarRecord(context, classRoomId, starRecord)
+            }
 
             val readingRecord = ReadingRecord(
                 id = UUID.randomUUID().toString(),
@@ -1101,7 +1151,9 @@ object LibraryPersistenceHelper {
         val studentId: String,
         val studentName: String,
         val studentNumber: String,
-        val startDate: Long
+        val startDate: Long,
+        val alreadyReadBefore: Boolean = false,
+        val starsToAward: Int = 0
     )
 
     data class BatchReturnPlan(
@@ -1109,7 +1161,8 @@ object LibraryPersistenceHelper {
         val remainingAssignments: List<ActiveAssignment>,
         val nextBookStatus: String,
         val starsPerStudent: Int,
-        val totalStarsAwarded: Int
+        val totalStarsAwarded: Int,
+        val repeatReadCount: Int = 0
     )
 
     data class BatchReturnResult(
@@ -1117,19 +1170,23 @@ object LibraryPersistenceHelper {
         val starsPerStudent: Int,
         val totalStarsAwarded: Int,
         val remainingReaderCount: Int,
-        val returnedStudentNames: List<String>
+        val returnedStudentNames: List<String>,
+        val repeatReadCount: Int = 0,
+        val firstTimeReadCount: Int = returnedCount - repeatReadCount
     )
 
     /**
      * Bir kitabı seçili birden fazla öğrenciden (veya okuyan tüm öğrencilerden)
      * aynı iade tarihinde toplu olarak iade alma planını saf iş mantığıyla hesaplar.
-     * Her öğrencinin kendi ödünç alma başlangıç tarihini korur.
+     * Her öğrencinin kendi ödünç alma başlangıç tarihini korur ve daha önce bu kitabı
+     * okuyan öğrencilere tekrar yıldız vermemek için 0 ⭐ olarak planlar.
      */
     fun buildBatchReturnPlan(
         book: Book,
         selectedStudentIds: Set<String>,
         studentsById: Map<String, Student> = emptyMap(),
-        returnDate: Long = System.currentTimeMillis()
+        returnDate: Long = System.currentTimeMillis(),
+        existingRecords: List<ReadingRecord> = emptyList()
     ): BatchReturnPlan {
         val effectiveAssignments: List<ActiveAssignment> = when {
             book.activeAssignments.isNotEmpty() -> book.activeAssignments
@@ -1156,31 +1213,42 @@ object LibraryPersistenceHelper {
                 } else {
                     book.assignmentDate ?: (returnDate - 86400000L * 3)
                 }
+                val alreadyReadBefore = hasStudentPreviouslyReadBook(
+                    records = existingRecords,
+                    studentId = assignment.studentId,
+                    bookId = book.id,
+                    bookName = book.name
+                )
                 BatchReturnEntry(
                     studentId = assignment.studentId,
                     studentName = assignment.studentName.ifBlank { student?.fullName ?: "Öğrenci" },
                     studentNumber = student?.studentNumber.orEmpty(),
-                    startDate = resolvedStart
+                    startDate = resolvedStart,
+                    alreadyReadBefore = alreadyReadBefore,
+                    starsToAward = if (alreadyReadBefore) 0 else starsPerStudent
                 )
             }
 
         val returnedIds = entriesToReturn.map { it.studentId }.toSet()
         val remainingAssignments = effectiveAssignments.filterNot { it.studentId in returnedIds }
         val nextStatus = if (remainingAssignments.isEmpty()) "Rafta" else "Okunuyor"
+        val repeatReadCount = entriesToReturn.count { it.alreadyReadBefore }
+        val totalStarsAwarded = entriesToReturn.sumOf { it.starsToAward }
 
         return BatchReturnPlan(
             entriesToReturn = entriesToReturn,
             remainingAssignments = remainingAssignments,
             nextBookStatus = nextStatus,
             starsPerStudent = starsPerStudent,
-            totalStarsAwarded = entriesToReturn.size * starsPerStudent
+            totalStarsAwarded = totalStarsAwarded,
+            repeatReadCount = repeatReadCount
         )
     }
 
     /**
      * Seçili bir veya birden fazla öğrenciden kitabı tek işlemde iade alır,
-     * her öğrenci için kendi başlangıç tarihini koruyarak okuma kaydı ve yıldız ödülü ekler,
-     * kitap ve okuma listesini tek seferde günceller.
+     * her öğrenci için kendi başlangıç tarihini koruyarak okuma kaydı ekler ve yalnızca
+     * ilk okumada yıldız ödülü verir (tekrar okumalarda 0 ⭐).
      */
     fun returnBookForStudents(
         context: Context,
@@ -1197,36 +1265,39 @@ object LibraryPersistenceHelper {
         }
 
         val book = currentBooks[bookIndex]
+        val currentRecords = loadReadingRecords(context, classRoomId).toMutableList()
         val studentsById = students.associateBy { it.id }
         val plan = buildBatchReturnPlan(
             book = book,
             selectedStudentIds = selectedStudentIds,
             studentsById = studentsById,
-            returnDate = returnDate
+            returnDate = returnDate,
+            existingRecords = currentRecords
         )
         if (plan.entriesToReturn.isEmpty()) {
             return BatchReturnResult(0, plan.starsPerStudent, 0, plan.remainingAssignments.size, emptyList())
         }
 
-        val currentRecords = loadReadingRecords(context, classRoomId).toMutableList()
         val teacherUid = Firebase.auth.currentUser?.uid ?: ""
         val nowMs = System.currentTimeMillis()
 
         plan.entriesToReturn.forEachIndexed { index, entry ->
-            val starRecord = StarRewardRecord(
-                id = UUID.randomUUID().toString(),
-                classId = classRoomId,
-                studentId = entry.studentId,
-                studentName = entry.studentName,
-                studentNumber = entry.studentNumber,
-                categoryId = "cat_kitap_kurdu",
-                categoryName = "Kitap Kurdu 📚",
-                starCount = plan.starsPerStudent,
-                note = "${book.name} okundu (${book.pageCount} sayfa)",
-                isLuckyBonus = false,
-                timestamp = returnDate
-            )
-            StarRewardPersistenceHelper.addStarRecord(context, classRoomId, starRecord)
+            if (entry.starsToAward > 0) {
+                val starRecord = StarRewardRecord(
+                    id = UUID.randomUUID().toString(),
+                    classId = classRoomId,
+                    studentId = entry.studentId,
+                    studentName = entry.studentName,
+                    studentNumber = entry.studentNumber,
+                    categoryId = "cat_kitap_kurdu",
+                    categoryName = "Kitap Kurdu 📚",
+                    starCount = entry.starsToAward,
+                    note = "${book.name} okundu (${book.pageCount} sayfa)",
+                    isLuckyBonus = false,
+                    timestamp = returnDate
+                )
+                StarRewardPersistenceHelper.addStarRecord(context, classRoomId, starRecord)
+            }
 
             val readingRecord = ReadingRecord(
                 id = UUID.randomUUID().toString(),
@@ -1238,7 +1309,7 @@ object LibraryPersistenceHelper {
                 studentNumber = entry.studentNumber,
                 startDate = entry.startDate,
                 endDate = returnDate,
-                earnedStars = plan.starsPerStudent,
+                earnedStars = entry.starsToAward,
                 teacherUid = teacherUid,
                 createdAt = nowMs + index
             )
@@ -1265,7 +1336,9 @@ object LibraryPersistenceHelper {
             starsPerStudent = plan.starsPerStudent,
             totalStarsAwarded = plan.totalStarsAwarded,
             remainingReaderCount = plan.remainingAssignments.size,
-            returnedStudentNames = plan.entriesToReturn.map { it.studentName }
+            returnedStudentNames = plan.entriesToReturn.map { it.studentName },
+            repeatReadCount = plan.repeatReadCount,
+            firstTimeReadCount = plan.entriesToReturn.size - plan.repeatReadCount
         )
     }
 
@@ -1303,7 +1376,8 @@ object LibraryPersistenceHelper {
     }
 
     /**
-     * "Tüm Sınıf Okudu" Toplu Eylemi
+     * "Tüm Sınıf Okudu" Toplu Eylemi.
+     * Kitabı daha önce okumuş öğrencilerin okuma kaydı eklenir ancak tekrar yıldız verilmez (0 ⭐).
      */
     fun recordClassRead(
         context: Context,
@@ -1315,23 +1389,33 @@ object LibraryPersistenceHelper {
         val books = loadBooks(context, classId)
         val book = books.firstOrNull { it.id == bookId } ?: return loadReadingRecords(context, classId)
         val currentRecords = loadReadingRecords(context, classId).toMutableList()
-        val stars = calculateReadingStars(book.pageCount)
+        val baseStars = calculateReadingStars(book.pageCount)
 
         students.forEach { s ->
-            val starRecord = StarRewardRecord(
-                id = UUID.randomUUID().toString(),
-                classId = classId,
+            val alreadyReadBefore = hasStudentPreviouslyReadBook(
+                records = currentRecords,
                 studentId = s.id,
-                studentName = s.fullName,
-                studentNumber = s.studentNumber,
-                categoryId = "cat_kitap_kurdu",
-                categoryName = "Kitap Kurdu 📚",
-                starCount = stars,
-                note = "${book.name} (Ortak Sınıf Okuması)",
-                isLuckyBonus = false,
-                timestamp = readDate
+                bookId = book.id,
+                bookName = book.name
             )
-            StarRewardPersistenceHelper.addStarRecord(context, classId, starRecord)
+            val earnedStarsForStudent = if (alreadyReadBefore) 0 else baseStars
+
+            if (earnedStarsForStudent > 0) {
+                val starRecord = StarRewardRecord(
+                    id = UUID.randomUUID().toString(),
+                    classId = classId,
+                    studentId = s.id,
+                    studentName = s.fullName,
+                    studentNumber = s.studentNumber,
+                    categoryId = "cat_kitap_kurdu",
+                    categoryName = "Kitap Kurdu 📚",
+                    starCount = earnedStarsForStudent,
+                    note = "${book.name} (Ortak Sınıf Okuması)",
+                    isLuckyBonus = false,
+                    timestamp = readDate
+                )
+                StarRewardPersistenceHelper.addStarRecord(context, classId, starRecord)
+            }
 
             currentRecords.add(
                 0,
@@ -1345,7 +1429,7 @@ object LibraryPersistenceHelper {
                     studentNumber = s.studentNumber,
                     startDate = readDate - 86400000L * 7,
                     endDate = readDate,
-                    earnedStars = stars,
+                    earnedStars = earnedStarsForStudent,
                     teacherUid = Firebase.auth.currentUser?.uid ?: "",
                     createdAt = System.currentTimeMillis()
                 )
@@ -1654,11 +1738,17 @@ object LibraryPersistenceHelper {
         val appCtx = context.applicationContext ?: context
         return FirestoreListenerHub.subscribe(
             key = "books:$classId",
+            keepAliveMs = FirestoreListenerHub.DEFAULT_SCREEN_KEEP_ALIVE_MS,
             createUpstream = { dispatch ->
                 try {
                     db.collection("classrooms").document(classId).collection("library_books")
                         .addSnapshotListener { snapshot, error ->
-                            if (error != null || snapshot == null) return@addSnapshotListener
+                            if (error != null || snapshot == null) {
+                                if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
+                                    FirestoreQuotaGuard.recordQuotaExceeded("books:$classId")
+                                }
+                                return@addSnapshotListener
+                            }
                             try {
                                 val knownUserIds = getUserAddedBookIds(appCtx, classId)
                                 val rawDocs = mutableListOf<Pair<Book, Boolean>>()
@@ -1772,11 +1862,17 @@ object LibraryPersistenceHelper {
         val appCtx = context.applicationContext ?: context
         return FirestoreListenerHub.subscribe(
             key = "reading:$classId",
+            keepAliveMs = FirestoreListenerHub.DEFAULT_SCREEN_KEEP_ALIVE_MS,
             createUpstream = { dispatch ->
                 try {
                     db.collection("classrooms").document(classId).collection("reading_records")
                         .addSnapshotListener { snapshot, error ->
-                            if (error != null || snapshot == null) return@addSnapshotListener
+                            if (error != null || snapshot == null) {
+                                if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
+                                    FirestoreQuotaGuard.recordQuotaExceeded("reading:$classId")
+                                }
+                                return@addSnapshotListener
+                            }
                             try {
                                 val knownUserIds = getUserAddedBookIds(appCtx, classId)
                                 val validBookIds = loadBooks(appCtx, classId).map { it.id }.toSet()

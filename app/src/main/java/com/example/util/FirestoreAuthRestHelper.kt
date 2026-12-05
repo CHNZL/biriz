@@ -40,10 +40,10 @@ object FirestoreAuthRestHelper {
 
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(4, TimeUnit.SECONDS)
-            .readTimeout(5, TimeUnit.SECONDS)
-            .writeTimeout(4, TimeUnit.SECONDS)
-            .callTimeout(7, TimeUnit.SECONDS)
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .writeTimeout(6, TimeUnit.SECONDS)
+            .callTimeout(12, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .build()
     }
@@ -103,10 +103,24 @@ object FirestoreAuthRestHelper {
             }
         }
 
-        val first = doRequest(bearerToken)
+        val first = try {
+            doRequest(bearerToken)
+        } catch (e: Exception) {
+            // Geçici ağ dalgalanmalarında kısa gecikme ile 1 kez daha dene
+            try { Thread.sleep(350L) } catch (_: InterruptedException) {}
+            doRequest(bearerToken)
+        }
+        if (FirestoreQuotaGuard.isQuotaHttpCode(first.first)) {
+            FirestoreQuotaGuard.recordQuotaExceeded("REST-GET-429")
+            return first
+        }
         // Süresi dolmuş ID token yüzünden 401 alınırsa yalnızca API key ile bir kez tekrar dene
         if (first.first == 401 && !bearerToken.isNullOrBlank()) {
             return doRequest(null)
+        }
+        if (first.first >= 500) {
+            try { Thread.sleep(350L) } catch (_: InterruptedException) {}
+            return doRequest(bearerToken)
         }
         return first
     }
@@ -126,9 +140,57 @@ object FirestoreAuthRestHelper {
             }
         }
 
-        val first = doRequest(bearerToken)
+        val first = try {
+            doRequest(bearerToken)
+        } catch (e: Exception) {
+            try { Thread.sleep(350L) } catch (_: InterruptedException) {}
+            doRequest(bearerToken)
+        }
+        if (FirestoreQuotaGuard.isQuotaHttpCode(first.first)) {
+            FirestoreQuotaGuard.recordQuotaExceeded("REST-POST-429")
+            return first
+        }
         if (first.first == 401 && !bearerToken.isNullOrBlank()) {
             return doRequest(null)
+        }
+        if (first.first >= 500) {
+            try { Thread.sleep(350L) } catch (_: InterruptedException) {}
+            return doRequest(bearerToken)
+        }
+        return first
+    }
+
+    private fun executePatchJson(url: String, jsonBody: String, bearerToken: String?): Pair<Int, String> {
+        val mediaType = "application/json; charset=utf-8".toMediaType()
+        fun doRequest(token: String?): Pair<Int, String> {
+            val builder = Request.Builder()
+                .url(url)
+                .patch(jsonBody.toRequestBody(mediaType))
+                .header("Accept", "application/json")
+            if (!token.isNullOrBlank()) {
+                builder.header("Authorization", "Bearer $token")
+            }
+            httpClient.newCall(builder.build()).execute().use { resp ->
+                return Pair(resp.code, resp.body?.string().orEmpty())
+            }
+        }
+
+        val first = try {
+            doRequest(bearerToken)
+        } catch (e: Exception) {
+            try { Thread.sleep(350L) } catch (_: InterruptedException) {}
+            doRequest(bearerToken)
+        }
+        if (FirestoreQuotaGuard.isQuotaHttpCode(first.first)) {
+            FirestoreQuotaGuard.recordQuotaExceeded("REST-PATCH-429")
+            return first
+        }
+        if (first.first == 401 && !bearerToken.isNullOrBlank()) {
+            return doRequest(null)
+        }
+        if (first.first >= 500) {
+            try { Thread.sleep(350L) } catch (_: InterruptedException) {}
+            return doRequest(bearerToken)
         }
         return first
     }
@@ -564,4 +626,116 @@ object FirestoreAuthRestHelper {
 
         if (pairs.isNotEmpty()) RestFetchResult.Found(pairs) else RestFetchResult.NotFound
     }
+
+    // ---- Genel Amaçlı Alt Koleksiyon & Belge REST Yardımcıları (Günün Soruları Çift Kanallı Senkronizasyon) ----
+
+    suspend fun fetchSubcollectionDocuments(
+        context: Context,
+        pathSegments: List<String>,
+        pageSize: Int = 100,
+        maxPages: Int = 5,
+        bearerToken: String? = null
+    ): RestFetchResult<List<JSONObject>> = withContext(Dispatchers.IO) {
+        val cfg = resolveConfig(context) ?: return@withContext RestFetchResult.Error(0, "config_missing")
+        val baseUrl = buildDocumentUrl(cfg, pathSegments)
+        val collected = mutableListOf<JSONObject>()
+        var pageToken: String? = null
+        var pagesFetched = 0
+
+        try {
+            while (pagesFetched < maxPages) {
+                val url = buildString {
+                    append(baseUrl)
+                    append("&pageSize=").append(pageSize.coerceIn(1, 300))
+                    if (!pageToken.isNullOrBlank()) {
+                        append("&pageToken=").append(Uri.encode(pageToken))
+                    }
+                }
+                val (code, body) = executeGet(url, bearerToken)
+                if (code == 404) {
+                    return@withContext if (collected.isEmpty()) RestFetchResult.NotFound else RestFetchResult.Found(collected)
+                }
+                if (code !in 200..299) {
+                    Log.w(TAG, "fetchSubcollectionDocuments(${pathSegments.joinToString("/")}) HTTP $code")
+                    return@withContext if (collected.isNotEmpty()) {
+                        RestFetchResult.Found(collected)
+                    } else {
+                        RestFetchResult.Error(code, body.take(180))
+                    }
+                }
+                val root = JSONObject(body)
+                val docsArr = root.optJSONArray("documents")
+                if (docsArr != null) {
+                    for (i in 0 until docsArr.length()) {
+                        docsArr.optJSONObject(i)?.let { collected.add(it) }
+                    }
+                }
+                val nextToken = root.optString("nextPageToken", "").trim()
+                pagesFetched += 1
+                if (nextToken.isBlank()) break
+                pageToken = nextToken
+            }
+            RestFetchResult.Found(collected)
+        } catch (e: Exception) {
+            Log.w(TAG, "fetchSubcollectionDocuments network error: ${e.message}")
+            if (collected.isNotEmpty()) RestFetchResult.Found(collected)
+            else RestFetchResult.Error(0, e.message ?: "network_error")
+        }
+    }
+
+    suspend fun fetchDocumentRawJson(
+        context: Context,
+        pathSegments: List<String>,
+        bearerToken: String? = null
+    ): RestFetchResult<JSONObject> = withContext(Dispatchers.IO) {
+        val cfg = resolveConfig(context) ?: return@withContext RestFetchResult.Error(0, "config_missing")
+        val url = buildDocumentUrl(cfg, pathSegments)
+        try {
+            val (code, body) = executeGet(url, bearerToken)
+            when {
+                code == 404 -> RestFetchResult.NotFound
+                code in 200..299 -> RestFetchResult.Found(JSONObject(body))
+                else -> {
+                    Log.w(TAG, "fetchDocumentRawJson(${pathSegments.joinToString("/")}) HTTP $code")
+                    RestFetchResult.Error(code, body.take(180))
+                }
+            }
+        } catch (e: Exception) {
+            RestFetchResult.Error(0, e.message ?: "network_error")
+        }
+    }
+
+    suspend fun patchDocumentFields(
+        context: Context,
+        pathSegments: List<String>,
+        fieldsJson: JSONObject,
+        updateMaskFieldPaths: List<String>,
+        bearerToken: String? = null
+    ): RestFetchResult<Unit> = withContext(Dispatchers.IO) {
+        val cfg = resolveConfig(context) ?: return@withContext RestFetchResult.Error(0, "config_missing")
+        val baseUrl = buildDocumentUrl(cfg, pathSegments)
+        val url = buildString {
+            append(baseUrl)
+            updateMaskFieldPaths.filter { it.isNotBlank() }.forEach { fp ->
+                append("&updateMask.fieldPaths=").append(Uri.encode(fp))
+            }
+        }
+        val payload = JSONObject().put("fields", fieldsJson).toString()
+        try {
+            val (code, body) = executePatchJson(url, payload, bearerToken)
+            if (code in 200..299) {
+                RestFetchResult.Found(Unit)
+            } else {
+                Log.w(TAG, "patchDocumentFields(${pathSegments.joinToString("/")}) HTTP $code: ${body.take(180)}")
+                RestFetchResult.Error(code, body.take(180))
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "patchDocumentFields network error: ${e.message}")
+            RestFetchResult.Error(0, e.message ?: "network_error")
+        }
+    }
+
+    fun restStringValue(value: String): JSONObject = JSONObject().put("stringValue", value)
+    fun restBoolValue(value: Boolean): JSONObject = JSONObject().put("booleanValue", value)
+    fun restIntValue(value: Long): JSONObject = JSONObject().put("integerValue", value.toString())
 }

@@ -277,6 +277,14 @@ object LibraryRequestPersistenceHelper {
         }
 
         val nowMs = System.currentTimeMillis()
+        val existingRecords = LibraryPersistenceHelper.loadReadingRecords(context, classId)
+        val alreadyReadBefore = LibraryPersistenceHelper.hasStudentPreviouslyReadBook(
+            records = existingRecords,
+            studentId = student.id,
+            bookId = validation.matchedExistingBook?.id,
+            bookName = validation.resolvedBookName
+        )
+        val previewStars = if (alreadyReadBefore) 0 else LibraryPersistenceHelper.calculateReadingStars(validation.resolvedPageCount)
         val request = LibraryBookRequest(
             id = "lreq_${UUID.randomUUID()}",
             classId = classId,
@@ -293,7 +301,7 @@ object LibraryRequestPersistenceHelper {
             pageCount = validation.resolvedPageCount,
             startDate = startDateMs,
             endDate = null,
-            earnedStarsPreview = LibraryPersistenceHelper.calculateReadingStars(validation.resolvedPageCount),
+            earnedStarsPreview = previewStars,
             rejectionReason = "",
             createdAt = nowMs,
             reviewedAt = null,
@@ -304,9 +312,15 @@ object LibraryRequestPersistenceHelper {
         saveRequestsLocalOnly(context, classId, updatedList)
         uploadRequestToFirestore(context, classId, request)
 
+        val submitMsg = if (alreadyReadBefore) {
+            "📚 Tekrar okuma talebiniz öğretmeninize gönderildi (yıldız yalnızca ilk okumada verilir • 0 ⭐)."
+        } else {
+            "📚 Kitap talebiniz öğretmeninize gönderildi. Onaylandığında okuma kaydınız başlayacaktır."
+        }
         return LibraryRequestActionResult(
             success = true,
-            message = "📚 Kitap talebiniz öğretmeninize gönderildi. Onaylandığında okuma kaydınız başlayacaktır.",
+            message = submitMsg,
+            earnedStars = previewStars,
             request = request
         )
     }
@@ -338,7 +352,14 @@ object LibraryRequestPersistenceHelper {
 
         val nowMs = System.currentTimeMillis()
         val resolvedStartMs = if (startDateMs > 0L) startDateMs else endDateMs
-        val expectedStars = LibraryPersistenceHelper.calculateReadingStars(book.pageCount)
+        val existingRecords = LibraryPersistenceHelper.loadReadingRecords(context, classId)
+        val alreadyReadBefore = LibraryPersistenceHelper.hasStudentPreviouslyReadBook(
+            records = existingRecords,
+            studentId = student.id,
+            bookId = book.id,
+            bookName = book.name
+        )
+        val expectedStars = if (alreadyReadBefore) 0 else LibraryPersistenceHelper.calculateReadingStars(book.pageCount)
         val request = LibraryBookRequest(
             id = "lreq_${UUID.randomUUID()}",
             classId = classId,
@@ -366,9 +387,14 @@ object LibraryRequestPersistenceHelper {
         saveRequestsLocalOnly(context, classId, updatedList)
         uploadRequestToFirestore(context, classId, request)
 
+        val finishSubmitMsg = if (alreadyReadBefore) {
+            "🏁 Tekrar okuma bitirme talebiniz öğretmeninize gönderildi (tekrar okumada yıldız eklenmez • 0 ⭐)."
+        } else {
+            "🏁 Kitap bitirme talebiniz öğretmeninize gönderildi."
+        }
         return LibraryRequestActionResult(
             success = true,
-            message = "🏁 Kitap bitirme talebiniz öğretmeninize gönderildi.",
+            message = finishSubmitMsg,
             earnedStars = expectedStars,
             request = request
         )
@@ -378,7 +404,7 @@ object LibraryRequestPersistenceHelper {
      * Öğretmen talebi onaylar:
      * - START_BOOK: Kitap kütüphanede yoksa ekler + öğrencinin belirttiği başlama tarihinde ödünç başlatır;
      *               kütüphanede varsa o kitabı öğrencinin belirttiği başlama tarihinde ödünç başlatır.
-     * - FINISH_BOOK: Kitabı öğrenciden iade alır, okuma geçmişine kaydeder ve Kitap Kurdu yıldızını verir.
+     * - FINISH_BOOK: Kitabı öğrenciden iade alır, okuma geçmişine kaydeder ve yalnızca ilk okumada Kitap Kurdu yıldızını verir.
      */
     fun approveRequest(
         context: Context,
@@ -441,22 +467,32 @@ object LibraryRequestPersistenceHelper {
                     resolvedPageCount = createdBook.pageCount
                 }
 
+                val existingRecords = LibraryPersistenceHelper.loadReadingRecords(context, classId)
+                val alreadyReadBefore = LibraryPersistenceHelper.hasStudentPreviouslyReadBook(
+                    records = existingRecords,
+                    studentId = request.studentId,
+                    bookId = resolvedBookId,
+                    bookName = existingBook?.name ?: request.bookName
+                )
+                val previewStars = if (alreadyReadBefore) 0 else LibraryPersistenceHelper.calculateReadingStars(resolvedPageCount)
+
                 val updatedReq = request.copy(
                     status = LibraryRequestStatus.APPROVED,
                     existingBookId = resolvedBookId,
                     pageCount = resolvedPageCount,
-                    earnedStarsPreview = LibraryPersistenceHelper.calculateReadingStars(resolvedPageCount),
+                    earnedStarsPreview = previewStars,
                     reviewedAt = nowMs,
                     reviewedByTeacherUid = teacherUid
                 )
                 persistUpdatedRequest(context, classId, updatedReq)
 
+                val repeatSuffix = if (alreadyReadBefore) " (tekrar okuma • 0 ⭐)" else ""
                 val actionMsg = if (existingBook != null) {
-                    "✅ Onaylandı! \"${request.bookName}\" kitabı $resolvedStudentName için okuma kaydına alındı."
+                    "✅ Onaylandı! \"${request.bookName}\" kitabı $resolvedStudentName için okuma kaydına alındı$repeatSuffix."
                 } else {
-                    "✅ Onaylandı! \"${request.bookName}\" kitaplığa eklendi ve $resolvedStudentName için okuma kaydı başlatıldı."
+                    "✅ Onaylandı! \"${request.bookName}\" kitaplığa eklendi ve $resolvedStudentName için okuma kaydı başlatıldı$repeatSuffix."
                 }
-                LibraryRequestActionResult(true, actionMsg, request = updatedReq)
+                LibraryRequestActionResult(true, actionMsg, earnedStars = previewStars, request = updatedReq)
             }
 
             LibraryRequestType.FINISH_BOOK -> {
@@ -491,9 +527,14 @@ object LibraryRequestPersistenceHelper {
                 )
                 persistUpdatedRequest(context, classId, updatedReq)
 
+                val finishMsg = if (earnedStars > 0) {
+                    "🎉 Onaylandı! $resolvedStudentName \"${targetBook.name}\" kitabını tamamladı (+$earnedStars ⭐)."
+                } else {
+                    "✅ Onaylandı! $resolvedStudentName \"${targetBook.name}\" kitabını tekrar tamamladı (yıldız yalnızca ilk okumada verilir • 0 ⭐)."
+                }
                 LibraryRequestActionResult(
                     success = true,
-                    message = "🎉 Onaylandı! $resolvedStudentName \"${targetBook.name}\" kitabını tamamladı (+$earnedStars ⭐).",
+                    message = finishMsg,
                     earnedStars = earnedStars,
                     request = updatedReq
                 )
@@ -606,36 +647,62 @@ object LibraryRequestPersistenceHelper {
     ): ListenerRegistration? {
         if (classId.isBlank() || classId == "default") return null
         val db = getFirestore(context) ?: return null
-        return db.collection("classrooms").document(classId)
-            .collection(COLLECTION_NAME)
-            .addSnapshotListener { snapshot, error ->
-                if (error != null || snapshot == null) return@addSnapshotListener
+        val appCtx = context.applicationContext ?: context
+        return FirestoreListenerHub.subscribe(
+            key = "library_requests:$classId",
+            keepAliveMs = FirestoreListenerHub.DEFAULT_SCREEN_KEEP_ALIVE_MS,
+            createUpstream = { dispatch ->
                 try {
-                    val list = snapshot.documents.mapNotNull { parseDocument(it, classId) }
-                        .distinctBy { it.id }
-                        .sortedByDescending { it.createdAt }
-                    saveRequestsLocalOnly(context, classId, list)
-                    onUpdate(list)
+                    db.collection("classrooms").document(classId)
+                        .collection(COLLECTION_NAME)
+                        .orderBy("createdAt", com.google.firebase.firestore.Query.Direction.DESCENDING)
+                        .limit(100L)
+                        .addSnapshotListener { snapshot, error ->
+                            if (error != null || snapshot == null) {
+                                if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
+                                    FirestoreQuotaGuard.recordQuotaExceeded("library_requests:$classId")
+                                }
+                                return@addSnapshotListener
+                            }
+                            try {
+                                val list = snapshot.documents.mapNotNull { parseDocument(it, classId) }
+                                    .distinctBy { it.id }
+                                    .sortedByDescending { it.createdAt }
+                                saveRequestsLocalOnly(appCtx, classId, list)
+                                dispatch(list)
+                            } catch (e: Exception) {
+                                Log.e(TAG, "Error parsing library requests snapshot", e)
+                            }
+                        }
                 } catch (e: Exception) {
-                    Log.e(TAG, "Error parsing library requests snapshot", e)
+                    Log.e(TAG, "Error subscribing to library requests for $classId", e)
+                    null
                 }
-            }
+            },
+            onUpdate = onUpdate
+        )
     }
 
     suspend fun fetchFirestoreRequestsOnce(
         db: FirebaseFirestore,
-        classId: String
+        classId: String,
+        maxLimit: Long = 25L
     ): List<LibraryBookRequest> {
         if (classId.isBlank() || classId == "default") return emptyList()
         return try {
             val snap = db.collection("classrooms").document(classId)
                 .collection(COLLECTION_NAME)
+                .orderBy("createdAt", com.google.firebase.firestore.Query.Direction.DESCENDING)
+                .limit(maxLimit.coerceAtLeast(1L))
                 .get()
                 .await()
             snap.documents.mapNotNull { parseDocument(it, classId) }
                 .distinctBy { it.id }
                 .sortedByDescending { it.createdAt }
         } catch (e: Exception) {
+            if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                FirestoreQuotaGuard.recordQuotaExceeded("library_requests_once:$classId")
+            }
             Log.e(TAG, "Error fetching library requests once for $classId", e)
             emptyList()
         }

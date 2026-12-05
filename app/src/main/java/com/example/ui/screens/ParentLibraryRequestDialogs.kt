@@ -59,6 +59,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.model.Book
 import com.example.data.model.LibraryBookRequest
+import com.example.data.model.ReadingRecord
 import com.example.data.model.Student
 import com.example.ui.theme.BirizAmber
 import com.example.ui.theme.BirizDarkCardBorder
@@ -98,6 +99,7 @@ private fun parseTurkishDateToMillis(dateStr: String): Long? {
 internal fun ParentAddBookRequestDialog(
     student: Student,
     classBooks: List<Book>,
+    studentRecords: List<ReadingRecord> = emptyList(),
     existingRequests: List<LibraryBookRequest>,
     isDarkTheme: Boolean,
     onDismiss: () -> Unit,
@@ -138,6 +140,14 @@ internal fun ParentAddBookRequestDialog(
 
     val startDateMs = remember(startDateStr) { parseTurkishDateToMillis(startDateStr) }
     val effectivePageCount = matchedBook?.pageCount ?: (pageCountStr.toIntOrNull() ?: 0)
+    val previousReadCount = remember(studentRecords, student.id, matchedBook?.id, matchedBook?.name, bookName) {
+        LibraryPersistenceHelper.countPreviousReadsForBook(
+            records = studentRecords,
+            studentId = student.id,
+            bookId = matchedBook?.id,
+            bookName = matchedBook?.name ?: bookName
+        )
+    }
     val validation = remember(student.id, bookName, author, effectivePageCount, startDateMs, classBooks, existingRequests) {
         if (startDateMs == null) {
             null
@@ -291,10 +301,27 @@ internal fun ParentAddBookRequestDialog(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     bookSuggestions.forEach { suggestedBook ->
+                                        val suggestedPrevCount = LibraryPersistenceHelper.countPreviousReadsForBook(
+                                            records = studentRecords,
+                                            studentId = student.id,
+                                            bookId = suggestedBook.id,
+                                            bookName = suggestedBook.name
+                                        )
                                         Surface(
                                             shape = RoundedCornerShape(10.dp),
-                                            color = if (isDarkTheme) Color(0x300284C7) else Color(0xFFE0F2FE),
-                                            border = BorderStroke(1.dp, if (isDarkTheme) Color(0x5538BDF8) else Color(0xFF7DD3FC)),
+                                            color = if (suggestedPrevCount > 0) {
+                                                if (isDarkTheme) Color(0x30D97706) else Color(0xFFFFF7ED)
+                                            } else {
+                                                if (isDarkTheme) Color(0x300284C7) else Color(0xFFE0F2FE)
+                                            },
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (suggestedPrevCount > 0) {
+                                                    if (isDarkTheme) Color(0x66F59E0B) else Color(0xFFFDBA74)
+                                                } else {
+                                                    if (isDarkTheme) Color(0x5538BDF8) else Color(0xFF7DD3FC)
+                                                }
+                                            ),
                                             modifier = Modifier.clickable {
                                                 bookName = suggestedBook.name
                                                 author = suggestedBook.author
@@ -302,10 +329,18 @@ internal fun ParentAddBookRequestDialog(
                                             }
                                         ) {
                                             Text(
-                                                text = "💡 ${suggestedBook.name} • ${suggestedBook.pageCount} s.",
+                                                text = if (suggestedPrevCount > 0) {
+                                                    "🔁 ${suggestedBook.name} • ${suggestedBook.pageCount} s. (Okudu)"
+                                                } else {
+                                                    "💡 ${suggestedBook.name} • ${suggestedBook.pageCount} s."
+                                                },
                                                 fontSize = 11.5.sp,
                                                 fontWeight = FontWeight.SemiBold,
-                                                color = if (isDarkTheme) Color(0xFF7DD3FC) else Color(0xFF0369A1),
+                                                color = if (suggestedPrevCount > 0) {
+                                                    if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFF9A3412)
+                                                } else {
+                                                    if (isDarkTheme) Color(0xFF7DD3FC) else Color(0xFF0369A1)
+                                                },
                                                 modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
                                             )
                                         }
@@ -390,7 +425,26 @@ internal fun ParentAddBookRequestDialog(
                                     .testTag("parent_book_request_pages_input")
                             )
 
-                            if (effectivePageCount > 0) {
+                            if (previousReadCount > 0) {
+                                Spacer(modifier = Modifier.height(5.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (isDarkTheme) Color(0x30D97706) else Color(0xFFFFF7ED),
+                                    border = BorderStroke(1.dp, if (isDarkTheme) Color(0xFFF59E0B) else Color(0xFFFDBA74)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("parent_add_book_repeat_read_notice")
+                                ) {
+                                    Text(
+                                        text = "🔁 Öğrenciniz bu kitabı daha önce ${previousReadCount} kez okudu. Sevdiği kitabı dilediği kadar tekrar okuyabilir; ancak Kitap Kurdu yıldız ödülü her kitapta yalnızca ilk okumada verilir (2. ve sonraki okumalarda 0 ⭐).",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        lineHeight = 15.sp,
+                                        color = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFF9A3412),
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                                    )
+                                }
+                            } else if (effectivePageCount > 0) {
                                 val stars = LibraryPersistenceHelper.calculateReadingStars(effectivePageCount)
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Surface(
@@ -400,9 +454,10 @@ internal fun ParentAddBookRequestDialog(
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text(
-                                        text = "⭐ Bu kitap tamamlandığında +$stars Kitap Kurdu yıldızı kazandırır.",
+                                        text = "⭐ Bu kitap ilk kez okunup tamamlandığında +$stars Kitap Kurdu yıldızı kazandırır (yıldız her kitapta yalnızca ilk okumada verilir).",
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
+                                        lineHeight = 14.5.sp,
                                         color = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFFB45309),
                                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
                                     )
@@ -559,6 +614,7 @@ internal fun ParentFinishBookRequestDialog(
     student: Student,
     book: Book,
     startDateMs: Long,
+    studentRecords: List<ReadingRecord> = emptyList(),
     existingRequests: List<LibraryBookRequest>,
     isDarkTheme: Boolean,
     onDismiss: () -> Unit,
@@ -581,8 +637,16 @@ internal fun ParentFinishBookRequestDialog(
         }
     }
 
-    val expectedStars = remember(book.pageCount) {
-        LibraryPersistenceHelper.calculateReadingStars(book.pageCount)
+    val previousReadCount = remember(studentRecords, student.id, book.id, book.name) {
+        LibraryPersistenceHelper.countPreviousReadsForBook(
+            records = studentRecords,
+            studentId = student.id,
+            bookId = book.id,
+            bookName = book.name
+        )
+    }
+    val expectedStars = remember(book.pageCount, previousReadCount) {
+        if (previousReadCount > 0) 0 else LibraryPersistenceHelper.calculateReadingStars(book.pageCount)
     }
     val canSubmit = validation?.isValid == true && endDateMs != null
     val primaryText = if (isDarkTheme) BirizDarkTextPrimary else BirizTextPrimary
@@ -681,18 +745,38 @@ internal fun ParentFinishBookRequestDialog(
                                 color = secondaryText
                             )
                             Spacer(modifier = Modifier.height(2.dp))
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = BirizGold.copy(alpha = 0.18f),
-                                border = BorderStroke(0.8.dp, BirizGold)
-                            ) {
-                                Text(
-                                    text = "⭐ Öğretmen onaylayınca +$expectedStars Kitap Kurdu yıldızı eklenecek",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isDarkTheme) Color(0xFFFCD34D) else Color(0xFFB45309),
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
+                            if (previousReadCount > 0) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (isDarkTheme) Color(0x30D97706) else Color(0xFFFFF7ED),
+                                    border = BorderStroke(0.9.dp, if (isDarkTheme) Color(0xFFF59E0B) else Color(0xFFFDBA74)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("parent_finish_book_repeat_read_notice")
+                                ) {
+                                    Text(
+                                        text = "🔁 Öğrenciniz bu kitabı daha önce ${previousReadCount} kez okudu. Tekrar okuma geçmişine işlenir; ancak yıldız ödülü yalnızca ilk okumada verilir (0 ⭐).",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        lineHeight = 14.5.sp,
+                                        color = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFF9A3412),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                    )
+                                }
+                            } else {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = BirizGold.copy(alpha = 0.18f),
+                                    border = BorderStroke(0.8.dp, BirizGold)
+                                ) {
+                                    Text(
+                                        text = "⭐ Öğretmen onaylayınca +$expectedStars Kitap Kurdu yıldızı eklenecek",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isDarkTheme) Color(0xFFFCD34D) else Color(0xFFB45309),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
                             }
                         }
                     }

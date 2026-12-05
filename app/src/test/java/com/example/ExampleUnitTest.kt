@@ -5470,7 +5470,8 @@ class ExampleUnitTest {
         com.example.data.model.DailyQuestionAnswerRecord("q2", "turkce", typedAnswer = "Mehmet Akif", isCorrect = true, earnedStars = 3)
       ),
       parentEmail = "veli1@example.com",
-      parentName = "Veli 1"
+      parentName = "Veli 1",
+      referenceDateKey = "2026-12-01"
     )
     assertEquals("quiz_today_s1", fullPlan.submission.id)
     assertEquals(2, fullPlan.submission.correctCount)
@@ -5492,7 +5493,8 @@ class ExampleUnitTest {
         com.example.data.model.DailyQuestionAnswerRecord("q2", "turkce", typedAnswer = "Mehmet Akif", isCorrect = true, earnedStars = 3)
       ),
       parentEmail = "veli2@example.com",
-      parentName = "Veli 2"
+      parentName = "Veli 2",
+      referenceDateKey = "2026-12-01"
     )
     assertEquals(1, partialPlan.submission.correctCount)
     assertEquals(1, partialPlan.submission.wrongCount)
@@ -6138,9 +6140,328 @@ class ExampleUnitTest {
     assertEquals(1, missed.size)
     assertEquals(yesterdayQuiz.id, missed.first().id)
   }
+
+  @Test
+  fun testLibraryFirstReadOnlyStarRewardPolicy() {
+    val book = com.example.data.model.Book(
+      id = "book_kp",
+      registrationNo = 12,
+      name = "Küçük Prens",
+      author = "Antoine de Saint-Exupéry",
+      pageCount = 120,
+      status = "Okunuyor",
+      activeAssignments = listOf(
+        com.example.data.model.ActiveAssignment(studentId = "stu_1", studentName = "Ali Yılmaz", assignmentDate = 1_700_000_000_000L),
+        com.example.data.model.ActiveAssignment(studentId = "stu_2", studentName = "Zeynep Demir", assignmentDate = 1_700_000_100_000L),
+        com.example.data.model.ActiveAssignment(studentId = "stu_3", studentName = "Ege Kaya", assignmentDate = 1_700_000_200_000L)
+      )
+    )
+    val studentsById = mapOf(
+      "stu_1" to com.example.data.model.Student(id = "stu_1", studentNumber = "1", fullName = "Ali Yılmaz", gender = "Erkek"),
+      "stu_2" to com.example.data.model.Student(id = "stu_2", studentNumber = "2", fullName = "Zeynep Demir", gender = "Kız"),
+      "stu_3" to com.example.data.model.Student(id = "stu_3", studentNumber = "3", fullName = "Ege Kaya", gender = "Erkek")
+    )
+
+    // Ali kitabı ID ile 2 kez, Zeynep ise farklı kitap ID'si ama Türkçe büyük/küçük harfli aynı kitap adıyla 1 kez daha önce okudu.
+    // Ege bu kitabı ilk kez okuyor.
+    val pastRecords = listOf(
+      com.example.data.model.ReadingRecord(
+        id = "rec_1", bookId = "book_kp", bookName = "Küçük Prens", pageCount = 120,
+        studentId = "stu_1", studentName = "Ali Yılmaz", startDate = 1_690_000_000_000L, endDate = 1_690_500_000_000L, earnedStars = 3
+      ),
+      com.example.data.model.ReadingRecord(
+        id = "rec_2", bookId = "book_kp", bookName = "Küçük Prens", pageCount = 120,
+        studentId = "stu_1", studentName = "Ali Yılmaz", startDate = 1_695_000_000_000L, endDate = 1_695_500_000_000L, earnedStars = 0
+      ),
+      com.example.data.model.ReadingRecord(
+        id = "rec_3", bookId = "old_copy_id", bookName = "küçük prens", pageCount = 120,
+        studentId = "stu_2", studentName = "Zeynep Demir", startDate = 1_692_000_000_000L, endDate = 1_692_500_000_000L, earnedStars = 3
+      )
+    )
+
+    assertEquals(2, com.example.util.LibraryPersistenceHelper.countPreviousReadsForBook(pastRecords, "stu_1", book.id, book.name))
+    assertTrue(com.example.util.LibraryPersistenceHelper.hasStudentPreviouslyReadBook(pastRecords, "stu_1", book.id, book.name))
+    assertEquals(1, com.example.util.LibraryPersistenceHelper.countPreviousReadsForBook(pastRecords, "stu_2", book.id, book.name))
+    assertTrue(com.example.util.LibraryPersistenceHelper.hasStudentPreviouslyReadBook(pastRecords, "stu_2", book.id, book.name))
+    assertEquals(0, com.example.util.LibraryPersistenceHelper.countPreviousReadsForBook(pastRecords, "stu_3", book.id, book.name))
+    assertFalse(com.example.util.LibraryPersistenceHelper.hasStudentPreviouslyReadBook(pastRecords, "stu_3", book.id, book.name))
+
+    val expectedBaseStars = com.example.util.LibraryPersistenceHelper.calculateReadingStars(120)
+    assertTrue(expectedBaseStars > 0)
+
+    val plan = com.example.util.LibraryPersistenceHelper.buildBatchReturnPlan(
+      book = book,
+      selectedStudentIds = setOf("stu_1", "stu_2", "stu_3"),
+      studentsById = studentsById,
+      returnDate = 1_700_500_000_000L,
+      existingRecords = pastRecords
+    )
+
+    assertEquals(3, plan.entriesToReturn.size)
+    assertEquals(2, plan.repeatReadCount)
+    assertEquals(expectedBaseStars, plan.totalStarsAwarded)
+    assertEquals("Rafta", plan.nextBookStatus)
+
+    val aliEntry = plan.entriesToReturn.first { it.studentId == "stu_1" }
+    val zeynepEntry = plan.entriesToReturn.first { it.studentId == "stu_2" }
+    val egeEntry = plan.entriesToReturn.first { it.studentId == "stu_3" }
+
+    assertTrue(aliEntry.alreadyReadBefore)
+    assertEquals(0, aliEntry.starsToAward)
+    assertTrue(zeynepEntry.alreadyReadBefore)
+    assertEquals(0, zeynepEntry.starsToAward)
+    assertFalse(egeEntry.alreadyReadBefore)
+    assertEquals(expectedBaseStars, egeEntry.starsToAward)
+  }
+
+  @Test
+  fun testDailyQuizDateRangeStarWindowAndDeadlineExtension() {
+    val student = com.example.data.model.Student(
+      id = "stu_range_1",
+      studentNumber = "14",
+      fullName = "Ertuğrul Aydın",
+      gender = "Erkek"
+    )
+    val qMat = com.example.data.model.DailyQuizQuestion(
+      id = "q_range_mat",
+      type = com.example.data.model.DailyQuestionType.MULTIPLE_CHOICE,
+      prompt = "12 x 4 = ?",
+      categoryId = "matematik",
+      starReward = 2
+    )
+    val multiDayQuiz = com.example.data.model.DailyQuiz(
+      id = "quiz_range_1",
+      classId = "cls_4d",
+      title = "Hafta Sonu Tekrarı",
+      publishDateKey = "2026-12-05",
+      endDateKey = "2026-12-08",
+      questions = listOf(qMat),
+      bonusEnabled = true,
+      bonusStars = 2
+    )
+    val legacySingleDayQuiz = com.example.data.model.DailyQuiz(
+      id = "quiz_legacy_1",
+      classId = "cls_4d",
+      title = "Eski Tek Günlük Görev",
+      publishDateKey = "2026-12-05",
+      endDateKey = "", // Eski kayıt: bitiş tarihi boş -> başlangıç tarihine eşit sayılır
+      questions = listOf(qMat),
+      bonusEnabled = true,
+      bonusStars = 1
+    )
+
+    // 1. Geriye dönük uyumluluk: endDateKey boşsa effectiveEndDateKey == publishDateKey
+    assertEquals("2026-12-05", legacySingleDayQuiz.effectiveEndDateKey)
+    assertFalse(legacySingleDayQuiz.isMultiDay)
+    assertTrue(multiDayQuiz.isMultiDay)
+    assertEquals("2026-12-08", multiDayQuiz.effectiveEndDateKey)
+
+    // 2. Başlangıçtan önce (12-04): SCHEDULED
+    assertEquals(
+      com.example.util.DailyQuizAnalyticsHelper.QuizLifecycleStatus.SCHEDULED,
+      com.example.util.DailyQuizAnalyticsHelper.getQuizLifecycleStatus(multiDayQuiz, "2026-12-04")
+    )
+    assertTrue(
+      com.example.util.DailyQuizAnalyticsHelper.findActiveTodayQuizzes(listOf(multiDayQuiz), "2026-12-04").isEmpty()
+    )
+
+    // 3. Başlangıç (12-05), ara gün (12-06) ve son gün (12-08) dahil: ACTIVE_TODAY ve yıldızlı!
+    listOf("2026-12-05", "2026-12-06", "2026-12-08").forEach { activeDay ->
+      assertEquals(
+        "Quiz must be ACTIVE_TODAY on $activeDay",
+        com.example.util.DailyQuizAnalyticsHelper.QuizLifecycleStatus.ACTIVE_TODAY,
+        com.example.util.DailyQuizAnalyticsHelper.getQuizLifecycleStatus(multiDayQuiz, activeDay)
+      )
+      assertFalse(
+        "Quiz must NOT be late on $activeDay",
+        com.example.util.DailyQuizAnalyticsHelper.isQuizLate(multiDayQuiz, activeDay)
+      )
+      val plan = com.example.util.DailyQuizAnalyticsHelper.buildSubmissionAndStarPlan(
+        quiz = multiDayQuiz,
+        student = student,
+        answers = listOf(
+          com.example.data.model.DailyQuestionAnswerRecord("q_range_mat", "matematik", isCorrect = true, earnedStars = 2)
+        ),
+        parentEmail = "veli@example.com",
+        parentName = "Veli",
+        referenceDateKey = activeDay
+      )
+      assertFalse(plan.submission.isLateSubmission)
+      assertEquals(2, plan.submission.questionStarsEarned)
+      assertEquals(2, plan.submission.bonusStarsEarned)
+      assertEquals(4, plan.submission.totalStarsEarned)
+      assertEquals(2, plan.starRecords.size)
+    }
+
+    // 4. Bitiş tarihinden sonra (12-09): PAST -> Telafi çözümü, 0 yıldız ama istatistikler tam!
+    assertEquals(
+      com.example.util.DailyQuizAnalyticsHelper.QuizLifecycleStatus.PAST,
+      com.example.util.DailyQuizAnalyticsHelper.getQuizLifecycleStatus(multiDayQuiz, "2026-12-09")
+    )
+    assertTrue(com.example.util.DailyQuizAnalyticsHelper.isQuizLate(multiDayQuiz, "2026-12-09"))
+    val afterDeadlinePlan = com.example.util.DailyQuizAnalyticsHelper.buildSubmissionAndStarPlan(
+      quiz = multiDayQuiz,
+      student = student,
+      answers = listOf(
+        com.example.data.model.DailyQuestionAnswerRecord("q_range_mat", "matematik", isCorrect = true, earnedStars = 2)
+      ),
+      parentEmail = "veli@example.com",
+      parentName = "Veli",
+      referenceDateKey = "2026-12-09"
+    )
+    assertTrue(afterDeadlinePlan.submission.isLateSubmission)
+    assertEquals(0, afterDeadlinePlan.submission.totalStarsEarned)
+    assertTrue(afterDeadlinePlan.starRecords.isEmpty())
+    assertEquals(1, afterDeadlinePlan.submission.correctCount)
+
+    // 5. Süresi dolmuş (legacy 12-05) bir etkinliğin bitiş süresi öğretmen tarafından 12-07'ye uzatıldığında
+    // 12-06 tarihinde yeniden aktif yıldızlı görevlere döner ve çözmeyen öğrenciler yıldız kazanabilir!
+    assertTrue(
+      com.example.util.DailyQuizAnalyticsHelper.findActiveTodayQuizzes(listOf(legacySingleDayQuiz), "2026-12-06").isEmpty()
+    )
+    assertEquals(
+      1,
+      com.example.util.DailyQuizAnalyticsHelper.findPastPublishedQuizzes(listOf(legacySingleDayQuiz), "2026-12-06").size
+    )
+    val extendedQuiz = legacySingleDayQuiz.copy(endDateKey = "2026-12-07")
+    assertEquals(
+      1,
+      com.example.util.DailyQuizAnalyticsHelper.findActiveTodayQuizzes(listOf(extendedQuiz), "2026-12-06").size
+    )
+    val extendedPlan = com.example.util.DailyQuizAnalyticsHelper.buildSubmissionAndStarPlan(
+      quiz = extendedQuiz,
+      student = student,
+      answers = listOf(
+        com.example.data.model.DailyQuestionAnswerRecord("q_range_mat", "matematik", isCorrect = true, earnedStars = 2)
+      ),
+      parentEmail = "veli@example.com",
+      parentName = "Veli",
+      referenceDateKey = "2026-12-06"
+    )
+    assertFalse(extendedPlan.submission.isLateSubmission)
+    assertEquals(3, extendedPlan.submission.totalStarsEarned) // 2 soru + 1 bonus
+
+    // 6. Geri sayım etiketi ve tarih yardımcıları kontrolü
+    assertEquals("2026-12-08", com.example.util.DailyQuizAnalyticsHelper.addDaysToDateKey("2026-12-05", 3))
+    assertEquals(3, com.example.util.DailyQuizAnalyticsHelper.daysBetweenDateKeys("2026-12-05", "2026-12-08"))
+    assertEquals("Bugün Son Gün!", com.example.util.DailyQuizAnalyticsHelper.formatDeadlineCountdownLabel("2026-12-05", "2026-12-05"))
+    assertEquals("Yarın Son Gün (06.12.2026)", com.example.util.DailyQuizAnalyticsHelper.formatDeadlineCountdownLabel("2026-12-06", "2026-12-05"))
+    assertEquals("Son Gün: 08.12.2026 (3 gün kaldı)", com.example.util.DailyQuizAnalyticsHelper.formatDeadlineCountdownLabel("2026-12-08", "2026-12-05"))
+  }
+
+  @Test
+  fun testFirestoreQuotaGuardDetectionAndCooldowns() {
+    com.example.util.FirestoreQuotaGuard.reset()
+    try {
+      assertTrue(com.example.util.FirestoreQuotaGuard.isQuotaHttpCode(429))
+      assertFalse(com.example.util.FirestoreQuotaGuard.isQuotaHttpCode(200))
+      assertFalse(com.example.util.FirestoreQuotaGuard.isQuotaHttpCode(500))
+
+      assertTrue(
+        com.example.util.FirestoreQuotaGuard.isQuotaExceededError(
+          RuntimeException("RESOURCE_EXHAUSTED: Quota exceeded.")
+        )
+      )
+      assertTrue(
+        com.example.util.FirestoreQuotaGuard.isQuotaExceededError(
+          IllegalStateException("Outer", RuntimeException("You have gone over your daily usage limits"))
+        )
+      )
+      assertFalse(
+        com.example.util.FirestoreQuotaGuard.isQuotaExceededError(
+          RuntimeException("PERMISSION_DENIED")
+        )
+      )
+
+      val t0 = 1_700_000_000_000L
+      assertFalse(com.example.util.FirestoreQuotaGuard.isForegroundCoolingDown(t0))
+      assertFalse(com.example.util.FirestoreQuotaGuard.isBackgroundCoolingDown(t0))
+
+      com.example.util.FirestoreQuotaGuard.recordQuotaExceeded("unit_test", nowMs = t0)
+      assertTrue(com.example.util.FirestoreQuotaGuard.isForegroundCoolingDown(t0 + 60_000L))
+      assertFalse(
+        com.example.util.FirestoreQuotaGuard.isForegroundCoolingDown(
+          t0 + com.example.util.FirestoreQuotaGuard.FOREGROUND_COOLDOWN_MS + 1L
+        )
+      )
+      // Background cooldown lasts much longer (60m) to stop WorkManager spikes
+      assertTrue(
+        com.example.util.FirestoreQuotaGuard.isBackgroundCoolingDown(
+          t0 + com.example.util.FirestoreQuotaGuard.FOREGROUND_COOLDOWN_MS + 10_000L
+        )
+      )
+      assertFalse(
+        com.example.util.FirestoreQuotaGuard.isBackgroundCoolingDown(
+          t0 + com.example.util.FirestoreQuotaGuard.BACKGROUND_COOLDOWN_MS + 1L
+        )
+      )
+    } finally {
+      com.example.util.FirestoreQuotaGuard.reset()
+    }
+  }
+
+  @Test
+  fun testFirestoreListenerHubGraceKeepAlivePreventsReRead() {
+    com.example.util.FirestoreListenerHub.clearAll()
+    var upstreamCreations = 0
+    var upstreamRemovals = 0
+    var emitFn: ((List<String>) -> Unit)? = null
+    val receivedA = mutableListOf<List<String>>()
+    val receivedB = mutableListOf<List<String>>()
+
+    val regA = com.example.util.FirestoreListenerHub.subscribe<List<String>>(
+      key = "daily_quizzes:class_keepalive",
+      keepAliveMs = 300L,
+      createUpstream = { emit ->
+        upstreamCreations++
+        emitFn = emit
+        com.google.firebase.firestore.ListenerRegistration { upstreamRemovals++ }
+      },
+      onUpdate = { receivedA.add(it) }
+    )
+
+    assertEquals(1, upstreamCreations)
+    emitFn?.invoke(listOf("quiz_1", "quiz_2"))
+    assertEquals(listOf(listOf("quiz_1", "quiz_2")), receivedA)
+    assertTrue(com.example.util.FirestoreListenerHub.hasWarmCachedValue("daily_quizzes:class_keepalive"))
+
+    // Ekran değiştirildiğinde (subscriber 0'a düştüğünde) 300ms sıcak pencere içinde upstream kapatılmamalı
+    regA?.remove()
+    assertEquals(0, upstreamRemovals)
+    assertEquals(1, com.example.util.FirestoreListenerHub.activeChannelCount())
+
+    // Kısa süre içinde geri dönüldüğünde yeni Firestore okuması yapılmadan son değer anında verilmeli
+    val regB = com.example.util.FirestoreListenerHub.subscribe<List<String>>(
+      key = "daily_quizzes:class_keepalive",
+      keepAliveMs = 300L,
+      createUpstream = { _ ->
+        upstreamCreations++
+        com.google.firebase.firestore.ListenerRegistration { upstreamRemovals++ }
+      },
+      onUpdate = { receivedB.add(it) }
+    )
+    assertEquals(1, upstreamCreations)
+    assertEquals(listOf(listOf("quiz_1", "quiz_2")), receivedB)
+
+    // Tekrar ayrılıp 300ms pencere dolduğunda upstream temizce kapatılmalı
+    regB?.remove()
+    Thread.sleep(450L)
+    assertEquals(1, upstreamRemovals)
+    assertEquals(0, com.example.util.FirestoreListenerHub.activeChannelCount())
+
+    // clearClass sıcak bekleyen kanalları beklemeden hemen kapatmalı
+    val regC = com.example.util.FirestoreListenerHub.subscribe<List<String>>(
+      key = "daily_quizzes:class_clear_now",
+      keepAliveMs = 5_000L,
+      createUpstream = { _ ->
+        com.google.firebase.firestore.ListenerRegistration { upstreamRemovals++ }
+      },
+      onUpdate = {}
+    )
+    regC?.remove()
+    assertEquals(1, upstreamRemovals)
+    com.example.util.FirestoreListenerHub.clearClass("class_clear_now")
+    assertEquals(2, upstreamRemovals)
+    assertEquals(0, com.example.util.FirestoreListenerHub.activeChannelCount())
+  }
 }
-
-
-
-
-

@@ -133,7 +133,7 @@ fun ParentDashboardHomeView(
     }
 
     // Günün Yıldızlı Soruları & Birikimli Başarı Analizi
-    val todayKey = remember { DailyQuizAnalyticsHelper.todayDateKey() }
+    val todayKey = DailyQuizAnalyticsHelper.todayDateKey()
     val activeTodayQuizzes = remember(dailyQuizzes, todayKey) {
         DailyQuizAnalyticsHelper.findActiveTodayQuizzes(dailyQuizzes, todayKey)
     }
@@ -707,9 +707,9 @@ fun ParentDashboardHomeView(
                                                 hasUnsolvedQuiz -> {
                                                     val qCount = unsolvedToday.sumOf { it.questions.size }
                                                     val maxStars = unsolvedToday.sumOf { it.maxEarnableStars }
-                                                    "Bugün $qCount soru bekliyor • Maks. +$maxStars ⭐"
+                                                    "$qCount soru bekliyor • Maks. +$maxStars ⭐"
                                                 }
-                                                hasSolvedTodayQuiz -> "Bugünün soruları tamamlandı! Cevaplarını incele"
+                                                hasSolvedTodayQuiz -> "Aktif yıldızlı görevler tamamlandı! Cevaplarını incele"
                                                 masterySummary.totalQuestions > 0 ->
                                                     "Genel Başarı: %${masterySummary.accuracyPercent} (${masterySummary.correctCount}/${masterySummary.totalQuestions} doğru)"
                                                 else -> "Öğretmenin paylaştığı günlük sorular ve gelişim"

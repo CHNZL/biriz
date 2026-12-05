@@ -912,11 +912,19 @@ object TournamentPersistenceHelper {
         val appCtx = context.applicationContext ?: context
         return FirestoreListenerHub.subscribe(
             key = "tournaments:$classId",
+            keepAliveMs = FirestoreListenerHub.DEFAULT_SCREEN_KEEP_ALIVE_MS,
             createUpstream = { dispatch ->
                 try {
                     db.collection("classrooms").document(classId).collection("tournaments")
+                        .orderBy("updatedAt", com.google.firebase.firestore.Query.Direction.DESCENDING)
+                        .limit(25L)
                         .addSnapshotListener { snapshot, error ->
-                            if (error != null || snapshot == null) return@addSnapshotListener
+                            if (error != null || snapshot == null) {
+                                if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
+                                    FirestoreQuotaGuard.recordQuotaExceeded("tournaments:$classId")
+                                }
+                                return@addSnapshotListener
+                            }
                             try {
                                 val list = mutableListOf<Tournament>()
                                 val invalidDocIds = mutableSetOf<String>()
@@ -968,11 +976,17 @@ object TournamentPersistenceHelper {
         val appCtx = context.applicationContext ?: context
         return FirestoreListenerHub.subscribe(
             key = "matches:$tournamentId",
+            keepAliveMs = FirestoreListenerHub.DEFAULT_SCREEN_KEEP_ALIVE_MS,
             createUpstream = { dispatch ->
                 try {
                     db.collection("tournaments").document(tournamentId).collection("matches")
                         .addSnapshotListener { snapshot, error ->
-                            if (error != null || snapshot == null) return@addSnapshotListener
+                            if (error != null || snapshot == null) {
+                                if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
+                                    FirestoreQuotaGuard.recordQuotaExceeded("matches:$tournamentId")
+                                }
+                                return@addSnapshotListener
+                            }
                             try {
                                 val list = mutableListOf<TournamentMatch>()
                                 for (doc in snapshot.documents) {

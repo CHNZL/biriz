@@ -2539,7 +2539,7 @@ class ClassRegistryRepository(
                     },
                     {
                         val snap = try {
-                            withTimeoutOrNull(4500L) { userRef.get(Source.SERVER).await() }
+                            withTimeoutOrNull(6500L) { userRef.get(Source.SERVER).await() }
                         } catch (_: Exception) {
                             null
                         }
@@ -2897,14 +2897,14 @@ class ClassRegistryRepository(
             }
         } catch (_: Exception) {}
 
-        if (!allowFullCollectionScan) {
+        if (!allowFullCollectionScan || com.example.util.FirestoreQuotaGuard.isForegroundCoolingDown()) {
             return null
         }
 
-        // 3. Yalnızca gerektiğinde kısa süreli genel tarama yedeği
+        // 3. Yalnızca gerektiğinde kısa süreli ve sınırlı genel tarama yedeği
         try {
             val allClassrooms = withTimeoutOrNull(3500L) {
-                db.collection("classrooms").get().await()
+                db.collection("classrooms").limit(25L).get().await()
             }
             val matchedDoc = allClassrooms?.documents?.firstOrNull { doc ->
                 val docTeacherId = doc.getString("teacherId") ?: ""
@@ -2920,7 +2920,11 @@ class ClassRegistryRepository(
                 healTeacherUserAssignment(uid, room.id)
                 return room
             }
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            if (com.example.util.FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                com.example.util.FirestoreQuotaGuard.recordQuotaExceeded("ClassRegistry.teacherFallbackScan")
+            }
+        }
 
         return null
     }
@@ -3307,13 +3311,16 @@ class ClassRegistryRepository(
                 return results
             }
 
-            // 3C. Sınırlı Yedek Tarama: İkinci veli (linkedParents dizisi) veya indeks dışı ilk kurulumlar için (maks 4.5 sn)
+            // 3C. Sınırlı Yedek Tarama: İkinci veli (linkedParents dizisi) veya indeks dışı ilk kurulumlar için (maks 4.5 sn, maks 25 sınıf)
+            if (com.example.util.FirestoreQuotaGuard.isForegroundCoolingDown()) {
+                return results
+            }
             try {
                 withTimeoutOrNull(4500L) {
                     val classSnap = withTimeoutOrNull(2500L) {
-                        db.collection("classrooms").get().await()
+                        db.collection("classrooms").limit(25L).get().await()
                     } ?: withTimeoutOrNull(1000L) {
-                        db.collection("classrooms").get(Source.CACHE).await()
+                        db.collection("classrooms").limit(25L).get(Source.CACHE).await()
                     } ?: return@withTimeoutOrNull
 
                     val matchesPerClass = coroutineScope {

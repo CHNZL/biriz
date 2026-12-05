@@ -7,17 +7,21 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.ZoomIn
@@ -43,6 +47,7 @@ import com.example.util.DailyQuizAnalyticsHelper
 import com.example.util.DailyQuizPersistenceHelper
 import com.example.util.QuizMediaHelper
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -65,13 +70,15 @@ fun QuizPhotoAttachmentView(
 ) {
     if (mediaId.isNullOrBlank()) return
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     var bitmap by remember(mediaId) { mutableStateOf<Bitmap?>(null) }
     var isLoading by remember(mediaId) { mutableStateOf(true) }
+    var retryTick by remember(mediaId) { mutableIntStateOf(0) }
     var showFullScreen by remember { mutableStateOf(false) }
 
     val localAsset = localAssets[mediaId]
 
-    LaunchedEffect(classId, mediaId, localAsset) {
+    LaunchedEffect(classId, mediaId, localAsset, retryTick) {
         isLoading = true
         if (localAsset != null) {
             bitmap = withContext(Dispatchers.IO) {
@@ -86,9 +93,15 @@ fun QuizPhotoAttachmentView(
                 expectedKind = QuizMediaKind.IMAGE
             ) { fetched ->
                 if (fetched != null) {
-                    bitmap = QuizMediaHelper.decodeBitmapFromAsset(context, fetched)
+                    coroutineScope.launch {
+                        bitmap = withContext(Dispatchers.IO) {
+                            QuizMediaHelper.decodeBitmapFromAsset(context, fetched)
+                        }
+                        isLoading = false
+                    }
+                } else {
+                    isLoading = false
                 }
-                isLoading = false
             }
         }
     }
@@ -104,7 +117,13 @@ fun QuizPhotoAttachmentView(
             .clip(RoundedCornerShape(14.dp))
             .background(surfaceBg)
             .border(1.dp, borderCol, RoundedCornerShape(14.dp))
-            .clickable(enabled = bitmap != null) { showFullScreen = true },
+            .clickable(enabled = bitmap != null || !isLoading) {
+                if (bitmap != null) {
+                    showFullScreen = true
+                } else if (!isLoading) {
+                    retryTick += 1
+                }
+            },
         contentAlignment = Alignment.Center
     ) {
         when {
@@ -148,11 +167,24 @@ fun QuizPhotoAttachmentView(
                 }
             }
             else -> {
-                Text(
-                    text = "Görsel yüklenemedi",
-                    fontSize = 12.sp,
-                    color = if (isDarkTheme) Color(0xFF94A3B8) else Color(0xFF64748B)
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Refresh,
+                        contentDescription = "Görseli yeniden yükle",
+                        tint = Color(0xFF0EA5E9),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Görsel yüklenemedi • Tekrar dene",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFF0EA5E9)
+                    )
+                }
             }
         }
 
@@ -237,9 +269,10 @@ fun QuizAudioPlayerChip(
     var loadedAsset by remember(mediaId) { mutableStateOf(localAssets[mediaId]) }
     var isLoading by remember(mediaId) { mutableStateOf(loadedAsset == null) }
     var isPlaying by remember(mediaId) { mutableStateOf(false) }
+    var retryTick by remember(mediaId) { mutableIntStateOf(0) }
 
     val localAsset = localAssets[mediaId]
-    LaunchedEffect(classId, mediaId, localAsset) {
+    LaunchedEffect(classId, mediaId, localAsset, retryTick) {
         if (localAsset != null) {
             loadedAsset = localAsset
             isLoading = false
@@ -279,8 +312,12 @@ fun QuizAudioPlayerChip(
         border = BorderStroke(1.dp, accent.copy(alpha = if (isPlaying) 0.7f else 0.35f)),
         modifier = modifier
             .heightIn(min = 42.dp)
-            .clickable(enabled = loadedAsset != null && !isLoading) {
-                val asset = loadedAsset ?: return@clickable
+            .clickable(enabled = !isLoading) {
+                val asset = loadedAsset
+                if (asset == null) {
+                    retryTick += 1
+                    return@clickable
+                }
                 if (isPlaying) {
                     QuizMediaHelper.stopAudioPlayback()
                     isPlaying = false
@@ -312,8 +349,16 @@ fun QuizAudioPlayerChip(
                     )
                 } else {
                     Icon(
-                        imageVector = if (isPlaying) Icons.Default.Stop else Icons.Default.VolumeUp,
-                        contentDescription = if (isPlaying) "Sesi durdur" else "Sesi dinle",
+                        imageVector = when {
+                            loadedAsset == null -> Icons.Default.Refresh
+                            isPlaying -> Icons.Default.Stop
+                            else -> Icons.Default.VolumeUp
+                        },
+                        contentDescription = when {
+                            loadedAsset == null -> "Sesi tekrar yükle"
+                            isPlaying -> "Sesi durdur"
+                            else -> "Sesi dinle"
+                        },
                         tint = Color.White,
                         modifier = Modifier.size(16.dp)
                     )
@@ -325,6 +370,7 @@ fun QuizAudioPlayerChip(
             Text(
                 text = when {
                     isLoading -> "Ses yükleniyor..."
+                    loadedAsset == null -> "Ses yüklenemedi • Tekrar dene"
                     isPlaying -> "Dinleniyor... (Durdur)"
                     else -> "$label$durationSuffix"
                 },
@@ -492,97 +538,242 @@ fun QuizMediaPickerActionBar(
 }
 
 /**
- * Yayın tarihi seçici bileşeni — varsayılan bugündür, ileri tarih planlamaya izin verir.
+ * Yayın başlangıç ve bitiş tarihi (yıldız kazanma aralığı) seçici bileşeni.
+ * Öğrenciler başlangıç–bitiş tarihleri arasında (dahil) çözdüklerinde yıldız kazanır;
+ * bitiş tarihinden sonra çözebilirler ancak yıldız alamazlar.
  */
 @Composable
 fun DailyQuizDatePickerCard(
     publishDateKey: String,
     isDarkTheme: Boolean,
     onDateSelected: (String) -> Unit,
+    endDateKey: String = publishDateKey,
+    onEndDateSelected: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val todayKey = remember { DailyQuizAnalyticsHelper.todayDateKey() }
-    val status = DailyQuizAnalyticsHelper.getQuizLifecycleStatus(publishDateKey, todayKey)
-    val displayText = DailyQuizAnalyticsHelper.formatDateKeyWithDayName(publishDateKey)
-    val shortDate = DailyQuizAnalyticsHelper.formatDateKeyForDisplay(publishDateKey)
+    val todayKey = DailyQuizAnalyticsHelper.todayDateKey()
+    val effectiveEnd = DailyQuizAnalyticsHelper.resolveEffectiveEndDateKey(publishDateKey, endDateKey)
+    val status = DailyQuizAnalyticsHelper.getQuizLifecycleStatus(publishDateKey, effectiveEnd, todayKey)
+    val startShort = DailyQuizAnalyticsHelper.formatDateKeyForDisplay(publishDateKey)
+    val endShort = DailyQuizAnalyticsHelper.formatDateKeyForDisplay(effectiveEnd)
+    val durationDays = (DailyQuizAnalyticsHelper.daysBetweenDateKeys(publishDateKey, effectiveEnd) + 1).coerceAtLeast(1)
 
     val badgeColor = when (status) {
         DailyQuizAnalyticsHelper.QuizLifecycleStatus.ACTIVE_TODAY -> Color(0xFF10B981)
         DailyQuizAnalyticsHelper.QuizLifecycleStatus.SCHEDULED -> Color(0xFF0EA5E9)
         DailyQuizAnalyticsHelper.QuizLifecycleStatus.PAST -> Color(0xFF64748B)
     }
+    val textPrimary = if (isDarkTheme) Color.White else Color(0xFF0F172A)
+    val textSecondary = if (isDarkTheme) Color(0xFF94A3B8) else Color(0xFF64748B)
+    val cardBg = if (isDarkTheme) Color(0xFF1E293B) else Color(0xFFF8FAFC)
+    val innerBg = if (isDarkTheme) Color(0xFF0F172A) else Color.White
+    val borderCol = if (isDarkTheme) Color(0xFF334155) else Color(0xFFE2E8F0)
+
+    fun openPicker(initialKey: String, minDateKey: String? = null, onPicked: (String) -> Unit) {
+        val cal = Calendar.getInstance()
+        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT)
+        try {
+            val parsed = sdf.parse(initialKey)
+            if (parsed != null) cal.time = parsed
+        } catch (_: Exception) {}
+        val dlg = DatePickerDialog(
+            context,
+            { _, year, month, dayOfMonth ->
+                val picked = String.format(Locale.ROOT, "%04d-%02d-%02d", year, month + 1, dayOfMonth)
+                onPicked(picked)
+            },
+            cal.get(Calendar.YEAR),
+            cal.get(Calendar.MONTH),
+            cal.get(Calendar.DAY_OF_MONTH)
+        )
+        if (!minDateKey.isNullOrBlank()) {
+            try {
+                sdf.parse(minDateKey)?.time?.let { dlg.datePicker.minDate = it }
+            } catch (_: Exception) {}
+        }
+        dlg.show()
+    }
 
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = if (isDarkTheme) Color(0xFF1E293B) else Color(0xFFF8FAFC),
-        border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.45f)),
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("daily_quiz_date_picker_button")
-            .clickable {
-                val cal = Calendar.getInstance()
-                try {
-                    val parsed = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).parse(publishDateKey)
-                    if (parsed != null) cal.time = parsed
-                } catch (_: Exception) {}
-                DatePickerDialog(
-                    context,
-                    { _, year, month, dayOfMonth ->
-                        val picked = String.format(Locale.ROOT, "%04d-%02d-%02d", year, month + 1, dayOfMonth)
-                        onDateSelected(picked)
-                    },
-                    cal.get(Calendar.YEAR),
-                    cal.get(Calendar.MONTH),
-                    cal.get(Calendar.DAY_OF_MONTH)
-                ).show()
-            }
+        shape = RoundedCornerShape(16.dp),
+        color = cardBg,
+        border = BorderStroke(1.2.dp, badgeColor.copy(alpha = 0.45f)),
+        modifier = modifier.fillMaxWidth()
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(badgeColor.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
+            // Başlık + Durum Rozeti
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Default.CalendarMonth,
-                    contentDescription = "Yayın tarihini değiştir",
-                    tint = badgeColor,
-                    modifier = Modifier.size(22.dp)
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CalendarMonth,
+                        contentDescription = null,
+                        tint = badgeColor,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Yıldızlı Etkinlik Tarih Aralığı",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = textPrimary
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = badgeColor.copy(alpha = 0.15f)
+                ) {
+                    Text(
+                        text = "${status.label} ($durationDays gün)",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = badgeColor,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                    )
+                }
             }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Yayın Tarihi",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = if (isDarkTheme) Color(0xFF94A3B8) else Color(0xFF64748B)
-                )
-                Text(
-                    text = "$shortDate • $displayText",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (isDarkTheme) Color.White else Color(0xFF0F172A)
-                )
-            }
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = badgeColor.copy(alpha = 0.15f)
+
+            // Başlangıç ve Bitiş Tarihi Seçici Kutuları (Yan Yana)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = status.label,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = badgeColor,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                )
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = innerBg,
+                    border = BorderStroke(1.dp, borderCol),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("daily_quiz_date_picker_button")
+                        .clickable {
+                            openPicker(publishDateKey) { picked ->
+                                onDateSelected(picked)
+                                if (onEndDateSelected != null && effectiveEnd < picked) {
+                                    onEndDateSelected(picked)
+                                }
+                            }
+                        }
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "Başlangıç Tarihi",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = textSecondary
+                        )
+                        Text(
+                            text = startShort,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = textPrimary
+                        )
+                        Text(
+                            text = DailyQuizAnalyticsHelper.formatDateKeyWithDayName(publishDateKey),
+                            fontSize = 10.5.sp,
+                            color = textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                if (onEndDateSelected != null) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = innerBg,
+                        border = BorderStroke(1.2.dp, Color(0xFFF59E0B).copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("daily_quiz_end_date_picker_button")
+                            .clickable {
+                                openPicker(effectiveEnd, minDateKey = publishDateKey) { picked ->
+                                    onEndDateSelected(picked)
+                                }
+                            }
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.EventAvailable,
+                                    contentDescription = null,
+                                    tint = Color(0xFFD97706),
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = "Bitiş (Son Yıldız)",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFFB45309)
+                                )
+                            }
+                            Text(
+                                text = endShort,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = textPrimary
+                            )
+                            Text(
+                                text = DailyQuizAnalyticsHelper.formatDateKeyWithDayName(effectiveEnd),
+                                fontSize = 10.5.sp,
+                                color = textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
             }
+
+            // Hızlı Süre Seçenekleri (1 Gün / 2 Gün / 3 Gün / 1 Hafta)
+            if (onEndDateSelected != null) {
+                val presets = listOf(
+                    0 to "Sadece 1 Gün",
+                    1 to "2 Günlük",
+                    2 to "3 Günlük",
+                    6 to "1 Hafta"
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    presets.forEach { (extraDays, label) ->
+                        val targetEnd = DailyQuizAnalyticsHelper.addDaysToDateKey(publishDateKey, extraDays)
+                        val isSelected = effectiveEnd == targetEnd
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = { onEndDateSelected(targetEnd) },
+                            label = { Text(label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = "⭐ Öğrenciler $startShort – $endShort (dahil) arasında çözdüklerinde yıldız kazanır. Bitiş tarihinden sonra çözebilirler ancak yıldız alamazlar.",
+                fontSize = 11.sp,
+                lineHeight = 15.sp,
+                color = textSecondary
+            )
         }
     }
 }
