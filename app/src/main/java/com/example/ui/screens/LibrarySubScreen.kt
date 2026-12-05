@@ -374,8 +374,8 @@ fun LibrarySubScreen(
                 }
 
                 1 -> {
-                    // TAB 1: ÖDÜNÇ & İADE GEÇMİŞİ
-                    ReadingMovementsView(
+                    // TAB 1: ÖDÜNÇ & İADE GEÇMİŞİ (Birleşik Excel Tarzı Tablo + Ara/Sil Modalları)
+                    ReadingMovementsTableView(
                         books = books,
                         records = records,
                         students = students,
@@ -389,8 +389,34 @@ fun LibrarySubScreen(
                             refreshData()
                             Toast.makeText(context, "Ödünç kaydı iptal edildi.", Toast.LENGTH_SHORT).show()
                         },
-                        onDeleteRecord = { record ->
+                        onDeleteSingleRecord = { record ->
                             recordToDelete = record
+                        },
+                        onDeleteMultipleMovements = { selectedRows ->
+                            var deletedRecordsCount = 0
+                            var cancelledActiveCount = 0
+                            var totalRevokedStars = 0
+                            selectedRows.forEach { row ->
+                                if (row.isActive && row.sourceBook != null) {
+                                    LibraryPersistenceHelper.cancelAssignment(context, classRoom.id, row.sourceBook.id, row.studentId)
+                                    cancelledActiveCount++
+                                } else if (row.sourceRecord != null) {
+                                    totalRevokedStars += LibraryPersistenceHelper.deleteReadingRecord(
+                                        context,
+                                        classRoom.id,
+                                        row.sourceRecord.id
+                                    )
+                                    deletedRecordsCount++
+                                }
+                            }
+                            refreshData()
+                            val totalProcessed = deletedRecordsCount + cancelledActiveCount
+                            val starNote = if (totalRevokedStars > 0) " (-$totalRevokedStars ⭐ geri alındı)" else ""
+                            Toast.makeText(
+                                context,
+                                "🗑️ $totalProcessed okuma kaydı temizlendi$starNote.",
+                                Toast.LENGTH_LONG
+                            ).show()
                         },
                         onClearAllReadingHistory = {
                             showClearReadingHistoryDialog = true
@@ -1138,6 +1164,8 @@ private fun LibraryInventoryView(
     val primaryText = if (isDarkTheme) BirizDarkTextPrimary else BirizTextPrimary
     val secondaryText = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
 
+    var showSearchDialog by remember { mutableStateOf(false) }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1195,196 +1223,354 @@ private fun LibraryInventoryView(
                 }
             }
         }
-        // Arama Kutucuğu, Rapor, Kitap Ekle ve Görünüm Değiştirici
+
+        // 1. SATIR: Ara, Rapor, Ekle ve Görünüm (4 Eşit Boyutlu Kompakt Buton - 38.dp)
+        val accentColor = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
+        val neutralBg = if (isDarkTheme) Color(0x30334E68) else Color(0xFFF1F5F9)
+        val neutralBorder = if (isDarkTheme) Color(0x5064748B) else BirizBorder
+        val isSearchActive = searchQuery.isNotBlank()
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = onSearchChange,
+            // Ara Butonu (Arama Penceresini Açar)
+            Surface(
+                onClick = { showSearchDialog = true },
+                shape = RoundedCornerShape(10.dp),
+                color = if (isSearchActive) {
+                    if (isDarkTheme) BirizTurquoise.copy(alpha = 0.25f) else BirizNavyPrimary.copy(alpha = 0.12f)
+                } else neutralBg,
+                border = BorderStroke(
+                    width = if (isSearchActive) 1.4.dp else 1.dp,
+                    color = if (isSearchActive) accentColor else neutralBorder
+                ),
                 modifier = Modifier
                     .weight(1f)
-                    .height(46.dp)
-                    .testTag("library_search_input"),
-                placeholder = { Text("Kitap adı, yazar...", fontSize = 12.sp, maxLines = 1) },
-                leadingIcon = {
-                    Icon(imageVector = Icons.Default.Search, contentDescription = "Ara", modifier = Modifier.size(17.dp))
-                },
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { onSearchChange("") }, modifier = Modifier.size(24.dp)) {
-                            Icon(imageVector = Icons.Default.Clear, contentDescription = "Temizle", modifier = Modifier.size(15.dp))
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(10.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary,
-                    unfocusedBorderColor = if (isDarkTheme) Color(0x5064748B) else BirizBorder
-                )
-            )
+                    .height(38.dp)
+                    .testTag("library_search_button")
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = "Kitap Ara",
+                        tint = if (isSearchActive) accentColor else primaryText,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text(
+                        text = "Ara",
+                        fontSize = 11.sp,
+                        fontWeight = if (isSearchActive) FontWeight.ExtraBold else FontWeight.SemiBold,
+                        color = if (isSearchActive) accentColor else primaryText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
 
             // Rapor Butonu
-            OutlinedButton(
-                onClick = onExportClick,
-                modifier = Modifier
-                    .height(46.dp)
-                    .testTag("library_export_button"),
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, if (isDarkTheme) BirizTurquoise else BirizNavyPrimary),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.FileDownload,
-                    contentDescription = "Rapor",
-                    tint = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(3.dp))
-                Text(
-                    text = "Rapor",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
-                )
-            }
-
-            // + Kitap Ekle Butonu
-            Button(
-                onClick = onAddBookClick,
-                modifier = Modifier
-                    .height(46.dp)
-                    .testTag("library_add_book_button"),
-                shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
-                ),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Add,
-                    contentDescription = "Kitap Ekle",
-                    tint = Color.White,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(3.dp))
-                Text(
-                    text = "Kitap",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
-            }
-
-            // Görünüm Modu Değiştir (Grid / Liste)
             Surface(
-                modifier = Modifier
-                    .size(46.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable { onViewModeToggle() }
-                    .testTag("library_view_mode_toggle"),
+                onClick = onExportClick,
                 shape = RoundedCornerShape(10.dp),
-                color = if (isDarkTheme) Color(0x35334E68) else Color(0xFFF1F5F9),
-                border = BorderStroke(1.dp, if (isDarkTheme) Color(0x5064748B) else BirizBorder)
+                color = neutralBg,
+                border = BorderStroke(1.dp, accentColor.copy(alpha = 0.7f)),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(38.dp)
+                    .testTag("library_export_button")
             ) {
-                Box(contentAlignment = Alignment.Center) {
+                Row(
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.FileDownload,
+                        contentDescription = "Rapor",
+                        tint = accentColor,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text(
+                        text = "Rapor",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = accentColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            // Ekle Butonu
+            Surface(
+                onClick = onAddBookClick,
+                shape = RoundedCornerShape(10.dp),
+                color = accentColor,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(38.dp)
+                    .testTag("library_add_book_button")
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = "Kitap Ekle",
+                        tint = Color.White,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text(
+                        text = "Ekle",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            // Görünüm Butonu (Kart / Liste Değiştir)
+            Surface(
+                onClick = onViewModeToggle,
+                shape = RoundedCornerShape(10.dp),
+                color = neutralBg,
+                border = BorderStroke(1.dp, neutralBorder),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(38.dp)
+                    .testTag("library_view_mode_toggle")
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
                     Icon(
                         imageVector = if (viewMode == "GRID") Icons.Default.ViewList else Icons.Default.GridView,
                         contentDescription = "Görünüm Değiştir",
                         tint = primaryText,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text(
+                        text = "Görünüm",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = primaryText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(6.dp))
 
-        // Durum Filtre Çipleri & Toplu İşlem Butonları (Tüm butonlar görünür)
-        FlowRow(
+        // 2. SATIR: Tümü, Rafta, Öğrencide ve Çoklu Sil (4 Eşit Boyutlu Buton - Tek Satır)
+        Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             val filters = listOf(
-                Triple("TÜMÜ", "Tümü (${books.size})", Color(0xFF64748B)),
-                Triple("RAFTA", "🟢 Rafta ($shelfCount)", BirizSuccess),
-                Triple("OKUNUYOR", "🟠 Okunuyor ($readingCount)", Color(0xFFD97706))
+                Triple("TÜMÜ", Pair("Tümü", books.size), Color(0xFF475569)),
+                Triple("RAFTA", Pair("Rafta", shelfCount), BirizSuccess),
+                Triple("OKUNUYOR", Pair("Öğrencide", readingCount), Color(0xFFD97706))
             )
 
-            filters.forEach { (key, label, color) ->
+            filters.forEach { (key, titleAndCount, color) ->
                 val isSelected = statusFilter == key
+                val (label, count) = titleAndCount
                 Surface(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(20.dp))
-                        .clickable { onStatusFilterChange(key) },
-                    shape = RoundedCornerShape(20.dp),
-                    color = if (isSelected) color else if (isDarkTheme) Color(0x30334E68) else Color(0xFFF1F5F9),
+                    onClick = { onStatusFilterChange(key) },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isSelected) color else neutralBg,
                     border = BorderStroke(
                         1.dp,
-                        if (isSelected) color else if (isDarkTheme) Color(0x4064748B) else BirizBorder
-                    )
+                        if (isSelected) color else neutralBorder
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(38.dp)
+                        .testTag("library_filter_${key.lowercase()}")
                 ) {
-                    Text(
-                        text = label,
-                        fontSize = 11.sp,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        color = if (isSelected) Color.White else primaryText,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                    )
-                }
-            }
-
-            // Sınıfça Okuduk Butonu
-            Surface(
-                onClick = onBatchClassReadClick,
-                shape = RoundedCornerShape(20.dp),
-                color = if (isDarkTheme) Color(0x35007A78) else Color(0xFFEFF6FF),
-                border = BorderStroke(1.2.dp, if (isDarkTheme) BirizTurquoise else Color(0xFF3B82F6)),
-                modifier = Modifier.testTag("batch_class_read_button")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text("👥", fontSize = 11.5.sp)
-                    Text(
-                        text = "Sınıfça Okuduk",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = if (isDarkTheme) BirizTurquoise else Color(0xFF1D4ED8)
-                    )
-                }
-            }
-
-            // Çoklu Seç / Sil Butonu
-            if (books.isNotEmpty()) {
-                Surface(
-                    onClick = onToggleSelectionMode,
-                    shape = RoundedCornerShape(20.dp),
-                    color = if (isSelectionMode) BirizError else if (isDarkTheme) Color(0x30334E68) else Color(0xFFFEF2F2),
-                    border = BorderStroke(1.dp, BirizError.copy(alpha = 0.7f)),
-                    modifier = Modifier.testTag("library_multi_select_button")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    Column(
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 2.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
                     ) {
-                        Text(if (isSelectionMode) "✖" else "☑️", fontSize = 11.sp)
                         Text(
-                            text = if (isSelectionMode) "Seçimi Kapat" else "Çoklu Sil",
-                            fontSize = 11.sp,
+                            text = label,
+                            fontSize = 10.5.sp,
+                            lineHeight = 12.sp,
+                            fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                            color = if (isSelected) Color.White else primaryText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "$count",
+                            fontSize = 9.5.sp,
+                            lineHeight = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (isSelectionMode) Color.White else BirizError
+                            color = if (isSelected) Color.White.copy(alpha = 0.9f) else color,
+                            maxLines = 1
                         )
                     }
                 }
             }
+
+            // Çoklu Sil Butonu (Aynı Boyutta, Satırın Sonunda ve Kırmızı)
+            Surface(
+                onClick = { if (books.isNotEmpty()) onToggleSelectionMode() },
+                enabled = books.isNotEmpty(),
+                shape = RoundedCornerShape(10.dp),
+                color = when {
+                    books.isEmpty() -> neutralBg.copy(alpha = 0.5f)
+                    isSelectionMode -> BirizError
+                    isDarkTheme -> Color(0x30DC2626)
+                    else -> Color(0xFFFEF2F2)
+                },
+                border = BorderStroke(
+                    1.dp,
+                    if (books.isEmpty()) neutralBorder else BirizError.copy(alpha = 0.8f)
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(38.dp)
+                    .testTag("library_multi_select_button")
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = if (isSelectionMode) Icons.Default.Close else Icons.Default.Delete,
+                        contentDescription = if (isSelectionMode) "Seçimi Kapat" else "Çoklu Sil",
+                        tint = when {
+                            books.isEmpty() -> secondaryText.copy(alpha = 0.5f)
+                            isSelectionMode -> Color.White
+                            else -> BirizError
+                        },
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text(
+                        text = if (isSelectionMode) "Kapat" else "Çoklu Sil",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = when {
+                            books.isEmpty() -> secondaryText.copy(alpha = 0.5f)
+                            isSelectionMode -> Color.White
+                            else -> BirizError
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        // Aktif Arama Filtresi Şeridi (Sadece arama yapılmışsa görünür)
+        if (searchQuery.isNotBlank()) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Surface(
+                shape = RoundedCornerShape(9.dp),
+                color = if (isDarkTheme) Color(0x2806B6D4) else Color(0xFFE0F2FE),
+                border = BorderStroke(1.dp, accentColor.copy(alpha = 0.5f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("library_active_search_banner")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = null,
+                            tint = accentColor,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "\"$searchQuery\" (${filteredBooks.size} kitap)",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = primaryText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Surface(
+                        onClick = { onSearchChange("") },
+                        shape = RoundedCornerShape(6.dp),
+                        color = if (isDarkTheme) Color(0x35EF4444) else Color(0xFFFEE2E2),
+                        modifier = Modifier.testTag("library_clear_search_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Aramayı Temizle",
+                                tint = BirizError,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(modifier = Modifier.width(2.dp))
+                            Text(
+                                text = "Temizle",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = BirizError
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Kitap Arama Penceresi (Ara Butonuna Basılınca Açılır)
+        if (showSearchDialog) {
+            LibraryBookSearchDialog(
+                books = books,
+                initialQuery = searchQuery,
+                isDarkTheme = isDarkTheme,
+                onDismiss = { showSearchDialog = false },
+                onApplyFilter = { query ->
+                    onSearchChange(query)
+                    showSearchDialog = false
+                },
+                onBorrowBook = { book ->
+                    showSearchDialog = false
+                    onBorrowClick(book)
+                },
+                onReturnBook = { book ->
+                    showSearchDialog = false
+                    onReturnClick(book)
+                }
+            )
         }
 
         // Çoklu Seçim Aktifse Üst Aksiyon Çubuğu
@@ -2770,6 +2956,17 @@ private fun ReadingAnalyticsView(
             )
         }
 
+        Spacer(modifier = Modifier.height(14.dp))
+
+        // Günlük Ortalama Sayfa Grafiği (Sağda Bugün, Sola Doğru Geçmişe Kaydırılabilir + Anomali Tespiti)
+        DailyReadingPaceChartCard(
+            records = records,
+            students = students,
+            selectedStudentId = selectedStudentId,
+            isDarkTheme = isDarkTheme,
+            onSelectStudent = onSelectStudent
+        )
+
         Spacer(modifier = Modifier.height(16.dp))
 
         // Sınıf Kitap Kurdu Liderlik Sıralaması
@@ -3964,11 +4161,72 @@ private fun BorrowBookDialog(
                     }
                 }
 
-                Text(
-                    text = "Kitabı ödünç alacak öğrenciyi seçin (Grup için birden fazla seçilebilir):",
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
+                val borrowSelectableIds = remember(filteredStudents, book.activeAssignments) {
+                    val notReadingIds = filteredStudents
+                        .filter { st -> book.activeAssignments.none { it.studentId == st.id } }
+                        .map { it.id }
+                        .toSet()
+                    if (notReadingIds.isNotEmpty()) notReadingIds else filteredStudents.map { it.id }.toSet()
+                }
+                val allBorrowTargetSelected = borrowSelectableIds.isNotEmpty() &&
+                    borrowSelectableIds.all { it in selectedStudents.value }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Öğrenci seçin (${selectedStudents.value.size}/${students.size}):",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (borrowSelectableIds.isNotEmpty()) {
+                        Surface(
+                            onClick = {
+                                selectedStudents.value = if (allBorrowTargetSelected) {
+                                    selectedStudents.value - borrowSelectableIds
+                                } else {
+                                    selectedStudents.value + borrowSelectableIds
+                                }
+                            },
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (allBorrowTargetSelected) {
+                                if (isDarkTheme) Color(0x35EF4444) else Color(0xFFFEE2E2)
+                            } else {
+                                if (isDarkTheme) Color(0x35007A78) else Color(0xFFE0F2FE)
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (allBorrowTargetSelected) {
+                                    BirizError.copy(alpha = 0.7f)
+                                } else {
+                                    if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
+                                }
+                            ),
+                            modifier = Modifier.testTag("btn_borrow_select_all_class")
+                        ) {
+                            Text(
+                                text = if (allBorrowTargetSelected) {
+                                    "Seçimi Temizle"
+                                } else if (searchQuery.isBlank()) {
+                                    "👥 Tüm Sınıf (${borrowSelectableIds.size})"
+                                } else {
+                                    "Tümünü Seç (${borrowSelectableIds.size})"
+                                },
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (allBorrowTargetSelected) {
+                                    if (isDarkTheme) Color(0xFFFCA5A5) else BirizError
+                                } else {
+                                    if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
+                                },
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                }
 
                 OutlinedTextField(
                     value = searchQuery,
@@ -4481,6 +4739,8 @@ private fun ReturnBookDialog(
                             Text(
                                 text = if (allFilteredSelected) {
                                     "Seçimi Temizle"
+                                } else if (searchQuery.isBlank()) {
+                                    "👥 Tüm Sınıf (${filteredAssignments.size})"
                                 } else {
                                     "Tümünü Seç (${filteredAssignments.size})"
                                 },
@@ -5203,6 +5463,272 @@ private fun ReportOptionCard(
             }
         }
     }
+}
+
+// -------------------------------------------------------------
+// DİYALOG: KİTAP ARAMA PENCERESİ (ANLIK FİLTRELEME + HIZLI İŞLEM)
+// -------------------------------------------------------------
+@Composable
+private fun LibraryBookSearchDialog(
+    books: List<Book>,
+    initialQuery: String,
+    isDarkTheme: Boolean,
+    onDismiss: () -> Unit,
+    onApplyFilter: (String) -> Unit,
+    onBorrowBook: (Book) -> Unit,
+    onReturnBook: (Book) -> Unit
+) {
+    var query by remember { mutableStateOf(initialQuery) }
+    val primaryText = if (isDarkTheme) BirizDarkTextPrimary else BirizTextPrimary
+    val secondaryText = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
+    val accentColor = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
+
+    val matchingBooks = remember(books, query) {
+        val q = query.trim()
+        val filtered = if (q.isEmpty()) {
+            books
+        } else {
+            val qLower = q.lowercase(Locale("tr"))
+            books.filter { book ->
+                book.name.lowercase(Locale("tr")).contains(qLower) ||
+                    book.author.lowercase(Locale("tr")).contains(qLower) ||
+                    book.registrationNo.toString() == q
+            }
+        }
+        filtered.sortedBy { it.registrationNo }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = null,
+                        tint = accentColor,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Kitap Ara",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                        color = primaryText
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (isDarkTheme) Color(0x35334E68) else Color(0xFFE2E8F0)
+                ) {
+                    Text(
+                        text = "${matchingBooks.size} kitap",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = accentColor,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("Kitap adı, yazar veya demirbaş no...", fontSize = 12.sp, maxLines = 1) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = "Ara",
+                            tint = accentColor,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    trailingIcon = {
+                        if (query.isNotEmpty()) {
+                            IconButton(
+                                onClick = { query = "" },
+                                modifier = Modifier.size(24.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Clear,
+                                    contentDescription = "Temizle",
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = accentColor,
+                        unfocusedBorderColor = if (isDarkTheme) Color(0x5064748B) else BirizBorder
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("library_search_dialog_input")
+                )
+
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 120.dp, max = 300.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, if (isDarkTheme) Color(0x4564748B) else Color(0xFFCBD5E1)),
+                    color = if (isDarkTheme) Color(0x18334E68) else Color(0xFFF8FAFC)
+                ) {
+                    if (matchingBooks.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(24.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Aramanıza uygun kitap bulunamadı",
+                                fontSize = 12.sp,
+                                color = secondaryText,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            items(matchingBooks, key = { it.id }) { book ->
+                                val activeCount = book.activeAssignments.size
+                                val isAtStudent = activeCount > 0
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onApplyFilter(book.name) }
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(5.dp),
+                                        color = if (isDarkTheme) Color(0x3564748B) else Color(0xFFE2E8F0),
+                                        modifier = Modifier.widthIn(min = 32.dp)
+                                    ) {
+                                        Text(
+                                            text = "#${book.registrationNo}",
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = accentColor,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = TurkishTextHelper.toTurkishTitleCase(book.name),
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = primaryText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        val metaLine = buildString {
+                                            if (book.author.isNotBlank()) {
+                                                append(TurkishTextHelper.toTurkishTitleCase(book.author))
+                                                append(" • ")
+                                            }
+                                            append("${book.pageCount} syf")
+                                            append(" • ")
+                                            append(if (isAtStudent) "Öğrencide ($activeCount)" else "Rafta")
+                                        }
+                                        Text(
+                                            text = metaLine,
+                                            fontSize = 10.5.sp,
+                                            color = if (isAtStudent) {
+                                                if (isDarkTheme) Color(0xFFFBBF24) else Color(0xFFB45309)
+                                            } else secondaryText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Surface(
+                                            onClick = { onBorrowBook(book) },
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = if (isDarkTheme) BirizTurquoise.copy(alpha = 0.22f) else BirizNavyPrimary.copy(alpha = 0.1f),
+                                            border = BorderStroke(0.8.dp, accentColor.copy(alpha = 0.55f))
+                                        ) {
+                                            Text(
+                                                text = "Ödünç",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = accentColor,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                        if (isAtStudent) {
+                                            Surface(
+                                                onClick = { onReturnBook(book) },
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = if (isDarkTheme) Color(0x35F59E0B) else Color(0xFFFEF3C7),
+                                                border = BorderStroke(0.8.dp, Color(0xFFD97706).copy(alpha = 0.6f))
+                                            ) {
+                                                Text(
+                                                    text = "İade",
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFFB45309),
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                HorizontalDivider(
+                                    thickness = 0.5.dp,
+                                    color = if (isDarkTheme) Color(0x2564748B) else Color(0xFFE2E8F0)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onApplyFilter(query.trim()) },
+                shape = RoundedCornerShape(8.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = accentColor),
+                modifier = Modifier.testTag("library_search_dialog_apply")
+            ) {
+                Text(
+                    text = if (query.isBlank()) "Tümünü Göster" else "Listede Göster (${matchingBooks.size})",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = {
+                    if (initialQuery.isNotBlank() && query.isBlank()) {
+                        onApplyFilter("")
+                    } else {
+                        onDismiss()
+                    }
+                }
+            ) {
+                Text(text = "Kapat")
+            }
+        }
+    )
 }
 
 // -------------------------------------------------------------

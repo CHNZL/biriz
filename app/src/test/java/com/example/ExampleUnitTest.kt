@@ -6609,4 +6609,173 @@ class ExampleUnitTest {
     assertEquals("std_1", notifyPayload.targetId)
     assertEquals(listOf("std_1"), notifyPayload.targetStudentIds)
   }
+
+  @Test
+  fun testLibraryMovementsExcelSortAndFilter() {
+    val cal = java.util.Calendar.getInstance()
+    cal.set(2026, java.util.Calendar.DECEMBER, 5, 12, 0, 0)
+    cal.set(java.util.Calendar.MILLISECOND, 0)
+    val nowMs = cal.timeInMillis
+    val twoDaysAgo = nowMs - 2L * 86_400_000L
+    val fiveDaysAgo = nowMs - 5L * 86_400_000L
+
+    val students = listOf(
+      com.example.data.model.Student(id = "s1", studentNumber = "1", fullName = "Ali Yılmaz", gender = "Erkek"),
+      com.example.data.model.Student(id = "s2", studentNumber = "2", fullName = "Zeynep Kaya", gender = "Kız")
+    )
+    val books = listOf(
+      com.example.data.model.Book(
+        id = "b1",
+        registrationNo = 10,
+        name = "Küçük Prens",
+        author = "Antoine de Saint-Exupery",
+        pageCount = 96,
+        activeAssignments = listOf(
+          com.example.data.model.ActiveAssignment(studentId = "s2", studentName = "Zeynep Kaya", assignmentDate = twoDaysAgo)
+        )
+      ),
+      com.example.data.model.Book(
+        id = "b2",
+        registrationNo = 11,
+        name = "Şeker Portakalı",
+        author = "Vasconcelos",
+        pageCount = 180
+      )
+    )
+    val records = listOf(
+      com.example.data.model.ReadingRecord(
+        id = "r1",
+        bookId = "b2",
+        bookName = "Şeker Portakalı",
+        pageCount = 180,
+        studentId = "s1",
+        studentName = "Ali Yılmaz",
+        startDate = fiveDaysAgo,
+        endDate = twoDaysAgo,
+        earnedStars = 15,
+        createdAt = twoDaysAgo
+      )
+    )
+
+    val allRows = com.example.util.LibraryReadingAnalyticsHelper.buildUnifiedRows(books, records, students)
+    assertEquals(2, allRows.size)
+
+    // Yazar adıyla arama çalışmalı
+    val authorMatch = com.example.util.LibraryReadingAnalyticsHelper.applyFiltersAndSort(
+      rows = allRows,
+      query = com.example.util.LibraryReadingAnalyticsHelper.MovementTableQuery(searchQuery = "vasconcelos"),
+      nowMs = nowMs
+    )
+    assertEquals(1, authorMatch.size)
+    assertEquals("s1", authorMatch.first().studentId)
+
+    // Öğrenci adına göre A->Z sıralama
+    val sortedByStudentAsc = com.example.util.LibraryReadingAnalyticsHelper.applyFiltersAndSort(
+      rows = allRows,
+      query = com.example.util.LibraryReadingAnalyticsHelper.MovementTableQuery(
+        sortColumn = com.example.util.LibraryReadingAnalyticsHelper.MovementSortColumn.STUDENT,
+        sortAscending = true
+      ),
+      nowMs = nowMs
+    )
+    assertEquals(listOf("Ali Yılmaz", "Zeynep Kaya"), sortedByStudentAsc.map { it.studentName })
+
+    // Bitiş tarihi sütunundan "Şu An Okunuyor" filtresi
+    val activeOnly = com.example.util.LibraryReadingAnalyticsHelper.applyFiltersAndSort(
+      rows = allRows,
+      query = com.example.util.LibraryReadingAnalyticsHelper.MovementTableQuery(
+        endDateFilter = com.example.util.LibraryReadingAnalyticsHelper.EndDateFilterMode.ACTIVE_ONLY
+      ),
+      nowMs = nowMs
+    )
+    assertEquals(1, activeOnly.size)
+    assertTrue(activeOnly.first().isActive)
+    assertEquals("s2", activeOnly.first().studentId)
+  }
+
+  @Test
+  fun testLibraryDailyReadingPaceChartAndAnomalyDetection() {
+    val cal = java.util.Calendar.getInstance()
+    cal.set(2026, java.util.Calendar.DECEMBER, 5, 14, 0, 0)
+    cal.set(java.util.Calendar.MILLISECOND, 0)
+    val todayMs = cal.timeInMillis
+    val threeDaysAgoMs = com.example.util.LibraryReadingAnalyticsHelper.addCalendarDays(todayMs, -3)
+
+    val students = listOf(
+      com.example.data.model.Student(id = "s_honest", studentNumber = "1", fullName = "Düzenli Okur", gender = "Kız"),
+      com.example.data.model.Student(id = "s_spike", studentNumber = "2", fullName = "Hızlı Kayıt", gender = "Erkek")
+    )
+
+    // Düzenli Okur: 120 sayfa kitabı 4 günde (3 gün önce -> bugün) okudu = 30 syf/gün
+    // Hızlı Kayıt: Aynı gün içinde 2 kitap (80 + 70 = 150 syf) bitirdi = 150 syf/gün (anomali!)
+    val records = listOf(
+      com.example.data.model.ReadingRecord(
+        id = "r_honest",
+        bookId = "b1",
+        bookName = "Masallar",
+        pageCount = 120,
+        studentId = "s_honest",
+        studentName = "Düzenli Okur",
+        startDate = threeDaysAgoMs,
+        endDate = todayMs,
+        earnedStars = 10,
+        createdAt = todayMs
+      ),
+      com.example.data.model.ReadingRecord(
+        id = "r_spike_1",
+        bookId = "b2",
+        bookName = "Kitap A",
+        pageCount = 80,
+        studentId = "s_spike",
+        studentName = "Hızlı Kayıt",
+        startDate = todayMs,
+        endDate = todayMs,
+        earnedStars = 8,
+        createdAt = todayMs
+      ),
+      com.example.data.model.ReadingRecord(
+        id = "r_spike_2",
+        bookId = "b3",
+        bookName = "Kitap B",
+        pageCount = 70,
+        studentId = "s_spike",
+        studentName = "Hızlı Kayıt",
+        startDate = todayMs,
+        endDate = todayMs,
+        earnedStars = 7,
+        createdAt = todayMs
+      )
+    )
+
+    val honestSeries = com.example.util.LibraryReadingAnalyticsHelper.buildDailyReadingPaceSeries(
+      records = records,
+      selectedStudentId = "s_honest",
+      totalDaysBack = 30,
+      nowMs = todayMs
+    )
+    assertTrue(honestSeries.first().isToday)
+    assertEquals(30, honestSeries[0].avgPagesPerDay)
+    assertEquals(30, honestSeries[3].avgPagesPerDay)
+    assertEquals(0, honestSeries[4].avgPagesPerDay)
+    assertFalse(honestSeries[0].isAnomaly)
+
+    val spikeSeries = com.example.util.LibraryReadingAnalyticsHelper.buildDailyReadingPaceSeries(
+      records = records,
+      selectedStudentId = "s_spike",
+      totalDaysBack = 30,
+      nowMs = todayMs
+    )
+    assertEquals(150, spikeSeries[0].avgPagesPerDay)
+    assertTrue(spikeSeries[0].isAnomaly)
+
+    val alerts = com.example.util.LibraryReadingAnalyticsHelper.findHighPaceStudents(
+      records = records,
+      students = students,
+      lookbackDays = 30,
+      nowMs = todayMs
+    )
+    assertEquals(1, alerts.size)
+    assertEquals("s_spike", alerts.first().studentId)
+    assertEquals(150, alerts.first().peakPagesPerDay)
+  }
 }
