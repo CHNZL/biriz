@@ -28,8 +28,8 @@ object FirestoreListenerHub {
      * Uygulama ön plandayken bu değerle açılan kanallar oturum boyunca sıcak kalır;
      * uygulama arka plana atıldığında [BACKGROUND_IDLE_CLOSE_MS] sonunda otomatik kapanır.
      */
-    const val DEFAULT_SCREEN_KEEP_ALIVE_MS = 5L * 60_000L
-    const val BACKGROUND_IDLE_CLOSE_MS = 5L * 60_000L
+    const val DEFAULT_SCREEN_KEEP_ALIVE_MS = 10L * 60_000L
+    const val BACKGROUND_IDLE_CLOSE_MS = 10L * 60_000L
 
     private class SharedChannel<T>(
         val key: String
