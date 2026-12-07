@@ -6778,4 +6778,29 @@ class ExampleUnitTest {
     assertEquals("s_spike", alerts.first().studentId)
     assertEquals(150, alerts.first().peakPagesPerDay)
   }
+
+  @Test
+  fun testLibraryRequestStatusScopedKeyPreventsScrollJump() {
+    val pending = com.example.data.model.LibraryBookRequest(
+      id = "req_1",
+      classId = "cls_1",
+      studentId = "st_1",
+      studentName = "Ali",
+      bookName = "Küçük Prens",
+      pageCount = 100,
+      status = com.example.data.model.LibraryRequestStatus.PENDING
+    )
+    val approved = pending.copy(status = com.example.data.model.LibraryRequestStatus.APPROVED)
+    val rejected = pending.copy(status = com.example.data.model.LibraryRequestStatus.REJECTED)
+
+    val pendingKey = com.example.ui.screens.libraryRequestListItemKey(pending)
+    val approvedKey = com.example.ui.screens.libraryRequestListItemKey(approved)
+    val rejectedKey = com.example.ui.screens.libraryRequestListItemKey(rejected)
+
+    assertEquals("PENDING_req_1", pendingKey)
+    assertEquals("APPROVED_req_1", approvedKey)
+    assertEquals("REJECTED_req_1", rejectedKey)
+    assertNotEquals(pendingKey, approvedKey)
+    assertNotEquals(pendingKey, rejectedKey)
+  }
 }

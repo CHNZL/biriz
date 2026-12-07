@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -38,7 +39,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -92,6 +95,16 @@ private enum class LibraryRequestFilter(val label: String) {
 }
 
 /**
+ * LazyColumn öğe anahtarını hem talep durumu hem kimliğiyle oluşturur.
+ * Böylece "Tümü" filtresinde en üstteki bekleyen talep onaylanıp aşağıdaki onaylananlar
+ * bölümüne geçtiğinde Compose scroll konumunu onaylananlara sıçratmaz; sırada bekleyen
+ * diğer taleplerin üzerinde kalır.
+ */
+internal fun libraryRequestListItemKey(request: LibraryBookRequest): String {
+    return "${request.status.name}_${request.id}"
+}
+
+/**
  * Öğretmen Kitaplık > Veli Kitap İstekleri Onay Merkezi.
  * Velilerden gelen yeni kitap girişi / okumaya başlama ve kitap bitirme taleplerini
  * ayrıntılı inceleyip onaylama veya açıklama ile reddetme ekranı.
@@ -108,6 +121,8 @@ internal fun LibraryRequestsManagementView(
 ) {
     var activeFilter by remember { mutableStateOf(LibraryRequestFilter.PENDING) }
     var requestToReject by remember { mutableStateOf<LibraryBookRequest?>(null) }
+    var lastActionAtMs by remember { mutableLongStateOf(0L) }
+    val listState = rememberLazyListState()
 
     val primaryText = if (isDarkTheme) BirizDarkTextPrimary else BirizTextPrimary
     val secondaryText = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
@@ -137,31 +152,36 @@ internal fun LibraryRequestsManagementView(
         )
     }
 
+    LaunchedEffect(activeFilter) {
+        listState.scrollToItem(0)
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 14.dp, vertical = 8.dp)
             .testTag("teacher_library_requests_root")
     ) {
-        // 1. Tıklanabilir Özet Durum & Filtre Kutuları
-        // Bir kutuya dokununca o durum filtrelenir; seçili kutuya tekrar dokununca filtre kalkar (Tümü gösterilir).
-        val toggleFilter: (LibraryRequestFilter) -> Unit = { target ->
-            activeFilter = if (activeFilter == target) LibraryRequestFilter.ALL else target
+        // 1. Açık ve Karışıklığa Yer Bırakmayan 4'lü Durum & Filtre Kutuları
+        // Seçili "Bekleyen" kutusuna tekrar basıldığında artık gizlice "Tümü"ne geçmez;
+        // her sekme yalnızca kendi durumunu gösterir.
+        val selectFilter: (LibraryRequestFilter) -> Unit = { target ->
+            activeFilter = target
         }
         val hasActiveFilter = activeFilter != LibraryRequestFilter.ALL
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             RequestSummaryChip(
                 title = "Bekleyen",
                 count = pendingCount,
                 accentColor = Color(0xFFD97706),
                 isSelected = activeFilter == LibraryRequestFilter.PENDING,
-                dimmed = hasActiveFilter && activeFilter != LibraryRequestFilter.PENDING,
+                dimmed = activeFilter != LibraryRequestFilter.PENDING,
                 isDarkTheme = isDarkTheme,
-                onClick = { toggleFilter(LibraryRequestFilter.PENDING) },
+                onClick = { selectFilter(LibraryRequestFilter.PENDING) },
                 modifier = Modifier
                     .weight(1f)
                     .testTag("library_request_filter_pending")
@@ -171,9 +191,9 @@ internal fun LibraryRequestsManagementView(
                 count = approvedCount,
                 accentColor = BirizSuccess,
                 isSelected = activeFilter == LibraryRequestFilter.APPROVED,
-                dimmed = hasActiveFilter && activeFilter != LibraryRequestFilter.APPROVED,
+                dimmed = activeFilter != LibraryRequestFilter.APPROVED,
                 isDarkTheme = isDarkTheme,
-                onClick = { toggleFilter(LibraryRequestFilter.APPROVED) },
+                onClick = { selectFilter(LibraryRequestFilter.APPROVED) },
                 modifier = Modifier
                     .weight(1f)
                     .testTag("library_request_filter_approved")
@@ -183,21 +203,34 @@ internal fun LibraryRequestsManagementView(
                 count = rejectedCount,
                 accentColor = BirizError,
                 isSelected = activeFilter == LibraryRequestFilter.REJECTED,
-                dimmed = hasActiveFilter && activeFilter != LibraryRequestFilter.REJECTED,
+                dimmed = activeFilter != LibraryRequestFilter.REJECTED,
                 isDarkTheme = isDarkTheme,
-                onClick = { toggleFilter(LibraryRequestFilter.REJECTED) },
+                onClick = { selectFilter(LibraryRequestFilter.REJECTED) },
                 modifier = Modifier
                     .weight(1f)
                     .testTag("library_request_filter_rejected")
+            )
+            RequestSummaryChip(
+                title = "Tümü",
+                count = requests.size,
+                accentColor = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary,
+                isSelected = activeFilter == LibraryRequestFilter.ALL,
+                dimmed = hasActiveFilter,
+                isDarkTheme = isDarkTheme,
+                onClick = { selectFilter(LibraryRequestFilter.ALL) },
+                modifier = Modifier
+                    .weight(0.92f)
+                    .testTag("library_request_filter_all")
             )
         }
 
         // İnce, yer kaplamayan aktif filtre göstergesi
         Text(
-            text = if (hasActiveFilter) {
-                "${activeFilter.label} gösteriliyor • Tümü için seçili kutuya tekrar dokunun"
-            } else {
-                "Tümü gösteriliyor (${requests.size}) • Filtrelemek için bir kutuya dokunun"
+            text = when (activeFilter) {
+                LibraryRequestFilter.PENDING -> "Onay bekleyen talepler gösteriliyor ($pendingCount)"
+                LibraryRequestFilter.APPROVED -> "Onaylanan talepler gösteriliyor ($approvedCount)"
+                LibraryRequestFilter.REJECTED -> "Reddedilen talepler gösteriliyor ($rejectedCount)"
+                LibraryRequestFilter.ALL -> "Tüm talepler gösteriliyor (${requests.size} • Bekleyenler üstte)"
             },
             fontSize = 10.5.sp,
             fontWeight = FontWeight.Medium,
@@ -284,6 +317,7 @@ internal fun LibraryRequestsManagementView(
             }
         } else {
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
@@ -291,7 +325,7 @@ internal fun LibraryRequestsManagementView(
                 contentPadding = PaddingValues(bottom = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(filteredRequests, key = { it.id }) { req ->
+                items(filteredRequests, key = { libraryRequestListItemKey(it) }) { req ->
                     val matchedBook = remember(books, req.existingBookId, req.bookName) {
                         books.firstOrNull { !req.existingBookId.isNullOrBlank() && it.id == req.existingBookId }
                             ?: LibraryRequestPersistenceHelper.findMatchingLibraryBook(books, req.bookName)
@@ -319,8 +353,17 @@ internal fun LibraryRequestsManagementView(
                         primaryText = primaryText,
                         secondaryText = secondaryText,
                         mutedText = mutedText,
-                        onApprove = { onApprove(req) },
-                        onRejectClick = { requestToReject = req }
+                        onApprove = {
+                            val now = System.currentTimeMillis()
+                            if (now - lastActionAtMs < 450L) return@TeacherLibraryRequestCard
+                            lastActionAtMs = now
+                            onApprove(req)
+                        },
+                        onRejectClick = {
+                            val now = System.currentTimeMillis()
+                            if (now - lastActionAtMs < 300L) return@TeacherLibraryRequestCard
+                            requestToReject = req
+                        }
                     )
                 }
             }
@@ -335,6 +378,7 @@ internal fun LibraryRequestsManagementView(
             onConfirmReject = { reason ->
                 val target = requestToReject!!
                 requestToReject = null
+                lastActionAtMs = System.currentTimeMillis()
                 onReject(target, reason)
             }
         )
@@ -382,25 +426,25 @@ private fun RequestSummaryChip(
         modifier = modifier
             .heightIn(min = 56.dp)
             .semantics {
-                role = Role.Checkbox
+                role = Role.Tab
                 selected = isSelected
                 contentDescription = if (isSelected) {
-                    "$title: $count talep, filtre aktif. Tümünü görmek için dokunun."
+                    "$title: $count talep, seçili sekme."
                 } else {
-                    "$title: $count talep. Filtrelemek için dokunun."
+                    "$title: $count talep. Görmek için dokunun."
                 }
             }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
+                .padding(horizontal = 4.dp, vertical = 7.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
             Text(
                 text = count.toString(),
-                fontSize = 18.sp,
+                fontSize = 17.sp,
                 fontWeight = FontWeight.Black,
                 color = numberColor
             )
@@ -413,13 +457,13 @@ private fun RequestSummaryChip(
                         imageVector = Icons.Default.Check,
                         contentDescription = null,
                         tint = Color.White,
-                        modifier = Modifier.size(12.dp)
+                        modifier = Modifier.size(11.dp)
                     )
-                    Spacer(modifier = Modifier.width(3.dp))
+                    Spacer(modifier = Modifier.width(2.dp))
                 }
                 Text(
                     text = title,
-                    fontSize = 11.sp,
+                    fontSize = 10.sp,
                     fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Bold,
                     color = labelColor,
                     maxLines = 1,
