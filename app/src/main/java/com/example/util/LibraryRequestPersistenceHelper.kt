@@ -815,6 +815,37 @@ object LibraryRequestPersistenceHelper {
         }
     }
 
+    /**
+     * Veli rolünün arka plan bildirim taramasında yalnızca bağlı öğrencilerin kitaplık taleplerini çeker.
+     */
+    suspend fun fetchFirestoreRequestsForStudentsOnce(
+        db: FirebaseFirestore,
+        classId: String,
+        studentIds: Collection<String>
+    ): List<LibraryBookRequest> {
+        if (classId.isBlank() || classId == "default") return emptyList()
+        val cleanIds = studentIds.map { it.trim() }.filter { it.isNotBlank() }.distinct().sorted()
+        if (cleanIds.isEmpty() || cleanIds.size > 10) {
+            return fetchFirestoreRequestsOnce(db, classId, maxLimit = 15L)
+        }
+        return try {
+            val snap = db.collection("classrooms").document(classId)
+                .collection(COLLECTION_NAME)
+                .whereIn("studentId", cleanIds)
+                .get()
+                .await()
+            snap.documents.mapNotNull { parseDocument(it, classId) }
+                .distinctBy { it.id }
+                .sortedByDescending { it.createdAt }
+        } catch (e: Exception) {
+            if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                FirestoreQuotaGuard.recordQuotaExceeded("library_requests_students_once:$classId")
+            }
+            Log.e(TAG, "Error fetching scoped library requests once for $classId", e)
+            emptyList()
+        }
+    }
+
     private fun safeDocString(doc: DocumentSnapshot, field: String, fallback: String = ""): String {
         return try {
             when (val v = doc.get(field)) {

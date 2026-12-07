@@ -269,10 +269,12 @@ class BirizViewModel(
     private var scheduleListenerRegistration: ListenerRegistration? = null
     private var communicationAnnouncementsListener: ListenerRegistration? = null
     private var communicationMessagesListener: ListenerRegistration? = null
+    private var observedChatListenerScopeKey: String? = null
     private var communicationClearStateListener: ListenerRegistration? = null
     private var notificationReadStateListener: ListenerRegistration? = null
     private var notificationReadStateGateJob: Job? = null
     private var starsNotificationListener: ListenerRegistration? = null
+    private var observedStarsListenerScopeKey: String? = null
     private var libraryBooksNotificationListener: ListenerRegistration? = null
     private var libraryRecordsNotificationListener: ListenerRegistration? = null
     private var libraryRequestsNotificationListener: ListenerRegistration? = null
@@ -675,6 +677,7 @@ class BirizViewModel(
         communicationAnnouncementsListener = null
         communicationMessagesListener?.remove()
         communicationMessagesListener = null
+        observedChatListenerScopeKey = null
         communicationClearStateListener?.remove()
         communicationClearStateListener = null
         notificationReadStateListener?.remove()
@@ -683,6 +686,7 @@ class BirizViewModel(
         notificationReadStateGateJob = null
         starsNotificationListener?.remove()
         starsNotificationListener = null
+        observedStarsListenerScopeKey = null
         libraryBooksNotificationListener?.remove()
         libraryBooksNotificationListener = null
         libraryRecordsNotificationListener?.remove()
@@ -1606,7 +1610,7 @@ class BirizViewModel(
         lastBackgroundPresenceMs = now
         val hadFirestorePresenceWrite = wroteFirestorePresenceThisSession
         wroteFirestorePresenceThisSession = false
-        if (!wasWsLive || hadFirestorePresenceWrite) {
+        if (hadFirestorePresenceWrite) {
             updateParentPresence(isOnline = false)
             updateTeacherPresence(isOnline = false)
         }
@@ -1622,6 +1626,22 @@ class BirizViewModel(
         val classId = resolveActiveClassId()
         if (PresenceSocketManager.isLiveConnected(classId)) return
         updateParentPresence(isOnline = true)
+    }
+
+    /**
+     * Ekran dönüşü/çıkışında Cloudflare WebSocket canlı bağlantı yönetiyorsa ve bu oturumda
+     * Firestore presence yazması yapılmadıysa gereksiz Firestore yazmasını ve fan-out okumalarını atlar.
+     */
+    fun markTeacherOfflineIfFirestoreUsed() {
+        val classId = resolveActiveClassId()
+        if (PresenceSocketManager.isLiveConnected(classId) && !wroteFirestorePresenceThisSession) return
+        updateTeacherPresence(isOnline = false)
+    }
+
+    fun markParentOfflineIfFirestoreUsed() {
+        val classId = resolveActiveClassId()
+        if (PresenceSocketManager.isLiveConnected(classId) && !wroteFirestorePresenceThisSession) return
+        updateParentPresence(isOnline = false)
     }
 
     fun updateTeacherPresence(isOnline: Boolean) {
@@ -2323,7 +2343,9 @@ class BirizViewModel(
             }
         }
 
-        if (classChanged || communicationClearStateListener == null) {
+        val clearCacheKey = "$classId|$viewerDocKey"
+        if (classChanged || loadedClearStateKey != clearCacheKey || communicationClearStateListener == null) {
+            loadedClearStateKey = clearCacheKey
             communicationClearStateListener?.remove()
             communicationClearStateListener = CommunicationPersistenceHelper.observeFirestoreChatClearTimestamps(
                 context = ctx,
@@ -2375,23 +2397,45 @@ class BirizViewModel(
             }
         }
 
-        if (classChanged || communicationMessagesListener == null) {
-            // Firestore üzerinden anlık iki yönlü öğretmen-veli canlı mesajlaşma senkronizasyonu
-            communicationMessagesListener?.remove()
-            communicationMessagesListener = CommunicationPersistenceHelper.observeFirestoreChatMessages(ctx, classId) { cloudMessages ->
-                handleIncomingChatMessagesSnapshot(classId, cloudMessages)
-            }
-        }
-
         val currentRoleForSync = _uiState.value.currentRole
         val parentScopedIds = if (currentRoleForSync == UserRole.PARENT) {
-            _uiState.value.linkedParentStudentIds.filter { it.isNotBlank() }.distinct()
+            _uiState.value.linkedParentStudentIds.filter { it.isNotBlank() }.distinct().sorted()
         } else {
             emptyList()
         }
+        val desiredScopedKey = "$classId|${currentRoleForSync.name}|${parentScopedIds.joinToString(",")}"
 
-        if (classChanged || starsNotificationListener == null) {
+        if (classChanged || observedChatListenerScopeKey != desiredScopedKey ||
+            (communicationMessagesListener == null && (currentRoleForSync != UserRole.PARENT || parentScopedIds.isNotEmpty()))
+        ) {
+            // Firestore üzerinden anlık iki yönlü öğretmen-veli canlı mesajlaşma senkronizasyonu:
+            // Veli rolü yalnızca kendi bağlı öğrencilerinin mesajlarını dinler (tüm sınıfın 250 mesajını
+            // ve diğer velilerin mesajlarındaki fan-out okumalarını tüketmez).
+            communicationMessagesListener?.remove()
+            communicationMessagesListener = null
+            observedChatListenerScopeKey = desiredScopedKey
+            communicationMessagesListener = when {
+                currentRoleForSync == UserRole.PARENT && parentScopedIds.isNotEmpty() -> {
+                    CommunicationPersistenceHelper.observeFirestoreChatMessagesForStudents(
+                        context = ctx,
+                        classId = classId,
+                        studentIds = parentScopedIds
+                    ) { cloudMessages ->
+                        handleIncomingChatMessagesSnapshot(classId, cloudMessages)
+                    }
+                }
+                currentRoleForSync == UserRole.PARENT -> null
+                else -> {
+                    CommunicationPersistenceHelper.observeFirestoreChatMessages(ctx, classId) { cloudMessages ->
+                        handleIncomingChatMessagesSnapshot(classId, cloudMessages)
+                    }
+                }
+            }
+        }
+
+        if (classChanged || observedStarsListenerScopeKey != desiredScopedKey || starsNotificationListener == null) {
             starsNotificationListener?.remove()
+            observedStarsListenerScopeKey = desiredScopedKey
             starsNotificationListener = if (currentRoleForSync == UserRole.PARENT && parentScopedIds.isNotEmpty()) {
                 // Veli rolü: açılışta yalnızca kendi çocuğunun yıldızlarını dinle (~10-20 belge)
                 StarRewardPersistenceHelper.observeFirestoreStarsForStudents(ctx, classId, parentScopedIds) { scopedStars ->
@@ -2402,6 +2446,8 @@ class BirizViewModel(
                     hasCloudStars = true
                     evaluateActivityNotifications(classId)
                 }
+            } else if (currentRoleForSync == UserRole.PARENT) {
+                null
             } else {
                 StarRewardPersistenceHelper.observeFirestoreStars(ctx, classId) { cloudStars ->
                     latestStars = cloudStars
@@ -3976,6 +4022,10 @@ class BirizViewModel(
                 )
         }.map { it.id }
 
+        if (current.isEmpty() && currentUnreadIncomingMsgIds.isEmpty() && state.deferredQuietCount == 0) {
+            return
+        }
+
         notificationReadSyncState = NotificationLifecycleHelper.recordAllNotificationsRead(
             state = notificationReadSyncState,
             currentNotifications = current,
@@ -4422,7 +4472,7 @@ class BirizViewModel(
                 loadGroupMakerFromStorage(parentClass.id)
                 loadCommunicationFromStorage(parentClass.id)
                 reloadNotificationPreferences(_uiState.value)
-                refreshChatClearStateForCurrentViewer(parentClass.id, forceReload = true)
+                refreshChatClearStateForCurrentViewer(parentClass.id, forceReload = false)
                 saveParentSessionState()
                 syncLivePresenceSocket()
                 syncBackgroundWorkersAndPushToken(_uiState.value)
@@ -4538,17 +4588,24 @@ class BirizViewModel(
                         .filter { it.isNotBlank() }
                         .distinct()
 
-                    // 2. Doğrudan sınıf bulunamadıysa öğretmen sınıfı ve veli öğrencilerini PARALEL sorgula
+                    // 2. Doğrudan sınıf bulunamadıysa rol profiline göre yalnızca gerekli sorguları çalıştır.
+                    // Kesin VELİ profilinde öğretmen sınıfı araması yapılmaz (her veli açılışında 2-4 gereksiz
+                    // Firestore sorgusunu önler); yalnızca bağlı öğrenci bulunamazsa emniyet yedeği olarak bakılır.
                     var parentLinkedMatches: List<Pair<Student, ClassRoom>> = emptyList()
                     if (resolvedClass == null) {
+                        val skipTeacherLookupUpfront = isProfileParent && !isProfileTeacher
                         val (teacherFound, parentFound) = coroutineScope {
                             val teacherDeferred = async {
-                                repository.findTeacherClassroom(
-                                    uid = fbUser.uid,
-                                    teacherEmail = userEmail,
-                                    allowEmailFallbackForDifferentUid = !profile.isFreshRegistration,
-                                    allowFullCollectionScan = isProfileTeacher
-                                )
+                                if (skipTeacherLookupUpfront) {
+                                    null
+                                } else {
+                                    repository.findTeacherClassroom(
+                                        uid = fbUser.uid,
+                                        teacherEmail = userEmail,
+                                        allowEmailFallbackForDifferentUid = !profile.isFreshRegistration,
+                                        allowFullCollectionScan = isProfileTeacher
+                                    )
+                                }
                             }
                             val parentDeferred = async {
                                 if (isProfileTeacher && !hasMatchingLocalParentSession) {
@@ -4565,6 +4622,14 @@ class BirizViewModel(
                         }
                         resolvedClass = teacherFound
                         parentLinkedMatches = parentFound
+                        if (skipTeacherLookupUpfront && resolvedClass == null && parentLinkedMatches.isEmpty()) {
+                            resolvedClass = repository.findTeacherClassroom(
+                                uid = fbUser.uid,
+                                teacherEmail = userEmail,
+                                allowEmailFallbackForDifferentUid = !profile.isFreshRegistration,
+                                allowFullCollectionScan = false
+                            )
+                        }
                     }
 
                     if (Firebase.auth.currentUser?.uid != fbUser.uid || _uiState.value.isDeleting) return@withTimeoutOrNull true
@@ -4926,7 +4991,7 @@ class BirizViewModel(
 
                 reloadNotificationPreferences(_uiState.value)
                 evaluateActivityNotifications(activeClass.id, forceReloadViewerNotifications = true)
-                refreshChatClearStateForCurrentViewer(activeClass.id, forceReload = true)
+                refreshChatClearStateForCurrentViewer(activeClass.id, forceReload = false)
                 saveParentSessionState()
                 syncLivePresenceSocket()
                 syncBackgroundWorkersAndPushToken(_uiState.value)

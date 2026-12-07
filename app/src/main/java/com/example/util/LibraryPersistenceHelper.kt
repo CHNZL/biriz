@@ -31,6 +31,10 @@ object LibraryPersistenceHelper {
     private const val KEY_USER_ADDED_IDS_PREFIX = "lib_user_book_ids_"
     private val syncScope = CoroutineScope(Dispatchers.IO)
     private val prefsLock = Any()
+    private val migratedBooksReuploadAttemptedClasses: MutableSet<String> =
+        java.util.Collections.synchronizedSet(mutableSetOf())
+    private val migratedRecordsReuploadAttemptedClasses: MutableSet<String> =
+        java.util.Collections.synchronizedSet(mutableSetOf())
 
     private fun safeOptString(obj: JSONObject, key: String, fallback: String = ""): String {
         if (!obj.has(key) || obj.isNull(key)) return fallback
@@ -724,6 +728,7 @@ object LibraryPersistenceHelper {
         var cancelledLoans = 0
         if (alsoCancelActiveLoans) {
             val currentBooks = loadBooks(context, classRoomId)
+            val changedBooks = mutableListOf<Book>()
             val updatedBooks = currentBooks.map { book ->
                 if (book.activeAssignments.isNotEmpty()) {
                     cancelledLoans += book.activeAssignments.size
@@ -736,11 +741,11 @@ object LibraryPersistenceHelper {
                             assignmentDate = null,
                             updatedAt = System.currentTimeMillis()
                         )
-                    )
+                    ).also { changedBooks.add(it) }
                 } else book
             }
-            if (cancelledLoans > 0) {
-                saveBooks(context, classRoomId, updatedBooks)
+            if (changedBooks.isNotEmpty()) {
+                saveBooksDelta(context, classRoomId, updatedBooks, changedBooks)
             }
         }
 
@@ -789,6 +794,7 @@ object LibraryPersistenceHelper {
         var fixedGhostLoansCount = 0
         var resequencedCount = 0
         val bookIdsToDeleteFromCloud = mutableSetOf<String>()
+        val changedBookIds = mutableSetOf<String>()
         val keptBooks = mutableListOf<Book>()
         val seenNames = mutableSetOf<String>()
 
@@ -817,6 +823,7 @@ object LibraryPersistenceHelper {
                 normalized.currentStudentId != book.currentStudentId
             ) {
                 fixedGhostLoansCount++
+                changedBookIds.add(normalized.id)
             }
             keptBooks.add(normalized)
         }
@@ -827,6 +834,7 @@ object LibraryPersistenceHelper {
                 val targetNo = index + 1
                 if (b.registrationNo != targetNo) {
                     resequencedCount++
+                    changedBookIds.add(b.id)
                     b.copy(registrationNo = targetNo, updatedAt = System.currentTimeMillis())
                 } else b
             }
@@ -838,6 +846,7 @@ object LibraryPersistenceHelper {
 
         val rawRecords = loadReadingRecords(context, classId)
         val keptRecords = mutableListOf<ReadingRecord>()
+        val changedRecords = mutableListOf<ReadingRecord>()
         val removedRecords = mutableListOf<ReadingRecord>()
         val recordIdsToDeleteFromCloud = mutableSetOf<String>()
 
@@ -856,6 +865,7 @@ object LibraryPersistenceHelper {
                 val matchedStudent = validStudents.firstOrNull { it.id == rec.studentId }
                 val updatedRec = if (matchedStudent != null && (rec.studentName != matchedStudent.fullName || rec.studentNumber != matchedStudent.studentNumber)) {
                     rec.copy(studentName = matchedStudent.fullName, studentNumber = matchedStudent.studentNumber)
+                        .also { changedRecords.add(it) }
                 } else rec
                 keptRecords.add(updatedRec)
             }
@@ -914,13 +924,14 @@ object LibraryPersistenceHelper {
         }
 
         if (removedBooksCount > 0 || fixedGhostLoansCount > 0 || resequencedCount > 0) {
-            saveBooks(context, classId, finalBooks)
+            val changedBooksOnly = finalBooks.filter { it.id in changedBookIds }
+            saveBooksDelta(context, classId, finalBooks, changedBooksOnly)
         }
         if (bookIdsToDeleteFromCloud.isNotEmpty()) {
             deleteBookDocsFromFirestore(context, classId, bookIdsToDeleteFromCloud)
         }
-        if (removedRecords.isNotEmpty() || keptRecords.size != rawRecords.size) {
-            saveReadingRecords(context, classId, keptRecords)
+        if (removedRecords.isNotEmpty() || keptRecords.size != rawRecords.size || changedRecords.isNotEmpty()) {
+            saveReadingRecordsDelta(context, classId, keptRecords, changedRecords)
         }
         if (recordIdsToDeleteFromCloud.isNotEmpty()) {
             deleteRecordDocsFromFirestore(context, classId, recordIdsToDeleteFromCloud)
@@ -1868,23 +1879,36 @@ object LibraryPersistenceHelper {
                                     cleanList.add(normalizeBookState(book))
                                 }
 
-                                if (invalidDocIds.isNotEmpty()) {
+                                val isFromCache = snapshot.metadata.isFromCache
+                                val isLocalParentRole = appCtx
+                                    .getSharedPreferences("biriz_app_settings", Context.MODE_PRIVATE)
+                                    .getString("key_saved_role", "")
+                                    ?.equals(com.example.data.model.UserRole.PARENT.code, ignoreCase = true) == true
+
+                                if (invalidDocIds.isNotEmpty() && !isFromCache && !isLocalParentRole) {
                                     deleteBookDocsFromFirestore(appCtx, classId, invalidDocIds)
                                 }
 
                                 val dedupedSorted = cleanList.distinctBy { it.id }.sortedBy { it.registrationNo }
-                                if (dedupedSorted.isEmpty() &&
-                                    WebDataMigrationHelper.shouldPreserveLocalMigratedBooks(appCtx, classId)
-                                ) {
-                                    val localMigrated = loadBooks(appCtx, classId)
-                                    if (localMigrated.isNotEmpty()) {
-                                        uploadBooksToFirestore(appCtx, classId, localMigrated)
-                                        dispatch(localMigrated)
-                                        return@addSnapshotListener
+                                if (dedupedSorted.isEmpty()) {
+                                    val preserveMigrated = WebDataMigrationHelper.shouldPreserveLocalMigratedBooks(appCtx, classId)
+                                    if (isFromCache || preserveMigrated) {
+                                        val localMigrated = loadBooks(appCtx, classId)
+                                        if (localMigrated.isNotEmpty()) {
+                                            if (!isFromCache && !isLocalParentRole && preserveMigrated &&
+                                                migratedBooksReuploadAttemptedClasses.add(classId)
+                                            ) {
+                                                uploadBooksToFirestore(appCtx, classId, localMigrated)
+                                            }
+                                            dispatch(localMigrated)
+                                            return@addSnapshotListener
+                                        }
                                     }
                                 }
-                                // Firestore SSOT: Boş olsa bile yerel önbelleği Firestore ile birebir eşitle (eski silinmiş kitapları geri yükleme!)
-                                saveBooksToLocalPrefsOnly(appCtx, classId, dedupedSorted)
+                                // Firestore SSOT: Sunucu onaylıysa yerel önbelleği Firestore ile birebir eşitle
+                                if (!isFromCache || dedupedSorted.isNotEmpty()) {
+                                    saveBooksToLocalPrefsOnly(appCtx, classId, dedupedSorted)
+                                }
                                 dispatch(dedupedSorted)
                             } catch (e: Exception) {
                                 Log.e(TAG, "Error in observeFirestoreBooks", e)
@@ -1981,23 +2005,36 @@ object LibraryPersistenceHelper {
                                     list.add(record)
                                 }
 
-                                if (invalidRecordIds.isNotEmpty()) {
+                                val isFromCache = snapshot.metadata.isFromCache
+                                val isLocalParentRole = appCtx
+                                    .getSharedPreferences("biriz_app_settings", Context.MODE_PRIVATE)
+                                    .getString("key_saved_role", "")
+                                    ?.equals(com.example.data.model.UserRole.PARENT.code, ignoreCase = true) == true
+
+                                if (invalidRecordIds.isNotEmpty() && !isFromCache && !isLocalParentRole) {
                                     deleteRecordDocsFromFirestore(appCtx, classId, invalidRecordIds)
                                 }
 
                                 val cleanSorted = list.distinctBy { it.id }.sortedByDescending { it.endDate }
-                                if (cleanSorted.isEmpty() &&
-                                    WebDataMigrationHelper.shouldPreserveLocalMigratedReadingRecords(appCtx, classId)
-                                ) {
-                                    val localMigrated = loadReadingRecords(appCtx, classId)
-                                    if (localMigrated.isNotEmpty()) {
-                                        uploadRecordsToFirestore(appCtx, classId, localMigrated)
-                                        dispatch(localMigrated)
-                                        return@addSnapshotListener
+                                if (cleanSorted.isEmpty()) {
+                                    val preserveMigrated = WebDataMigrationHelper.shouldPreserveLocalMigratedReadingRecords(appCtx, classId)
+                                    if (isFromCache || preserveMigrated) {
+                                        val localMigrated = loadReadingRecords(appCtx, classId)
+                                        if (localMigrated.isNotEmpty()) {
+                                            if (!isFromCache && !isLocalParentRole && preserveMigrated &&
+                                                migratedRecordsReuploadAttemptedClasses.add(classId)
+                                            ) {
+                                                uploadRecordsToFirestore(appCtx, classId, localMigrated)
+                                            }
+                                            dispatch(localMigrated)
+                                            return@addSnapshotListener
+                                        }
                                     }
                                 }
-                                // Firestore SSOT: Yerel önbelleği Firestore ile birebir eşitle
-                                saveRecordsToLocalPrefsOnly(appCtx, classId, cleanSorted)
+                                // Firestore SSOT: Sunucu onaylıysa yerel önbelleği Firestore ile birebir eşitle
+                                if (!isFromCache || cleanSorted.isNotEmpty()) {
+                                    saveRecordsToLocalPrefsOnly(appCtx, classId, cleanSorted)
+                                }
                                 dispatch(cleanSorted)
                             } catch (e: Exception) {
                                 Log.e(TAG, "Error in observeFirestoreReadingRecords", e)

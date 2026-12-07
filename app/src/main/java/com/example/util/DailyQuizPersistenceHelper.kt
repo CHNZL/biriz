@@ -60,11 +60,15 @@ object DailyQuizPersistenceHelper {
     private const val COLL_MEDIA = "daily_quiz_media"
 
     private const val MIN_CLOUD_REFRESH_COOLDOWN_MS = 20_000L
-    private const val GRPC_FALLBACK_WAIT_MS = 4_500L
+    private const val GRPC_FALLBACK_WAIT_MS = 9_000L
+    private const val MISSING_MEDIA_CACHE_MS = 2 * 60_000L
 
     private val syncScope = CoroutineScope(Dispatchers.IO)
     private val prefsLock = Any()
     private val mediaMemoryCache = ConcurrentHashMap<String, QuizMediaAsset>()
+    private val missingMediaCacheMs = ConcurrentHashMap<String, Long>()
+    private val mediaFetchLock = Any()
+    private val inFlightMediaCallbacks = HashMap<String, MutableList<(QuizMediaAsset?) -> Unit>>()
     private val lastQuizCloudRefreshAtMs = ConcurrentHashMap<String, Long>()
     private val lastSubCloudRefreshAtMs = ConcurrentHashMap<String, Long>()
 
@@ -372,12 +376,8 @@ object DailyQuizPersistenceHelper {
         val now = System.currentTimeMillis()
         val lastAt = lastQuizCloudRefreshAtMs[classId] ?: 0L
         if (!force && (now - lastAt) < MIN_CLOUD_REFRESH_COOLDOWN_MS) {
-            val cached = loadQuizzes(appCtx, classId)
-            if (cached.isNotEmpty()) {
-                return@withContext Result.success(cached)
-            }
+            return@withContext Result.success(loadQuizzes(appCtx, classId))
         }
-        lastQuizCloudRefreshAtMs[classId] = now
         val token = getQuickBearerToken()
 
         // 1) Hızlı HTTPS REST v1 (gRPC akışından bağımsız, ~250-500ms)
@@ -392,10 +392,12 @@ object DailyQuizPersistenceHelper {
             is FirestoreAuthRestHelper.RestFetchResult.Found -> {
                 val parsed = sortQuizzesCanonical(restRes.data.mapNotNull { parseQuizRestDocument(it, classId) })
                 saveQuizzesLocalOnly(appCtx, classId, parsed)
+                lastQuizCloudRefreshAtMs[classId] = System.currentTimeMillis()
                 return@withContext Result.success(parsed)
             }
             is FirestoreAuthRestHelper.RestFetchResult.NotFound -> {
                 saveQuizzesLocalOnly(appCtx, classId, emptyList())
+                lastQuizCloudRefreshAtMs[classId] = System.currentTimeMillis()
                 return@withContext Result.success(emptyList())
             }
             is FirestoreAuthRestHelper.RestFetchResult.Error -> {
@@ -419,6 +421,7 @@ object DailyQuizPersistenceHelper {
             if (snap != null) {
                 val list = sortQuizzesCanonical(snap.documents.mapNotNull { parseQuizDocument(it, classId) })
                 saveQuizzesLocalOnly(appCtx, classId, list)
+                lastQuizCloudRefreshAtMs[classId] = System.currentTimeMillis()
                 return@withContext Result.success(list)
             }
         } catch (e: Exception) {
@@ -476,6 +479,7 @@ object DailyQuizPersistenceHelper {
                         if (!snapshot.metadata.isFromCache) {
                             receivedServerSnapshot.set(true)
                             fallbackJob.cancel()
+                            lastQuizCloudRefreshAtMs[classId] = System.currentTimeMillis()
                         }
                         // KRİTİK KORUMA: Firestore SDK çevrimdışı/bağlanırken ilk anda boş bir önbellek
                         // anlık görüntüsü (isFromCache && isEmpty) yayarsa yerel önbelleği ve ekranı SİLME!
@@ -700,12 +704,8 @@ object DailyQuizPersistenceHelper {
         val now = System.currentTimeMillis()
         val lastAt = lastSubCloudRefreshAtMs[classId] ?: 0L
         if (!force && (now - lastAt) < MIN_CLOUD_REFRESH_COOLDOWN_MS) {
-            val cached = loadSubmissions(appCtx, classId)
-            if (cached.isNotEmpty()) {
-                return@withContext Result.success(cached)
-            }
+            return@withContext Result.success(loadSubmissions(appCtx, classId))
         }
-        lastSubCloudRefreshAtMs[classId] = now
         val token = getQuickBearerToken()
 
         when (
@@ -721,10 +721,12 @@ object DailyQuizPersistenceHelper {
                     .distinctBy { it.id }
                     .sortedByDescending { it.completedAt }
                 saveSubmissionsLocalOnly(appCtx, classId, parsed)
+                lastSubCloudRefreshAtMs[classId] = System.currentTimeMillis()
                 return@withContext Result.success(parsed)
             }
             is FirestoreAuthRestHelper.RestFetchResult.NotFound -> {
                 saveSubmissionsLocalOnly(appCtx, classId, emptyList())
+                lastSubCloudRefreshAtMs[classId] = System.currentTimeMillis()
                 return@withContext Result.success(emptyList())
             }
             is FirestoreAuthRestHelper.RestFetchResult.Error -> {
@@ -749,6 +751,7 @@ object DailyQuizPersistenceHelper {
                     .distinctBy { it.id }
                     .sortedByDescending { it.completedAt }
                 saveSubmissionsLocalOnly(appCtx, classId, list)
+                lastSubCloudRefreshAtMs[classId] = System.currentTimeMillis()
                 return@withContext Result.success(list)
             }
         } catch (e: Exception) {
@@ -806,6 +809,7 @@ object DailyQuizPersistenceHelper {
                         if (!snapshot.metadata.isFromCache) {
                             receivedServerSnapshot.set(true)
                             fallbackJob.cancel()
+                            lastSubCloudRefreshAtMs[classId] = System.currentTimeMillis()
                         }
                         if (snapshot.metadata.isFromCache && snapshot.documents.isEmpty()) {
                             val cached = loadSubmissions(appCtx, classId)
@@ -859,12 +863,8 @@ object DailyQuizPersistenceHelper {
         val lastAt = lastSubCloudRefreshAtMs[cacheKey] ?: 0L
         if (!force && (now - lastAt) < MIN_CLOUD_REFRESH_COOLDOWN_MS) {
             val scopedSet = cleanIds.toSet()
-            val cached = loadSubmissions(appCtx, classId).filter { it.studentId in scopedSet }
-            if (cached.isNotEmpty()) {
-                return@withContext Result.success(cached)
-            }
+            return@withContext Result.success(loadSubmissions(appCtx, classId).filter { it.studentId in scopedSet })
         }
-        lastSubCloudRefreshAtMs[cacheKey] = now
 
         try {
             val db = getFirestore(appCtx) ?: return@withContext Result.failure(IllegalStateException("Firestore hazır değil"))
@@ -884,6 +884,7 @@ object DailyQuizPersistenceHelper {
                     loadSubmissions(appCtx, classId).filterNot { it.studentId in scopedSet } + list
                     ).distinctBy { it.id }.sortedByDescending { it.completedAt }
                 saveSubmissionsLocalOnly(appCtx, classId, mergedLocal)
+                lastSubCloudRefreshAtMs[cacheKey] = System.currentTimeMillis()
                 return@withContext Result.success(list)
             }
         } catch (e: Exception) {
@@ -944,6 +945,7 @@ object DailyQuizPersistenceHelper {
                         if (!snapshot.metadata.isFromCache) {
                             receivedServerSnapshot.set(true)
                             fallbackJob.cancel()
+                            lastSubCloudRefreshAtMs["$classId:${cleanIds.joinToString(",")}"] = System.currentTimeMillis()
                         }
                         if (snapshot.metadata.isFromCache && snapshot.documents.isEmpty()) {
                             val cached = loadSubmissions(appCtx, classId).filter { it.studentId in scopedSet }
@@ -1046,89 +1048,144 @@ object DailyQuizPersistenceHelper {
         }
 
         val appCtx = context.applicationContext ?: context
+        val fetchKey = "$classId|$mediaId"
+        val isFetchOwner = synchronized(mediaFetchLock) {
+            val waiting = inFlightMediaCallbacks[fetchKey]
+            if (waiting != null) {
+                waiting.add(onResult)
+                false
+            } else {
+                inFlightMediaCallbacks[fetchKey] = mutableListOf(onResult)
+                true
+            }
+        }
+        if (!isFetchOwner) return
+
         syncScope.launch {
-            // 1) Yerel disk önbelleğini kontrol et
-            val localFile = QuizMediaHelper.getCachedMediaFile(appCtx, mediaId, expectedKind)
-            if (localFile.exists() && localFile.length() > 0L) {
-                try {
-                    val bytes = localFile.readBytes()
-                    val asset = QuizMediaAsset(
-                        id = mediaId,
-                        classId = classId,
-                        kind = expectedKind,
-                        mimeType = if (expectedKind == QuizMediaKind.IMAGE) "image/jpeg" else "audio/mp4",
-                        base64Data = Base64.encodeToString(bytes, Base64.NO_WRAP),
-                        durationMs = 0L
-                    )
-                    mediaMemoryCache[mediaId] = asset
-                    withContext(Dispatchers.Main) { onResult(asset) }
-                    return@launch
-                } catch (_: Exception) {}
-            }
-
-            if (classId.isBlank() || classId == "default") {
-                withContext(Dispatchers.Main) { onResult(null) }
-                return@launch
-            }
-
-            // 2) Hızlı HTTPS REST v1 ile doğrudan indir (gRPC kanalı takılı olsa bile çalışır)
-            val restAsset = when (
-                val restRes = FirestoreAuthRestHelper.fetchDocumentRawJson(
-                    context = appCtx,
-                    pathSegments = listOf("classrooms", classId, COLL_MEDIA, mediaId),
-                    bearerToken = getQuickBearerToken()
-                )
-            ) {
-                is FirestoreAuthRestHelper.RestFetchResult.Found -> {
-                    parseMediaRestDocument(restRes.data, classId, mediaId, expectedKind)
-                }
-                else -> null
-            }
-            if (restAsset != null) {
-                mediaMemoryCache[mediaId] = restAsset
-                QuizMediaHelper.writeAssetToLocalCache(appCtx, restAsset)
-                withContext(Dispatchers.Main) { onResult(restAsset) }
-                return@launch
-            }
-
-            // 3) Yedek: Firestore SDK'dan indir
-            val sdkAsset = try {
-                val db = getFirestore(appCtx)
-                val doc = if (db != null) {
-                    withTimeoutOrNull(5000L) {
-                        db.collection("classrooms").document(classId)
-                            .collection(COLL_MEDIA).document(mediaId)
-                            .get()
-                            .await()
-                    }
-                } else null
-                if (doc != null && doc.exists()) {
-                    val b64 = doc.getString("base64Data") ?: ""
-                    if (b64.isNotBlank()) {
-                        val kindStr = doc.getString("kind") ?: expectedKind.name
-                        val kind = QuizMediaKind.entries.firstOrNull { it.name == kindStr } ?: expectedKind
-                        QuizMediaAsset(
+            var resolvedAsset: QuizMediaAsset? = null
+            try {
+                // 1) Yerel disk önbelleğini kontrol et
+                val localFile = QuizMediaHelper.getCachedMediaFile(appCtx, mediaId, expectedKind)
+                if (localFile.exists() && localFile.length() > 0L) {
+                    try {
+                        val bytes = localFile.readBytes()
+                        val asset = QuizMediaAsset(
                             id = mediaId,
                             classId = classId,
-                            kind = kind,
-                            mimeType = doc.getString("mimeType")
-                                ?: if (kind == QuizMediaKind.IMAGE) "image/jpeg" else "audio/mp4",
-                            base64Data = b64,
-                            durationMs = doc.getLong("durationMs") ?: 0L,
-                            createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis()
+                            kind = expectedKind,
+                            mimeType = if (expectedKind == QuizMediaKind.IMAGE) "image/jpeg" else "audio/mp4",
+                            base64Data = Base64.encodeToString(bytes, Base64.NO_WRAP),
+                            durationMs = 0L
                         )
-                    } else null
-                } else null
-            } catch (e: Exception) {
-                Log.w(TAG, "Quiz medyası SDK ile indirilemedi ($mediaId): ${e.message}")
-                null
-            }
+                        mediaMemoryCache[mediaId] = asset
+                        resolvedAsset = asset
+                        return@launch
+                    } catch (_: Exception) {}
+                }
 
-            if (sdkAsset != null) {
-                mediaMemoryCache[mediaId] = sdkAsset
-                QuizMediaHelper.writeAssetToLocalCache(appCtx, sdkAsset)
+                if (classId.isBlank() || classId == "default") {
+                    return@launch
+                }
+
+                val missingAt = missingMediaCacheMs[mediaId]
+                if (missingAt != null && (System.currentTimeMillis() - missingAt) < MISSING_MEDIA_CACHE_MS) {
+                    return@launch
+                }
+
+                if (FirestoreQuotaGuard.isForegroundCoolingDown()) {
+                    return@launch
+                }
+
+                // 2) Hızlı HTTPS REST v1 ile doğrudan indir (gRPC kanalı takılı olsa bile çalışır)
+                var shouldSkipSdkFallback = false
+                val restAsset = when (
+                    val restRes = FirestoreAuthRestHelper.fetchDocumentRawJson(
+                        context = appCtx,
+                        pathSegments = listOf("classrooms", classId, COLL_MEDIA, mediaId),
+                        bearerToken = getQuickBearerToken()
+                    )
+                ) {
+                    is FirestoreAuthRestHelper.RestFetchResult.Found -> {
+                        missingMediaCacheMs.remove(mediaId)
+                        parseMediaRestDocument(restRes.data, classId, mediaId, expectedKind)
+                    }
+                    is FirestoreAuthRestHelper.RestFetchResult.NotFound -> {
+                        // Sunucu belgenin olmadığını doğruladı; SDK ile aynı belgeyi ikinci kez okuma
+                        missingMediaCacheMs[mediaId] = System.currentTimeMillis()
+                        shouldSkipSdkFallback = true
+                        null
+                    }
+                    is FirestoreAuthRestHelper.RestFetchResult.Error -> {
+                        if (FirestoreQuotaGuard.isQuotaHttpCode(restRes.httpCode)) {
+                            FirestoreQuotaGuard.recordQuotaExceeded("DailyQuiz.loadMediaAsset")
+                            shouldSkipSdkFallback = true
+                        }
+                        null
+                    }
+                }
+                if (restAsset != null) {
+                    mediaMemoryCache[mediaId] = restAsset
+                    QuizMediaHelper.writeAssetToLocalCache(appCtx, restAsset)
+                    resolvedAsset = restAsset
+                    return@launch
+                }
+                if (shouldSkipSdkFallback) {
+                    return@launch
+                }
+
+                // 3) Yedek: Firestore SDK'dan indir (yalnızca geçici REST ağ hatasında)
+                val sdkAsset = try {
+                    val db = getFirestore(appCtx)
+                    val doc = if (db != null) {
+                        withTimeoutOrNull(5000L) {
+                            db.collection("classrooms").document(classId)
+                                .collection(COLL_MEDIA).document(mediaId)
+                                .get()
+                                .await()
+                        }
+                    } else null
+                    if (doc != null && doc.exists()) {
+                        val b64 = doc.getString("base64Data") ?: ""
+                        if (b64.isNotBlank()) {
+                            val kindStr = doc.getString("kind") ?: expectedKind.name
+                            val kind = QuizMediaKind.entries.firstOrNull { it.name == kindStr } ?: expectedKind
+                            QuizMediaAsset(
+                                id = mediaId,
+                                classId = classId,
+                                kind = kind,
+                                mimeType = doc.getString("mimeType")
+                                    ?: if (kind == QuizMediaKind.IMAGE) "image/jpeg" else "audio/mp4",
+                                base64Data = b64,
+                                durationMs = doc.getLong("durationMs") ?: 0L,
+                                createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis()
+                            )
+                        } else null
+                    } else null
+                } catch (e: Exception) {
+                    if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                        FirestoreQuotaGuard.recordQuotaExceeded("DailyQuiz.loadMediaAssetSDK")
+                    }
+                    Log.w(TAG, "Quiz medyası SDK ile indirilemedi ($mediaId): ${e.message}")
+                    null
+                }
+
+                if (sdkAsset != null) {
+                    mediaMemoryCache[mediaId] = sdkAsset
+                    QuizMediaHelper.writeAssetToLocalCache(appCtx, sdkAsset)
+                    resolvedAsset = sdkAsset
+                }
+            } finally {
+                val callbacks = synchronized(mediaFetchLock) {
+                    inFlightMediaCallbacks.remove(fetchKey) ?: emptyList()
+                }
+                withContext(Dispatchers.Main) {
+                    callbacks.forEach { cb ->
+                        try {
+                            cb(resolvedAsset)
+                        } catch (_: Exception) {}
+                    }
+                }
             }
-            withContext(Dispatchers.Main) { onResult(sdkAsset) }
         }
     }
 
