@@ -877,6 +877,7 @@ class ExampleRobolectricTest {
 
         val loaded = commHelper.loadLocalAnnouncementReadReceipts(context, classId)
         assertEquals(setOf("Ahmet Veli", "Ayşe Veli"), loaded["ann_1"]?.keys)
+        assertEquals(1_500L, loaded["ann_1"]?.get("Ahmet Veli"))
         assertEquals(2_000L, loaded["ann_1"]?.get("Ayşe Veli"))
         assertEquals(mapOf("Mehmet Veli" to 3_000L), loaded["ann_2"])
 

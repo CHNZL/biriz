@@ -7191,10 +7191,55 @@ class ExampleUnitTest {
     assertEquals(3_000L, merged[0].readReceipts["Mehmet Kaya"])
     assertEquals(mapOf("Can Aksoy" to 5_000L), merged[1].readReceipts)
 
+    // 2b. Edited announcement ignores stale receipts predating updatedAt, accepts newer post-edit reads
+    val editedAnn = com.example.data.model.Announcement(
+      id = "ann_edited",
+      classId = "c1",
+      title = "Güncel Saat",
+      content = "Saat 15:00 oldu",
+      updatedAt = 10_000L,
+      isEdited = true,
+      readReceipts = emptyMap()
+    )
+    val editedMerged = commHelper.mergeAnnouncementReadReceipts(
+      listOf(editedAnn),
+      mapOf("ann_edited" to mapOf("Eski Okuyan" to 5_000L, "Yeni Okuyan" to 12_000L))
+    )
+    assertFalse(editedMerged[0].readReceipts.containsKey("Eski Okuyan"))
+    assertEquals(12_000L, editedMerged[0].readReceipts["Yeni Okuyan"])
+
     // 3. Parent Home quiz window stays compact (<= 5 quizzes)
     assertTrue(com.example.util.DailyQuizPersistenceHelper.LIVE_HOME_QUIZZES_WINDOW_LIMIT in 3L..5L)
 
-    // 4. Hub immediate idle channel close is safe to call even when no channels are open
-    com.example.util.FirestoreListenerHub.closeIdleChannelsNow()
+    // 4. Hub full background hibernation closes even active screen-subscriber upstreams and resumes them on foreground
+    val hub = com.example.util.FirestoreListenerHub
+    hub.clearAll()
+    hub.onAppForegroundChanged(true)
+    var createCount = 0
+    var closeCount = 0
+    val received = mutableListOf<String>()
+    val reg = hub.subscribe<String>(
+      key = "stage4_hib_test:c1",
+      createUpstream = { emit ->
+        createCount++
+        emit("v$createCount")
+        com.google.firebase.firestore.ListenerRegistration { closeCount++ }
+      },
+      onUpdate = { received.add(it) },
+      keepAliveMs = hub.DEFAULT_SCREEN_KEEP_ALIVE_MS
+    )
+    assertEquals(1, createCount)
+    assertEquals(1, hub.openUpstreamCount())
+    hub.onAppForegroundChanged(false)
+    hub.hibernateAllUpstreamsForBackground()
+    assertEquals(0, hub.openUpstreamCount())
+    assertEquals(1, closeCount)
+    assertEquals(1, hub.subscriberCount("stage4_hib_test:c1"))
+    hub.onAppForegroundChanged(true)
+    assertEquals(2, createCount)
+    assertEquals(1, hub.openUpstreamCount())
+    assertEquals(listOf("v1", "v2"), received)
+    reg?.remove()
+    hub.clearAll()
   }
 }

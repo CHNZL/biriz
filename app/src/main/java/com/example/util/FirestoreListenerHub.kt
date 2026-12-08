@@ -35,7 +35,9 @@ object FirestoreListenerHub {
         val key: String
     ) {
         var upstream: ListenerRegistration? = null
+        var upstreamFactory: (((T) -> Unit) -> ListenerRegistration?)? = null
         var isCreatingUpstream: Boolean = false
+        var isHibernated: Boolean = false
         var hasLatest: Boolean = false
         var latestValue: T? = null
         var keepAliveMs: Long = 0L
@@ -55,18 +57,31 @@ object FirestoreListenerHub {
     fun isInForeground(): Boolean = isAppInForeground
 
     /**
-     * Uygulama ön plana geçtiğinde bekleyen tüm kapatma zamanlayıcılarını iptal eder (0 ek okuma).
+     * Uygulama ön plana geçtiğinde bekleyen tüm kapatma zamanlayıcılarını iptal eder ve
+     * uyku moduna alınmış aktif ekran kanallarını kesintisiz biçimde yeniden başlatır.
      * Uygulama arka plana atıldığında aktif abonesi kalmayan sıcak kanalları [BACKGROUND_IDLE_CLOSE_MS]
      * sonra temizce kapatır.
      */
     fun onAppForegroundChanged(inForeground: Boolean) {
         val toCloseNow = mutableListOf<ListenerRegistration>()
+        val toResume = mutableListOf<Pair<String, (((Any?) -> Unit) -> ListenerRegistration?)>>()
         synchronized(lock) {
             isAppInForeground = inForeground
             if (inForeground) {
-                channels.values.forEach { ch ->
+                channels.forEach { (key, ch) ->
                     ch.pendingClose?.cancel(false)
                     ch.pendingClose = null
+                    val factory = ch.upstreamFactory
+                    if (ch.isHibernated &&
+                        ch.upstream == null &&
+                        !ch.isCreatingUpstream &&
+                        ch.subscribers.isNotEmpty() &&
+                        factory != null
+                    ) {
+                        ch.isHibernated = false
+                        ch.isCreatingUpstream = true
+                        toResume.add(key to factory)
+                    }
                 }
             } else {
                 val keysToRemove = mutableListOf<String>()
@@ -95,6 +110,43 @@ object FirestoreListenerHub {
             try {
                 it.remove()
             } catch (_: Exception) {
+            }
+        }
+        toResume.forEach { (key, factory) ->
+            val upstreamReg = try {
+                factory { value ->
+                    dispatch(key, value)
+                }
+            } catch (_: Exception) {
+                null
+            }
+            var shouldCloseImmediately = false
+            synchronized(lock) {
+                val ch = channels[key]
+                if (ch != null) {
+                    ch.isCreatingUpstream = false
+                }
+                if (upstreamReg == null) {
+                    if (ch != null && ch.subscribers.isNotEmpty() && ch.upstream == null) {
+                        ch.isHibernated = true
+                    }
+                } else if (ch == null || ch.subscribers.isEmpty() || !isAppInForeground) {
+                    shouldCloseImmediately = true
+                    if (ch != null && ch.subscribers.isNotEmpty() && !isAppInForeground && ch.upstream == null) {
+                        ch.isHibernated = true
+                    }
+                } else if (ch.upstream == null) {
+                    ch.upstream = upstreamReg
+                    ch.isHibernated = false
+                } else {
+                    shouldCloseImmediately = true
+                }
+            }
+            if (shouldCloseImmediately && upstreamReg != null) {
+                try {
+                    upstreamReg.remove()
+                } catch (_: Exception) {
+                }
             }
         }
     }
@@ -126,6 +178,7 @@ object FirestoreListenerHub {
             // Yeni abone geldiği için varsa bekleyen kapatma zamanlayıcısını iptal et (0 ek okuma!)
             channel.pendingClose?.cancel(false)
             channel.pendingClose = null
+            channel.upstreamFactory = createUpstream
             if (safeKeepAlive > channel.keepAliveMs) {
                 channel.keepAliveMs = safeKeepAlive
             }
@@ -133,6 +186,7 @@ object FirestoreListenerHub {
             channel.subscribers[token] = onUpdate
             if (channel.upstream == null && !channel.isCreatingUpstream) {
                 channel.isCreatingUpstream = true
+                channel.isHibernated = false
                 needsUpstream = true
             } else if (channel.hasLatest) {
                 hasCached = true
@@ -300,6 +354,47 @@ object FirestoreListenerHub {
                 it.remove()
             } catch (_: Exception) {
             }
+        }
+    }
+
+    /**
+     * Uygulama arka planda 3+ dakika kaldığında SADECE boş kanalları değil,
+     * Android onStop'ta dispose edilmeyen Compose ekran dinleyicilerinin de Firestore
+     * üst akışlarını (upstream) uyku moduna alır; kullanıcı uygulamaya geri döndüğünde
+     * [onAppForegroundChanged](true) bu ekran kanallarını kesintisiz yeniden bağlar.
+     */
+    fun hibernateAllUpstreamsForBackground() {
+        val toClose = mutableListOf<ListenerRegistration>()
+        synchronized(lock) {
+            if (isAppInForeground) return
+            val keysToRemove = mutableListOf<String>()
+            channels.forEach { (key, ch) ->
+                ch.pendingClose?.cancel(false)
+                ch.pendingClose = null
+                if (ch.subscribers.isEmpty()) {
+                    ch.upstream?.let { toClose.add(it) }
+                    ch.upstream = null
+                    ch.isHibernated = false
+                    keysToRemove.add(key)
+                } else {
+                    ch.upstream?.let { toClose.add(it) }
+                    ch.upstream = null
+                    ch.isHibernated = true
+                }
+            }
+            keysToRemove.forEach { channels.remove(it) }
+        }
+        toClose.forEach {
+            try {
+                it.remove()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun openUpstreamCount(): Int {
+        synchronized(lock) {
+            return channels.values.count { it.upstream != null }
         }
     }
 

@@ -717,7 +717,7 @@ class BirizViewModel(
         groupMakerListenerRegistration = null
         clearActivityListeners()
         repository.pauseForegroundObservers()
-        com.example.util.FirestoreListenerHub.closeIdleChannelsNow()
+        com.example.util.FirestoreListenerHub.hibernateAllUpstreamsForBackground()
     }
 
     private fun resumeHibernatedListenersIfNeeded() {

@@ -325,9 +325,10 @@ object CommunicationPersistenceHelper {
             if (extra.isNullOrEmpty()) {
                 ann
             } else {
+                val minValidTs = if (ann.isEdited && ann.updatedAt > 0L) ann.updatedAt else 0L
                 val merged = LinkedHashMap<String, Long>(ann.readReceipts)
                 extra.forEach { (label, ts) ->
-                    if (label.isNotBlank() && ts > 0L) {
+                    if (label.isNotBlank() && ts > 0L && ts >= minValidTs) {
                         val existing = merged[label]
                         if (existing == null || ts < existing) {
                             merged[label] = ts
@@ -356,7 +357,8 @@ object CommunicationPersistenceHelper {
                 JSONObject()
             }
             val annObj = root.optJSONObject(announcementId) ?: JSONObject()
-            if (!annObj.has(readerLabel)) {
+            val existingTs = annObj.optLong(readerLabel, 0L)
+            if (readTimestamp > existingTs) {
                 annObj.put(readerLabel, readTimestamp)
                 root.put(announcementId, annObj)
                 if (root.length() > 80) {
