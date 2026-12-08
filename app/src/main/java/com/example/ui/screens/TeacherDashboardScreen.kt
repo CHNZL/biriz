@@ -196,6 +196,7 @@ fun TeacherDashboardScreen(
     onSwapGroupStudents: (String, String) -> Unit = { _, _ -> },
     onMoveGroupStudent: (String, String) -> Unit = { _, _ -> },
     onRemoveGroupStudent: (String) -> Unit = {},
+    onResetGroups: () -> Unit = {},
     onToggleGroupPresenterMode: () -> Unit = {},
     announcements: List<Announcement> = emptyList(),
     chatMessages: List<ChatMessage> = emptyList(),
@@ -1184,6 +1185,7 @@ fun TeacherDashboardScreen(
                             onSwapStudents = onSwapGroupStudents,
                             onMoveStudent = onMoveGroupStudent,
                             onRemoveStudent = onRemoveGroupStudent,
+                            onResetGroups = onResetGroups,
                             onBackToClassList = { onSelectSubPage(DashboardSubPage.SINIF_LISTESI) }
                         )
                     }

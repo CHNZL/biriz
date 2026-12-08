@@ -2191,7 +2191,7 @@ class BirizViewModel(
     fun loadGroupMakerFromStorage(classId: String = resolveActiveClassId()) {
         val ctx = appContext ?: return
         val saved = GroupMakerPersistenceHelper.loadState(ctx, classId)
-        if (saved != null && saved.groups.isNotEmpty()) {
+        if (saved != null) {
             _uiState.value = _uiState.value.copy(groupMakerState = saved)
         }
 
@@ -2203,9 +2203,9 @@ class BirizViewModel(
                 if (updatedAtMs > 0L) latestGroupsUpdatedAtMs = updatedAtMs
             }
         ) { cloudGroups ->
+            hasCloudGroups = true
+            _uiState.value = _uiState.value.copy(groupMakerState = cloudGroups)
             if (cloudGroups.groups.isNotEmpty()) {
-                hasCloudGroups = true
-                _uiState.value = _uiState.value.copy(groupMakerState = cloudGroups)
                 evaluateActivityNotifications(classId)
             }
         }
@@ -6604,30 +6604,29 @@ class BirizViewModel(
         persistGroupMakerState(newState)
     }
 
+    fun resetGroups() {
+        val current = _uiState.value.groupMakerState
+        val clearedState = current.copy(
+            groups = emptyList(),
+            unassignedStudentIds = emptyList(),
+            isWizardOpen = false,
+            activeSwapStudentId = null,
+            isPresenterMode = false
+        )
+        _uiState.value = _uiState.value.copy(
+            groupMakerState = clearedState,
+            snackbarMessage = "Tüm gruplar sıfırlandı. Grup ekranı boş bırakıldı 🧹"
+        )
+        persistGroupMakerState(clearedState)
+    }
+
     fun ensureGroupMakerInitialized() {
         val classId = _uiState.value.activeClassRoom?.id ?: "default"
         if (appContext != null) {
             val saved = GroupMakerPersistenceHelper.loadState(appContext, classId)
-            if (saved != null && saved.groups.isNotEmpty()) {
+            if (saved != null) {
                 _uiState.value = _uiState.value.copy(groupMakerState = saved)
-                return
             }
-        }
-        val current = _uiState.value.groupMakerState
-        val currentStudents = repository.students.value
-        if (current.groups.isEmpty() && currentStudents.isNotEmpty()) {
-            val (initialGroups, unassigned) = GroupMakerHelper.distributeStudents(
-                allStudents = currentStudents,
-                config = current.config
-            )
-            val newState = current.copy(
-                groups = initialGroups,
-                unassignedStudentIds = unassigned
-            )
-            _uiState.value = _uiState.value.copy(
-                groupMakerState = newState
-            )
-            persistGroupMakerState(newState)
         }
     }
 

@@ -507,6 +507,7 @@ fun BirizApp(viewModel: BirizViewModel) {
                             onSwapGroupStudents = { s1, s2 -> viewModel.swapStudents(s1, s2) },
                             onMoveGroupStudent = { sId, gId -> viewModel.moveStudentToGroup(sId, gId) },
                             onRemoveGroupStudent = { viewModel.removeStudentFromGroup(it) },
+                            onResetGroups = { viewModel.resetGroups() },
                             onToggleGroupPresenterMode = { viewModel.togglePresenterMode() },
                             announcements = uiState.announcements,
                             chatMessages = uiState.chatMessages,

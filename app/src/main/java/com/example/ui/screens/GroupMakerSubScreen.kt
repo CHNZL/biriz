@@ -143,6 +143,7 @@ fun GroupMakerSubScreen(
     onSwapStudents: (String, String) -> Unit,
     onMoveStudent: (String, String) -> Unit,
     onRemoveStudent: (String) -> Unit,
+    onResetGroups: () -> Unit = {},
     onBackToClassList: () -> Unit
 ) {
     val context = LocalContext.current
@@ -151,6 +152,7 @@ fun GroupMakerSubScreen(
     var groupToChangeColor by remember { mutableStateOf<GroupTeam?>(null) }
     var showUnassignedDrawer by remember { mutableStateOf(false) }
     var showLiveDrawDialog by remember { mutableStateOf(false) }
+    var showResetConfirmDialog by remember { mutableStateOf(false) }
     var selectedUnassignedStudentForGroup by remember { mutableStateOf<Student?>(null) }
 
     // Geri tuşu kontrolü
@@ -212,6 +214,7 @@ fun GroupMakerSubScreen(
                             // 2. Animasyonlu Canlı Kura Çek (Akıllı Dağıt'ın hemen yanında)
                             Button(
                                 onClick = { showLiveDrawDialog = true },
+                                enabled = groupMakerState.groups.isNotEmpty(),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = if (isDarkTheme) Color(0xFF7C3AED) else Color(0xFF6366F1),
                                     contentColor = Color.White
@@ -368,6 +371,7 @@ fun GroupMakerSubScreen(
                         // 1. Yeniden Karıştır
                         OutlinedButton(
                             onClick = onReshuffle,
+                            enabled = groupMakerState.groups.isNotEmpty(),
                             shape = RoundedCornerShape(10.dp),
                             border = BorderStroke(1.dp, if (isDarkTheme) BirizDarkCardBorder else BirizBorder),
                             contentPadding = PaddingValues(horizontal = 9.dp, vertical = 0.dp),
@@ -381,6 +385,7 @@ fun GroupMakerSubScreen(
                         // 2. Rastgele Lider
                         OutlinedButton(
                             onClick = onPickRandomLeadersForAll,
+                            enabled = groupMakerState.groups.isNotEmpty(),
                             shape = RoundedCornerShape(10.dp),
                             border = BorderStroke(1.dp, if (isDarkTheme) BirizDarkCardBorder else BirizBorder),
                             contentPadding = PaddingValues(horizontal = 9.dp, vertical = 0.dp),
@@ -390,7 +395,7 @@ fun GroupMakerSubScreen(
                         }
 
                         // 3. Kalanları Dağıt
-                        if (unassignedCount > 0) {
+                        if (unassignedCount > 0 && groupMakerState.groups.isNotEmpty()) {
                             Button(
                                 onClick = onDistributeUnassigned,
                                 colors = ButtonDefaults.buttonColors(
@@ -426,6 +431,33 @@ fun GroupMakerSubScreen(
                             Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(14.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("➕ Grup Ekle", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+
+                        // 5. Sıfırla (Tüm grupları temizleyip boş bırakma)
+                        val canResetGroups = groupMakerState.groups.isNotEmpty() || groupMakerState.unassignedStudentIds.isNotEmpty()
+                        OutlinedButton(
+                            onClick = { showResetConfirmDialog = true },
+                            enabled = canResetGroups,
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = if (isDarkTheme) Color(0xFFFCA5A5) else Color(0xFFDC2626)
+                            ),
+                            border = BorderStroke(
+                                1.dp,
+                                if (canResetGroups) {
+                                    if (isDarkTheme) Color(0x80EF4444) else Color(0xFFFCA5A5)
+                                } else {
+                                    if (isDarkTheme) BirizDarkCardBorder else BirizBorder
+                                }
+                            ),
+                            contentPadding = PaddingValues(horizontal = 9.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .height(row2Height)
+                                .testTag("btn_reset_groups")
+                        ) {
+                            Icon(Icons.Default.Delete, contentDescription = "Grupları Sıfırla", modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Sıfırla", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                         }
                     }
                 }
@@ -641,6 +673,47 @@ fun GroupMakerSubScreen(
                 isDarkTheme = isDarkTheme,
                 onDismiss = { showLiveDrawDialog = false },
                 onReshuffleAndDraw = { onReshuffle() }
+            )
+        }
+
+        // H. Tüm Grupları Sıfırlama Onay Dialogu
+        if (showResetConfirmDialog) {
+            AlertDialog(
+                onDismissRequest = { showResetConfirmDialog = false },
+                title = {
+                    Text(
+                        text = "Grupları Sıfırla",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp
+                    )
+                },
+                text = {
+                    Text(
+                        text = "Mevcut tüm çalışma grupları ve öğrenci yerleşimleri temizlenecek; ekran hiç grup oluşturulmamış boş hâline dönecektir. Devam etmek istiyor musunuz?",
+                        fontSize = 13.sp
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            showResetConfirmDialog = false
+                            showUnassignedDrawer = false
+                            onResetGroups()
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFFDC2626),
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier.testTag("confirm_reset_groups_button")
+                    ) {
+                        Text("Evet, Sıfırla", fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showResetConfirmDialog = false }) {
+                        Text("Vazgeç")
+                    }
+                }
             )
         }
     }
