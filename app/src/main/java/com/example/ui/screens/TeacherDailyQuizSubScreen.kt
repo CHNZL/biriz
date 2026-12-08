@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,6 +23,8 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Insights
@@ -43,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.DailyQuestionType
 import com.example.data.model.DailyQuiz
 import com.example.data.model.DailyQuizSubmission
 import com.example.data.model.StarCategory
@@ -286,6 +290,10 @@ fun TeacherDailyQuizSubScreen(
                 },
                 onOpenReport = { quiz ->
                     selectedReportQuizId = quiz.id
+                    if (selectedStartDateKey != null && quiz.publishDateKey.trim().length == 10) {
+                        selectedStartDateKey = quiz.publishDateKey.trim()
+                        hasUserSelectedDateFilter = true
+                    }
                     selectedTab = 1
                 },
                 onDeleteQuiz = { quiz ->
@@ -297,6 +305,12 @@ fun TeacherDailyQuizSubScreen(
                 quizzes = quizzes,
                 students = students,
                 submissions = submissions,
+                startDateOptions = startDateOptions,
+                selectedStartDateKey = selectedStartDateKey,
+                onSelectStartDateKey = { picked ->
+                    selectedStartDateKey = picked
+                    hasUserSelectedDateFilter = true
+                },
                 selectedQuizId = selectedReportQuizId,
                 onSelectQuizId = { selectedReportQuizId = it },
                 isDarkTheme = isDarkTheme
@@ -755,16 +769,21 @@ private fun TeacherQuizListSection(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TeacherDailyReportSection(
     quizzes: List<DailyQuiz>,
     students: List<Student>,
     submissions: List<DailyQuizSubmission>,
+    startDateOptions: List<DailyQuizAnalyticsHelper.QuizStartDateOption>,
+    selectedStartDateKey: String?,
+    onSelectStartDateKey: (String?) -> Unit,
     selectedQuizId: String?,
     onSelectQuizId: (String) -> Unit,
     isDarkTheme: Boolean
 ) {
     val cardBg = if (isDarkTheme) Color(0xFF1E293B) else Color.White
+    val subtleSurfaceBg = if (isDarkTheme) Color(0xFF0F172A) else Color(0xFFF8FAFC)
     val borderCol = if (isDarkTheme) Color(0xFF334155) else Color(0xFFE2E8F0)
     val textPrimary = if (isDarkTheme) Color.White else Color(0xFF0F172A)
     val textSecondary = if (isDarkTheme) Color(0xFF94A3B8) else Color(0xFF64748B)
@@ -776,32 +795,65 @@ private fun TeacherDailyReportSection(
         return
     }
 
-    val activeQuiz = quizzes.firstOrNull { it.id == selectedQuizId } ?: quizzes.first()
+    val filteredQuizzes = remember(quizzes, selectedStartDateKey) {
+        if (selectedStartDateKey == null) quizzes
+        else quizzes.filter { it.publishDateKey.trim() == selectedStartDateKey }
+    }
+    val effectiveQuizzes = if (filteredQuizzes.isNotEmpty()) filteredQuizzes else quizzes
+    val activeQuiz = effectiveQuizzes.firstOrNull { it.id == selectedQuizId } ?: effectiveQuizzes.first()
+
+    LaunchedEffect(activeQuiz.id, selectedQuizId) {
+        if (selectedQuizId != activeQuiz.id) {
+            onSelectQuizId(activeQuiz.id)
+        }
+    }
+
     val report = remember(activeQuiz, students, submissions) {
         DailyQuizAnalyticsHelper.computeDailyQuizReport(activeQuiz, students, submissions)
     }
+
+    var expandedQuestionIds by remember(activeQuiz.id) { mutableStateOf<Set<String>>(emptySet()) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         contentPadding = PaddingValues(bottom = 84.dp)
     ) {
-        // Quiz Seçici Şeridi
-        item {
+        // Başlangıç Günü Açılır Filtresi (Sorular & Planla sekmesiyle aynı mantık)
+        if (startDateOptions.isNotEmpty()) {
+            item(key = "report_start_date_filter_bar") {
+                DailyQuizStartDateFilterBar(
+                    options = startDateOptions,
+                    totalQuizCount = quizzes.size,
+                    selectedDateKey = selectedStartDateKey,
+                    onSelectDateKey = onSelectStartDateKey,
+                    isDarkTheme = isDarkTheme,
+                    testTagPrefix = "teacher_report_date_filter"
+                )
+            }
+        }
+
+        // Seçili başlangıç günündeki (veya tüm günlerdeki) soru paketleri seçicisi
+        item(key = "report_quiz_selector_strip") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                quizzes.forEach { q ->
+                effectiveQuizzes.forEach { q ->
                     val selected = q.id == activeQuiz.id
                     FilterChip(
                         selected = selected,
                         onClick = { onSelectQuizId(q.id) },
+                        modifier = Modifier.testTag("report_quiz_chip_${q.id}"),
                         label = {
                             Text(
-                                text = "${DailyQuizAnalyticsHelper.formatDateRangeForDisplay(q.publishDateKey, q.effectiveEndDateKey)} • ${q.title}",
+                                text = if (selectedStartDateKey != null) {
+                                    q.title
+                                } else {
+                                    "${DailyQuizAnalyticsHelper.formatDateRangeForDisplay(q.publishDateKey, q.effectiveEndDateKey)} • ${q.title}"
+                                },
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 fontSize = 12.sp
@@ -845,7 +897,7 @@ private fun TeacherDailyReportSection(
             }
         }
 
-        // Soru Bazlı Zorlanma Analizi
+        // Soru Bazlı Zorlanma Analizi (Her soruya tıklayınca doğru cevap + yanlış cevaplayan öğrenciler görünür)
         item {
             Card(
                 shape = RoundedCornerShape(16.dp),
@@ -856,12 +908,20 @@ private fun TeacherDailyReportSection(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = "Soru Bazlı Doğruluk Analizi",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = textPrimary
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Soru Bazlı Doğruluk Analizi",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = textPrimary
+                        )
+                        Text(
+                            text = "Yanlış cevaplayan öğrencileri ve verdikleri yanıtları görmek için bir soruya dokunun",
+                            fontSize = 11.sp,
+                            color = textSecondary
+                        )
+                    }
+
                     report.questionStats.forEach { qs ->
                         val cat = StarCategory.findById(qs.question.categoryId)
                         val barColor = when {
@@ -870,44 +930,208 @@ private fun TeacherDailyReportSection(
                             qs.accuracyPercent >= 55 -> Color(0xFFF59E0B)
                             else -> Color(0xFFEF4444)
                         }
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "${qs.questionIndex + 1}. Soru (${cat.name})",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = textPrimary
-                                )
-                                Text(
-                                    text = if (qs.totalAnswered == 0) "Henüz yanıt yok"
-                                    else "${qs.correctCount}D / ${qs.wrongCount}Y (%${qs.accuracyPercent})",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = barColor
-                                )
-                            }
-                            if (qs.question.prompt.isNotBlank()) {
-                                Text(
-                                    text = qs.question.prompt,
-                                    fontSize = 11.sp,
-                                    color = textSecondary,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            LinearProgressIndicator(
-                                progress = { if (qs.totalAnswered > 0) qs.accuracyPercent / 100f else 0f },
-                                color = barColor,
-                                trackColor = barColor.copy(alpha = 0.15f),
+                        val isExpanded = qs.question.id in expandedQuestionIds
+                        val rowBorderColor = if (isExpanded) {
+                            barColor.copy(alpha = if (isDarkTheme) 0.65f else 0.50f)
+                        } else {
+                            borderCol.copy(alpha = 0.7f)
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isExpanded) subtleSurfaceBg else Color.Transparent,
+                            border = BorderStroke(1.dp, rowBorderColor),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .testTag("report_question_row_${qs.questionIndex}")
+                                .clickable {
+                                    expandedQuestionIds = if (isExpanded) {
+                                        expandedQuestionIds - qs.question.id
+                                    } else {
+                                        expandedQuestionIds + qs.question.id
+                                    }
+                                }
+                        ) {
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(7.dp)
-                                    .clip(RoundedCornerShape(999.dp))
-                            )
+                                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "${qs.questionIndex + 1}. Soru (${cat.name})",
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = if (qs.totalAnswered == 0) "Henüz yanıt yok"
+                                            else "${qs.correctCount}D / ${qs.wrongCount}Y (%${qs.accuracyPercent})",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = barColor
+                                        )
+                                        Icon(
+                                            imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                            contentDescription = if (isExpanded) "Detayı kapat" else "Yanlış cevaplayanları göster",
+                                            tint = textSecondary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+
+                                if (qs.question.prompt.isNotBlank()) {
+                                    Text(
+                                        text = qs.question.prompt,
+                                        fontSize = 11.5.sp,
+                                        color = textSecondary,
+                                        maxLines = if (isExpanded) 8 else 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                LinearProgressIndicator(
+                                    progress = { if (qs.totalAnswered > 0) qs.accuracyPercent / 100f else 0f },
+                                    color = barColor,
+                                    trackColor = barColor.copy(alpha = 0.15f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(7.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                )
+
+                                AnimatedVisibility(visible = isExpanded) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        HorizontalDivider(color = borderCol.copy(alpha = 0.7f))
+
+                                        // Doğru Cevap Rozeti
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Surface(
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = Color(0xFF10B981).copy(alpha = if (isDarkTheme) 0.22f else 0.14f),
+                                                border = BorderStroke(1.dp, Color(0xFF10B981).copy(alpha = 0.45f)),
+                                                modifier = Modifier.testTag("report_question_correct_answer_${qs.questionIndex}")
+                                            ) {
+                                                Text(
+                                                    text = "Doğru Cevap: ${qs.correctAnswerLabel}",
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = if (isDarkTheme) Color(0xFF6EE7B7) else Color(0xFF047857),
+                                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                            if (qs.question.type == DailyQuestionType.MULTIPLE_CHOICE && qs.correctAnswerDetailText.isNotBlank()) {
+                                                Text(
+                                                    text = qs.correctAnswerDetailText,
+                                                    fontSize = 11.5.sp,
+                                                    color = textSecondary,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            }
+                                        }
+
+                                        // Yanlış Cevaplayan Öğrenciler Listesi: Ahmet (C), Ali (B)
+                                        when {
+                                            qs.totalAnswered == 0 -> {
+                                                Text(
+                                                    text = "Bu soruyu henüz yanıtlayan öğrenci yok.",
+                                                    fontSize = 11.5.sp,
+                                                    color = textSecondary
+                                                )
+                                            }
+                                            qs.wrongAnswerDetails.isEmpty() -> {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.CheckCircle,
+                                                        contentDescription = null,
+                                                        tint = Color(0xFF10B981),
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Text(
+                                                        text = "Harika! Bu soruyu yanıtlayan tüm öğrenciler (${qs.correctCount}) doğru bildi.",
+                                                        fontSize = 11.5.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = if (isDarkTheme) Color(0xFF6EE7B7) else Color(0xFF047857)
+                                                    )
+                                                }
+                                            }
+                                            else -> {
+                                                Text(
+                                                    text = "Yanlış Cevaplayanlar (${qs.wrongAnswerDetails.size})",
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (isDarkTheme) Color(0xFFFCA5A5) else Color(0xFFB91C1C)
+                                                )
+                                                FlowRow(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .testTag("report_question_wrong_students_${qs.questionIndex}"),
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    qs.wrongAnswerDetails.forEach { detail ->
+                                                        Surface(
+                                                            shape = RoundedCornerShape(10.dp),
+                                                            color = Color(0xFFEF4444).copy(alpha = if (isDarkTheme) 0.18f else 0.09f),
+                                                            border = BorderStroke(
+                                                                1.dp,
+                                                                Color(0xFFEF4444).copy(alpha = if (isDarkTheme) 0.45f else 0.28f)
+                                                            )
+                                                        ) {
+                                                            Row(
+                                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                            ) {
+                                                                Text(
+                                                                    text = detail.studentName,
+                                                                    fontSize = 11.5.sp,
+                                                                    fontWeight = FontWeight.SemiBold,
+                                                                    color = textPrimary
+                                                                )
+                                                                Text(
+                                                                    text = "(${detail.selectedAnswerLabel})",
+                                                                    fontSize = 11.5.sp,
+                                                                    fontWeight = FontWeight.ExtraBold,
+                                                                    color = if (isDarkTheme) Color(0xFFFCA5A5) else Color(0xFFDC2626)
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

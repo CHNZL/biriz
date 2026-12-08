@@ -6803,4 +6803,137 @@ class ExampleUnitTest {
     assertNotEquals(pendingKey, approvedKey)
     assertNotEquals(pendingKey, rejectedKey)
   }
+
+  @Test
+  fun testDailyQuizStartDateOptionsAndWrongAnswerBreakdown() {
+    val helper = com.example.util.DailyQuizAnalyticsHelper
+    val ahmet = com.example.data.model.Student(id = "s1", studentNumber = "101", fullName = "Ahmet", gender = "Erkek")
+    val ali = com.example.data.model.Student(id = "s2", studentNumber = "102", fullName = "Ali", gender = "Erkek")
+    val ayse = com.example.data.model.Student(id = "s3", studentNumber = "103", fullName = "Ayşe", gender = "Kız")
+
+    val mcQuestion = com.example.data.model.DailyQuizQuestion(
+      id = "q_mc",
+      type = com.example.data.model.DailyQuestionType.MULTIPLE_CHOICE,
+      prompt = "8 x 8 kaç eder?",
+      options = listOf(
+        com.example.data.model.DailyQuizOption("o1", "48"),
+        com.example.data.model.DailyQuizOption("o2", "56"),
+        com.example.data.model.DailyQuizOption("o3", "62"),
+        com.example.data.model.DailyQuizOption("o4", "64")
+      ),
+      correctOptionId = "o4",
+      categoryId = "matematik",
+      starReward = 2
+    )
+    val tfQuestion = com.example.data.model.DailyQuizQuestion(
+      id = "q_tf",
+      type = com.example.data.model.DailyQuestionType.TRUE_FALSE,
+      prompt = "Dünya Güneş etrafında döner.",
+      options = listOf(
+        com.example.data.model.DailyQuizOption("tf_true", "Doğru"),
+        com.example.data.model.DailyQuizOption("tf_false", "Yanlış")
+      ),
+      correctOptionId = "tf_true",
+      categoryId = "fen",
+      starReward = 1
+    )
+    val shortQuestion = com.example.data.model.DailyQuizQuestion(
+      id = "q_short",
+      type = com.example.data.model.DailyQuestionType.SHORT_ANSWER,
+      prompt = "Türkiye'nin başkenti neresidir?",
+      correctTextAnswer = "Ankara",
+      categoryId = "hayat_bilgisi",
+      starReward = 2
+    )
+
+    val quizTodayA = com.example.data.model.DailyQuiz(
+      id = "quiz_today_a",
+      classId = "c1",
+      title = "Matematik Paketi",
+      publishDateKey = "2026-12-08",
+      questions = listOf(mcQuestion, tfQuestion, shortQuestion)
+    )
+    val quizTodayB = quizTodayA.copy(id = "quiz_today_b", title = "Türkçe Paketi")
+    val quizOlder = quizTodayA.copy(id = "quiz_older", publishDateKey = "2026-12-05")
+    val quizNewest = quizTodayA.copy(id = "quiz_newest", publishDateKey = "2026-12-09")
+
+    // 1. Başlangıç günü filtresi seçenekleri en yeniden eskiye sıralanmalı ve yalnızca paket olan günler gelmeli
+    val dateOptions = helper.collectStartDateOptions(
+      quizzes = listOf(quizOlder, quizTodayA, quizNewest, quizTodayB),
+      todayKey = "2026-12-08"
+    )
+    assertEquals(listOf("2026-12-09", "2026-12-08", "2026-12-05"), dateOptions.map { it.dateKey })
+    assertEquals(2, dateOptions.first { it.dateKey == "2026-12-08" }.quizCount)
+    assertEquals("Bugün", dateOptions.first { it.dateKey == "2026-12-08" }.relativeBadge)
+    assertEquals("Yarın", dateOptions.first { it.dateKey == "2026-12-09" }.relativeBadge)
+
+    // 2. Soru bazlı doğruluk analizinde doğru cevap + yanlış yapan öğrenciler ve seçtikleri yanıtlar
+    val subAhmet = helper.buildSubmissionAndStarPlan(
+      quiz = quizTodayA,
+      student = ahmet,
+      answers = listOf(
+        com.example.data.model.DailyQuestionAnswerRecord("q_mc", "matematik", selectedOptionId = "o3", isCorrect = false, earnedStars = 0),
+        com.example.data.model.DailyQuestionAnswerRecord("q_tf", "fen", selectedOptionId = "tf_true", isCorrect = true, earnedStars = 1),
+        com.example.data.model.DailyQuestionAnswerRecord("q_short", "hayat_bilgisi", typedAnswer = "İstanbul", isCorrect = false, earnedStars = 0)
+      ),
+      parentEmail = "veli1@example.com",
+      parentName = "Veli 1",
+      referenceDateKey = "2026-12-08"
+    ).submission
+
+    val subAli = helper.buildSubmissionAndStarPlan(
+      quiz = quizTodayA,
+      student = ali,
+      answers = listOf(
+        com.example.data.model.DailyQuestionAnswerRecord("q_mc", "matematik", selectedOptionId = "o2", isCorrect = false, earnedStars = 0),
+        com.example.data.model.DailyQuestionAnswerRecord("q_tf", "fen", selectedOptionId = "tf_false", isCorrect = false, earnedStars = 0),
+        com.example.data.model.DailyQuestionAnswerRecord("q_short", "hayat_bilgisi", typedAnswer = "", isCorrect = false, earnedStars = 0)
+      ),
+      parentEmail = "veli2@example.com",
+      parentName = "Veli 2",
+      referenceDateKey = "2026-12-08"
+    ).submission
+
+    val subAyse = helper.buildSubmissionAndStarPlan(
+      quiz = quizTodayA,
+      student = ayse,
+      answers = listOf(
+        com.example.data.model.DailyQuestionAnswerRecord("q_mc", "matematik", selectedOptionId = "o4", isCorrect = true, earnedStars = 2),
+        com.example.data.model.DailyQuestionAnswerRecord("q_tf", "fen", selectedOptionId = "tf_true", isCorrect = true, earnedStars = 1),
+        com.example.data.model.DailyQuestionAnswerRecord("q_short", "hayat_bilgisi", typedAnswer = "Ankara", isCorrect = true, earnedStars = 2)
+      ),
+      parentEmail = "veli3@example.com",
+      parentName = "Veli 3",
+      referenceDateKey = "2026-12-08"
+    ).submission
+
+    val report = helper.computeDailyQuizReport(
+      quiz = quizTodayA,
+      students = listOf(ali, ayse, ahmet),
+      allSubmissions = listOf(subAli, subAyse, subAhmet)
+    )
+
+    val mcStat = report.questionStats[0]
+    assertEquals("D", mcStat.correctAnswerLabel)
+    assertEquals("64", mcStat.correctAnswerDetailText)
+    assertEquals(2, mcStat.wrongCount)
+    assertEquals(
+      listOf("Ahmet (C)", "Ali (B)"),
+      mcStat.wrongAnswerDetails.map { "${it.studentName} (${it.selectedAnswerLabel})" }
+    )
+
+    val tfStat = report.questionStats[1]
+    assertEquals("Doğru", tfStat.correctAnswerLabel)
+    assertEquals(
+      listOf("Ali (Yanlış)"),
+      tfStat.wrongAnswerDetails.map { "${it.studentName} (${it.selectedAnswerLabel})" }
+    )
+
+    val shortStat = report.questionStats[2]
+    assertEquals("Ankara", shortStat.correctAnswerLabel)
+    assertEquals(
+      listOf("Ahmet (İstanbul)", "Ali (Boş)"),
+      shortStat.wrongAnswerDetails.map { "${it.studentName} (${it.selectedAnswerLabel})" }
+    )
+  }
 }

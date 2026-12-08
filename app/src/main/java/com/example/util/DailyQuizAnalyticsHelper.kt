@@ -72,13 +72,23 @@ object DailyQuizAnalyticsHelper {
         val level: MasteryLevel
     )
 
+    data class WrongAnswerStudentDetail(
+        val studentId: String,
+        val studentName: String,
+        val studentNumber: String,
+        val selectedAnswerLabel: String
+    )
+
     data class QuestionDifficultyStat(
         val questionIndex: Int,
         val question: DailyQuizQuestion,
         val totalAnswered: Int,
         val correctCount: Int,
         val wrongCount: Int,
-        val accuracyPercent: Int
+        val accuracyPercent: Int,
+        val correctAnswerLabel: String = "",
+        val correctAnswerDetailText: String = "",
+        val wrongAnswerDetails: List<WrongAnswerStudentDetail> = emptyList()
     )
 
     data class DailyQuizReportSummary(
@@ -668,6 +678,77 @@ object DailyQuizAnalyticsHelper {
         }
     }
 
+    fun optionLetterForIndex(index: Int): String {
+        if (index < 0) return "?"
+        return if (index < 26) ('A' + index).toString() else "${index + 1}"
+    }
+
+    /**
+     * Bir sorunun doğru cevabının kısa etiketini döndürür (örn. "D", "Doğru", "42").
+     */
+    fun formatCorrectAnswerLabel(question: DailyQuizQuestion): String {
+        return when (question.type) {
+            DailyQuestionType.MULTIPLE_CHOICE -> {
+                val idx = question.options.indexOfFirst { it.id == question.correctOptionId }
+                if (idx >= 0) optionLetterForIndex(idx) else "?"
+            }
+            DailyQuestionType.TRUE_FALSE -> {
+                val idx = question.options.indexOfFirst { it.id == question.correctOptionId }
+                val optText = question.options.getOrNull(idx)?.text?.trim().orEmpty()
+                when {
+                    optText.isNotBlank() -> optText
+                    idx == 0 -> "Doğru"
+                    idx == 1 -> "Yanlış"
+                    else -> "?"
+                }
+            }
+            DailyQuestionType.SHORT_ANSWER -> {
+                question.correctTextAnswer.trim().ifBlank { "?" }
+            }
+        }
+    }
+
+    /**
+     * Çoktan seçmeli sorularda doğru şıkkın metin açıklamasını (varsa) döndürür.
+     */
+    fun formatCorrectAnswerDetailText(question: DailyQuizQuestion): String {
+        if (question.type != DailyQuestionType.MULTIPLE_CHOICE) return ""
+        return question.options.firstOrNull { it.id == question.correctOptionId }?.text?.trim().orEmpty()
+    }
+
+    /**
+     * Öğrencinin bir soruya verdiği yanıtın kısa etiketini döndürür (örn. "C", "Yanlış", "14", "Boş").
+     */
+    fun formatStudentAnswerLabel(
+        question: DailyQuizQuestion,
+        answer: DailyQuestionAnswerRecord
+    ): String {
+        return when (question.type) {
+            DailyQuestionType.MULTIPLE_CHOICE -> {
+                val idx = question.options.indexOfFirst { it.id == answer.selectedOptionId }
+                when {
+                    idx >= 0 -> optionLetterForIndex(idx)
+                    answer.typedAnswer.isNotBlank() -> answer.typedAnswer.trim()
+                    else -> "Boş"
+                }
+            }
+            DailyQuestionType.TRUE_FALSE -> {
+                val idx = question.options.indexOfFirst { it.id == answer.selectedOptionId }
+                val optText = question.options.getOrNull(idx)?.text?.trim().orEmpty()
+                when {
+                    optText.isNotBlank() -> optText
+                    idx == 0 -> "Doğru"
+                    idx == 1 -> "Yanlış"
+                    answer.typedAnswer.isNotBlank() -> answer.typedAnswer.trim()
+                    else -> "Boş"
+                }
+            }
+            DailyQuestionType.SHORT_ANSWER -> {
+                answer.typedAnswer.trim().ifBlank { "Boş" }
+            }
+        }
+    }
+
     /**
      * Tek bir Günün Sorusu görevi için katılım, çözmeyenler ve soru bazlı zorlanma raporu üretir.
      */
@@ -681,6 +762,7 @@ object DailyQuizAnalyticsHelper {
             .distinctBy { it.studentId }
             .sortedByDescending { it.completedAt }
         val solvedIds = quizSubs.map { it.studentId }.toSet()
+        val studentById = students.associateBy { it.id }
         val unsolved = students
             .filterNot { it.id in solvedIds }
             .sortedWith(
@@ -699,18 +781,40 @@ object DailyQuizAnalyticsHelper {
         val fullScoreCount = quizSubs.count { it.totalQuestions > 0 && it.correctCount == it.totalQuestions }
 
         val questionStats = quiz.questions.mapIndexed { idx, q ->
-            val qAnswers = quizSubs.mapNotNull { sub -> sub.answers.firstOrNull { it.questionId == q.id } }
-            val totalAns = qAnswers.size
-            val correctAns = qAnswers.count { it.isCorrect }
+            val subAndAnswers = quizSubs.mapNotNull { sub ->
+                sub.answers.firstOrNull { it.questionId == q.id }?.let { ans -> sub to ans }
+            }
+            val totalAns = subAndAnswers.size
+            val correctAns = subAndAnswers.count { it.second.isCorrect }
             val wrongAns = totalAns - correctAns
             val pct = if (totalAns > 0) ((correctAns * 100.0) / totalAns).roundToInt() else 0
+            val wrongDetails = subAndAnswers
+                .filterNot { it.second.isCorrect }
+                .map { (sub, ans) ->
+                    val resolvedStudent = studentById[sub.studentId]
+                    WrongAnswerStudentDetail(
+                        studentId = sub.studentId,
+                        studentName = resolvedStudent?.fullName?.takeIf { it.isNotBlank() } ?: sub.studentName,
+                        studentNumber = resolvedStudent?.studentNumber?.takeIf { it.isNotBlank() } ?: sub.studentNumber,
+                        selectedAnswerLabel = formatStudentAnswerLabel(q, ans)
+                    )
+                }
+                .sortedWith(
+                    compareBy(
+                        { it.studentNumber.trim().toIntOrNull() ?: Int.MAX_VALUE },
+                        { it.studentName.lowercase(Locale.forLanguageTag("tr")) }
+                    )
+                )
             QuestionDifficultyStat(
                 questionIndex = idx,
                 question = q,
                 totalAnswered = totalAns,
                 correctCount = correctAns,
                 wrongCount = wrongAns,
-                accuracyPercent = pct
+                accuracyPercent = pct,
+                correctAnswerLabel = formatCorrectAnswerLabel(q),
+                correctAnswerDetailText = formatCorrectAnswerDetailText(q),
+                wrongAnswerDetails = wrongDetails
             )
         }
 
