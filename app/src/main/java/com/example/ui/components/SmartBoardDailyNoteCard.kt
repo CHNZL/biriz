@@ -3,7 +3,6 @@ package com.example.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,18 +15,16 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,15 +39,19 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.BirizBorder
 import com.example.ui.theme.BirizDarkCardBorder
 import com.example.ui.theme.BirizDarkCardGlass
+import com.example.ui.theme.BirizDarkTextMuted
 import com.example.ui.theme.BirizDarkTextPrimary
 import com.example.ui.theme.BirizDarkTextSecondary
 import com.example.ui.theme.BirizError
 import com.example.ui.theme.BirizNavyPrimary
+import com.example.ui.theme.BirizSuccess
+import com.example.ui.theme.BirizTextMuted
 import com.example.ui.theme.BirizTextSecondary
 import com.example.util.SmartBoardHelper
 
@@ -90,24 +91,25 @@ fun SmartBoardDailyNoteCard(
     }
 
     val amberAccent = Color(0xFFD97706)
-    val amberSoftBg = if (isDarkTheme) Color(0x28F59E0B) else Color(0xFFFFFBEB)
+    val amberSoftBg = if (isDarkTheme) BirizDarkCardGlass else Color(0xFFFFFBEB)
     val amberBorder = if (isDarkTheme) Color(0x66F59E0B) else Color(0xFFFCD34D)
+    val primaryText = if (isDarkTheme) BirizDarkTextPrimary else BirizNavyPrimary
+    val secondaryText = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
+    val mutedText = if (isDarkTheme) BirizDarkTextMuted else BirizTextMuted
     val hasSavedNote = savedNote.isNotBlank()
     val trimmedInput = noteInput.trim()
     val hasChanges = trimmedInput != savedNote.trim() ||
         selectedLabel != savedLabel.ifBlank { SmartBoardHelper.DEFAULT_DAILY_NOTE_LABEL }
 
-    Card(
+    Surface(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("smart_board_daily_note_card"),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (isDarkTheme) BirizDarkCardGlass else amberSoftBg
-        ),
+        shape = RoundedCornerShape(16.dp),
+        color = amberSoftBg,
         border = BorderStroke(
             width = 1.dp,
-            color = if (hasSavedNote) amberBorder else if (isDarkTheme) BirizDarkCardBorder else BirizBorder
+            color = if (hasSavedNote) amberBorder else if (isDarkTheme) BirizDarkCardBorder else BirizBorder.copy(alpha = 0.7f)
         )
     ) {
         Column(
@@ -115,6 +117,7 @@ fun SmartBoardDailyNoteCard(
                 .fillMaxWidth()
                 .padding(12.dp)
         ) {
+            // Bölüm Başlığı
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -124,28 +127,51 @@ fun SmartBoardDailyNoteCard(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text(text = "📌", fontSize = 16.sp)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "Günün Notu / Ödev Panosu",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp,
-                        color = if (isDarkTheme) BirizDarkTextPrimary else BirizNavyPrimary
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(amberAccent.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PushPin,
+                            contentDescription = null,
+                            tint = amberAccent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column {
+                        Text(
+                            text = "GÜNÜN NOTU / ÖDEV PANOSU",
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 11.sp,
+                            letterSpacing = 0.6.sp,
+                            color = primaryText
+                        )
+                        Text(
+                            text = "Tahta ana sayfasının üst şeridinde sabit görünür",
+                            fontSize = 10.sp,
+                            color = secondaryText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
 
                 if (hasSavedNote) {
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = if (isConnected) Color(0xFF059669).copy(alpha = 0.16f) else amberAccent.copy(alpha = 0.16f),
+                        color = if (isConnected) BirizSuccess.copy(alpha = 0.16f) else amberAccent.copy(alpha = 0.16f),
                         border = BorderStroke(
                             1.dp,
-                            if (isConnected) Color(0xFF059669).copy(alpha = 0.5f) else amberAccent.copy(alpha = 0.5f)
+                            if (isConnected) BirizSuccess.copy(alpha = 0.5f) else amberAccent.copy(alpha = 0.5f)
                         )
                     ) {
                         Text(
                             text = if (isConnected) "Tahtada" else "Kayıtlı",
-                            fontSize = 10.5.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (isConnected) {
                                 if (isDarkTheme) Color(0xFF6EE7B7) else Color(0xFF065F46)
@@ -158,59 +184,58 @@ fun SmartBoardDailyNoteCard(
                 }
             }
 
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
-            Text(
-                text = "Akıllı tahta ana sayfasının üst şeridinde sabit olarak görünür.",
-                fontSize = 11.sp,
-                lineHeight = 14.5.sp,
-                color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Başlık türü seçici
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                DAILY_NOTE_PRESETS.forEach { preset ->
-                    val isSelected = selectedLabel == preset.label
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(
-                                color = if (isSelected) {
-                                    amberAccent
-                                } else if (isDarkTheme) {
-                                    Color(0x22FFFFFF)
-                                } else {
-                                    Color.White
-                                }
-                            )
-                            .clickable { selectedLabel = preset.label }
-                            .padding(horizontal = 9.dp, vertical = 6.dp)
-                            .testTag("smart_board_note_preset_${preset.label}")
+            // 2x2 Başlık Türü Seçici (Yatay kaydırmasız, tümü tek bakışta görünür)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                DAILY_NOTE_PRESETS.chunked(2).forEach { rowPresets ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text(
-                            text = "${preset.icon} ${preset.label}",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isSelected) {
-                                Color.White
-                            } else if (isDarkTheme) {
-                                BirizDarkTextPrimary
-                            } else {
-                                BirizNavyPrimary
+                        rowPresets.forEach { preset ->
+                            val isSelected = selectedLabel == preset.label
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { selectedLabel = preset.label }
+                                    .testTag("smart_board_note_preset_${preset.label}"),
+                                shape = RoundedCornerShape(10.dp),
+                                color = when {
+                                    isSelected -> amberAccent
+                                    isDarkTheme -> Color(0x22FFFFFF)
+                                    else -> Color.White
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isSelected) amberAccent
+                                    else if (isDarkTheme) BirizDarkCardBorder else BirizBorder.copy(alpha = 0.65f)
+                                )
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Text(text = preset.icon, fontSize = 12.sp)
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = preset.label,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = if (isSelected) Color.White else primaryText
+                                    )
+                                }
                             }
-                        )
+                        }
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(9.dp))
 
             OutlinedTextField(
                 value = noteInput,
@@ -227,19 +252,28 @@ fun SmartBoardDailyNoteCard(
                 },
                 minLines = 2,
                 maxLines = 3,
-                supportingText = {
-                    Text(
-                        text = "${noteInput.length}/${SmartBoardHelper.MAX_DAILY_NOTE_LENGTH}",
-                        fontSize = 10.5.sp
-                    )
-                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("smart_board_daily_note_input"),
-                shape = RoundedCornerShape(12.dp)
+                shape = RoundedCornerShape(12.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = amberAccent,
+                    focusedLabelColor = amberAccent
+                )
             )
 
-            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 3.dp, bottom = 7.dp),
+                horizontalArrangement = Arrangement.End
+            ) {
+                Text(
+                    text = "${noteInput.length}/${SmartBoardHelper.MAX_DAILY_NOTE_LENGTH}",
+                    fontSize = 10.sp,
+                    color = mutedText
+                )
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -251,7 +285,7 @@ fun SmartBoardDailyNoteCard(
                     enabled = trimmedInput.isNotEmpty() && (!hasSavedNote || hasChanges),
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 48.dp)
+                        .heightIn(min = 46.dp)
                         .testTag("smart_board_daily_note_save_button"),
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
@@ -284,7 +318,7 @@ fun SmartBoardDailyNoteCard(
                             onClear()
                         },
                         modifier = Modifier
-                            .heightIn(min = 48.dp)
+                            .heightIn(min = 46.dp)
                             .testTag("smart_board_daily_note_clear_button"),
                         shape = RoundedCornerShape(10.dp),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
