@@ -229,6 +229,7 @@ object CommunicationPersistenceHelper {
                     .collection("announcements").document(announcement.id)
                     .set(data, SetOptions.merge())
                     .await()
+                ClassActivityPulseHelper.markActivity(context, classId, ActivityPulseDomain.ANNOUNCEMENTS)
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to upload announcement to Firestore", e)
             }
@@ -552,6 +553,9 @@ object CommunicationPersistenceHelper {
                 db.collection("classrooms").document(classId)
                     .collection("messages").document(deliveredMessage.id)
                     .set(data, SetOptions.merge())
+                    .addOnSuccessListener {
+                        ClassActivityPulseHelper.markActivity(context, classId, ActivityPulseDomain.MESSAGES)
+                    }
                     .addOnFailureListener { e ->
                         Log.e(TAG, "Failed to upload chat message ${deliveredMessage.id}", e)
                         onFailure?.invoke(e)

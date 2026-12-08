@@ -59,8 +59,12 @@ object BackgroundNotificationSyncHelper {
     private const val KEY_LAST_FOREGROUND_MS = "last_foreground_seen_ms"
     private const val KEY_DEVICE_JITTER_MS = "device_jitter_ms"
     private const val KEY_TOURNEY_UPDATED_PREFIX = "last_tourney_updated_at_"
+    private const val KEY_DEFERRAL_FETCHED_PREFIX = "last_deferral_fetched_ms_"
+    private const val KEY_LAST_PULSE_SYNC_PREFIX = "last_pulse_sync_ms_"
+    private const val KEY_LAST_OVERDUE_CHECK_DAY_PREFIX = "last_overdue_check_day_"
     private const val MIN_BG_SYNC_INTERVAL_MS = 180L * 60_000L
     private const val FOREGROUND_FRESHNESS_SKIP_MS = 120L * 60_000L
+    private const val DEFERRAL_CACHE_TTL_MS = 12L * 60L * 60_000L
     private const val MAX_JITTER_MS = 7L * 60_000L
     internal const val INPUT_VIEWER_KEY = "input_viewer_key"
 
@@ -380,8 +384,66 @@ object BackgroundNotificationSyncHelper {
 
         val notificationPrefs = NotificationPreferencesHelper.loadPreferences(appCtx, viewerKey)
         val quietConfig = NotificationPreferencesHelper.loadQuietHours(appCtx, viewerKey)
+
+        // Yalnızca kullanıcının açık tuttuğu bildirim kategorilerinin koleksiyonlarını sorgula (gereksiz okuma yok)
+        val wantsAnnouncements = NotificationPreferencesHelper.isCategoryEnabled(notificationPrefs, NotificationCategory.ANNOUNCEMENTS)
+        val wantsMessages = NotificationPreferencesHelper.isCategoryEnabled(notificationPrefs, NotificationCategory.MESSAGES) ||
+            NotificationPreferencesHelper.isCategoryEnabled(notificationPrefs, NotificationCategory.MESSAGE_REACTIONS)
+        val wantsStars = NotificationPreferencesHelper.isCategoryEnabled(notificationPrefs, NotificationCategory.STAR_REWARDS)
+        val wantsLibrary = NotificationPreferencesHelper.isCategoryEnabled(notificationPrefs, NotificationCategory.LIBRARY)
+        val wantsTournaments = NotificationPreferencesHelper.isCategoryEnabled(notificationPrefs, NotificationCategory.TOURNAMENTS)
+        val wantsClassroomLayout = NotificationPreferencesHelper.isCategoryEnabled(notificationPrefs, NotificationCategory.SCHEDULE_AND_CLASSROOM)
+        val wantsParentRegs = NotificationPreferencesHelper.isCategoryEnabled(notificationPrefs, NotificationCategory.PARENT_REGISTRATIONS)
+        val wantsParentSecurity = NotificationPreferencesHelper.isCategoryEnabled(notificationPrefs, NotificationCategory.PARENT_SECURITY)
+
+        // Aşama 2: Tek belgelik sınıf aktivite nabzı (`meta/activity_pulse` -> 1 okuma).
+        // Son tarama veya son ön plan kullanımından bu yana sınıfta hareket yoksa 10+ koleksiyonu taramadan çık!
+        val lastPulseSyncMs = guardPrefs.getLong("$KEY_LAST_PULSE_SYNC_PREFIX$classId", 0L)
+        val lastFgSeenMs = guardPrefs.getLong(KEY_LAST_FOREGROUND_MS, 0L)
+        val pulseCursorMs = maxOf(lastPulseSyncMs, lastFgSeenMs)
+        val calNow = Calendar.getInstance().apply { timeInMillis = nowMs }
+        val todayDayKey = String.format(
+            java.util.Locale.US,
+            "%04d-%02d-%02d",
+            calNow.get(Calendar.YEAR),
+            calNow.get(Calendar.MONTH) + 1,
+            calNow.get(Calendar.DAY_OF_MONTH)
+        )
+        val needsDailyOverdueBookCheck = wantsLibrary &&
+            guardPrefs.getString("$KEY_LAST_OVERDUE_CHECK_DAY_PREFIX$classId", "") != todayDayKey
+
+        val activityPulse = if (!FirestoreQuotaGuard.isBackgroundCoolingDown()) {
+            ClassActivityPulseHelper.fetchActivityPulse(db, classId)
+        } else {
+            null
+        }
+        if (FirestoreQuotaGuard.isBackgroundCoolingDown()) return
+
+        if (activityPulse != null &&
+            activityPulse.initialized &&
+            pulseCursorMs > 0L &&
+            !ClassActivityPulseHelper.hasAnyNewActivity(activityPulse, pulseCursorMs) &&
+            !needsDailyOverdueBookCheck
+        ) {
+            val cachedDeferral = if (role == UserRole.PARENT) {
+                NotificationPreferencesHelper.loadTeacherParentDeferral(appCtx, classId)
+            } else {
+                null
+            }
+            flushQuietHoursDigestIfDue(
+                context = appCtx,
+                viewerKey = viewerKey,
+                nowMillis = nowMs,
+                teacherDeferralOverride = cachedDeferral
+            )
+            guardPrefs.edit()
+                .putLong("$KEY_LAST_PULSE_SYNC_PREFIX$classId", maxOf(nowMs, activityPulse.updatedAt))
+                .apply()
+            return
+        }
+
         val teacherDeferral = if (role == UserRole.PARENT) {
-            fetchAndCacheTeacherDeferral(db, appCtx, classId)
+            fetchAndCacheTeacherDeferral(db, appCtx, classId, nowMs)
         } else {
             ParentNotificationDeferralConfig(enabled = false)
         }
@@ -420,33 +482,51 @@ object BackgroundNotificationSyncHelper {
         }
         var updatedSeenKeys = seenKeysInitial + cloudReadState.seenEventKeys
 
-        // Yalnızca kullanıcının açık tuttuğu bildirim kategorilerinin koleksiyonlarını sorgula (gereksiz okuma yok)
-        val wantsAnnouncements = NotificationPreferencesHelper.isCategoryEnabled(notificationPrefs, NotificationCategory.ANNOUNCEMENTS)
-        val wantsMessages = NotificationPreferencesHelper.isCategoryEnabled(notificationPrefs, NotificationCategory.MESSAGES) ||
-            NotificationPreferencesHelper.isCategoryEnabled(notificationPrefs, NotificationCategory.MESSAGE_REACTIONS)
-        val wantsStars = NotificationPreferencesHelper.isCategoryEnabled(notificationPrefs, NotificationCategory.STAR_REWARDS)
-        val wantsLibrary = NotificationPreferencesHelper.isCategoryEnabled(notificationPrefs, NotificationCategory.LIBRARY)
-        val wantsTournaments = NotificationPreferencesHelper.isCategoryEnabled(notificationPrefs, NotificationCategory.TOURNAMENTS)
-        val wantsClassroomLayout = NotificationPreferencesHelper.isCategoryEnabled(notificationPrefs, NotificationCategory.SCHEDULE_AND_CLASSROOM)
-        val wantsParentRegs = NotificationPreferencesHelper.isCategoryEnabled(notificationPrefs, NotificationCategory.PARENT_REGISTRATIONS)
-        val wantsParentSecurity = NotificationPreferencesHelper.isCategoryEnabled(notificationPrefs, NotificationCategory.PARENT_SECURITY)
+        // Yalnızca nabız damgası güncellenmiş (veya eski sınıflarda nabız henüz yokken tüm) modülleri sorgula
+        val fetchAnnouncementsNeeded = wantsAnnouncements &&
+            ClassActivityPulseHelper.shouldFetchDomain(activityPulse, ActivityPulseDomain.ANNOUNCEMENTS, pulseCursorMs)
+        val fetchMessagesNeeded = wantsMessages &&
+            ClassActivityPulseHelper.shouldFetchDomain(activityPulse, ActivityPulseDomain.MESSAGES, pulseCursorMs)
+        val fetchStarsNeeded = wantsStars &&
+            ClassActivityPulseHelper.shouldFetchDomain(activityPulse, ActivityPulseDomain.STARS, pulseCursorMs)
+        val fetchBooksNeeded = wantsLibrary && (
+            needsDailyOverdueBookCheck ||
+                ClassActivityPulseHelper.shouldFetchDomain(activityPulse, ActivityPulseDomain.BOOKS, pulseCursorMs)
+            )
+        val fetchReadingNeeded = wantsLibrary &&
+            ClassActivityPulseHelper.shouldFetchDomain(activityPulse, ActivityPulseDomain.READING, pulseCursorMs)
+        val fetchRequestsNeeded = wantsLibrary &&
+            ClassActivityPulseHelper.shouldFetchDomain(activityPulse, ActivityPulseDomain.LIBRARY_REQUESTS, pulseCursorMs)
+        val fetchTournamentsNeeded = wantsTournaments &&
+            ClassActivityPulseHelper.shouldFetchDomain(activityPulse, ActivityPulseDomain.TOURNAMENTS, pulseCursorMs)
+        val fetchScheduleNeeded = wantsClassroomLayout &&
+            ClassActivityPulseHelper.shouldFetchDomain(activityPulse, ActivityPulseDomain.SCHEDULE, pulseCursorMs)
+        val fetchSeatingNeeded = wantsClassroomLayout &&
+            ClassActivityPulseHelper.shouldFetchDomain(activityPulse, ActivityPulseDomain.SEATING, pulseCursorMs)
+        val fetchGroupsNeeded = wantsClassroomLayout &&
+            ClassActivityPulseHelper.shouldFetchDomain(activityPulse, ActivityPulseDomain.GROUPS, pulseCursorMs)
+        val fetchStudentLinkChangesNeeded =
+            ClassActivityPulseHelper.shouldFetchDomain(activityPulse, ActivityPulseDomain.STUDENTS, pulseCursorMs)
 
         val students = when {
             FirestoreQuotaGuard.isBackgroundCoolingDown() -> emptyList()
-            role == UserRole.PARENT && linkedIds.isNotEmpty() &&
-                (wantsParentSecurity || wantsStars || wantsLibrary || wantsTournaments || wantsClassroomLayout) ->
+            role == UserRole.PARENT && linkedIds.isNotEmpty() && (
+                (wantsParentSecurity && fetchStudentLinkChangesNeeded) ||
+                    fetchStarsNeeded || fetchBooksNeeded || fetchReadingNeeded ||
+                    fetchTournamentsNeeded || fetchScheduleNeeded || fetchSeatingNeeded || fetchGroupsNeeded
+                ) ->
                 fetchLinkedStudentsOnly(db, classId, linkedIds)
-            role == UserRole.TEACHER && wantsParentRegs ->
+            role == UserRole.TEACHER && wantsParentRegs && fetchStudentLinkChangesNeeded ->
                 fetchStudents(db, classId)
             else -> emptyList()
         }
-        val announcements = if (wantsAnnouncements && !FirestoreQuotaGuard.isBackgroundCoolingDown()) {
+        val announcements = if (fetchAnnouncementsNeeded && !FirestoreQuotaGuard.isBackgroundCoolingDown()) {
             fetchAnnouncements(db, classId)
         } else {
             emptyList()
         }
         val clearMap = CommunicationPersistenceHelper.loadChatClearTimestamps(appCtx, classId, clearDocKey)
-        val chatMessages = if (wantsMessages && !FirestoreQuotaGuard.isBackgroundCoolingDown()) {
+        val chatMessages = if (fetchMessagesNeeded && !FirestoreQuotaGuard.isBackgroundCoolingDown()) {
             if (role == UserRole.PARENT && linkedIds.isNotEmpty()) {
                 fetchChatMessagesForStudents(db, classId, linkedIds)
             } else {
@@ -458,18 +538,18 @@ object BackgroundNotificationSyncHelper {
 
         val generatedNotifications = mutableListOf<BirizNotification>()
 
-        val libraryRequests = if (wantsLibrary && !FirestoreQuotaGuard.isBackgroundCoolingDown()) {
+        val libraryRequests = if (fetchRequestsNeeded && !FirestoreQuotaGuard.isBackgroundCoolingDown()) {
             if (role == UserRole.PARENT && linkedIds.isNotEmpty()) {
                 LibraryRequestPersistenceHelper.fetchFirestoreRequestsForStudentsOnce(db, classId, linkedIds)
             } else {
-                LibraryRequestPersistenceHelper.fetchFirestoreRequestsOnce(db, classId, maxLimit = 15L)
+                LibraryRequestPersistenceHelper.fetchFirestoreRequestsOnce(db, classId, maxLimit = 10L)
             }
         } else {
             emptyList()
         }
 
         if (role == UserRole.TEACHER) {
-            val books = if (wantsLibrary && !FirestoreQuotaGuard.isBackgroundCoolingDown()) {
+            val books = if (fetchBooksNeeded && !FirestoreQuotaGuard.isBackgroundCoolingDown()) {
                 fetchBorrowedBooks(db, classId)
             } else {
                 emptyList()
@@ -498,28 +578,28 @@ object BackgroundNotificationSyncHelper {
             generatedNotifications.addAll(opRes.newNotifications)
             updatedSeenKeys = opRes.updatedSeenKeys
         } else {
-            val books = if (wantsLibrary && !FirestoreQuotaGuard.isBackgroundCoolingDown()) {
+            val books = if (fetchBooksNeeded && !FirestoreQuotaGuard.isBackgroundCoolingDown()) {
                 fetchBorrowedBooks(db, classId)
             } else {
                 emptyList()
             }
-            val stars = if (wantsStars && !FirestoreQuotaGuard.isBackgroundCoolingDown()) {
+            val stars = if (fetchStarsNeeded && !FirestoreQuotaGuard.isBackgroundCoolingDown()) {
                 fetchStarsForStudents(db, classId, linkedIds)
             } else {
                 emptyList()
             }
-            val readingRecords = if (wantsLibrary && !FirestoreQuotaGuard.isBackgroundCoolingDown()) {
+            val readingRecords = if (fetchReadingNeeded && !FirestoreQuotaGuard.isBackgroundCoolingDown()) {
                 fetchReadingRecordsForStudents(db, classId, linkedIds)
             } else {
                 emptyList()
             }
-            val tournaments = if (wantsTournaments && !FirestoreQuotaGuard.isBackgroundCoolingDown()) {
+            val tournaments = if (fetchTournamentsNeeded && !FirestoreQuotaGuard.isBackgroundCoolingDown()) {
                 fetchTournaments(db, classId)
             } else {
                 emptyList()
             }
             val matchesByTournament = mutableMapOf<String, List<TournamentMatch>>()
-            if (wantsTournaments && tournaments.isNotEmpty() && !FirestoreQuotaGuard.isBackgroundCoolingDown()) {
+            if (fetchTournamentsNeeded && tournaments.isNotEmpty() && !FirestoreQuotaGuard.isBackgroundCoolingDown()) {
                 val tournamentsNeedingMatches = tournaments.filter { t ->
                     val isOngoing = t.status == TournamentStatus.DEVAM_EDIYOR
                     val needsFinishNotif = t.status == TournamentStatus.TAMAMLANDI &&
@@ -534,17 +614,17 @@ object BackgroundNotificationSyncHelper {
                     }
                 }
             }
-            val (schedConfig, schedLessons, schedUpdatedAt) = if (wantsClassroomLayout && !FirestoreQuotaGuard.isBackgroundCoolingDown()) {
+            val (schedConfig, schedLessons, schedUpdatedAt) = if (fetchScheduleNeeded && !FirestoreQuotaGuard.isBackgroundCoolingDown()) {
                 fetchSchedule(db, classId)
             } else {
                 Triple(null, emptyList(), 0L)
             }
-            val (seatingState, seatingUpdatedAt) = if (wantsClassroomLayout && !FirestoreQuotaGuard.isBackgroundCoolingDown()) {
+            val (seatingState, seatingUpdatedAt) = if (fetchSeatingNeeded && !FirestoreQuotaGuard.isBackgroundCoolingDown()) {
                 fetchSeating(db, classId)
             } else {
                 null to 0L
             }
-            val (groupState, groupsUpdatedAt) = if (wantsClassroomLayout && !FirestoreQuotaGuard.isBackgroundCoolingDown()) {
+            val (groupState, groupsUpdatedAt) = if (fetchGroupsNeeded && !FirestoreQuotaGuard.isBackgroundCoolingDown()) {
                 fetchGroups(db, classId)
             } else {
                 null to 0L
@@ -566,15 +646,15 @@ object BackgroundNotificationSyncHelper {
                 seatingUpdatedAtMs = seatingUpdatedAt,
                 groupMakerState = groupState,
                 groupsUpdatedAtMs = groupsUpdatedAt,
-                hasAnnouncements = wantsAnnouncements,
-                hasStars = wantsStars,
-                hasBooks = wantsLibrary,
-                hasReadingRecords = wantsLibrary,
-                hasLibraryRequests = wantsLibrary,
-                hasTournaments = wantsTournaments,
-                hasSchedule = wantsClassroomLayout && (schedConfig != null || schedLessons.isNotEmpty()),
-                hasSeating = wantsClassroomLayout && seatingState != null,
-                hasGroups = wantsClassroomLayout && groupState != null
+                hasAnnouncements = fetchAnnouncementsNeeded,
+                hasStars = fetchStarsNeeded,
+                hasBooks = fetchBooksNeeded,
+                hasReadingRecords = fetchReadingNeeded,
+                hasLibraryRequests = fetchRequestsNeeded,
+                hasTournaments = fetchTournamentsNeeded,
+                hasSchedule = fetchScheduleNeeded && (schedConfig != null || schedLessons.isNotEmpty()),
+                hasSeating = fetchSeatingNeeded && seatingState != null,
+                hasGroups = fetchGroupsNeeded && groupState != null
             )
 
             val parentRes = ActivityNotificationHelper.evaluateParentNotifications(
@@ -598,6 +678,14 @@ object BackgroundNotificationSyncHelper {
                 baselineMs = baselineMs,
                 seenKeys = updatedSeenKeys
             )
+        }
+        if (!FirestoreQuotaGuard.isBackgroundCoolingDown()) {
+            val editor = guardPrefs.edit()
+                .putLong("$KEY_LAST_PULSE_SYNC_PREFIX$classId", maxOf(nowMs, activityPulse?.updatedAt ?: 0L))
+            if (fetchBooksNeeded) {
+                editor.putString("$KEY_LAST_OVERDUE_CHECK_DAY_PREFIX$classId", todayDayKey)
+            }
+            editor.apply()
         }
 
         // Kapalı uygulama sırasında gelen okunmamış sohbet mesajlarını kontrol et
@@ -774,9 +862,15 @@ object BackgroundNotificationSyncHelper {
     private suspend fun fetchAndCacheTeacherDeferral(
         db: FirebaseFirestore,
         context: Context,
-        classId: String
+        classId: String,
+        nowMs: Long = System.currentTimeMillis()
     ): ParentNotificationDeferralConfig {
         val fallback = NotificationPreferencesHelper.loadTeacherParentDeferral(context, classId)
+        val prefs = context.getSharedPreferences(BG_SYNC_GUARD_PREFS, Context.MODE_PRIVATE)
+        val lastFetched = prefs.getLong("$KEY_DEFERRAL_FETCHED_PREFIX$classId", 0L)
+        if (lastFetched > 0L && (nowMs - lastFetched) < DEFERRAL_CACHE_TTL_MS) {
+            return fallback
+        }
         return try {
             val doc = db.collection("classrooms").document(classId).get().await()
             if (!doc.exists()) return fallback
@@ -788,6 +882,7 @@ object BackgroundNotificationSyncHelper {
                 deliverMinute = (doc.getLong("parentNotifDeferralDeliverMinute") ?: 0L).toInt().coerceIn(0, 59)
             )
             NotificationPreferencesHelper.saveTeacherParentDeferral(context, classId, fetched)
+            prefs.edit().putLong("$KEY_DEFERRAL_FETCHED_PREFIX$classId", nowMs).apply()
             fetched
         } catch (e: Exception) {
             if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
@@ -843,7 +938,7 @@ object BackgroundNotificationSyncHelper {
         return try {
             val snap = db.collection("classrooms").document(classId).collection("announcements")
                 .orderBy("createdAt", Query.Direction.DESCENDING)
-                .limit(8L)
+                .limit(5L)
                 .get()
                 .await()
             snap.documents.mapNotNull { doc ->
@@ -867,7 +962,7 @@ object BackgroundNotificationSyncHelper {
         return try {
             val snap = db.collection("classrooms").document(classId).collection("messages")
                 .orderBy("timestamp", Query.Direction.DESCENDING)
-                .limit(15L)
+                .limit(12L)
                 .get()
                 .await()
             snap.documents.mapNotNull { doc ->
@@ -907,19 +1002,25 @@ object BackgroundNotificationSyncHelper {
         classId: String,
         linkedIds: Set<String>
     ): List<ChatMessage> {
-        val cleanIds = linkedIds.map { it.trim() }.filter { it.isNotBlank() }.distinct().sorted()
-        if (cleanIds.isEmpty() || cleanIds.size > 10) {
+        val cleanIds = linkedIds.map { it.trim() }.filter { it.isNotBlank() }.toSet()
+        if (cleanIds.isEmpty()) {
             return fetchChatMessages(db, classId)
         }
         return try {
+            // Tek alanlı timestamp indeksiyle son 20 mesajı sınırlı oku, bellekte öğrenciye göre süz
+            // (whereIn sınırsız olduğu için yıl boyunca 200+ mesaj okumasını engeller, composite index gerekmez)
             val snap = db.collection("classrooms").document(classId).collection("messages")
-                .whereIn("studentId", cleanIds)
+                .orderBy("timestamp", Query.Direction.DESCENDING)
+                .limit(20L)
                 .get()
                 .await()
             snap.documents.mapNotNull { doc ->
+                val docStudentId = doc.getString("studentId")?.trim()
+                if (!docStudentId.isNullOrBlank() && docStudentId !in cleanIds) return@mapNotNull null
                 val raw = doc.getString("json") ?: return@mapNotNull null
                 try {
                     val msg = CommunicationPersistenceHelper.parseChatMessageJson(JSONObject(raw))
+                    if (msg.studentId !in cleanIds) return@mapNotNull null
                     val serverStatus = doc.getString("status")?.let {
                         try { MessageStatus.valueOf(it) } catch (_: Exception) { null }
                     }
@@ -950,9 +1051,28 @@ object BackgroundNotificationSyncHelper {
 
     private suspend fun fetchBorrowedBooks(db: FirebaseFirestore, classId: String): List<Book> {
         return try {
+            // Önce 1 belgelik kitaplık kataloğunu (`meta/library_catalog`) dene (25 yerine 1 okuma)
+            val summaryDoc = try {
+                db.collection("classrooms").document(classId)
+                    .collection("meta").document("library_catalog")
+                    .get()
+                    .await()
+            } catch (_: Exception) {
+                null
+            }
+            if (summaryDoc != null &&
+                summaryDoc.exists() &&
+                summaryDoc.getBoolean("initializedByTeacher") == true &&
+                summaryDoc.getBoolean("overflow") != true
+            ) {
+                val parsed = LibraryPersistenceHelper.parseBooksCatalogSummaryJson(summaryDoc.getString("booksJson"))
+                return parsed.filter { it.status == "Okunuyor" }
+            }
+
+            // Eski sınıf / özet belge henüz yoksa sınırlı koleksiyon sorgusuna düş
             val snap = db.collection("classrooms").document(classId).collection("library_books")
                 .whereEqualTo("status", "Okunuyor")
-                .limit(25L)
+                .limit(20L)
                 .get()
                 .await()
             snap.documents.mapNotNull { doc ->
@@ -980,9 +1100,9 @@ object BackgroundNotificationSyncHelper {
     ): List<StarRewardRecord> {
         val col = db.collection("classrooms").document(classId).collection("stars")
         return try {
-            // Tek alanlı yerleşik timestamp indeksiyle son 20 yıldızı oku, bellekte öğrenciye göre süz (yıl boyu tam koleksiyon okumasını engeller)
+            // Tek alanlı yerleşik timestamp indeksiyle son 12 yıldızı oku, bellekte öğrenciye göre süz
             val docs = col.orderBy("timestamp", Query.Direction.DESCENDING)
-                .limit(20L)
+                .limit(12L)
                 .get()
                 .await()
                 .documents
@@ -1020,9 +1140,9 @@ object BackgroundNotificationSyncHelper {
     ): List<ReadingRecord> {
         val col = db.collection("classrooms").document(classId).collection("reading_records")
         return try {
-            // Tek alanlı yerleşik endDate indeksiyle son 15 okuma kaydını oku, bellekte öğrenciye göre süz
+            // Tek alanlı yerleşik endDate indeksiyle son 10 okuma kaydını oku, bellekte öğrenciye göre süz
             val docs = col.orderBy("endDate", Query.Direction.DESCENDING)
-                .limit(15L)
+                .limit(10L)
                 .get()
                 .await()
                 .documents
@@ -1047,7 +1167,7 @@ object BackgroundNotificationSyncHelper {
         return try {
             val snap = db.collection("classrooms").document(classId).collection("tournaments")
                 .orderBy("updatedAt", Query.Direction.DESCENDING)
-                .limit(4L)
+                .limit(2L)
                 .get()
                 .await()
             snap.documents.mapNotNull { doc ->
@@ -1069,7 +1189,7 @@ object BackgroundNotificationSyncHelper {
     private suspend fun fetchTournamentMatches(db: FirebaseFirestore, tournamentId: String): List<TournamentMatch> {
         return try {
             val snap = db.collection("tournaments").document(tournamentId).collection("matches")
-                .limit(40L)
+                .limit(25L)
                 .get()
                 .await()
             snap.documents.mapNotNull { doc ->

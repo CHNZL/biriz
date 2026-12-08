@@ -7001,4 +7001,106 @@ class ExampleUnitTest {
     )
     assertFalse("Oversized payload must be flagged by size guard", helper.isCatalogSummaryWithinLimit("x".repeat(helper.MAX_CATALOG_SUMMARY_BYTES + 10)))
   }
+
+  @Test
+  fun testStage2ClassActivityPulseSelectiveSyncAndKeepAlive() {
+    val pulseHelper = com.example.util.ClassActivityPulseHelper
+    val nowMs = 1_770_000_000_000L
+
+    // 1. Legacy classroom (null or uninitialized pulse) must always fall back to fetching
+    assertTrue(pulseHelper.hasAnyNewActivity(null, sinceMs = nowMs))
+    assertTrue(
+      pulseHelper.shouldFetchDomain(
+        pulse = com.example.util.ClassActivityPulse(initialized = false, updatedAt = 0L),
+        domain = com.example.util.ActivityPulseDomain.ANNOUNCEMENTS,
+        sinceMs = nowMs
+      )
+    )
+
+    // 2. First-ever background sync (sinceMs == 0) must fetch even when pulse exists
+    val quietPulse = com.example.util.ClassActivityPulse(
+      initialized = true,
+      updatedAt = nowMs - 3_600_000L,
+      domainTimestamps = mapOf(
+        com.example.util.ActivityPulseDomain.ANNOUNCEMENTS to (nowMs - 3_600_000L),
+        com.example.util.ActivityPulseDomain.STARS to (nowMs - 7_200_000L)
+      )
+    )
+    assertTrue(pulseHelper.hasAnyNewActivity(quietPulse, sinceMs = 0L))
+
+    // 3. Quiet slot: pulse updated 1h ago, device already synced 10m ago -> skip entire background scan
+    val lastDeviceSyncMs = nowMs - 600_000L
+    assertFalse(pulseHelper.hasAnyNewActivity(quietPulse, sinceMs = lastDeviceSyncMs))
+    assertFalse(
+      pulseHelper.shouldFetchDomain(
+        pulse = quietPulse,
+        domain = com.example.util.ActivityPulseDomain.ANNOUNCEMENTS,
+        sinceMs = lastDeviceSyncMs
+      )
+    )
+
+    // 4. Selective fetch: only MESSAGES changed 1 minute ago -> fetch MESSAGES, skip STARS/BOOKS/TOURNAMENTS
+    val activePulse = com.example.util.ClassActivityPulse(
+      initialized = true,
+      updatedAt = nowMs - 60_000L,
+      domainTimestamps = mapOf(
+        com.example.util.ActivityPulseDomain.MESSAGES to (nowMs - 60_000L),
+        com.example.util.ActivityPulseDomain.STARS to (nowMs - 3_600_000L)
+      )
+    )
+    assertTrue(pulseHelper.hasAnyNewActivity(activePulse, sinceMs = lastDeviceSyncMs))
+    assertTrue(
+      pulseHelper.shouldFetchDomain(
+        pulse = activePulse,
+        domain = com.example.util.ActivityPulseDomain.MESSAGES,
+        sinceMs = lastDeviceSyncMs
+      )
+    )
+    assertFalse(
+      pulseHelper.shouldFetchDomain(
+        pulse = activePulse,
+        domain = com.example.util.ActivityPulseDomain.STARS,
+        sinceMs = lastDeviceSyncMs
+      )
+    )
+    assertFalse(
+      pulseHelper.shouldFetchDomain(
+        pulse = activePulse,
+        domain = com.example.util.ActivityPulseDomain.TOURNAMENTS,
+        sinceMs = lastDeviceSyncMs
+      )
+    )
+
+    // 5. Clock skew tolerance: activity within 5s before lastDeviceSyncMs still triggers fetch
+    val skewPulse = com.example.util.ClassActivityPulse(
+      initialized = true,
+      updatedAt = lastDeviceSyncMs - 5_000L,
+      domainTimestamps = mapOf(com.example.util.ActivityPulseDomain.BOOKS to (lastDeviceSyncMs - 5_000L))
+    )
+    assertTrue(pulseHelper.hasAnyNewActivity(skewPulse, sinceMs = lastDeviceSyncMs))
+    assertTrue(
+      pulseHelper.shouldFetchDomain(
+        pulse = skewPulse,
+        domain = com.example.util.ActivityPulseDomain.BOOKS,
+        sinceMs = lastDeviceSyncMs
+      )
+    )
+
+    // 6. Merge payload builder stamps initialized + updatedAt + requested domain fields
+    val payload = pulseHelper.buildPulseMergePayload(
+      domains = setOf(
+        com.example.util.ActivityPulseDomain.ANNOUNCEMENTS,
+        com.example.util.ActivityPulseDomain.LIBRARY_REQUESTS
+      ),
+      nowMs = nowMs
+    )
+    assertEquals(true, payload["initialized"])
+    assertEquals(nowMs, payload["updatedAt"])
+    assertEquals(nowMs, payload["announcementsAt"])
+    assertEquals(nowMs, payload["libraryRequestsAt"])
+    assertFalse(payload.containsKey("starsAt"))
+
+    // 7. FirestoreListenerHub background grace keep-alive must be at least 3 minutes to avoid app-switch thrashing
+    assertTrue(com.example.util.FirestoreListenerHub.BACKGROUND_IDLE_CLOSE_MS >= 3L * 60_000L)
+  }
 }

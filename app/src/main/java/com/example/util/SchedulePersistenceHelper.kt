@@ -280,6 +280,7 @@ object SchedulePersistenceHelper {
                     payload["lessonsJson"] = array.toString()
                 }
                 docRef.set(payload, SetOptions.merge())
+                ClassActivityPulseHelper.markActivity(context, classId, ActivityPulseDomain.SCHEDULE)
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to upload schedule to Firestore", e)
             }

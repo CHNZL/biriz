@@ -173,6 +173,7 @@ object GroupMakerPersistenceHelper {
                                 ),
                                 SetOptions.merge()
                             )
+                        ClassActivityPulseHelper.markActivity(context, classId, ActivityPulseDomain.GROUPS)
                     } catch (_: Exception) {}
                 }
             }

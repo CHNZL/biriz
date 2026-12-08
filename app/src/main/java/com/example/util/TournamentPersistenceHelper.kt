@@ -895,6 +895,7 @@ object TournamentPersistenceHelper {
                     }
                     batch.commit()
                 }
+                ClassActivityPulseHelper.markActivity(context, classId, ActivityPulseDomain.TOURNAMENTS)
             } catch (e: Exception) {
                 Log.e(TAG, "Failed uploading tournaments to Firestore", e)
             }

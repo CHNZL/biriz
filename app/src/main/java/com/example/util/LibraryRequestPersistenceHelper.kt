@@ -687,6 +687,7 @@ object LibraryRequestPersistenceHelper {
             db.collection("classrooms").document(classId)
                 .collection(COLLECTION_NAME).document(request.id)
                 .set(data, SetOptions.merge())
+            ClassActivityPulseHelper.markActivity(context, classId, ActivityPulseDomain.LIBRARY_REQUESTS)
         } catch (e: Exception) {
             Log.e(TAG, "Error uploading library request ${request.id} to Firestore", e)
         }
@@ -708,7 +709,7 @@ object LibraryRequestPersistenceHelper {
                     db.collection("classrooms").document(classId)
                         .collection(COLLECTION_NAME)
                         .orderBy("createdAt", com.google.firebase.firestore.Query.Direction.DESCENDING)
-                        .limit(100L)
+                        .limit(60L)
                         .addSnapshotListener { snapshot, error ->
                             if (error != null || snapshot == null) {
                                 if (FirestoreQuotaGuard.isQuotaExceededError(error)) {

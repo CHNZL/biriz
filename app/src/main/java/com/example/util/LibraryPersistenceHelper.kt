@@ -1873,6 +1873,7 @@ object LibraryPersistenceHelper {
                     }
                     batch.commit()
                 }
+                ClassActivityPulseHelper.markActivity(context, classId, ActivityPulseDomain.BOOKS)
             } catch (e: Exception) {
                 Log.e(TAG, "Failed uploading books to Firestore", e)
             }
@@ -1912,6 +1913,7 @@ object LibraryPersistenceHelper {
                     }
                     batch.commit()
                 }
+                ClassActivityPulseHelper.markActivity(context, classId, ActivityPulseDomain.READING)
             } catch (e: Exception) {
                 Log.e(TAG, "Failed uploading reading records to Firestore", e)
             }

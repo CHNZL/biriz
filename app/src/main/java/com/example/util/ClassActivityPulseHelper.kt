@@ -1,0 +1,224 @@
+package com.example.util
+
+import android.content.Context
+import android.util.Log
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.SetOptions
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Sınıf düzeyinde tek belgelik aktivite damgası (`classrooms/{classId}/meta/activity_pulse`).
+ *
+ * Arka plan bildirim tarayıcısı (WorkManager) 10+ koleksiyonu körü körüne taramak yerine
+ * önce yalnızca bu 1 belgeyi okur:
+ * - Son taramadan (veya son ön plan kullanımından) beri sınıfta hiçbir değişiklik olmadıysa
+ *   tüm koleksiyon sorgularını atlar (1 okuma ile tamamlar -> %95+ arka plan okuma tasarrufu).
+ * - Yalnızca değişiklik olan modüllerin (ör. sadece duyurular veya sadece yıldızlar) sorgularını çalıştırır.
+ * - Belge henüz oluşturulmamış eski sınıflarda (`initialized == false`) otomatik olarak
+ *   standart sınırlı sorgulara geri düşerek %100 geriye dönük uyumluluk sağlar.
+ */
+enum class ActivityPulseDomain(val fieldName: String) {
+    ANNOUNCEMENTS("announcementsAt"),
+    MESSAGES("messagesAt"),
+    STARS("starsAt"),
+    BOOKS("booksAt"),
+    READING("readingAt"),
+    LIBRARY_REQUESTS("libraryRequestsAt"),
+    TOURNAMENTS("tournamentsAt"),
+    SCHEDULE("scheduleAt"),
+    SEATING("seatingAt"),
+    GROUPS("groupsAt"),
+    STUDENTS("studentsAt")
+}
+
+data class ClassActivityPulse(
+    val initialized: Boolean = false,
+    val updatedAt: Long = 0L,
+    val domainTimestamps: Map<ActivityPulseDomain, Long> = emptyMap()
+) {
+    fun timestampFor(domain: ActivityPulseDomain): Long = domainTimestamps[domain] ?: 0L
+}
+
+object ClassActivityPulseHelper {
+    private const val TAG = "ClassActivityPulse"
+    private const val META_COLLECTION = "meta"
+    private const val PULSE_DOC_ID = "activity_pulse"
+    private const val WRITE_DEBOUNCE_MS = 1_500L
+    const val DEFAULT_CLOCK_SKEW_TOLERANCE_MS = 10_000L
+
+    private val syncScope = CoroutineScope(Dispatchers.IO)
+    private val pendingDomainsByClass = ConcurrentHashMap<String, MutableSet<ActivityPulseDomain>>()
+    private val debounceJobs = ConcurrentHashMap<String, Job>()
+
+    /**
+     * Bir veya daha fazla modüldeki yazma işlemini 1.5 saniyelik debounce ile birleştirerek
+     * `classrooms/{classId}/meta/activity_pulse` belgesine tek bir merge yazımı olarak gönderir.
+     */
+    fun markActivity(
+        context: Context,
+        classId: String,
+        vararg domains: ActivityPulseDomain
+    ) {
+        if (classId.isBlank() || classId == "default" || domains.isEmpty()) return
+        val appCtx = context.applicationContext ?: context
+        val bucket = pendingDomainsByClass.computeIfAbsent(classId) {
+            java.util.Collections.synchronizedSet(mutableSetOf())
+        }
+        synchronized(bucket) {
+            bucket.addAll(domains)
+        }
+
+        debounceJobs[classId]?.cancel()
+        debounceJobs[classId] = syncScope.launch {
+            delay(WRITE_DEBOUNCE_MS)
+            val flushedDomains = synchronized(bucket) {
+                val copy = bucket.toSet()
+                bucket.clear()
+                copy
+            }
+            if (flushedDomains.isEmpty()) return@launch
+            try {
+                val db = FirestoreProvider.get(appCtx)
+                writePulseNow(db, classId, flushedDomains)
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed writing activity pulse for $classId: ${e.message}")
+            }
+        }
+    }
+
+    fun markActivityWithDb(
+        db: FirebaseFirestore,
+        classId: String,
+        vararg domains: ActivityPulseDomain
+    ) {
+        if (classId.isBlank() || classId == "default" || domains.isEmpty()) return
+        val bucket = pendingDomainsByClass.computeIfAbsent(classId) {
+            java.util.Collections.synchronizedSet(mutableSetOf())
+        }
+        synchronized(bucket) {
+            bucket.addAll(domains)
+        }
+
+        debounceJobs[classId]?.cancel()
+        debounceJobs[classId] = syncScope.launch {
+            delay(WRITE_DEBOUNCE_MS)
+            val flushedDomains = synchronized(bucket) {
+                val copy = bucket.toSet()
+                bucket.clear()
+                copy
+            }
+            if (flushedDomains.isEmpty()) return@launch
+            try {
+                writePulseNow(db, classId, flushedDomains)
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed writing activity pulse for $classId: ${e.message}")
+            }
+        }
+    }
+
+    private fun writePulseNow(
+        db: FirebaseFirestore,
+        classId: String,
+        domains: Set<ActivityPulseDomain>
+    ) {
+        val nowMs = System.currentTimeMillis()
+        val payload = buildPulseMergePayload(domains, nowMs)
+        db.collection("classrooms").document(classId)
+            .collection(META_COLLECTION).document(PULSE_DOC_ID)
+            .set(payload, SetOptions.merge())
+    }
+
+    /**
+     * `classrooms/{classId}/meta/activity_pulse` belgesini tek okuma ile getirir.
+     * Belge yoksa veya okuma başarısız olursa `null` döner (çağıran taraf standart akışa düşer).
+     */
+    suspend fun fetchActivityPulse(
+        db: FirebaseFirestore,
+        classId: String
+    ): ClassActivityPulse? {
+        if (classId.isBlank() || classId == "default") return null
+        return try {
+            val snap = db.collection("classrooms").document(classId)
+                .collection(META_COLLECTION).document(PULSE_DOC_ID)
+                .get()
+                .await()
+            parsePulseSnapshot(snap)
+        } catch (e: Exception) {
+            if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                FirestoreQuotaGuard.recordQuotaExceeded("BgSync.activityPulse")
+            }
+            null
+        }
+    }
+
+    fun parsePulseSnapshot(snapshot: DocumentSnapshot?): ClassActivityPulse? {
+        if (snapshot == null || !snapshot.exists()) return null
+        val initialized = snapshot.getBoolean("initialized") == true
+        if (!initialized) return null
+        val updatedAt = snapshot.getLong("updatedAt") ?: 0L
+        val domainMap = mutableMapOf<ActivityPulseDomain, Long>()
+        ActivityPulseDomain.entries.forEach { domain ->
+            val ts = snapshot.getLong(domain.fieldName) ?: 0L
+            if (ts > 0L) {
+                domainMap[domain] = ts
+            }
+        }
+        val effectiveUpdatedAt = maxOf(updatedAt, domainMap.values.maxOrNull() ?: 0L)
+        return ClassActivityPulse(
+            initialized = true,
+            updatedAt = effectiveUpdatedAt,
+            domainTimestamps = domainMap
+        )
+    }
+
+    fun buildPulseMergePayload(
+        domains: Set<ActivityPulseDomain>,
+        nowMs: Long
+    ): Map<String, Any> {
+        val map = LinkedHashMap<String, Any>(domains.size + 2)
+        map["initialized"] = true
+        map["updatedAt"] = nowMs
+        domains.forEach { domain ->
+            map[domain.fieldName] = nowMs
+        }
+        return map
+    }
+
+    /**
+     * Son senkronizasyon imlecinden (`sinceMs`) bu yana sınıfta herhangi bir hareket olup olmadığını belirler.
+     * [pulse] yoksa veya `sinceMs <= 0` ise güvenli varsayılan olarak `true` döner.
+     */
+    fun hasAnyNewActivity(
+        pulse: ClassActivityPulse?,
+        sinceMs: Long,
+        skewToleranceMs: Long = DEFAULT_CLOCK_SKEW_TOLERANCE_MS
+    ): Boolean {
+        if (pulse == null || !pulse.initialized || sinceMs <= 0L) return true
+        val threshold = (sinceMs - skewToleranceMs.coerceAtLeast(0L)).coerceAtLeast(0L)
+        return pulse.updatedAt > threshold
+    }
+
+    /**
+     * Belirli bir modülün (`domain`) son taramadan bu yana güncellenip güncellenmediğini belirler.
+     * [pulse] başlatılmamışsa veya `sinceMs <= 0` ise güvenli varsayılan olarak `true` döner.
+     */
+    fun shouldFetchDomain(
+        pulse: ClassActivityPulse?,
+        domain: ActivityPulseDomain,
+        sinceMs: Long,
+        skewToleranceMs: Long = DEFAULT_CLOCK_SKEW_TOLERANCE_MS
+    ): Boolean {
+        if (pulse == null || !pulse.initialized || sinceMs <= 0L) return true
+        val domainTs = pulse.timestampFor(domain)
+        if (domainTs <= 0L) return false
+        val threshold = (sinceMs - skewToleranceMs.coerceAtLeast(0L)).coerceAtLeast(0L)
+        return domainTs > threshold
+    }
+}

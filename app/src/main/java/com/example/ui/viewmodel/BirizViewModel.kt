@@ -2497,10 +2497,11 @@ class BirizViewModel(
 
             if (classChanged || tournamentsNotificationListener == null) {
                 tournamentsNotificationListener?.remove()
+                tournamentMatchListeners.values.forEach { it.remove() }
+                tournamentMatchListeners.clear()
                 tournamentsNotificationListener = TournamentPersistenceHelper.observeFirestoreTournaments(ctx, classId) { cloudTournaments ->
                     latestTournaments = cloudTournaments
                     hasCloudTournaments = true
-                    syncTournamentMatchListeners(ctx, classId, cloudTournaments)
                     evaluateActivityNotifications(classId)
                 }
             }

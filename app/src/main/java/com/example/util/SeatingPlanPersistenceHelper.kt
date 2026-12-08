@@ -236,6 +236,7 @@ object SeatingPlanPersistenceHelper {
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                         docRef.set(payload, com.google.firebase.firestore.SetOptions.merge())
+                        ClassActivityPulseHelper.markActivity(context, classId, ActivityPulseDomain.SEATING)
                     } catch (e: Exception) {
                         handleFirestoreError(e, OperationType.WRITE, "classrooms/$classId/seating/current")
                     }

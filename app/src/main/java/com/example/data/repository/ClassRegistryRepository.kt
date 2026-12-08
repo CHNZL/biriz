@@ -1227,6 +1227,11 @@ class ClassRegistryRepository(
             }
             try {
                 studentRef.update(updates).await()
+                com.example.util.ClassActivityPulseHelper.markActivityWithDb(
+                    db,
+                    classroomId,
+                    com.example.util.ActivityPulseDomain.STUDENTS
+                )
             } catch (e: Exception) {
                 handleFirestoreError(e, OperationType.UPDATE, studentRef.path)
             }
@@ -1286,6 +1291,11 @@ class ClassRegistryRepository(
                 if (!classroomId.isNullOrBlank()) {
                     val studentRef = db.collection("classrooms").document(classroomId).collection("students").document(studentId)
                     studentRef.update(disconnectPayload).await()
+                    com.example.util.ClassActivityPulseHelper.markActivityWithDb(
+                        db,
+                        classroomId,
+                        com.example.util.ActivityPulseDomain.STUDENTS
+                    )
                 } else {
                     val classSnap = db.collection("classrooms").get().await()
                     for (cDoc in classSnap.documents) {
@@ -1294,6 +1304,11 @@ class ClassRegistryRepository(
                         val sDoc = studentRef.get().await()
                         if (sDoc.exists()) {
                             studentRef.update(disconnectPayload).await()
+                            com.example.util.ClassActivityPulseHelper.markActivityWithDb(
+                                db,
+                                cDoc.id,
+                                com.example.util.ActivityPulseDomain.STUDENTS
+                            )
                             break
                         }
                     }

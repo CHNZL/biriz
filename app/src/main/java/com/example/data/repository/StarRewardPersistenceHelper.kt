@@ -745,6 +745,13 @@ object StarRewardPersistenceHelper {
             "updatedAt" to FieldValue.serverTimestamp()
         )
         docRef.set(payload)
+            .addOnSuccessListener {
+                com.example.util.ClassActivityPulseHelper.markActivity(
+                    context,
+                    classId,
+                    com.example.util.ActivityPulseDomain.STARS
+                )
+            }
             .addOnFailureListener { e ->
                 handleFirestoreError(e, OperationType.CREATE, docRef.path)
             }
@@ -774,6 +781,13 @@ object StarRewardPersistenceHelper {
                 batch.set(docRef, payload)
             }
             batch.commit()
+                .addOnSuccessListener {
+                    com.example.util.ClassActivityPulseHelper.markActivity(
+                        context,
+                        classId,
+                        com.example.util.ActivityPulseDomain.STARS
+                    )
+                }
                 .addOnFailureListener { e ->
                     handleFirestoreError(e, OperationType.WRITE, "classrooms/$classId/stars/batch")
                 }
