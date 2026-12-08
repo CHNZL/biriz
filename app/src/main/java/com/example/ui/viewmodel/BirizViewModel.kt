@@ -1297,7 +1297,11 @@ class BirizViewModel(
             val targetClassId = if (effectiveRestoredClass != null) effectiveRestoredClass.id else "default"
             if (targetClassId != "default") {
                 repository.observeActiveClassroom(targetClassId)
-                repository.observeStudents(targetClassId)
+                if (restoredRole == UserRole.PARENT && effectiveLinkedList.isNotEmpty()) {
+                    repository.observeStudentsForParent(targetClassId, effectiveLinkedList)
+                } else {
+                    repository.observeStudents(targetClassId)
+                }
             }
             loadScheduleFromStorage(targetClassId)
             loadSeatingPlanFromStorage(targetClassId)
@@ -1544,14 +1548,14 @@ class BirizViewModel(
         }
         evaluateDueScheduledMessages()
 
-        // WebSocket bağlıysa Firestore'a hiç presence yazması yapma; bağlı değilse WS el sıkışması için 2.5 sn bekle
+        // WebSocket bağlıysa Firestore'a hiç presence yazması yapma; bağlı değilse WS el sıkışması için 6.5 sn bekle
         foregroundPresenceFallbackJob?.cancel()
         val activeClassId = resolveActiveClassId()
-        val shouldSyncPresenceWrite = !wasInForeground || (now - lastForegroundPresenceMs > 15_000L)
+        val shouldSyncPresenceWrite = !wasInForeground || (now - lastForegroundPresenceMs > 60_000L)
         if (state.currentRole == UserRole.PARENT) {
             if (shouldSyncPresenceWrite && !PresenceSocketManager.isLiveConnected(activeClassId)) {
                 foregroundPresenceFallbackJob = viewModelScope.launch {
-                    kotlinx.coroutines.delay(2_500L)
+                    kotlinx.coroutines.delay(6_500L)
                     if (isAppInForeground &&
                         !_uiState.value.isDeleting &&
                         !repository.isAccountDeleting &&
@@ -1570,7 +1574,7 @@ class BirizViewModel(
         } else if (state.currentRole == UserRole.TEACHER) {
             if (shouldSyncPresenceWrite && !PresenceSocketManager.isLiveConnected(activeClassId)) {
                 foregroundPresenceFallbackJob = viewModelScope.launch {
-                    kotlinx.coroutines.delay(2_500L)
+                    kotlinx.coroutines.delay(6_500L)
                     if (isAppInForeground &&
                         !_uiState.value.isDeleting &&
                         !repository.isAccountDeleting &&
@@ -1619,12 +1623,19 @@ class BirizViewModel(
     fun sendTeacherPresenceHeartbeatIfNeeded() {
         val classId = resolveActiveClassId()
         if (PresenceSocketManager.isLiveConnected(classId)) return
+        // Önce ücretsiz Cloudflare WebSocket bağlantısını canlandırmayı dene; Firestore fan-out yazmasını azalt
+        syncLivePresenceSocket()
+        if (PresenceSocketManager.isLiveConnected(classId)) return
+        wroteFirestorePresenceThisSession = true
         updateTeacherPresence(isOnline = true)
     }
 
     fun sendParentPresenceHeartbeatIfNeeded() {
         val classId = resolveActiveClassId()
         if (PresenceSocketManager.isLiveConnected(classId)) return
+        syncLivePresenceSocket()
+        if (PresenceSocketManager.isLiveConnected(classId)) return
+        wroteFirestorePresenceThisSession = true
         updateParentPresence(isOnline = true)
     }
 
@@ -1659,7 +1670,7 @@ class BirizViewModel(
             return
         }
         val writeKey = "$classId|$isOnline"
-        if (lastTeacherPresenceWriteKey == writeKey && (nowMillis - lastTeacherPresenceWriteMs) < if (isOnline) 60_000L else 4_000L) {
+        if (lastTeacherPresenceWriteKey == writeKey && (nowMillis - lastTeacherPresenceWriteMs) < if (isOnline) 180_000L else 4_000L) {
             return
         }
         lastTeacherPresenceWriteKey = writeKey
@@ -1717,7 +1728,7 @@ class BirizViewModel(
             return
         }
         val writeKey = "$classId|${linkedIds.sorted().joinToString(",")}|$isOnline"
-        if (lastParentPresenceWriteKey == writeKey && (nowMillis - lastParentPresenceWriteMs) < if (isOnline) 60_000L else 4_000L) {
+        if (lastParentPresenceWriteKey == writeKey && (nowMillis - lastParentPresenceWriteMs) < if (isOnline) 180_000L else 4_000L) {
             return
         }
         lastParentPresenceWriteKey = writeKey
@@ -4467,7 +4478,7 @@ class BirizViewModel(
                     activeParentStudentId = activeStudentId,
                     isAuthResolving = false
                 )
-                repository.observeStudents(parentClass.id)
+                repository.observeStudentsForParent(parentClass.id, combinedLinkedStudentIds)
                 loadScheduleFromStorage(parentClass.id)
                 loadSeatingPlanFromStorage(parentClass.id)
                 loadGroupMakerFromStorage(parentClass.id)
@@ -4480,7 +4491,7 @@ class BirizViewModel(
 
                 viewModelScope.launch {
                     try {
-                        kotlinx.coroutines.delay(2_500L)
+                        kotlinx.coroutines.delay(6_500L)
                         if (isAppInForeground &&
                             combinedLinkedStudentIds.isNotEmpty() &&
                             !PresenceSocketManager.isLiveConnected(parentClass.id)
@@ -4893,7 +4904,7 @@ class BirizViewModel(
             snackbarMessage = "BİRİZ Veli Modülüne Geçiş Yapıldı 👨‍👩‍👧‍👦"
         )
         repository.observeActiveClassroom(targetClass.id)
-        repository.observeStudents(targetClass.id)
+        repository.observeStudentsForParent(targetClass.id, _uiState.value.linkedParentStudentIds)
         loadScheduleFromStorage(targetClass.id)
         loadSeatingPlanFromStorage(targetClass.id)
         loadGroupMakerFromStorage(targetClass.id)
@@ -4918,12 +4929,14 @@ class BirizViewModel(
         }
         previousChatReactions = null
         previousChatReactionsScopeKey = null
-        if (_uiState.value.activeClassRoom != null) {
+        val activeTeacherClass = _uiState.value.activeClassRoom
+        if (activeTeacherClass != null) {
             _uiState.value = _uiState.value.copy(
                 currentRole = UserRole.TEACHER,
                 currentScreen = ScreenState.TEACHER_DASHBOARD,
                 snackbarMessage = "Sınıf Öğretmeni Moduna Geçildi 👨‍🏫"
             )
+            repository.observeStudents(activeTeacherClass.id)
             loadCommunicationFromStorage()
         } else {
             _uiState.value = _uiState.value.copy(
@@ -4978,7 +4991,7 @@ class BirizViewModel(
 
                 repository.stopSetupWizardObserving()
                 repository.observeActiveClassroom(activeClass.id)
-                repository.observeStudents(activeClass.id)
+                repository.observeStudentsForParent(activeClass.id, currentList)
                 loadScheduleFromStorage(activeClass.id)
                 loadSeatingPlanFromStorage(activeClass.id)
                 loadGroupMakerFromStorage(activeClass.id)
@@ -5017,7 +5030,7 @@ class BirizViewModel(
         }
         if (loadedNotifiedClassId != targetClass.id || communicationMessagesListener == null) {
             repository.observeActiveClassroom(targetClass.id)
-            repository.observeStudents(targetClass.id)
+            repository.observeStudentsForParent(targetClass.id, _uiState.value.linkedParentStudentIds)
             loadScheduleFromStorage(targetClass.id)
             loadSeatingPlanFromStorage(targetClass.id)
             loadCommunicationFromStorage(targetClass.id)

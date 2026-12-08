@@ -194,7 +194,7 @@ fun TeacherHomeSubScreen(
         val quizzesReg = DailyQuizPersistenceHelper.observeFirestoreQuizzes(context, classId) { updated ->
             dailyQuizzes = updated
         }
-        val quizSubsReg = DailyQuizPersistenceHelper.observeFirestoreSubmissions(context, classId) { updated ->
+        val quizSubsReg = DailyQuizPersistenceHelper.observeRecentFirestoreSubmissionsForHome(context, classId) { updated ->
             dailyQuizSubmissions = updated
         }
         onDispose {

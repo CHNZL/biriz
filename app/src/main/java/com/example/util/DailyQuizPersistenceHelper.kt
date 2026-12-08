@@ -63,8 +63,9 @@ object DailyQuizPersistenceHelper {
     private const val MIN_CLOUD_REFRESH_COOLDOWN_MS = 60_000L
     private const val GRPC_FALLBACK_WAIT_MS = 25_000L
     private const val MISSING_MEDIA_CACHE_MS = 2 * 60_000L
-    private const val LIVE_QUIZZES_WINDOW_LIMIT = 45L
+    private const val LIVE_QUIZZES_WINDOW_LIMIT = 30L
     private const val LIVE_SUBMISSIONS_WINDOW_LIMIT = 400L
+    const val LIVE_HOME_SUBMISSIONS_WINDOW_LIMIT = 60L
 
     private val syncScope = CoroutineScope(Dispatchers.IO)
     private val prefsLock = Any()
@@ -849,6 +850,70 @@ object DailyQuizPersistenceHelper {
 
                 ListenerRegistration {
                     fallbackJob.cancel()
+                    upstream.remove()
+                }
+            },
+            onUpdate = onUpdate
+        )
+    }
+
+    /**
+     * Öğretmen Ana Sayfa özet kartı ("Bugün X/Y Çözdü") için hafif canlı çözüm dinleyicisi.
+     * - Tam rapor kanalı (`daily_quiz_submissions:$classId`) zaten sıcaksa ek okuma yapmadan onu paylaşır.
+     * - Aksi halde 400 belge yerine yalnızca son [LIVE_HOME_SUBMISSIONS_WINDOW_LIMIT] (60) çözümü dinler.
+     */
+    fun observeRecentFirestoreSubmissionsForHome(
+        context: Context,
+        classId: String,
+        onUpdate: (List<DailyQuizSubmission>) -> Unit
+    ): ListenerRegistration? {
+        if (classId.isBlank() || classId == "default") return null
+        if (FirestoreListenerHub.hasWarmCachedValue("daily_quiz_submissions:$classId")) {
+            return observeFirestoreSubmissions(context, classId, onUpdate)
+        }
+        val appCtx = context.applicationContext ?: context
+        val db = getFirestore(appCtx) ?: return null
+        val homeKey = "daily_quiz_submissions_home:$classId"
+
+        return FirestoreListenerHub.subscribe<List<DailyQuizSubmission>>(
+            key = homeKey,
+            keepAliveMs = FirestoreListenerHub.DEFAULT_SCREEN_KEEP_ALIVE_MS,
+            createUpstream = { emit ->
+                val upstream = db.collection("classrooms").document(classId)
+                    .collection(COLL_SUBMISSIONS)
+                    .orderBy("completedAt", Query.Direction.DESCENDING)
+                    .limit(LIVE_HOME_SUBMISSIONS_WINDOW_LIMIT)
+                    .addSnapshotListener { snapshot, error ->
+                        if (error != null || snapshot == null) {
+                            if (error != null && FirestoreQuotaGuard.isQuotaExceededError(error)) {
+                                FirestoreQuotaGuard.recordQuotaExceeded("DailyQuiz.observeHomeSubmissions")
+                            }
+                            return@addSnapshotListener
+                        }
+                        if (snapshot.metadata.isFromCache && snapshot.documents.isEmpty()) {
+                            val cached = loadSubmissions(appCtx, classId)
+                            if (cached.isNotEmpty()) {
+                                return@addSnapshotListener
+                            }
+                        }
+                        try {
+                            val recent = snapshot.documents.mapNotNull { parseSubmissionDocument(it, classId) }
+                                .distinctBy { it.id }
+                                .sortedByDescending { it.completedAt }
+                            // Yerel geçmişi silmeden son çözümleri birleştir (rapor ekranında eski veriler korunur)
+                            val merged = (recent + loadSubmissions(appCtx, classId))
+                                .distinctBy { it.id }
+                                .sortedByDescending { it.completedAt }
+                            if (!snapshot.metadata.isFromCache || recent.isNotEmpty()) {
+                                saveSubmissionsLocalOnly(appCtx, classId, merged)
+                            }
+                            emit(recent)
+                        } catch (e: Exception) {
+                            Log.e(TAG, "Ana sayfa quiz çözümleri okunamadı: ${e.message}")
+                        }
+                    }
+
+                ListenerRegistration {
                     upstream.remove()
                 }
             },

@@ -78,6 +78,8 @@ class ClassRegistryRepository(
     private var activeClassroomJob: kotlinx.coroutines.Job? = null
     private var activeClassroomId: String? = null
     private var setupWizardCityId: String? = null
+    private val rosterSummaryDebounceJobs = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.Job>()
+    private val lastSyncedRosterSignatureByClass = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     @Volatile
     var isAccountDeleting: Boolean = false
@@ -950,9 +952,11 @@ class ClassRegistryRepository(
                 .snapshots()
                 .onEach { snapshot ->
                     val isFromCache = snapshot.metadata.isFromCache
-                    val isLocalParentRole = appContext
-                        ?.getSharedPreferences("biriz_app_settings", Context.MODE_PRIVATE)
-                        ?.getString("last_role", null) == "PARENT"
+                    val savedRolePrefs = appContext?.getSharedPreferences("biriz_app_settings", Context.MODE_PRIVATE)
+                    val savedRoleCode = savedRolePrefs?.getString("key_saved_role", null)
+                        ?: savedRolePrefs?.getString("last_role", null)
+                    val isLocalParentRole = savedRoleCode.equals("PARENT", ignoreCase = true) ||
+                        savedRoleCode.equals(com.example.data.model.UserRole.PARENT.code, ignoreCase = true)
                     val list = snapshot.documents.mapNotNull { doc ->
                         val studentNo = (doc.getLong("studentNo") ?: 0L).toInt()
                         val fullName = doc.getString("fullName") ?: return@mapNotNull null
@@ -1031,6 +1035,9 @@ class ClassRegistryRepository(
                         )
                     }.sortedBy { it.studentNumber.toIntOrNull() ?: 9999 }
                     _students.value = list
+                    if (!isFromCache && !isLocalParentRole) {
+                        scheduleStudentsRosterSummarySync(cleanId, list)
+                    }
                 }
                 .catch { error ->
                     if (error is Exception) {
@@ -1038,6 +1045,161 @@ class ClassRegistryRepository(
                     }
                 }
                 .launchIn(scope)
+        }
+    }
+
+    /**
+     * Öğretmen cihazından KVKK-uyumlu tek belgelik öğrenci kadro özetini
+     * (`classrooms/{classId}/meta/students_roster`) yazar.
+     * Yalnızca öğrenci ID, numara ve cinsiyet bilgisi tutulur; çevrimiçi/veli alanları
+     * içermediği için veli giriş-çıkışları ek yazım veya 30x fan-out okuma üretmez.
+     */
+    private fun scheduleStudentsRosterSummarySync(classroomId: String, students: List<Student>) {
+        if (classroomId.isBlank() || classroomId == "default") return
+        val signature = buildStudentRosterSummarySignature(students)
+        if (lastSyncedRosterSignatureByClass[classroomId] == signature) return
+
+        rosterSummaryDebounceJobs[classroomId]?.cancel()
+        rosterSummaryDebounceJobs[classroomId] = scope.launch {
+            kotlinx.coroutines.delay(1_500L)
+            if (lastSyncedRosterSignatureByClass[classroomId] == signature) return@launch
+            try {
+                val payload = mapOf(
+                    "initializedByTeacher" to true,
+                    "studentCount" to students.size,
+                    "rosterJson" to serializeStudentRosterSummaryJson(students),
+                    "updatedAt" to System.currentTimeMillis()
+                )
+                db.collection("classrooms").document(classroomId)
+                    .collection("meta").document("students_roster")
+                    .set(payload, com.google.firebase.firestore.SetOptions.merge())
+                    .await()
+                lastSyncedRosterSignatureByClass[classroomId] = signature
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    /**
+     * Veli rolü için 30 öğrencilik tam koleksiyon yerine:
+     * - 1 belgelik sınıf kadro özetini (`meta/students_roster`)
+     * - yalnızca kendi bağlı çocuğunun belgelerini (`students/{sId}` -> 1-2 belge)
+     * dinler. Öğretmen henüz yeni sürümü açmadıysa otomatik olarak tam koleksiyona düşer.
+     */
+    fun observeStudentsForParent(classroomId: String, linkedStudentIds: Collection<String>) {
+        val cleanId = classroomId.trim()
+        if (cleanId.isBlank() || cleanId == "default") return
+        if (isAccountDeleting || isGlobalAccountDeleting) return
+        val cleanIds = linkedStudentIds.map { it.trim() }.filter { it.isNotBlank() }.distinct().sorted()
+        if (cleanIds.isEmpty()) {
+            observeStudents(cleanId)
+            return
+        }
+        val scopeKey = "parent:$cleanId:${cleanIds.joinToString(",")}"
+        if (observedStudentsClassroomId == scopeKey && studentsJob?.isActive == true) return
+
+        studentsJob?.cancel()
+        observedStudentsClassroomId = scopeKey
+        if (Firebase.auth.currentUser == null) return
+
+        studentsJob = scope.launch {
+            val mergeLock = Any()
+            val ownStudentsById = LinkedHashMap<String, Student>()
+            var rosterPlaceholders: List<Student> = emptyList()
+            var legacyFallbackJob: kotlinx.coroutines.Job? = null
+            val parentScope = this
+
+            // Mevcut bellekteki bağlı öğrencileri başlangıçta koru (ekran kırpışmasını önle)
+            _students.value.filter { it.id in cleanIds }.forEach { ownStudentsById[it.id] = it }
+
+            fun publishMerged() {
+                val merged = synchronized(mergeLock) {
+                    mergeParentStudentsWithRoster(
+                        linkedStudents = ownStudentsById.values.toList(),
+                        rosterPlaceholders = rosterPlaceholders
+                    )
+                }
+                if (merged.isNotEmpty()) {
+                    _students.value = merged
+                }
+            }
+
+            // 1. Kendi bağlı öğrencilerinin belgelerini canlı dinle (genellikle 1 belge)
+            cleanIds.forEach { sId ->
+                launch {
+                    db.collection("classrooms").document(cleanId)
+                        .collection("students").document(sId)
+                        .snapshots()
+                        .onEach { doc ->
+                            if (doc.exists()) {
+                                val parsed = parseStudentFromDoc(doc)
+                                synchronized(mergeLock) {
+                                    ownStudentsById[sId] = parsed
+                                }
+                                publishMerged()
+                            } else if (!doc.metadata.isFromCache) {
+                                synchronized(mergeLock) {
+                                    ownStudentsById.remove(sId)
+                                }
+                                publishMerged()
+                            }
+                        }
+                        .catch { error ->
+                            if (error is Exception) {
+                                handleFirestoreError(error, OperationType.GET, "classrooms/$cleanId/students/$sId")
+                            }
+                        }
+                        .collect {}
+                }
+            }
+
+            // 2. Tek belgelik KVKK-maskeli sınıf kadro özetini dinle (1 okuma, 0 veli presence fan-out)
+            launch {
+                db.collection("classrooms").document(cleanId)
+                    .collection("meta").document("students_roster")
+                    .snapshots()
+                    .onEach { snap ->
+                        val isFromCache = snap.metadata.isFromCache
+                        val initialized = snap.exists() && snap.getBoolean("initializedByTeacher") == true
+                        if (initialized) {
+                            legacyFallbackJob?.cancel()
+                            legacyFallbackJob = null
+                            val parsedRoster = parseStudentRosterSummaryJson(snap.getString("rosterJson"))
+                            synchronized(mergeLock) {
+                                rosterPlaceholders = parsedRoster
+                            }
+                            publishMerged()
+                        } else if (!isFromCache && legacyFallbackJob == null) {
+                            // Eski sürüm öğretmen henüz özet belge oluşturmadıysa yedek tam koleksiyon kanalı
+                            legacyFallbackJob = parentScope.launch {
+                                db.collection("classrooms").document(cleanId)
+                                    .collection("students")
+                                    .snapshots()
+                                    .onEach { fullSnap ->
+                                        val fullList = fullSnap.documents.mapNotNull { doc ->
+                                            val fullName = doc.getString("fullName") ?: return@mapNotNull null
+                                            parseStudentFromDoc(doc).copy(fullName = fullName)
+                                        }.sortedBy { it.studentNumber.toIntOrNull() ?: 9999 }
+                                        if (fullList.isNotEmpty()) {
+                                            _students.value = fullList
+                                        }
+                                    }
+                                    .catch { error ->
+                                        if (error is Exception) {
+                                            handleFirestoreError(error, OperationType.LIST, "classrooms/$cleanId/students")
+                                        }
+                                    }
+                                    .collect {}
+                            }
+                        }
+                    }
+                    .catch { error ->
+                        if (error is Exception) {
+                            handleFirestoreError(error, OperationType.GET, "classrooms/$cleanId/meta/students_roster")
+                        }
+                    }
+                    .collect {}
+            }
         }
     }
 
@@ -2464,7 +2626,7 @@ class ClassRegistryRepository(
      */
     private suspend fun <T : Any> raceFirstMatch(
         vararg producers: suspend () -> T?,
-        fallbackStaggerMs: Long = 1500L
+        fallbackStaggerMs: Long = 3_000L
     ): T? = coroutineScope {
         if (producers.isEmpty()) return@coroutineScope null
         if (producers.size == 1) {
@@ -3274,9 +3436,24 @@ class ClassRegistryRepository(
                             else {
                                 val roomRes = com.example.util.FirestoreAuthRestHelper.fetchClassroomById(ctx, cleanPreferredClassId, bearerToken)
                                 val room = (roomRes as? com.example.util.FirestoreAuthRestHelper.RestFetchResult.Found)?.data ?: return@raceFirstMatch null
-                                val stuRes = com.example.util.FirestoreAuthRestHelper.fetchStudentsInClassroom(ctx, cleanPreferredClassId, bearerToken)
-                                val studentsList = (stuRes as? com.example.util.FirestoreAuthRestHelper.RestFetchResult.Found)?.data ?: return@raceFirstMatch null
-                                val matched = studentsList.filter { s ->
+                                val directStudents = coroutineScope {
+                                    cleanPreferredStudentIds.map { sId ->
+                                        async {
+                                            when (
+                                                val sRes = com.example.util.FirestoreAuthRestHelper.fetchStudentById(
+                                                    context = ctx,
+                                                    classroomId = cleanPreferredClassId,
+                                                    studentId = sId,
+                                                    bearerToken = bearerToken
+                                                )
+                                            ) {
+                                                is com.example.util.FirestoreAuthRestHelper.RestFetchResult.Found -> sRes.data
+                                                else -> null
+                                            }
+                                        }
+                                    }.awaitAll().filterNotNull()
+                                }
+                                val matched = directStudents.filter { s ->
                                     s.parentEmail?.trim().equals(cleanEmail, ignoreCase = true) ||
                                         s.allLinkedParents.any { it.email.trim().equals(cleanEmail, ignoreCase = true) }
                                 }.map { Pair(it, room) }
@@ -3722,6 +3899,76 @@ class ClassRegistryRepository(
                 parentLastActiveMillis = doc.getLong("parentLastActiveMillis"),
                 linkedParents = parseLinkedParentsFromDoc(doc, includeLegacyFallback = false)
             )
+        }
+
+        fun buildStudentRosterSummarySignature(students: List<Student>): String {
+            if (students.isEmpty()) return "empty"
+            return students
+                .distinctBy { it.id }
+                .sortedBy { it.id }
+                .joinToString("|") { s ->
+                    "${s.id}#${s.studentNumber}#${s.gender}"
+                }
+        }
+
+        fun serializeStudentRosterSummaryJson(students: List<Student>): String {
+            val arr = org.json.JSONArray()
+            students
+                .distinctBy { it.id }
+                .sortedBy { it.studentNumber.toIntOrNull() ?: 9999 }
+                .forEach { s ->
+                    arr.put(
+                        org.json.JSONObject().apply {
+                            put("id", s.id)
+                            put("studentNumber", s.studentNumber)
+                            put("gender", s.gender)
+                        }
+                    )
+                }
+            return arr.toString()
+        }
+
+        fun parseStudentRosterSummaryJson(jsonStr: String?): List<Student> {
+            if (jsonStr.isNullOrBlank()) return emptyList()
+            return try {
+                val arr = org.json.JSONArray(jsonStr)
+                val result = mutableListOf<Student>()
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id", "").trim()
+                    if (id.isBlank()) continue
+                    result.add(
+                        Student(
+                            id = id,
+                            studentNumber = obj.optString("studentNumber", ""),
+                            fullName = "Öğrenci",
+                            gender = obj.optString("gender", "Erkek"),
+                            parentInviteCode = ""
+                        )
+                    )
+                }
+                result.distinctBy { it.id }.sortedBy { it.studentNumber.toIntOrNull() ?: 9999 }
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+
+        fun mergeParentStudentsWithRoster(
+            linkedStudents: List<Student>,
+            rosterPlaceholders: List<Student>
+        ): List<Student> {
+            val byId = LinkedHashMap<String, Student>()
+            rosterPlaceholders.forEach { placeholder ->
+                if (placeholder.id.isNotBlank()) {
+                    byId[placeholder.id] = placeholder
+                }
+            }
+            linkedStudents.forEach { own ->
+                if (own.id.isNotBlank()) {
+                    byId[own.id] = own
+                }
+            }
+            return byId.values.sortedBy { it.studentNumber.toIntOrNull() ?: 9999 }
         }
     }
 }

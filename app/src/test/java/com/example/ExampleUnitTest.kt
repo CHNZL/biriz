@@ -7103,4 +7103,53 @@ class ExampleUnitTest {
     // 7. FirestoreListenerHub background grace keep-alive must be at least 3 minutes to avoid app-switch thrashing
     assertTrue(com.example.util.FirestoreListenerHub.BACKGROUND_IDLE_CLOSE_MS >= 3L * 60_000L)
   }
+
+  @Test
+  fun testStage3StudentRosterSummaryAndHomeSubmissionsCap() {
+    val s1Offline = com.example.data.model.Student(
+      id = "s1",
+      studentNumber = "1",
+      fullName = "Ali Kaya",
+      gender = "Erkek",
+      parentInviteCode = "AAA11111",
+      parentEmail = "ali.veli@example.com",
+      parentIsOnline = false,
+      parentLastActiveMillis = 1_000L
+    )
+    val s1Online = s1Offline.copy(
+      parentIsOnline = true,
+      parentLastActiveMillis = 999_999L
+    )
+    val s2 = com.example.data.model.Student(
+      id = "s2",
+      studentNumber = "2",
+      fullName = "Ayşe Demir",
+      gender = "Kız",
+      parentInviteCode = "BBB22222",
+      parentEmail = "ayse.veli@example.com"
+    )
+
+    // 1. Roster signature must NOT change when parent presence/online status changes (prevents 30x fan-out writes)
+    val sigOffline = com.example.data.repository.ClassRegistryRepository.buildStudentRosterSummarySignature(listOf(s1Offline, s2))
+    val sigOnline = com.example.data.repository.ClassRegistryRepository.buildStudentRosterSummarySignature(listOf(s2, s1Online))
+    assertEquals(sigOffline, sigOnline)
+
+    // 2. Merging parent's real linked student with masked roster keeps real linked student & masks classmates
+    val placeholders = listOf(
+      com.example.data.model.Student(id = "s1", studentNumber = "1", fullName = "Öğrenci", gender = "Erkek", parentInviteCode = ""),
+      com.example.data.model.Student(id = "s2", studentNumber = "2", fullName = "Öğrenci", gender = "Kız", parentInviteCode = "")
+    )
+    val merged = com.example.data.repository.ClassRegistryRepository.mergeParentStudentsWithRoster(
+      linkedStudents = listOf(s1Online),
+      rosterPlaceholders = placeholders
+    )
+    assertEquals(2, merged.size)
+    assertEquals("Ali Kaya", merged[0].fullName)
+    assertEquals("ali.veli@example.com", merged[0].parentEmail)
+    assertEquals("Öğrenci", merged[1].fullName)
+    assertNull(merged[1].parentEmail)
+
+    // 3. Home quiz submissions window stays lightweight (<= 80 docs vs 400 full history)
+    assertTrue(com.example.util.DailyQuizPersistenceHelper.LIVE_HOME_SUBMISSIONS_WINDOW_LIMIT in 30L..80L)
+  }
 }

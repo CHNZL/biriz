@@ -5,6 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.data.repository.TurkeyGeoRepository
 import com.example.util.TurkishTextHelper
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -823,6 +824,44 @@ class ExampleRobolectricTest {
         assertEquals("Okunuyor", parsedBooks[1].status)
         assertEquals(1, parsedBooks[1].activeAssignments.size)
         assertEquals("s1", parsedBooks[1].activeAssignments[0].studentId)
+    }
+
+    @Test
+    fun `test stage 3 kvkk student roster summary json round trip`() {
+        val students = listOf(
+            com.example.data.model.Student(
+                id = "s2",
+                studentNumber = "12",
+                fullName = "Ayşe Demir",
+                gender = "Kız",
+                parentInviteCode = "SECRET99",
+                parentEmail = "ayse.veli@example.com",
+                parentIsOnline = true
+            ),
+            com.example.data.model.Student(
+                id = "s1",
+                studentNumber = "3",
+                fullName = "Ali Kaya",
+                gender = "Erkek",
+                parentInviteCode = "SECRET11",
+                parentEmail = "ali.veli@example.com",
+                parentIsOnline = false
+            )
+        )
+        val json = com.example.data.repository.ClassRegistryRepository.serializeStudentRosterSummaryJson(students)
+        assertFalse("Roster JSON must not leak student names", json.contains("Ali Kaya") || json.contains("Ayşe Demir"))
+        assertFalse("Roster JSON must not leak parent emails", json.contains("example.com"))
+        assertFalse("Roster JSON must not leak invite codes", json.contains("SECRET"))
+
+        val parsed = com.example.data.repository.ClassRegistryRepository.parseStudentRosterSummaryJson(json)
+        assertEquals(2, parsed.size)
+        assertEquals("s1", parsed[0].id)
+        assertEquals("3", parsed[0].studentNumber)
+        assertEquals("Erkek", parsed[0].gender)
+        assertEquals("Öğrenci", parsed[0].fullName)
+        assertEquals("s2", parsed[1].id)
+        assertEquals("12", parsed[1].studentNumber)
+        assertEquals("Kız", parsed[1].gender)
     }
 }
 

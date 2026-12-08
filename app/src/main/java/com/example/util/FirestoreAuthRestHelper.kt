@@ -529,6 +529,30 @@ object FirestoreAuthRestHelper {
         }
     }
 
+    suspend fun fetchStudentById(
+        context: Context,
+        classroomId: String,
+        studentId: String,
+        bearerToken: String? = null
+    ): RestFetchResult<Student> = withContext(Dispatchers.IO) {
+        if (classroomId.isBlank() || studentId.isBlank()) return@withContext RestFetchResult.NotFound
+        val cfg = resolveConfig(context) ?: return@withContext RestFetchResult.Error(0, "config_missing")
+        val url = buildDocumentUrl(cfg, listOf("classrooms", classroomId, "students", studentId))
+        try {
+            val (code, body) = executeGet(url, bearerToken)
+            when {
+                code == 404 -> RestFetchResult.NotFound
+                code in 200..299 -> {
+                    val student = parseStudentFromRestDoc(JSONObject(body))
+                    if (student != null) RestFetchResult.Found(student) else RestFetchResult.NotFound
+                }
+                else -> RestFetchResult.Error(code, body.take(160))
+            }
+        } catch (e: Exception) {
+            RestFetchResult.Error(0, e.message ?: "network_error")
+        }
+    }
+
     suspend fun fetchStudentsInClassroom(
         context: Context,
         classroomId: String,
