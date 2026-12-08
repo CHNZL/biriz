@@ -27,6 +27,8 @@ object StarRewardPersistenceHelper {
     private const val PREFS_NAME = "biriz_star_rewards_prefs"
     private const val KEY_RECORDS_PREFIX = "star_records_"
     private val syncScope = CoroutineScope(Dispatchers.IO)
+    private val migratedStarReuploadAttemptedClasses: MutableSet<String> =
+        java.util.Collections.synchronizedSet(mutableSetOf())
 
     private fun getFirestore(context: Context): FirebaseFirestore? {
         return try {
@@ -346,27 +348,40 @@ object StarRewardPersistenceHelper {
                                     )
                                 }.sortedByDescending { it.timestamp }
 
-                                if (invalidDocIds.isNotEmpty()) {
+                                val isFromCache = snapshot.metadata.isFromCache
+                                val isLocalParentRole = appCtx
+                                    .getSharedPreferences("biriz_app_settings", Context.MODE_PRIVATE)
+                                    .getString("key_saved_role", "")
+                                    ?.equals(com.example.data.model.UserRole.PARENT.code, ignoreCase = true) == true
+
+                                if (invalidDocIds.isNotEmpty() && !isFromCache && !isLocalParentRole) {
                                     syncScope.launch {
                                         deleteRecordIdsBatchFromFirestore(appCtx, classId, invalidDocIds)
                                     }
                                 }
 
-                                if (cloudRecords.isEmpty() &&
-                                    com.example.util.WebDataMigrationHelper.shouldPreserveLocalMigratedStars(appCtx, classId)
-                                ) {
-                                    val localMigrated = loadStarRecords(appCtx, classId)
-                                    if (localMigrated.isNotEmpty()) {
-                                        syncScope.launch {
-                                            uploadRecordsBatchToFirestore(appCtx, classId, localMigrated)
+                                if (cloudRecords.isEmpty()) {
+                                    val preserveMigrated = com.example.util.WebDataMigrationHelper.shouldPreserveLocalMigratedStars(appCtx, classId)
+                                    if (isFromCache || preserveMigrated) {
+                                        val localMigrated = loadStarRecords(appCtx, classId)
+                                        if (localMigrated.isNotEmpty()) {
+                                            if (!isFromCache && !isLocalParentRole && preserveMigrated &&
+                                                migratedStarReuploadAttemptedClasses.add(classId)
+                                            ) {
+                                                syncScope.launch {
+                                                    uploadRecordsBatchToFirestore(appCtx, classId, localMigrated)
+                                                }
+                                            }
+                                            dispatch(localMigrated)
+                                            return@addSnapshotListener
                                         }
-                                        dispatch(localMigrated)
-                                        return@addSnapshotListener
                                     }
                                 }
 
-                                // Firestore SSOT: Boş olsa bile yerel önbelleği Firestore ile birebir eşitle (sıfırlanan yıldızları geri yükleme!)
-                                saveStarRecords(appCtx, classId, cloudRecords)
+                                // Firestore SSOT: Boş olsa bile sunucu onaylıysa yerel önbelleği Firestore ile birebir eşitle
+                                if (!isFromCache || cloudRecords.isNotEmpty()) {
+                                    saveStarRecords(appCtx, classId, cloudRecords)
+                                }
                                 dispatch(cloudRecords)
                             }
                         }

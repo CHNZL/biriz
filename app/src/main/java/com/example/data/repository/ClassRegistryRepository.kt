@@ -281,6 +281,7 @@ class ClassRegistryRepository(
         stopObserving()
         studentsJob?.cancel()
         studentsJob = null
+        observedStudentsClassroomId = null
         _students.value = emptyList()
         _registeredClasses.value = emptyList()
         com.example.util.FirestoreListenerHub.clearAll()
@@ -290,6 +291,7 @@ class ClassRegistryRepository(
         stopObserving()
         studentsJob?.cancel()
         studentsJob = null
+        observedStudentsClassroomId = null
         _students.value = emptyList()
         _registeredClasses.value = emptyList()
         com.example.util.FirestoreListenerHub.clearAll()
@@ -932,15 +934,25 @@ class ClassRegistryRepository(
     val students: StateFlow<List<Student>> = _students.asStateFlow()
 
     private var studentsJob: kotlinx.coroutines.Job? = null
+    private var observedStudentsClassroomId: String? = null
     private val backfilledCodeStudentIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     fun observeStudents(classroomId: String) {
-        studentsJob?.cancel()
+        val cleanId = classroomId.trim()
+        if (cleanId.isBlank() || cleanId == "default") return
         if (isAccountDeleting || isGlobalAccountDeleting) return
+        if (observedStudentsClassroomId == cleanId && studentsJob?.isActive == true) return
+
+        studentsJob?.cancel()
+        observedStudentsClassroomId = cleanId
         if (Firebase.auth.currentUser != null) {
-            studentsJob = db.collection("classrooms").document(classroomId).collection("students")
+            studentsJob = db.collection("classrooms").document(cleanId).collection("students")
                 .snapshots()
                 .onEach { snapshot ->
+                    val isFromCache = snapshot.metadata.isFromCache
+                    val isLocalParentRole = appContext
+                        ?.getSharedPreferences("biriz_app_settings", Context.MODE_PRIVATE)
+                        ?.getString("last_role", null) == "PARENT"
                     val list = snapshot.documents.mapNotNull { doc ->
                         val studentNo = (doc.getLong("studentNo") ?: 0L).toInt()
                         val fullName = doc.getString("fullName") ?: return@mapNotNull null
@@ -954,7 +966,7 @@ class ClassRegistryRepository(
                         } else {
                             val stable = TurkishTextHelper.generateVeliKatilimKodu()
                             val docKey = "$classroomId/${doc.id}"
-                            if (backfilledCodeStudentIds.add(docKey)) {
+                            if (!isFromCache && !isLocalParentRole && backfilledCodeStudentIds.add(docKey)) {
                                 scope.launch {
                                     try {
                                         doc.reference.update(
@@ -1457,6 +1469,7 @@ class ClassRegistryRepository(
         val uid = requireUserId()
         studentsJob?.cancel()
         studentsJob = null
+        observedStudentsClassroomId = null
 
         if (Firebase.auth.currentUser != null) {
             if (context != null) {
@@ -2429,14 +2442,39 @@ class ClassRegistryRepository(
         object NotDeleted : TombstoneProbeResult()
     }
 
+    /**
+     * Birincil üreticiyi (genellikle hızlı HTTPS REST) önce çalıştırır; yalnızca [fallbackStaggerMs]
+     * içinde sonuç dönmezse veya null dönerse yedek üreticileri (Firestore SDK) devreye alır.
+     * Böylece normal açılışlarda REST + SDK çift Firestore okuması yapılmaz.
+     */
     private suspend fun <T : Any> raceFirstMatch(
-        vararg producers: suspend () -> T?
+        vararg producers: suspend () -> T?,
+        fallbackStaggerMs: Long = 1500L
     ): T? = coroutineScope {
         if (producers.isEmpty()) return@coroutineScope null
+        if (producers.size == 1) {
+            return@coroutineScope try {
+                producers[0]()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+        }
         val winner = kotlinx.coroutines.CompletableDeferred<T?>()
+        val primaryDoneWithoutResult = kotlinx.coroutines.CompletableDeferred<Unit>()
         val remaining = java.util.concurrent.atomic.AtomicInteger(producers.size)
-        val jobs = producers.map { block ->
+        val jobs = producers.mapIndexed { index, block ->
             launch {
+                if (index > 0 && fallbackStaggerMs > 0L) {
+                    withTimeoutOrNull(fallbackStaggerMs) {
+                        primaryDoneWithoutResult.await()
+                    }
+                    if (winner.isCompleted) {
+                        if (remaining.decrementAndGet() == 0) winner.complete(null)
+                        return@launch
+                    }
+                }
                 val value = try {
                     block()
                 } catch (e: kotlinx.coroutines.CancellationException) {
@@ -2446,8 +2484,13 @@ class ClassRegistryRepository(
                 }
                 if (value != null) {
                     winner.complete(value)
-                } else if (remaining.decrementAndGet() == 0) {
-                    winner.complete(null)
+                } else {
+                    if (index == 0) {
+                        primaryDoneWithoutResult.complete(Unit)
+                    }
+                    if (remaining.decrementAndGet() == 0) {
+                        winner.complete(null)
+                    }
                 }
             }
         }
@@ -3181,32 +3224,20 @@ class ClassRegistryRepository(
             val ctx = appContext
             val bearerToken = getQuickBearerToken()
 
-            // 3A. Hızlı Yol 1: Kullanıcının kayıtlı linkedClassroomId + linkedStudentIds bilgisiyle REST + SDK yarışlı doğrudan okuma
+            // 3A. Hızlı Yol 1: Kullanıcının kayıtlı linkedClassroomId + linkedStudentIds bilgisiyle doğrudan okuma
+            // Bağlı öğrenci ID'leri zaten belliyse önce yalnızca sınıf + kendi öğrencilerini (2 belge) oku;
+            // tüm sınıfın 30 öğrencisini gereksiz yere tarama.
             if (cleanPreferredClassId != null) {
-                val fastClassMatches = raceFirstMatch<List<Pair<Student, ClassRoom>>>(
-                    {
-                        if (ctx == null) null
-                        else {
-                            val roomRes = com.example.util.FirestoreAuthRestHelper.fetchClassroomById(ctx, cleanPreferredClassId, bearerToken)
-                            val room = (roomRes as? com.example.util.FirestoreAuthRestHelper.RestFetchResult.Found)?.data ?: return@raceFirstMatch null
-                            val stuRes = com.example.util.FirestoreAuthRestHelper.fetchStudentsInClassroom(ctx, cleanPreferredClassId, bearerToken)
-                            val studentsList = (stuRes as? com.example.util.FirestoreAuthRestHelper.RestFetchResult.Found)?.data ?: return@raceFirstMatch null
-                            val matched = studentsList.filter { s ->
-                                s.parentEmail?.trim().equals(cleanEmail, ignoreCase = true) ||
-                                    s.allLinkedParents.any { it.email.trim().equals(cleanEmail, ignoreCase = true) }
-                            }.map { Pair(it, room) }
-                            matched.takeIf { it.isNotEmpty() }
-                        }
-                    },
-                    {
-                        try {
-                            val classDoc = withTimeoutOrNull(3000L) {
-                                db.collection("classrooms").document(cleanPreferredClassId).get().await()
-                            } ?: withTimeoutOrNull(1000L) {
-                                db.collection("classrooms").document(cleanPreferredClassId).get(Source.CACHE).await()
-                            }
-                            if (classDoc != null && classDoc.exists()) {
-                                if (cleanPreferredStudentIds.isNotEmpty()) {
+                val fastClassMatches = if (cleanPreferredStudentIds.isNotEmpty()) {
+                    raceFirstMatch<List<Pair<Student, ClassRoom>>>(
+                        {
+                            try {
+                                val classDoc = withTimeoutOrNull(3000L) {
+                                    db.collection("classrooms").document(cleanPreferredClassId).get().await()
+                                } ?: withTimeoutOrNull(1000L) {
+                                    db.collection("classrooms").document(cleanPreferredClassId).get(Source.CACHE).await()
+                                }
+                                if (classDoc != null && classDoc.exists()) {
                                     val directMatches = coroutineScope {
                                         cleanPreferredStudentIds.map { sId ->
                                             async {
@@ -3220,7 +3251,48 @@ class ClassRegistryRepository(
                                         }.awaitAll().filterNotNull()
                                     }
                                     directMatches.takeIf { it.isNotEmpty() }
-                                } else {
+                                } else null
+                            } catch (_: Exception) { null }
+                        },
+                        {
+                            if (ctx == null) null
+                            else {
+                                val roomRes = com.example.util.FirestoreAuthRestHelper.fetchClassroomById(ctx, cleanPreferredClassId, bearerToken)
+                                val room = (roomRes as? com.example.util.FirestoreAuthRestHelper.RestFetchResult.Found)?.data ?: return@raceFirstMatch null
+                                val stuRes = com.example.util.FirestoreAuthRestHelper.fetchStudentsInClassroom(ctx, cleanPreferredClassId, bearerToken)
+                                val studentsList = (stuRes as? com.example.util.FirestoreAuthRestHelper.RestFetchResult.Found)?.data ?: return@raceFirstMatch null
+                                val matched = studentsList.filter { s ->
+                                    s.parentEmail?.trim().equals(cleanEmail, ignoreCase = true) ||
+                                        s.allLinkedParents.any { it.email.trim().equals(cleanEmail, ignoreCase = true) }
+                                }.map { Pair(it, room) }
+                                matched.takeIf { it.isNotEmpty() }
+                            }
+                        }
+                    )
+                } else {
+                    raceFirstMatch<List<Pair<Student, ClassRoom>>>(
+                        {
+                            if (ctx == null) null
+                            else {
+                                val roomRes = com.example.util.FirestoreAuthRestHelper.fetchClassroomById(ctx, cleanPreferredClassId, bearerToken)
+                                val room = (roomRes as? com.example.util.FirestoreAuthRestHelper.RestFetchResult.Found)?.data ?: return@raceFirstMatch null
+                                val stuRes = com.example.util.FirestoreAuthRestHelper.fetchStudentsInClassroom(ctx, cleanPreferredClassId, bearerToken)
+                                val studentsList = (stuRes as? com.example.util.FirestoreAuthRestHelper.RestFetchResult.Found)?.data ?: return@raceFirstMatch null
+                                val matched = studentsList.filter { s ->
+                                    s.parentEmail?.trim().equals(cleanEmail, ignoreCase = true) ||
+                                        s.allLinkedParents.any { it.email.trim().equals(cleanEmail, ignoreCase = true) }
+                                }.map { Pair(it, room) }
+                                matched.takeIf { it.isNotEmpty() }
+                            }
+                        },
+                        {
+                            try {
+                                val classDoc = withTimeoutOrNull(3000L) {
+                                    db.collection("classrooms").document(cleanPreferredClassId).get().await()
+                                } ?: withTimeoutOrNull(1000L) {
+                                    db.collection("classrooms").document(cleanPreferredClassId).get(Source.CACHE).await()
+                                }
+                                if (classDoc != null && classDoc.exists()) {
                                     val studentsSnap = withTimeoutOrNull(3000L) {
                                         classDoc.reference.collection("students").get().await()
                                     } ?: withTimeoutOrNull(1000L) {
@@ -3229,20 +3301,23 @@ class ClassRegistryRepository(
                                     studentsSnap?.documents?.mapNotNull { sDoc ->
                                         parseStudentAndRoomPair(sDoc, classDoc, cleanEmail)
                                     }?.takeIf { it.isNotEmpty() }
-                                }
-                            } else null
-                        } catch (_: Exception) { null }
-                    }
-                )
+                                } else null
+                            } catch (_: Exception) { null }
+                        }
+                    )
+                }
                 if (!fastClassMatches.isNullOrEmpty()) {
                     fastClassMatches.forEach { pair ->
                         if (results.none { it.first.id == pair.first.id }) {
                             results.add(pair)
                         }
                     }
-                    if (!uid.isNullOrBlank()) {
+                    val resolvedIds = fastClassMatches.map { it.first.id }.distinct()
+                    val metadataUnchanged = cleanPreferredStudentIds.isNotEmpty() &&
+                        resolvedIds.toSet() == cleanPreferredStudentIds.toSet()
+                    if (!uid.isNullOrBlank() && !metadataUnchanged) {
                         scope.launch {
-                            saveParentLinkMetadataOnUserDoc(uid, cleanPreferredClassId, fastClassMatches.map { it.first.id })
+                            saveParentLinkMetadataOnUserDoc(uid, cleanPreferredClassId, resolvedIds)
                         }
                     }
                     observeActiveClassroom(cleanPreferredClassId)
@@ -3363,16 +3438,33 @@ class ClassRegistryRepository(
 
     suspend fun saveFcmToken(uid: String, token: String) {
         if (isAccountDeleting || isGlobalAccountDeleting) return
-        if (uid.isBlank() || token.isBlank()) return
+        val cleanUid = uid.trim()
+        val cleanToken = token.trim()
+        if (cleanUid.isBlank() || cleanToken.isBlank()) return
+
+        // Aynı kullanıcı + token zaten son 14 gün içinde Firestore'a kaydedildiyse her açılışta tekrar yazma
+        val now = System.currentTimeMillis()
+        val prefs = appContext?.getSharedPreferences("biriz_fcm_sync_prefs", Context.MODE_PRIVATE)
+        val cachedSig = prefs?.getString("last_synced_sig", null)
+        val cachedAt = prefs?.getLong("last_synced_at", 0L) ?: 0L
+        val currentSig = "$cleanUid|$cleanToken"
+        if (cachedSig == currentSig && (now - cachedAt) < 14L * 24L * 60L * 60L * 1000L) {
+            return
+        }
+
         try {
-            db.collection("users").document(uid)
+            db.collection("users").document(cleanUid)
                 .update(
                     mapOf(
-                        "fcmToken" to token,
+                        "fcmToken" to cleanToken,
                         "fcmUpdatedAt" to FieldValue.serverTimestamp()
                     )
                 )
                 .await()
+            prefs?.edit()
+                ?.putString("last_synced_sig", currentSig)
+                ?.putLong("last_synced_at", now)
+                ?.apply()
         } catch (_: Exception) {
         }
     }

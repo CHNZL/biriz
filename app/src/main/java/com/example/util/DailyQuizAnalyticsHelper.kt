@@ -743,4 +743,80 @@ object DailyQuizAnalyticsHelper {
         }
         return ids.map { StarCategory.findById(it) }
     }
+
+    /**
+     * Başlangıç günü (publishDateKey) bazlı açılır tarih filtresi seçeneği.
+     * Yalnızca en az 1 soru paketi içeren başlangıç günleri için üretilir.
+     */
+    data class QuizStartDateOption(
+        val dateKey: String,
+        val quizCount: Int,
+        val activeCount: Int,
+        val scheduledCount: Int,
+        val relativeBadge: String?
+    )
+
+    /**
+     * Soru paketlerini başlangıç gününe (publishDateKey) göre gruplayıp
+     * en yeni tarihten en eski tarihe doğru sıralı filtre seçenekleri üretir.
+     */
+    fun collectStartDateOptions(
+        quizzes: List<DailyQuiz>,
+        todayKey: String = todayDateKey()
+    ): List<QuizStartDateOption> {
+        return quizzes
+            .filter { it.publishDateKey.trim().length == 10 }
+            .groupBy { it.publishDateKey.trim() }
+            .entries
+            .sortedByDescending { it.key }
+            .map { (dateKey, dayQuizzes) ->
+                val diff = daysBetweenDateKeys(todayKey, dateKey)
+                val badge = when {
+                    diff == 0 -> "Bugün"
+                    diff == 1 -> "Yarın"
+                    diff > 1 -> "Planlı"
+                    diff == -1 -> "Dün"
+                    else -> null
+                }
+                val activeCount = dayQuizzes.count {
+                    getQuizLifecycleStatus(it, todayKey) == QuizLifecycleStatus.ACTIVE_TODAY
+                }
+                val scheduledCount = dayQuizzes.count {
+                    getQuizLifecycleStatus(it, todayKey) == QuizLifecycleStatus.SCHEDULED
+                }
+                QuizStartDateOption(
+                    dateKey = dateKey,
+                    quizCount = dayQuizzes.size,
+                    activeCount = activeCount,
+                    scheduledCount = scheduledCount,
+                    relativeBadge = badge
+                )
+            }
+    }
+
+    /**
+     * Öğretmen "Sorular & Planla" sekmesi açıldığında varsayılan başlangıç gününü akıllıca seçer:
+     * 1) Bugünün başlangıç gününe ait paket varsa bugün,
+     * 2) Yoksa bugün hâlâ aktif olan (çok günlük) en yeni paketin başlangıç günü,
+     * 3) Yoksa en yeni başlangıç günü.
+     */
+    fun resolveDefaultTeacherStartDateKey(
+        options: List<QuizStartDateOption>,
+        quizzes: List<DailyQuiz>,
+        todayKey: String = todayDateKey()
+    ): String? {
+        if (options.isEmpty()) return null
+        if (options.any { it.dateKey == todayKey }) return todayKey
+        val newestActiveStart = quizzes
+            .filter {
+                it.publishDateKey.trim().length == 10 &&
+                    getQuizLifecycleStatus(it, todayKey) == QuizLifecycleStatus.ACTIVE_TODAY
+            }
+            .maxByOrNull { it.publishDateKey }
+            ?.publishDateKey
+            ?.trim()
+        if (!newestActiveStart.isNullOrBlank()) return newestActiveStart
+        return options.first().dateKey
+    }
 }
+
