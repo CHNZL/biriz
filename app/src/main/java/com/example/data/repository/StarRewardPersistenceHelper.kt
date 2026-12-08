@@ -11,11 +11,15 @@ import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
+import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Yıldızlar Sınıfı kalıcı veri saklama ve bulut senkronizasyon yöneticisi
@@ -26,9 +30,180 @@ object StarRewardPersistenceHelper {
     private const val TAG = "StarRewardPersistence"
     private const val PREFS_NAME = "biriz_star_rewards_prefs"
     private const val KEY_RECORDS_PREFIX = "star_records_"
+    private const val KEY_STAR_SUMMARY_PREFIX = "star_summary_"
+    private const val META_COLLECTION = "meta"
+    private const val META_STARS_SUMMARY_DOC = "stars_summary"
+    private const val SUMMARY_SYNC_DEBOUNCE_MS = 1_200L
     private val syncScope = CoroutineScope(Dispatchers.IO)
     private val migratedStarReuploadAttemptedClasses: MutableSet<String> =
         java.util.Collections.synchronizedSet(mutableSetOf())
+    private val starSummaryDebounceJobs = ConcurrentHashMap<String, Job>()
+    private val lastSyncedStarSummarySignatureByClass = ConcurrentHashMap<String, String>()
+
+    private fun isLocalParentRole(context: Context): Boolean {
+        return try {
+            context.applicationContext
+                .getSharedPreferences("biriz_app_settings", Context.MODE_PRIVATE)
+                .getString("key_saved_role", "")
+                ?.equals(com.example.data.model.UserRole.PARENT.code, ignoreCase = true) == true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun buildStudentTotalsMap(records: List<StarRewardRecord>): Map<String, Int> {
+        if (records.isEmpty()) return emptyMap()
+        val totals = LinkedHashMap<String, Int>()
+        records.forEach { rec ->
+            val sid = rec.studentId.trim()
+            if (sid.isNotBlank() && rec.starCount > 0) {
+                totals[sid] = (totals[sid] ?: 0) + rec.starCount
+            }
+        }
+        return totals
+    }
+
+    fun computeTotalsSignature(totals: Map<String, Int>): String {
+        if (totals.isEmpty()) return "empty"
+        return totals.entries
+            .sortedBy { it.key }
+            .joinToString("|") { "${it.key}=${it.value}" }
+    }
+
+    fun serializeTotalsJson(totals: Map<String, Int>): String {
+        val obj = JSONObject()
+        totals.entries.sortedBy { it.key }.forEach { (sid, total) ->
+            if (sid.isNotBlank() && total >= 0) {
+                obj.put(sid, total)
+            }
+        }
+        return obj.toString()
+    }
+
+    fun parseTotalsFromJson(jsonStr: String?): Map<String, Int> {
+        if (jsonStr.isNullOrBlank()) return emptyMap()
+        return try {
+            val obj = JSONObject(jsonStr)
+            val result = LinkedHashMap<String, Int>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val key = keys.next().trim()
+                if (key.isNotBlank()) {
+                    val value = obj.optInt(key, 0)
+                    if (value >= 0) result[key] = value
+                }
+            }
+            result
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    fun parseTotalsFromMap(raw: Map<*, *>?): Map<String, Int> {
+        if (raw == null || raw.isEmpty()) return emptyMap()
+        val result = LinkedHashMap<String, Int>()
+        raw.forEach { (k, v) ->
+            val key = k?.toString()?.trim().orEmpty()
+            val num = when (v) {
+                is Number -> v.toInt()
+                is String -> v.trim().toIntOrNull()
+                else -> null
+            }
+            if (key.isNotBlank() && num != null && num >= 0) {
+                result[key] = num
+            }
+        }
+        return result
+    }
+
+    fun loadClassStarTotalsSummary(context: Context, classId: String): Map<String, Int> {
+        if (classId.isBlank()) return emptyMap()
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString("$KEY_STAR_SUMMARY_PREFIX$classId", null)
+        return parseTotalsFromJson(raw)
+    }
+
+    private fun saveClassStarTotalsSummaryLocal(context: Context, classId: String, totals: Map<String, Int>) {
+        if (classId.isBlank()) return
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putString("$KEY_STAR_SUMMARY_PREFIX$classId", serializeTotalsJson(totals)).apply()
+    }
+
+    /**
+     * Öğretmen cihazından sınıf yıldız toplamlarını tek bir özet belgeye
+     * (`classrooms/{classId}/meta/stars_summary`) yazar. Veliler Yıldızlar sekmesini açtığında
+     * yüzlerce kayıt yerine yalnızca bu 1 belgeyi okur.
+     */
+    private fun scheduleClassStarsSummarySync(
+        context: Context,
+        classId: String,
+        allRecords: List<StarRewardRecord>
+    ) {
+        if (classId.isBlank() || classId == "default") return
+        val appCtx = context.applicationContext ?: context
+        if (isLocalParentRole(appCtx)) return
+
+        val totals = buildStudentTotalsMap(allRecords)
+        saveClassStarTotalsSummaryLocal(appCtx, classId, totals)
+        val signature = computeTotalsSignature(totals)
+        if (lastSyncedStarSummarySignatureByClass[classId] == signature) return
+
+        starSummaryDebounceJobs[classId]?.cancel()
+        starSummaryDebounceJobs[classId] = syncScope.launch {
+            delay(SUMMARY_SYNC_DEBOUNCE_MS)
+            if (lastSyncedStarSummarySignatureByClass[classId] == signature) return@launch
+            val db = getFirestore(appCtx) ?: return@launch
+            val docRef = db.collection("classrooms").document(classId)
+                .collection(META_COLLECTION).document(META_STARS_SUMMARY_DOC)
+            val payload = mapOf(
+                "initializedByTeacher" to true,
+                "schemaVersion" to 1,
+                "classId" to classId,
+                "totals" to totals,
+                "totalRecords" to allRecords.size,
+                "updatedAt" to System.currentTimeMillis()
+            )
+            docRef.set(payload)
+                .addOnSuccessListener {
+                    lastSyncedStarSummarySignatureByClass[classId] = signature
+                }
+                .addOnFailureListener { e ->
+                    handleFirestoreError(e, OperationType.WRITE, docRef.path)
+                }
+        }
+    }
+
+    /**
+     * Veli cihazından (örn. Günün Soruları ödülü) yıldız eklendiğinde öğretmen tarafından
+     * oluşturulmuş mevcut `meta/stars_summary` belgesini atomik olarak artırır.
+     * Belge henüz oluşturulmadıysa yeni/eksik belge yaratmamak için yalnızca `update` kullanır.
+     */
+    private fun incrementParentStarSummaryDeltaIfExists(
+        context: Context,
+        classId: String,
+        newRecords: List<StarRewardRecord>
+    ) {
+        if (classId.isBlank() || classId == "default" || newRecords.isEmpty()) return
+        val appCtx = context.applicationContext ?: context
+        val deltas = buildStudentTotalsMap(newRecords)
+        if (deltas.isEmpty()) return
+        val db = getFirestore(appCtx) ?: return
+        val docRef = db.collection("classrooms").document(classId)
+            .collection(META_COLLECTION).document(META_STARS_SUMMARY_DOC)
+        val updates = HashMap<String, Any>()
+        deltas.forEach { (sid, delta) ->
+            if (delta > 0 && !sid.contains('.')) {
+                updates["totals.$sid"] = FieldValue.increment(delta.toLong())
+            }
+        }
+        if (updates.isEmpty()) return
+        updates["updatedAt"] = System.currentTimeMillis()
+        docRef.update(updates)
+            .addOnFailureListener {
+                // Eski sürüm öğretmen sınıfında belge yoksa sessizce yoksayılır;
+                // öğretmen uygulamayı açınca tam özet oluşturulur.
+            }
+    }
 
     private fun getFirestore(context: Context): FirebaseFirestore? {
         return try {
@@ -121,6 +296,11 @@ object StarRewardPersistenceHelper {
         syncScope.launch {
             uploadRecordToFirestore(context, classId, record)
         }
+        if (isLocalParentRole(context)) {
+            incrementParentStarSummaryDeltaIfExists(context, classId, listOf(record))
+        } else {
+            scheduleClassStarsSummarySync(context, classId, current)
+        }
         if (classId.isNotBlank() && classId != "default" && record.starCount > 0 && record.studentId.isNotBlank()) {
             com.example.util.CloudflarePushRelayHelper.notifyPush(
                 classId = classId,
@@ -148,6 +328,11 @@ object StarRewardPersistenceHelper {
         syncScope.launch {
             uploadRecordsBatchToFirestore(context, classId, newRecords)
         }
+        if (isLocalParentRole(context)) {
+            incrementParentStarSummaryDeltaIfExists(context, classId, newRecords)
+        } else {
+            scheduleClassStarsSummarySync(context, classId, current)
+        }
         return current
     }
 
@@ -158,6 +343,7 @@ object StarRewardPersistenceHelper {
         syncScope.launch {
             deleteRecordFromFirestore(context, classId, recordId)
         }
+        scheduleClassStarsSummarySync(context, classId, current)
         return current
     }
 
@@ -169,6 +355,7 @@ object StarRewardPersistenceHelper {
         syncScope.launch {
             deleteRecordIdsBatchFromFirestore(context, classId, recordIds)
         }
+        scheduleClassStarsSummarySync(context, classId, current)
         return current
     }
 
@@ -182,6 +369,7 @@ object StarRewardPersistenceHelper {
         val remaining = current.filter { it.categoryId != categoryId }
         if (remaining.size != current.size) {
             saveStarRecords(context, classId, remaining)
+            scheduleClassStarsSummarySync(context, classId, remaining)
         }
 
         syncScope.launch {
@@ -210,6 +398,7 @@ object StarRewardPersistenceHelper {
     fun clearAllRecords(context: Context, classId: String): List<StarRewardRecord> {
         com.example.util.WebDataMigrationHelper.onExplicitStarsClear(context, classId)
         saveStarRecords(context, classId, emptyList())
+        scheduleClassStarsSummarySync(context, classId, emptyList())
 
         syncScope.launch {
             if (classId.isBlank() || classId == "default") return@launch
@@ -382,6 +571,9 @@ object StarRewardPersistenceHelper {
                                 if (!isFromCache || cloudRecords.isNotEmpty()) {
                                     saveStarRecords(appCtx, classId, cloudRecords)
                                 }
+                                if (!isFromCache && !isLocalParentRole) {
+                                    scheduleClassStarsSummarySync(appCtx, classId, cloudRecords)
+                                }
                                 dispatch(cloudRecords)
                             }
                         }
@@ -391,6 +583,76 @@ object StarRewardPersistenceHelper {
                 }
             },
             onUpdate = onUpdate
+        )
+    }
+
+    /**
+     * Veli rolünün Yıldızlar (İlk 10 Sıralaması) sekmesi için TEK BELGELİK sınıf özetini dinler
+     * (`classrooms/{classId}/meta/stars_summary` -> 1 Firestore okuması).
+     * Öğretmen henüz yeni APK'yı açmadıysa (özet belge sunucuda yoksa) geriye dönük uyumluluk
+     * için otomatik olarak tam koleksiyon dinleyicisine düşer.
+     */
+    fun observeFirestoreStarsSummaryForParent(
+        context: Context,
+        classId: String,
+        onSummaryUpdate: (Map<String, Int>) -> Unit
+    ): ListenerRegistration? {
+        if (classId.isBlank() || classId == "default") return null
+        val db = getFirestore(context) ?: return null
+        val appCtx = context.applicationContext ?: context
+        val path = "classrooms/$classId/$META_COLLECTION/$META_STARS_SUMMARY_DOC"
+        return com.example.util.FirestoreListenerHub.subscribe<Map<String, Int>>(
+            key = "stars_summary:$classId",
+            keepAliveMs = com.example.util.FirestoreListenerHub.DEFAULT_SCREEN_KEEP_ALIVE_MS,
+            createUpstream = { dispatch ->
+                var fallbackReg: ListenerRegistration? = null
+                val fallbackLock = Any()
+                try {
+                    val docReg = db.collection("classrooms").document(classId)
+                        .collection(META_COLLECTION).document(META_STARS_SUMMARY_DOC)
+                        .addSnapshotListener { snapshot, error ->
+                            if (error != null || snapshot == null) {
+                                if (error != null) {
+                                    handleFirestoreError(error, OperationType.GET, path)
+                                }
+                                return@addSnapshotListener
+                            }
+                            val isFromCache = snapshot.metadata.isFromCache
+                            val initialized = snapshot.exists() && snapshot.getBoolean("initializedByTeacher") == true
+                            if (initialized) {
+                                synchronized(fallbackLock) {
+                                    fallbackReg?.remove()
+                                    fallbackReg = null
+                                }
+                                val totals = parseTotalsFromMap(snapshot.get("totals") as? Map<*, *>)
+                                saveClassStarTotalsSummaryLocal(appCtx, classId, totals)
+                                dispatch(totals)
+                            } else if (!isFromCache) {
+                                // Eski öğretmen sürümü henüz özet belgeyi oluşturmadıysa geriye dönük yedek kanal
+                                synchronized(fallbackLock) {
+                                    if (fallbackReg == null) {
+                                        fallbackReg = observeFirestoreStars(appCtx, classId) { fullRecords ->
+                                            val computed = buildStudentTotalsMap(fullRecords)
+                                            saveClassStarTotalsSummaryLocal(appCtx, classId, computed)
+                                            dispatch(computed)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    ListenerRegistration {
+                        docReg.remove()
+                        synchronized(fallbackLock) {
+                            fallbackReg?.remove()
+                            fallbackReg = null
+                        }
+                    }
+                } catch (e: Exception) {
+                    handleFirestoreError(e, OperationType.GET, path)
+                    null
+                }
+            },
+            onUpdate = onSummaryUpdate
         )
     }
 

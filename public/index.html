@@ -2315,7 +2315,10 @@
       var cfReconnectTimer = null;
       var cfPingTimer = null;
       var cfSessionActive = false;
+      var cfWsReady = false;
       var cfWsEpoch = 0;
+      var firestoreFallbackTimer = null;
+      var firestoreFallbackActive = false;
 
       var rtcPeer = null;
       var rtcDataChannel = null;
@@ -2778,6 +2781,7 @@
       function closeCloudflareSocket() {
         cfWsEpoch++;
         cfSocketCode = "";
+        cfWsReady = false;
         if (cfReconnectTimer) {
           clearTimeout(cfReconnectTimer);
           cfReconnectTimer = null;
@@ -3059,7 +3063,14 @@
 
           ws.onopen = function() {
             if (myEpoch !== cfWsEpoch || currentSessionCode !== code) return;
+            cfWsReady = true;
+            if (firestoreFallbackTimer) {
+              clearTimeout(firestoreFallbackTimer);
+              firestoreFallbackTimer = null;
+            }
+            // Cloudflare canlı kanalı hazır: bekleme ekranında Firestore okuma/polling'ini tamamen durdur (0 okuma)
             if (!isBoardConnected) {
+              clearSessionListeners();
               updateTransportNote("🟢 Cloudflare Canlı Kanal Hazır • Eşleştirme bekleniyor", false);
             }
             if (cfPingTimer) clearInterval(cfPingTimer);
@@ -3096,6 +3107,7 @@
               cfPingTimer = null;
             }
             if (myEpoch !== cfWsEpoch || currentSessionCode !== code) return;
+            cfWsReady = false;
             cfSocket = null;
             if (cfReconnectTimer) clearTimeout(cfReconnectTimer);
             cfReconnectTimer = setTimeout(function() {
@@ -3103,10 +3115,19 @@
                 startCloudflareConnection(code);
               }
             }, 2500);
+            // Cloudflare 8 sn içinde tekrar bağlanamazsa yedek Firestore kanalını devreye al
+            if (!isBoardConnected && !cfSessionActive && !firestoreFallbackActive && !firestoreFallbackTimer) {
+              firestoreFallbackTimer = setTimeout(function() {
+                firestoreFallbackTimer = null;
+                if (!cfWsReady && !cfSessionActive && !isBoardConnected && currentSessionCode === code) {
+                  activateFirestoreSessionFallback(code);
+                }
+              }, 8000);
+            }
           };
 
           ws.onerror = function() {
-            // Hata durumunda onclose yeniden bağlanmayı veya Firestore yedeğini devrede tutar
+            // Hata durumunda onclose yeniden bağlanmayı veya gecikmeli Firestore yedeğini devrede tutar
           };
         } catch (e) {}
       }
@@ -3119,9 +3140,9 @@
       }
 
       function checkWaitingSessionOnce() {
-        if (isBoardConnected || cfSessionActive || !currentSessionCode) return;
+        if (isBoardConnected || cfSessionActive || cfWsReady || !currentSessionCode) return;
         restGetDocumentDetailed(NAMED_DB_ID, "board_sessions/" + encodeURIComponent(currentSessionCode)).then(function(res) {
-          if (isBoardConnected || cfSessionActive || !currentSessionCode) return;
+          if (isBoardConnected || cfSessionActive || cfWsReady || !currentSessionCode) return;
           if (res && res.ok && res.data) {
             missingDocMissCount = 0;
             handleSessionSnapshot(res.data, "board_session", 0);
@@ -3130,16 +3151,16 @@
       }
 
       function startWaitingRestPoll() {
-        if (isBoardConnected || cfSessionActive || !currentSessionCode) return;
+        if (isBoardConnected || cfSessionActive || cfWsReady || !currentSessionCode) return;
         checkWaitingSessionOnce();
         if (waitingRestTimer) return;
         waitingRestTimer = setInterval(function() {
-          if (isBoardConnected || cfSessionActive || !currentSessionCode) {
+          if (isBoardConnected || cfSessionActive || cfWsReady || !currentSessionCode) {
             stopWaitingRestPoll();
             return;
           }
           checkWaitingSessionOnce();
-        }, 3000);
+        }, 15000);
       }
 
       function stopConnectedHeartbeat() {
@@ -3186,7 +3207,7 @@
               }
             }
           });
-        }, 4000);
+        }, 15000);
       }
 
       function clearSessionListeners() {
@@ -3194,6 +3215,11 @@
           try { activeCleanupCallbacks[i](); } catch (e) {}
         }
         activeCleanupCallbacks = [];
+        firestoreFallbackActive = false;
+        if (firestoreFallbackTimer) {
+          clearTimeout(firestoreFallbackTimer);
+          firestoreFallbackTimer = null;
+        }
         if (restPollTimer) {
           clearInterval(restPollTimer);
           restPollTimer = null;
@@ -3215,49 +3241,43 @@
         livePagesMap = {};
       }
 
-      function startSessionListening() {
-        clearSessionListeners();
-        if (!currentSessionCode) return;
+      function activateFirestoreSessionFallback(codeSnapshot) {
+        if (firestoreFallbackActive || !codeSnapshot || currentSessionCode !== codeSnapshot) return;
+        if (cfSessionActive || cfWsReady || isBoardConnected) return;
+        firestoreFallbackActive = true;
 
-        // Birincil yüksek hızlı kanal: Cloudflare WebSocket + DO
-        startCloudflareConnection(currentSessionCode);
-
-        // Yedek uyumluluk kanalı (Eski APK veya geçici Cloudflare erişim sorunu için)
-        var candidateCodes = [currentSessionCode];
-        if (currentSessionCode.indexOf("BRZ") !== 0) {
-          candidateCodes.push("BIRIZ" + currentSessionCode);
+        var candidateCodes = [codeSnapshot];
+        if (codeSnapshot.indexOf("BRZ") !== 0) {
+          candidateCodes.push("BIRIZ" + codeSnapshot);
         }
 
         if (transportMode === "SDK" && fbApi && sdkDbs.length > 0) {
-          for (var dIdx = 0; dIdx < sdkDbs.length; dIdx++) {
-            for (var cIdx = 0; cIdx < candidateCodes.length; cIdx++) {
-              (function(db, dbIndex, codeKey) {
-                try {
-                  var docRef = fbApi.doc(db, "board_sessions", codeKey);
-                  var unsub = fbApi.onSnapshot(docRef, function(snap) {
-                    if (cfSessionActive) return;
-                    if (snap && snap.exists()) {
-                      missingDocMissCount = 0;
-                      handleSessionSnapshot(snap.data() || {}, "board_session", dbIndex);
-                    } else if (snap && !snap.exists() && isBoardConnected && dbIndex === preferredDbIndex && codeKey === currentSessionCode) {
-                      forceDisconnectToWaiting("🔌 Akıllı tahta oturumu sonlandırıldı • Yeni eşleştirme bekleniyor", 0, currentConnectionId);
-                    }
-                  }, function() {
-                    if (!isBoardConnected && !cfSessionActive) startWaitingRestPoll();
-                  });
-                  activeCleanupCallbacks.push(unsub);
-                } catch (e) {}
-              })(sdkDbs[dIdx], dIdx, candidateCodes[cIdx]);
-            }
-          }
-          if (!isBoardConnected && !cfSessionActive) {
-            startWaitingRestPoll();
+          // Yalnızca birincil adlandırılmış veritabanına tek yedek dinleyici bağla
+          var primaryDb = sdkDbs[0];
+          for (var cIdx = 0; cIdx < candidateCodes.length; cIdx++) {
+            (function(db, dbIndex, codeKey) {
+              try {
+                var docRef = fbApi.doc(db, "board_sessions", codeKey);
+                var unsub = fbApi.onSnapshot(docRef, function(snap) {
+                  if (cfSessionActive || cfWsReady) return;
+                  if (snap && snap.exists()) {
+                    missingDocMissCount = 0;
+                    handleSessionSnapshot(snap.data() || {}, "board_session", dbIndex);
+                  } else if (snap && !snap.exists() && isBoardConnected && dbIndex === preferredDbIndex && codeKey === currentSessionCode) {
+                    forceDisconnectToWaiting("🔌 Akıllı tahta oturumu sonlandırıldı • Yeni eşleştirme bekleniyor", 0, currentConnectionId);
+                  }
+                }, function() {
+                  if (!isBoardConnected && !cfSessionActive && !cfWsReady) startWaitingRestPoll();
+                });
+                activeCleanupCallbacks.push(unsub);
+              } catch (e) {}
+            })(primaryDb, 0, candidateCodes[cIdx]);
           }
         } else {
           var pollFn = function() {
-            if (cfSessionActive) return;
+            if (cfSessionActive || cfWsReady) return;
             restGetDocumentDetailed(NAMED_DB_ID, "board_sessions/" + encodeURIComponent(currentSessionCode)).then(function(res) {
-              if (cfSessionActive) return;
+              if (cfSessionActive || cfWsReady) return;
               if (res && res.ok && res.data) {
                 missingDocMissCount = 0;
                 handleSessionSnapshot(res.data, "board_session", 0);
@@ -3270,8 +3290,25 @@
             });
           };
           pollFn();
-          restPollTimer = setInterval(pollFn, 2500);
+          restPollTimer = setInterval(pollFn, 12000);
         }
+      }
+
+      function startSessionListening() {
+        clearSessionListeners();
+        if (!currentSessionCode) return;
+
+        // Birincil yüksek hızlı kanal: Cloudflare WebSocket + DO (0 Firestore okuması)
+        var codeSnapshot = currentSessionCode;
+        startCloudflareConnection(codeSnapshot);
+
+        // Firestore yedek kanalını hemen açma; Cloudflare 5 sn içinde bağlanamazsa devreye al
+        firestoreFallbackTimer = setTimeout(function() {
+          firestoreFallbackTimer = null;
+          if (!cfWsReady && !cfSessionActive && !isBoardConnected && currentSessionCode === codeSnapshot) {
+            activateFirestoreSessionFallback(codeSnapshot);
+          }
+        }, 5000);
       }
 
       function attachClassroomLiveListeners(classId, dbIdxHint) {
@@ -3476,7 +3513,7 @@
         clearClassListeners();
         stopTimerTicker();
         showWaitingScreen();
-        if (transportMode === "SDK" && !cfSessionActive) {
+        if (transportMode === "SDK" && !cfSessionActive && !cfWsReady) {
           startWaitingRestPoll();
         }
         if (noteMsg) {

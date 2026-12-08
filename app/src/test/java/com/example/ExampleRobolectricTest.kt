@@ -782,6 +782,48 @@ class ExampleRobolectricTest {
         assertEquals("09:00", loaded.effectiveForDay("ÇAR").firstLessonStartTime)
         assertEquals(50, loaded.effectiveForDay("SAL").lunchDurationMinutes)
     }
+
+    @Test
+    fun `test stage 1 stars summary and library catalog json round trips`() {
+        val totals = mapOf("s1" to 10, "s2" to 25, "s3" to 4)
+        val starJson = com.example.data.repository.StarRewardPersistenceHelper.serializeTotalsJson(totals)
+        val parsedTotals = com.example.data.repository.StarRewardPersistenceHelper.parseTotalsFromJson(starJson)
+        assertEquals(totals, parsedTotals)
+
+        val books = listOf(
+            com.example.data.model.Book(
+                id = "b2",
+                registrationNo = 2,
+                name = "Şeker Portakalı",
+                author = "Vasconcelos",
+                pageCount = 184,
+                status = "Okunuyor",
+                activeAssignments = listOf(
+                    com.example.data.model.ActiveAssignment(studentId = "s1", studentName = "Ali Kaya", assignmentDate = 1700000000000L)
+                )
+            ),
+            com.example.data.model.Book(
+                id = "b1",
+                registrationNo = 1,
+                name = "Küçük Prens",
+                author = "Saint-Exupéry",
+                pageCount = 96,
+                status = "Rafta"
+            )
+        )
+        val libHelper = com.example.util.LibraryPersistenceHelper
+        val catalogJson = libHelper.serializeBooksCatalogSummaryJson(books)
+        assertTrue(libHelper.isCatalogSummaryWithinLimit(catalogJson))
+        val parsedBooks = libHelper.parseBooksCatalogSummaryJson(catalogJson)
+        assertEquals(2, parsedBooks.size)
+        assertEquals("b1", parsedBooks[0].id)
+        assertEquals("Küçük Prens", parsedBooks[0].name)
+        assertEquals("Rafta", parsedBooks[0].status)
+        assertEquals("b2", parsedBooks[1].id)
+        assertEquals("Okunuyor", parsedBooks[1].status)
+        assertEquals(1, parsedBooks[1].activeAssignments.size)
+        assertEquals("s1", parsedBooks[1].activeAssignments[0].studentId)
+    }
 }
 
 

@@ -52,7 +52,7 @@ object CommunicationPersistenceHelper {
     private val notificationReadSyncDebounceJobs = ConcurrentHashMap<String, Job>()
     private val lastSyncedNotificationReadState = ConcurrentHashMap<String, NotificationReadSyncState>()
     private const val NOTIFICATION_READ_SYNC_DEBOUNCE_MS = 1_200L
-    private const val LIVE_CHAT_WINDOW_LIMIT = 250L
+    private const val LIVE_CHAT_WINDOW_LIMIT = 120L
 
     private fun getFirestore(context: Context): FirebaseFirestore? {
         return try {
@@ -379,7 +379,7 @@ object CommunicationPersistenceHelper {
                     db.collection("classrooms").document(classId)
                         .collection("announcements")
                         .orderBy("createdAt", Query.Direction.DESCENDING)
-                        .limit(60L)
+                        .limit(30L)
                         .addSnapshotListener { snapshot, error ->
                             if (error != null || snapshot == null) {
                                 if (FirestoreQuotaGuard.isQuotaExceededError(error)) {

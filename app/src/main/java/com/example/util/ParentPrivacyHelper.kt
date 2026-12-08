@@ -33,10 +33,26 @@ object ParentPrivacyHelper {
         allClassStars: List<StarRewardRecord>,
         linkedStudentIds: Set<String>,
         activeStudentId: String,
-        maxLimit: Int = Int.MAX_VALUE
+        maxLimit: Int = Int.MAX_VALUE,
+        studentTotalsOverride: Map<String, Int>? = null
     ): List<MaskedClassStarRank> {
-        val starSumByStudent = allClassStars.groupBy { it.studentId }
-            .mapValues { (_, list) -> list.sumOf { it.starCount } }
+        val starSumByStudent: Map<String, Int> = if (studentTotalsOverride != null) {
+            val merged = studentTotalsOverride.toMutableMap()
+            val liveLinkedTotals = allClassStars
+                .filter { it.studentId in linkedStudentIds }
+                .groupBy { it.studentId }
+                .mapValues { (_, list) -> list.sumOf { it.starCount } }
+            linkedStudentIds.forEach { childId ->
+                val liveTotal = liveLinkedTotals[childId]
+                if (liveTotal != null) {
+                    merged[childId] = liveTotal
+                }
+            }
+            merged
+        } else {
+            allClassStars.groupBy { it.studentId }
+                .mapValues { (_, list) -> list.sumOf { it.starCount } }
+        }
         val sorted = allStudents.sortedWith(
             compareByDescending<Student> { starSumByStudent[it.id] ?: 0 }
                 .thenByDescending { it.id == activeStudentId }

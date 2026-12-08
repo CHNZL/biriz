@@ -6936,4 +6936,69 @@ class ExampleUnitTest {
       shortStat.wrongAnswerDetails.map { "${it.studentName} (${it.selectedAnswerLabel})" }
     )
   }
+
+  @Test
+  fun testStage1StarSummaryTotalsAndMaskedRankingMerge() {
+    val records = listOf(
+      com.example.data.model.StarRewardRecord(id = "r1", classId = "c1", studentId = "s1", studentName = "Ali", studentNumber = "1", categoryId = "mat", categoryName = "Matematik", starCount = 4, note = ""),
+      com.example.data.model.StarRewardRecord(id = "r2", classId = "c1", studentId = "s1", studentName = "Ali", studentNumber = "1", categoryId = "mat", categoryName = "Matematik", starCount = 6, note = ""),
+      com.example.data.model.StarRewardRecord(id = "r3", classId = "c1", studentId = "s2", studentName = "Ayşe", studentNumber = "2", categoryId = "turkce", categoryName = "Türkçe", starCount = 15, note = ""),
+      com.example.data.model.StarRewardRecord(id = "r4", classId = "c1", studentId = "s3", studentName = "Mehmet", studentNumber = "3", categoryId = "fen", categoryName = "Fen", starCount = 8, note = ""),
+      com.example.data.model.StarRewardRecord(id = "r5", classId = "c1", studentId = "", studentName = "", studentNumber = "", categoryId = "fen", categoryName = "Fen", starCount = 5, note = ""),
+      com.example.data.model.StarRewardRecord(id = "r6", classId = "c1", studentId = "s3", studentName = "Mehmet", studentNumber = "3", categoryId = "fen", categoryName = "Fen", starCount = 0, note = "")
+    )
+
+    val totals = com.example.data.repository.StarRewardPersistenceHelper.buildStudentTotalsMap(records)
+    assertEquals(mapOf("s1" to 10, "s2" to 15, "s3" to 8), totals)
+    assertEquals(totals, com.example.data.repository.StarRewardPersistenceHelper.parseTotalsFromMap(mapOf("s1" to 10L, "s2" to "15", "s3" to 8)))
+
+    val sig1 = com.example.data.repository.StarRewardPersistenceHelper.computeTotalsSignature(mapOf("s2" to 15, "s1" to 10, "s3" to 8))
+    val sig2 = com.example.data.repository.StarRewardPersistenceHelper.computeTotalsSignature(mapOf("s1" to 10, "s3" to 8, "s2" to 15))
+    assertEquals("Signature must be deterministic regardless of map order", sig1, sig2)
+
+    val students = listOf(
+      com.example.data.model.Student(id = "s1", studentNumber = "1", fullName = "Ali Kaya", gender = "Erkek"),
+      com.example.data.model.Student(id = "s2", studentNumber = "2", fullName = "Ayşe Demir", gender = "Kız"),
+      com.example.data.model.Student(id = "s3", studentNumber = "3", fullName = "Mehmet Yılmaz", gender = "Erkek")
+    )
+    // Parent only holds detailed star records for their own child (s1), who just earned +7 live stars (total 17)
+    val parentScopedStars = listOf(
+      com.example.data.model.StarRewardRecord(id = "r1", classId = "c1", studentId = "s1", studentName = "Ali", studentNumber = "1", categoryId = "mat", categoryName = "Matematik", starCount = 10, note = ""),
+      com.example.data.model.StarRewardRecord(id = "r7", classId = "c1", studentId = "s1", studentName = "Ali", studentNumber = "1", categoryId = "mat", categoryName = "Matematik", starCount = 7, note = "")
+    )
+
+    val ranking = com.example.util.ParentPrivacyHelper.buildMaskedClassStarRanking(
+      allStudents = students,
+      allClassStars = parentScopedStars,
+      linkedStudentIds = setOf("s1"),
+      activeStudentId = "s1",
+      maxLimit = 10,
+      studentTotalsOverride = totals
+    )
+
+    assertEquals(3, ranking.size)
+    // Live linked child total (17) overrides summary (10) and takes rank 1
+    assertEquals("s1", ranking[0].studentId)
+    assertEquals(17, ranking[0].starCount)
+    assertEquals("Ali Kaya (Çocuğunuz)", ranking[0].displayName)
+    // Other classmates come from the 1-doc summary and remain KVKK-masked
+    assertEquals("s2", ranking[1].studentId)
+    assertEquals(15, ranking[1].starCount)
+    assertEquals("Öğrenci", ranking[1].displayName)
+    assertEquals("s3", ranking[2].studentId)
+    assertEquals(8, ranking[2].starCount)
+    assertEquals("Öğrenci", ranking[2].displayName)
+
+    val helper = com.example.util.LibraryPersistenceHelper
+    val books = listOf(
+      com.example.data.model.Book(id = "b2", registrationNo = 2, name = "Şeker Portakalı", author = "Vasconcelos", pageCount = 184, status = "Rafta"),
+      com.example.data.model.Book(id = "b1", registrationNo = 1, name = "Küçük Prens", author = "Saint-Exupéry", pageCount = 96, status = "Rafta")
+    )
+    assertEquals(
+      "Catalog signature must be order-independent",
+      helper.computeCatalogSummarySignature(books),
+      helper.computeCatalogSummarySignature(books.reversed())
+    )
+    assertFalse("Oversized payload must be flagged by size guard", helper.isCatalogSummaryWithinLimit("x".repeat(helper.MAX_CATALOG_SUMMARY_BYTES + 10)))
+  }
 }

@@ -18,6 +18,7 @@ import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
+import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.Source
 import kotlinx.coroutines.CoroutineScope
@@ -59,9 +60,11 @@ object DailyQuizPersistenceHelper {
     private const val COLL_SUBMISSIONS = "daily_quiz_submissions"
     private const val COLL_MEDIA = "daily_quiz_media"
 
-    private const val MIN_CLOUD_REFRESH_COOLDOWN_MS = 20_000L
-    private const val GRPC_FALLBACK_WAIT_MS = 9_000L
+    private const val MIN_CLOUD_REFRESH_COOLDOWN_MS = 60_000L
+    private const val GRPC_FALLBACK_WAIT_MS = 25_000L
     private const val MISSING_MEDIA_CACHE_MS = 2 * 60_000L
+    private const val LIVE_QUIZZES_WINDOW_LIMIT = 45L
+    private const val LIVE_SUBMISSIONS_WINDOW_LIMIT = 400L
 
     private val syncScope = CoroutineScope(Dispatchers.IO)
     private val prefsLock = Any()
@@ -380,12 +383,13 @@ object DailyQuizPersistenceHelper {
         }
         val token = getQuickBearerToken()
 
-        // 1) Hızlı HTTPS REST v1 (gRPC akışından bağımsız, ~250-500ms)
+        // 1) Hızlı HTTPS REST v1 (gRPC akışından bağımsız, tek sayfa kota korumalı)
         when (
             val restRes = FirestoreAuthRestHelper.fetchSubcollectionDocuments(
                 context = appCtx,
                 pathSegments = listOf("classrooms", classId, COLL_QUIZZES),
-                pageSize = 60,
+                pageSize = LIVE_QUIZZES_WINDOW_LIMIT.toInt(),
+                maxPages = 1,
                 bearerToken = token
             )
         ) {
@@ -409,12 +413,14 @@ object DailyQuizPersistenceHelper {
             }
         }
 
-        // 2) Yedek: Firestore SDK Source.SERVER
+        // 2) Yedek: Firestore SDK Source.SERVER (sınırlı son pencere)
         try {
             val db = getFirestore(appCtx) ?: return@withContext Result.failure(IllegalStateException("Firestore hazır değil"))
             val snap = withTimeoutOrNull(6000L) {
                 db.collection("classrooms").document(classId)
                     .collection(COLL_QUIZZES)
+                    .orderBy("createdAt", Query.Direction.DESCENDING)
+                    .limit(LIVE_QUIZZES_WINDOW_LIMIT)
                     .get(Source.SERVER)
                     .await()
             }
@@ -451,7 +457,10 @@ object DailyQuizPersistenceHelper {
                 val receivedServerSnapshot = AtomicBoolean(false)
                 val fallbackJob = syncScope.launch {
                     delay(GRPC_FALLBACK_WAIT_MS)
-                    if (!receivedServerSnapshot.get() && !FirestoreQuotaGuard.isForegroundCoolingDown()) {
+                    if (!receivedServerSnapshot.get() &&
+                        FirestoreListenerHub.isInForeground() &&
+                        !FirestoreQuotaGuard.isForegroundCoolingDown()
+                    ) {
                         refreshQuizzesFromCloud(appCtx, classId, force = false).onSuccess { fetched ->
                             withContext(Dispatchers.Main) { emit(fetched) }
                         }
@@ -460,6 +469,8 @@ object DailyQuizPersistenceHelper {
 
                 val upstream = db.collection("classrooms").document(classId)
                     .collection(COLL_QUIZZES)
+                    .orderBy("createdAt", Query.Direction.DESCENDING)
+                    .limit(LIVE_QUIZZES_WINDOW_LIMIT)
                     .addSnapshotListener { snapshot, error ->
                         if (error != null || snapshot == null) {
                             if (error != null && FirestoreQuotaGuard.isQuotaExceededError(error)) {
@@ -467,7 +478,7 @@ object DailyQuizPersistenceHelper {
                                 return@addSnapshotListener
                             }
                             Log.w(TAG, "Quiz snapshot hatası ($classId): ${error?.message}")
-                            if (!FirestoreQuotaGuard.isForegroundCoolingDown()) {
+                            if (FirestoreListenerHub.isInForeground() && !FirestoreQuotaGuard.isForegroundCoolingDown()) {
                                 syncScope.launch {
                                     refreshQuizzesFromCloud(appCtx, classId, force = false).onSuccess { fetched ->
                                         withContext(Dispatchers.Main) { emit(fetched) }
@@ -713,6 +724,7 @@ object DailyQuizPersistenceHelper {
                 context = appCtx,
                 pathSegments = listOf("classrooms", classId, COLL_SUBMISSIONS),
                 pageSize = 200,
+                maxPages = 2,
                 bearerToken = token
             )
         ) {
@@ -743,6 +755,8 @@ object DailyQuizPersistenceHelper {
             val snap = withTimeoutOrNull(6000L) {
                 db.collection("classrooms").document(classId)
                     .collection(COLL_SUBMISSIONS)
+                    .orderBy("completedAt", Query.Direction.DESCENDING)
+                    .limit(LIVE_SUBMISSIONS_WINDOW_LIMIT)
                     .get(Source.SERVER)
                     .await()
             }
@@ -781,7 +795,10 @@ object DailyQuizPersistenceHelper {
                 val receivedServerSnapshot = AtomicBoolean(false)
                 val fallbackJob = syncScope.launch {
                     delay(GRPC_FALLBACK_WAIT_MS)
-                    if (!receivedServerSnapshot.get() && !FirestoreQuotaGuard.isForegroundCoolingDown()) {
+                    if (!receivedServerSnapshot.get() &&
+                        FirestoreListenerHub.isInForeground() &&
+                        !FirestoreQuotaGuard.isForegroundCoolingDown()
+                    ) {
                         refreshSubmissionsFromCloud(appCtx, classId, force = false).onSuccess { fetched ->
                             withContext(Dispatchers.Main) { emit(fetched) }
                         }
@@ -790,6 +807,8 @@ object DailyQuizPersistenceHelper {
 
                 val upstream = db.collection("classrooms").document(classId)
                     .collection(COLL_SUBMISSIONS)
+                    .orderBy("completedAt", Query.Direction.DESCENDING)
+                    .limit(LIVE_SUBMISSIONS_WINDOW_LIMIT)
                     .addSnapshotListener { snapshot, error ->
                         if (error != null || snapshot == null) {
                             if (error != null && FirestoreQuotaGuard.isQuotaExceededError(error)) {
@@ -797,7 +816,7 @@ object DailyQuizPersistenceHelper {
                                 return@addSnapshotListener
                             }
                             Log.w(TAG, "Quiz çözümleri snapshot hatası ($classId): ${error?.message}")
-                            if (!FirestoreQuotaGuard.isForegroundCoolingDown()) {
+                            if (FirestoreListenerHub.isInForeground() && !FirestoreQuotaGuard.isForegroundCoolingDown()) {
                                 syncScope.launch {
                                     refreshSubmissionsFromCloud(appCtx, classId, force = false).onSuccess { fetched ->
                                         withContext(Dispatchers.Main) { emit(fetched) }
@@ -923,7 +942,10 @@ object DailyQuizPersistenceHelper {
                 val receivedServerSnapshot = AtomicBoolean(false)
                 val fallbackJob = syncScope.launch {
                     delay(GRPC_FALLBACK_WAIT_MS)
-                    if (!receivedServerSnapshot.get() && !FirestoreQuotaGuard.isForegroundCoolingDown()) {
+                    if (!receivedServerSnapshot.get() &&
+                        FirestoreListenerHub.isInForeground() &&
+                        !FirestoreQuotaGuard.isForegroundCoolingDown()
+                    ) {
                         refreshSubmissionsForStudentsFromCloud(appCtx, classId, cleanIds, force = false).onSuccess { fetched ->
                             withContext(Dispatchers.Main) { emit(fetched) }
                         }

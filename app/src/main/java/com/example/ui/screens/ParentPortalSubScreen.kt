@@ -383,12 +383,21 @@ fun ParentPortalSubScreen(
         }
     }
 
-    // Sınıf geneli yıldız sıralaması yalnızca Yıldızlar sekmesine girildiğinde canlı yüklenir (ön planda sıcak kalır)
+    // Sınıf geneli yıldız sıralaması yalnızca Yıldızlar sekmesine girildiğinde TEK BELGELİK özet üzerinden
+    // canlı yüklenir (yüzlerce kayıt yerine 1 okuma; eski öğretmen APK'sında otomatik yedek kanala düşer).
+    var classStarTotalsSummary by remember(classRoomId) {
+        mutableStateOf<Map<String, Int>?>(
+            if (classRoom != null) {
+                StarRewardPersistenceHelper.loadClassStarTotalsSummary(context, classRoom.id).takeIf { it.isNotEmpty() }
+            } else null
+        )
+    }
+
     DisposableEffect(classRoomId, activeTab == ParentPortalTab.STARS) {
         val cid = classRoom?.id
         if (!cid.isNullOrBlank() && activeTab == ParentPortalTab.STARS) {
-            val reg = StarRewardPersistenceHelper.observeFirestoreStars(context, cid) { updated ->
-                allClassStars = updated
+            val reg = StarRewardPersistenceHelper.observeFirestoreStarsSummaryForParent(context, cid) { totals ->
+                classStarTotalsSummary = totals
             }
             onDispose { reg?.remove() }
         } else {
@@ -489,7 +498,7 @@ fun ParentPortalSubScreen(
     DisposableEffect(classRoom?.id, linkedStudentIdsKey, activeTab == ParentPortalTab.READING) {
         val cid = classRoom?.id
         if (!cid.isNullOrBlank() && activeTab == ParentPortalTab.READING) {
-            val booksListener = LibraryPersistenceHelper.observeFirestoreBooks(context, cid) { updated ->
+            val booksListener = LibraryPersistenceHelper.observeFirestoreBooksSummaryForParent(context, cid) { updated ->
                 classBooks = updated
             }
             val recordsListener = LibraryPersistenceHelper.observeFirestoreReadingRecordsForStudents(
@@ -875,6 +884,7 @@ fun ParentPortalSubScreen(
                                 student = activeStudent,
                                 stars = activeStudentStars,
                                 allClassStars = allClassStars,
+                                classStarTotalsSummary = classStarTotalsSummary,
                                 allStudents = allStudents,
                                 classRoom = classRoom,
                                 linkedStudentIds = linkedStudentIds,
@@ -1357,6 +1367,7 @@ private fun ParentStarsDetailView(
     student: Student,
     stars: List<StarRewardRecord>,
     allClassStars: List<StarRewardRecord>,
+    classStarTotalsSummary: Map<String, Int>?,
     allStudents: List<Student>,
     classRoom: ClassRoom?,
     linkedStudentIds: Set<String>,
@@ -1367,13 +1378,14 @@ private fun ParentStarsDetailView(
     var selectedSubTab by remember { mutableIntStateOf(0) } // 0 = Yıldız Geçmişi, 1 = Sınıf Sıralaması
 
     // Sınıf sıralamasında yalnızca İLK 10 öğrenci gösterilir (Kendi çocuğu ilk 10'daysa ismiyle, diğerleri 'Öğrenci' olarak maskelenir)
-    val rankedStudents = remember(allStudents, allClassStars, linkedStudentIds, student.id) {
+    val rankedStudents = remember(allStudents, allClassStars, classStarTotalsSummary, linkedStudentIds, student.id) {
         ParentPrivacyHelper.buildMaskedClassStarRanking(
             allStudents = allStudents,
             allClassStars = allClassStars,
             linkedStudentIds = linkedStudentIds,
             activeStudentId = student.id,
-            maxLimit = 10
+            maxLimit = 10,
+            studentTotalsOverride = classStarTotalsSummary
         )
     }
     val sortedStarHistory = remember(stars) {

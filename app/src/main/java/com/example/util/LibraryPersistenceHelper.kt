@@ -15,10 +15,13 @@ import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Akıllı Sınıf Kitaplığı & Okuma Takip Kalıcı Veri ve İş Mantığı Yöneticisi (Firestore SSOT)
@@ -29,12 +32,139 @@ object LibraryPersistenceHelper {
     private const val KEY_BOOKS_PREFIX = "lib_books_"
     private const val KEY_RECORDS_PREFIX = "lib_records_"
     private const val KEY_USER_ADDED_IDS_PREFIX = "lib_user_book_ids_"
+    private const val META_COLLECTION = "meta"
+    private const val META_LIBRARY_CATALOG_DOC = "library_catalog"
+    private const val CATALOG_SUMMARY_SYNC_DEBOUNCE_MS = 1_200L
+    const val MAX_CATALOG_SUMMARY_BYTES = 750_000
     private val syncScope = CoroutineScope(Dispatchers.IO)
     private val prefsLock = Any()
     private val migratedBooksReuploadAttemptedClasses: MutableSet<String> =
         java.util.Collections.synchronizedSet(mutableSetOf())
     private val migratedRecordsReuploadAttemptedClasses: MutableSet<String> =
         java.util.Collections.synchronizedSet(mutableSetOf())
+    private val catalogSummaryDebounceJobs = ConcurrentHashMap<String, Job>()
+    private val lastSyncedCatalogSignatureByClass = ConcurrentHashMap<String, String>()
+
+    private fun isLocalParentRole(context: Context): Boolean {
+        return try {
+            context.applicationContext
+                .getSharedPreferences("biriz_app_settings", Context.MODE_PRIVATE)
+                .getString("key_saved_role", "")
+                ?.equals(com.example.data.model.UserRole.PARENT.code, ignoreCase = true) == true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun serializeBooksCatalogSummaryJson(books: List<Book>): String {
+        val normalized = books
+            .map { normalizeBookState(it) }
+            .distinctBy { it.id }
+            .sortedBy { it.registrationNo }
+        val array = JSONArray()
+        normalized.forEach { book ->
+            array.put(serializeBook(book, userCreated = true))
+        }
+        return array.toString()
+    }
+
+    fun parseBooksCatalogSummaryJson(jsonStr: String?): List<Book> {
+        if (jsonStr.isNullOrBlank()) return emptyList()
+        return try {
+            val array = JSONArray(jsonStr)
+            val result = mutableListOf<Book>()
+            for (i in 0 until array.length()) {
+                val obj = array.optJSONObject(i) ?: continue
+                try {
+                    val book = deserializeBook(obj, defaultRegNo = i + 1)
+                    if (book.name.isNotBlank() && book.pageCount > 0) {
+                        result.add(normalizeBookState(book))
+                    }
+                } catch (_: Exception) {
+                }
+            }
+            result.distinctBy { it.id }.sortedBy { it.registrationNo }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun isCatalogSummaryWithinLimit(jsonStr: String): Boolean {
+        return jsonStr.toByteArray(Charsets.UTF_8).size <= MAX_CATALOG_SUMMARY_BYTES
+    }
+
+    fun computeCatalogSummarySignature(books: List<Book>): String {
+        if (books.isEmpty()) return "empty"
+        return books
+            .distinctBy { it.id }
+            .sortedBy { it.id }
+            .joinToString("|") { b ->
+                val assignSig = b.activeAssignments
+                    .sortedBy { it.studentId }
+                    .joinToString(",") { "${it.studentId}:${it.assignmentDate}" }
+                "${b.id}#${b.registrationNo}#${b.name}#${b.author}#${b.pageCount}#${b.status}#$assignSig"
+            }
+    }
+
+    /**
+     * Öğretmen cihazından sınıf kitaplığını tek bir özet belgeye
+     * (`classrooms/{classId}/meta/library_catalog`) yazar. Veliler Kitaplık sekmesini açtığında
+     * yüzlerce kitap belgesi yerine yalnızca bu 1 belgeyi okur.
+     */
+    private fun scheduleBooksCatalogSummarySync(
+        context: Context,
+        classId: String,
+        books: List<Book>
+    ) {
+        if (classId.isBlank() || classId == "default") return
+        val appCtx = context.applicationContext ?: context
+        if (isLocalParentRole(appCtx)) return
+
+        val normalized = books
+            .map { normalizeBookState(it) }
+            .distinctBy { it.id }
+            .sortedBy { it.registrationNo }
+        val signature = computeCatalogSummarySignature(normalized)
+        if (lastSyncedCatalogSignatureByClass[classId] == signature) return
+
+        catalogSummaryDebounceJobs[classId]?.cancel()
+        catalogSummaryDebounceJobs[classId] = syncScope.launch {
+            delay(CATALOG_SUMMARY_SYNC_DEBOUNCE_MS)
+            if (lastSyncedCatalogSignatureByClass[classId] == signature) return@launch
+            val db = getFirestore(appCtx) ?: return@launch
+            val docRef = db.collection("classrooms").document(classId)
+                .collection(META_COLLECTION).document(META_LIBRARY_CATALOG_DOC)
+            val booksJson = serializeBooksCatalogSummaryJson(normalized)
+            val withinLimit = isCatalogSummaryWithinLimit(booksJson)
+            val payload = if (withinLimit) {
+                mapOf(
+                    "initializedByTeacher" to true,
+                    "schemaVersion" to 1,
+                    "overflow" to false,
+                    "classId" to classId,
+                    "bookCount" to normalized.size,
+                    "booksJson" to booksJson,
+                    "updatedAt" to System.currentTimeMillis()
+                )
+            } else {
+                mapOf(
+                    "initializedByTeacher" to false,
+                    "schemaVersion" to 1,
+                    "overflow" to true,
+                    "classId" to classId,
+                    "bookCount" to normalized.size,
+                    "updatedAt" to System.currentTimeMillis()
+                )
+            }
+            docRef.set(payload)
+                .addOnSuccessListener {
+                    lastSyncedCatalogSignatureByClass[classId] = signature
+                }
+                .addOnFailureListener { e ->
+                    Log.w(TAG, "Kitaplık katalog özeti yazılamadı ($classId): ${e.message}")
+                }
+        }
+    }
 
     private fun safeOptString(obj: JSONObject, key: String, fallback: String = ""): String {
         if (!obj.has(key) || obj.isNull(key)) return fallback
@@ -339,6 +469,7 @@ object LibraryPersistenceHelper {
         syncScope.launch {
             uploadBooksToFirestore(context, classId, normalized)
         }
+        scheduleBooksCatalogSummarySync(context, classId, normalized)
     }
 
     /**
@@ -362,6 +493,7 @@ object LibraryPersistenceHelper {
             val normalizedChanged = changedBooks.map { normalizeBookState(it) }
             uploadBooksToFirestore(context, classId, normalizedChanged)
         }
+        scheduleBooksCatalogSummarySync(context, classId, normalizedAll)
     }
 
     /**
@@ -683,6 +815,7 @@ object LibraryPersistenceHelper {
         if (classRoomId.isNotBlank() && classRoomId != "default") {
             deleteAllCollectionDocsFromFirestore(context, classRoomId, "library_books", books.map { it.id }.toSet())
             deleteAllCollectionDocsFromFirestore(context, classRoomId, "reading_records", records.map { it.id }.toSet())
+            scheduleBooksCatalogSummarySync(context, classRoomId, emptyList())
         }
 
         return BookDeletionSummary(
@@ -1909,12 +2042,86 @@ object LibraryPersistenceHelper {
                                 if (!isFromCache || dedupedSorted.isNotEmpty()) {
                                     saveBooksToLocalPrefsOnly(appCtx, classId, dedupedSorted)
                                 }
+                                if (!isFromCache && !isLocalParentRole) {
+                                    scheduleBooksCatalogSummarySync(appCtx, classId, dedupedSorted)
+                                }
                                 dispatch(dedupedSorted)
                             } catch (e: Exception) {
                                 Log.e(TAG, "Error in observeFirestoreBooks", e)
                             }
                         }
                 } catch (_: Exception) {
+                    null
+                }
+            },
+            onUpdate = onUpdate
+        )
+    }
+
+    /**
+     * Veli rolünün Kitaplık sekmesi için TEK BELGELİK kitap kataloğunu dinler
+     * (`classrooms/{classId}/meta/library_catalog` -> 1 Firestore okuması).
+     * Öğretmen henüz yeni APK'yı açmadıysa veya katalog boyut sınırını aştıysa
+     * geriye dönük uyumluluk için otomatik olarak koleksiyon dinleyicisine düşer.
+     */
+    fun observeFirestoreBooksSummaryForParent(
+        context: Context,
+        classId: String,
+        onUpdate: (List<Book>) -> Unit
+    ): ListenerRegistration? {
+        if (classId.isBlank() || classId == "default") return null
+        val db = getFirestore(context) ?: return null
+        val appCtx = context.applicationContext ?: context
+        return FirestoreListenerHub.subscribe<List<Book>>(
+            key = "books_catalog_summary:$classId",
+            keepAliveMs = FirestoreListenerHub.DEFAULT_SCREEN_KEEP_ALIVE_MS,
+            createUpstream = { dispatch ->
+                var fallbackReg: ListenerRegistration? = null
+                val fallbackLock = Any()
+                try {
+                    val docReg = db.collection("classrooms").document(classId)
+                        .collection(META_COLLECTION).document(META_LIBRARY_CATALOG_DOC)
+                        .addSnapshotListener { snapshot, error ->
+                            if (error != null || snapshot == null) {
+                                if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
+                                    FirestoreQuotaGuard.recordQuotaExceeded("books_catalog_summary:$classId")
+                                }
+                                return@addSnapshotListener
+                            }
+                            val isFromCache = snapshot.metadata.isFromCache
+                            val initialized = snapshot.exists() &&
+                                safeDocBoolean(snapshot, "initializedByTeacher", false) &&
+                                !safeDocBoolean(snapshot, "overflow", false)
+                            if (initialized) {
+                                synchronized(fallbackLock) {
+                                    fallbackReg?.remove()
+                                    fallbackReg = null
+                                }
+                                val parsed = parseBooksCatalogSummaryJson(safeDocString(snapshot, "booksJson", ""))
+                                if (!isFromCache || parsed.isNotEmpty()) {
+                                    saveBooksToLocalPrefsOnly(appCtx, classId, parsed)
+                                }
+                                dispatch(parsed)
+                            } else if (!isFromCache) {
+                                // Eski sürüm öğretmen henüz özet belge oluşturmadıysa yedek koleksiyon kanalı
+                                synchronized(fallbackLock) {
+                                    if (fallbackReg == null) {
+                                        fallbackReg = observeFirestoreBooks(appCtx, classId) { fullBooks ->
+                                            dispatch(fullBooks)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    ListenerRegistration {
+                        docReg.remove()
+                        synchronized(fallbackLock) {
+                            fallbackReg?.remove()
+                            fallbackReg = null
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error in observeFirestoreBooksSummaryForParent", e)
                     null
                 }
             },
