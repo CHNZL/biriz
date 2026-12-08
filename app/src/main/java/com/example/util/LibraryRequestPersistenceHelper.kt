@@ -58,7 +58,6 @@ object LibraryRequestPersistenceHelper {
 
     private val syncScope = CoroutineScope(Dispatchers.IO)
     private val prefsLock = Any()
-    private val actionLock = Any()
 
     private fun getFirestore(context: Context): FirebaseFirestore? {
         return try {
@@ -432,13 +431,9 @@ object LibraryRequestPersistenceHelper {
         classId: String,
         request: LibraryBookRequest,
         students: List<Student>
-    ): LibraryRequestActionResult = synchronized(actionLock) {
+    ): LibraryRequestActionResult {
         if (request.status != LibraryRequestStatus.PENDING) {
-            return@synchronized LibraryRequestActionResult(false, "Bu talep daha önce sonuçlandırılmış.")
-        }
-        val persistedCurrent = loadRequests(context, classId).firstOrNull { it.id == request.id }
-        if (persistedCurrent != null && persistedCurrent.status != LibraryRequestStatus.PENDING) {
-            return@synchronized LibraryRequestActionResult(false, "Bu talep daha önce sonuçlandırılmış.")
+            return LibraryRequestActionResult(false, "Bu talep daha önce sonuçlandırılmış.")
         }
 
         val currentBooks = LibraryPersistenceHelper.loadBooks(context, classId)
@@ -525,7 +520,7 @@ object LibraryRequestPersistenceHelper {
                     ?: findMatchingLibraryBook(currentBooks, request.bookName)
 
                 if (targetBook == null) {
-                    return@synchronized LibraryRequestActionResult(
+                    return LibraryRequestActionResult(
                         false,
                         "İlgili kitap kütüphanede bulunamadı. Kitap silinmiş olabilir; talebi reddedebilirsiniz."
                     )
@@ -575,13 +570,9 @@ object LibraryRequestPersistenceHelper {
         classId: String,
         request: LibraryBookRequest,
         reason: String = ""
-    ): LibraryRequestActionResult = synchronized(actionLock) {
+    ): LibraryRequestActionResult {
         if (request.status != LibraryRequestStatus.PENDING) {
-            return@synchronized LibraryRequestActionResult(false, "Bu talep daha önce sonuçlandırılmış.")
-        }
-        val persistedCurrent = loadRequests(context, classId).firstOrNull { it.id == request.id }
-        if (persistedCurrent != null && persistedCurrent.status != LibraryRequestStatus.PENDING) {
-            return@synchronized LibraryRequestActionResult(false, "Bu talep daha önce sonuçlandırılmış.")
+            return LibraryRequestActionResult(false, "Bu talep daha önce sonuçlandırılmış.")
         }
         val teacherUid = try { Firebase.auth.currentUser?.uid ?: "" } catch (_: Throwable) { "" }
         val updatedReq = request.copy(
@@ -591,7 +582,7 @@ object LibraryRequestPersistenceHelper {
             reviewedByTeacherUid = teacherUid
         )
         persistUpdatedRequest(context, classId, updatedReq)
-        LibraryRequestActionResult(
+        return LibraryRequestActionResult(
             success = true,
             message = "Talep reddedildi ve veliye bilgi iletildi.",
             request = updatedReq
@@ -659,36 +650,37 @@ object LibraryRequestPersistenceHelper {
 
     private fun uploadRequestToFirestore(context: Context, classId: String, request: LibraryBookRequest) {
         if (classId.isBlank() || classId == "default") return
-        try {
-            val db = getFirestore(context) ?: return
-            val data = hashMapOf<String, Any?>(
-                "id" to request.id,
-                "classId" to classId,
-                "studentId" to request.studentId,
-                "studentName" to request.studentName,
-                "studentNumber" to request.studentNumber,
-                "parentEmail" to request.parentEmail,
-                "parentName" to request.parentName,
-                "requestType" to request.requestType.name,
-                "status" to request.status.name,
-                "existingBookId" to request.existingBookId,
-                "bookName" to request.bookName,
-                "author" to request.author,
-                "pageCount" to request.pageCount,
-                "startDate" to request.startDate,
-                "endDate" to request.endDate,
-                "earnedStarsPreview" to request.earnedStarsPreview,
-                "rejectionReason" to request.rejectionReason,
-                "createdAt" to request.createdAt,
-                "reviewedAt" to request.reviewedAt,
-                "reviewedByTeacherUid" to request.reviewedByTeacherUid
-            )
-            // Non-blocking Firestore SDK write: yerel önbelleği anında günceller, snapshot yarışını önler.
-            db.collection("classrooms").document(classId)
-                .collection(COLLECTION_NAME).document(request.id)
-                .set(data, SetOptions.merge())
-        } catch (e: Exception) {
-            Log.e(TAG, "Error uploading library request ${request.id} to Firestore", e)
+        syncScope.launch {
+            try {
+                val db = getFirestore(context) ?: return@launch
+                val data = hashMapOf<String, Any?>(
+                    "id" to request.id,
+                    "classId" to classId,
+                    "studentId" to request.studentId,
+                    "studentName" to request.studentName,
+                    "studentNumber" to request.studentNumber,
+                    "parentEmail" to request.parentEmail,
+                    "parentName" to request.parentName,
+                    "requestType" to request.requestType.name,
+                    "status" to request.status.name,
+                    "existingBookId" to request.existingBookId,
+                    "bookName" to request.bookName,
+                    "author" to request.author,
+                    "pageCount" to request.pageCount,
+                    "startDate" to request.startDate,
+                    "endDate" to request.endDate,
+                    "earnedStarsPreview" to request.earnedStarsPreview,
+                    "rejectionReason" to request.rejectionReason,
+                    "createdAt" to request.createdAt,
+                    "reviewedAt" to request.reviewedAt,
+                    "reviewedByTeacherUid" to request.reviewedByTeacherUid
+                )
+                db.collection("classrooms").document(classId)
+                    .collection(COLLECTION_NAME).document(request.id)
+                    .set(data, SetOptions.merge())
+            } catch (e: Exception) {
+                Log.e(TAG, "Error uploading library request ${request.id} to Firestore", e)
+            }
         }
     }
 
@@ -811,37 +803,6 @@ object LibraryRequestPersistenceHelper {
                 FirestoreQuotaGuard.recordQuotaExceeded("library_requests_once:$classId")
             }
             Log.e(TAG, "Error fetching library requests once for $classId", e)
-            emptyList()
-        }
-    }
-
-    /**
-     * Veli rolünün arka plan bildirim taramasında yalnızca bağlı öğrencilerin kitaplık taleplerini çeker.
-     */
-    suspend fun fetchFirestoreRequestsForStudentsOnce(
-        db: FirebaseFirestore,
-        classId: String,
-        studentIds: Collection<String>
-    ): List<LibraryBookRequest> {
-        if (classId.isBlank() || classId == "default") return emptyList()
-        val cleanIds = studentIds.map { it.trim() }.filter { it.isNotBlank() }.distinct().sorted()
-        if (cleanIds.isEmpty() || cleanIds.size > 10) {
-            return fetchFirestoreRequestsOnce(db, classId, maxLimit = 15L)
-        }
-        return try {
-            val snap = db.collection("classrooms").document(classId)
-                .collection(COLLECTION_NAME)
-                .whereIn("studentId", cleanIds)
-                .get()
-                .await()
-            snap.documents.mapNotNull { parseDocument(it, classId) }
-                .distinctBy { it.id }
-                .sortedByDescending { it.createdAt }
-        } catch (e: Exception) {
-            if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
-                FirestoreQuotaGuard.recordQuotaExceeded("library_requests_students_once:$classId")
-            }
-            Log.e(TAG, "Error fetching scoped library requests once for $classId", e)
             emptyList()
         }
     }

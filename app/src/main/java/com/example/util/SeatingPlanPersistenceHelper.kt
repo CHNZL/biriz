@@ -299,16 +299,10 @@ object SeatingPlanPersistenceHelper {
                                 }
                                 return@addSnapshotListener
                             }
-                            val isLocalParentRole = appCtx
-                                .getSharedPreferences("biriz_app_settings", Context.MODE_PRIVATE)
-                                .getString("key_saved_role", "")
-                                ?.equals(com.example.data.model.UserRole.PARENT.code, ignoreCase = true) == true
                             if (!snapshot.exists()) {
-                                if (!snapshot.metadata.isFromCache && !isLocalParentRole) {
-                                    val localPlan = loadActivePlan(appCtx, classId)
-                                    if (localPlan != null && localPlan.assignments.isNotEmpty()) {
-                                        saveActivePlan(appCtx, classId, localPlan)
-                                    }
+                                val localPlan = loadActivePlan(appCtx, classId)
+                                if (localPlan != null && localPlan.assignments.isNotEmpty()) {
+                                    saveActivePlan(appCtx, classId, localPlan)
                                 }
                                 return@addSnapshotListener
                             }
@@ -334,7 +328,7 @@ object SeatingPlanPersistenceHelper {
                                         .apply()
                                     val updatedAtMs = snapshot.getTimestamp("updatedAt")?.toDate()?.time ?: 0L
                                     dispatch(state to updatedAtMs)
-                                } else if (!snapshot.metadata.isFromCache && !isLocalParentRole) {
+                                } else {
                                     val localPlan = loadActivePlan(appCtx, classId)
                                     if (localPlan != null && localPlan.assignments.isNotEmpty()) {
                                         saveActivePlan(appCtx, classId, localPlan)

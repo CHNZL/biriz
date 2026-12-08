@@ -29,13 +29,12 @@ object FirestoreListenerHub {
      * uygulama arka plana atıldığında [BACKGROUND_IDLE_CLOSE_MS] sonunda otomatik kapanır.
      */
     const val DEFAULT_SCREEN_KEEP_ALIVE_MS = 10L * 60_000L
-    const val BACKGROUND_IDLE_CLOSE_MS = 45_000L
+    const val BACKGROUND_IDLE_CLOSE_MS = 10L * 60_000L
 
     private class SharedChannel<T>(
         val key: String
     ) {
         var upstream: ListenerRegistration? = null
-        var isCreatingUpstream: Boolean = false
         var hasLatest: Boolean = false
         var latestValue: T? = null
         var keepAliveMs: Long = 0L
@@ -131,8 +130,7 @@ object FirestoreListenerHub {
             }
 
             channel.subscribers[token] = onUpdate
-            if (channel.upstream == null && !channel.isCreatingUpstream) {
-                channel.isCreatingUpstream = true
+            if (channel.upstream == null) {
                 needsUpstream = true
             } else if (channel.hasLatest) {
                 hasCached = true
@@ -160,7 +158,6 @@ object FirestoreListenerHub {
                 synchronized(lock) {
                     val channel = channels[key] as? SharedChannel<T>
                     if (channel != null) {
-                        channel.isCreatingUpstream = false
                         channel.subscribers.remove(token)
                         if (channel.subscribers.isEmpty() && channel.upstream == null) {
                             channel.pendingClose?.cancel(false)
@@ -175,16 +172,8 @@ object FirestoreListenerHub {
             var shouldCloseImmediately = false
             synchronized(lock) {
                 val channel = channels[key] as? SharedChannel<T>
-                if (channel != null) {
-                    channel.isCreatingUpstream = false
-                }
                 if (channel == null || channel.subscribers.isEmpty()) {
                     shouldCloseImmediately = true
-                    if (channel != null && channel.upstream == null) {
-                        channel.pendingClose?.cancel(false)
-                        channel.pendingClose = null
-                        channels.remove(key)
-                    }
                 } else if (channel.upstream == null) {
                     channel.upstream = upstreamReg
                 } else {
@@ -234,12 +223,11 @@ object FirestoreListenerHub {
                         // Uygulama açıkken sekme geçişlerinde dinleyiciyi sıcak tut (0 ek okuma)
                         channel.pendingClose = null
                     } else {
-                        val effectiveBgDelayMs = delayMs.coerceAtMost(BACKGROUND_IDLE_CLOSE_MS)
                         channel.pendingClose = keepAliveExecutor.schedule({
                             closeChannelIfStillIdle(key)
-                        }, effectiveBgDelayMs, TimeUnit.MILLISECONDS)
+                        }, delayMs, TimeUnit.MILLISECONDS)
                     }
-                } else if (!channel.isCreatingUpstream) {
+                } else {
                     channel.pendingClose?.cancel(false)
                     channel.pendingClose = null
                     channels.remove(key)

@@ -155,18 +155,12 @@ object LuckyStudentPersistenceHelper {
         val appCtx = context.applicationContext ?: context
         return FirestoreListenerHub.subscribe(
             key = "lucky:$classId",
-            keepAliveMs = FirestoreListenerHub.DEFAULT_SCREEN_KEEP_ALIVE_MS,
             createUpstream = { dispatch ->
                 try {
                     db.collection("classrooms").document(classId)
                         .collection("lucky_student").document("current")
                         .addSnapshotListener { snapshot, error ->
-                            if (error != null || snapshot == null) {
-                                if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
-                                    FirestoreQuotaGuard.recordQuotaExceeded("lucky:$classId")
-                                }
-                                return@addSnapshotListener
-                            }
+                            if (error != null || snapshot == null) return@addSnapshotListener
                             if (!snapshot.exists()) {
                                 val local = loadState(appCtx, classId)
                                 if (local != null && (local.drawnStudentIds.isNotEmpty() || local.excludedStudentIds.isNotEmpty())) {

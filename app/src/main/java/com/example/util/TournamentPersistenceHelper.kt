@@ -112,7 +112,7 @@ object TournamentPersistenceHelper {
             }
 
             // Tamamlanmış turnuvalarda podyum derecelerinin doğruluğunu otomatik kontrol et ve onar
-            val repairedTournaments = mutableListOf<Tournament>()
+            var hasPodiumRepair = false
             for (idx in list.indices) {
                 val t = list[idx]
                 if (t.status == TournamentStatus.TAMAMLANDI) {
@@ -138,7 +138,7 @@ object TournamentPersistenceHelper {
                                 starRewards = t.starRewards.copy(distributed = true)
                             )
                             list[idx] = corrected
-                            repairedTournaments.add(corrected)
+                            hasPodiumRepair = true
                             if (corrected.starRewards.enabled) {
                                 distributeTournamentStars(context, classId, corrected, forceUpdate = true)
                             }
@@ -146,8 +146,8 @@ object TournamentPersistenceHelper {
                     }
                 }
             }
-            if (repairedTournaments.isNotEmpty()) {
-                saveTournamentsDelta(context, classId, list, repairedTournaments)
+            if (hasPodiumRepair) {
+                saveTournaments(context, classId, list)
             }
 
             list.filter { it.id.isNotBlank() && it.name.isNotBlank() }.sortedByDescending { it.createdAt }
@@ -176,28 +176,13 @@ object TournamentPersistenceHelper {
     }
 
     fun saveTournaments(context: Context, classId: String, tournaments: List<Tournament>) {
-        saveTournamentsDelta(context, classId, tournaments, tournaments)
-    }
-
-    /**
-     * Tüm turnuva listesini yerelde güncelleyip Firestore'a yalnızca değişen/eklenen turnuva
-     * belgelerini yazar (her maç kaydında geçmiş tüm turnuvaları yeniden yazmayı önler).
-     */
-    fun saveTournamentsDelta(
-        context: Context,
-        classId: String,
-        allTournaments: List<Tournament>,
-        changedTournaments: List<Tournament>
-    ) {
-        saveTournamentsToLocalPrefsOnly(context, classId, allTournaments)
+        saveTournamentsToLocalPrefsOnly(context, classId, tournaments)
         try {
             SmartBoardHelper.notifyDataChanged(context, classId)
         } catch (_: Exception) {}
 
-        if (changedTournaments.isNotEmpty()) {
-            syncScope.launch {
-                uploadTournamentsToFirestore(context, classId, changedTournaments)
-            }
+        syncScope.launch {
+            uploadTournamentsToFirestore(context, classId, tournaments)
         }
     }
 
@@ -248,28 +233,13 @@ object TournamentPersistenceHelper {
     }
 
     fun saveMatches(context: Context, tournamentId: String, matches: List<TournamentMatch>) {
-        saveMatchesDelta(context, tournamentId, matches, matches)
-    }
-
-    /**
-     * Tüm fikstürü yerelde güncelleyip Firestore'a yalnızca gerçekten değişen/eklenen maç
-     * belgelerini yazar (tek skor girişinde 30-60 maçın tamamını yeniden yazmayı engeller).
-     */
-    fun saveMatchesDelta(
-        context: Context,
-        tournamentId: String,
-        allMatches: List<TournamentMatch>,
-        changedMatches: List<TournamentMatch>
-    ) {
-        saveMatchesToLocalPrefsOnly(context, tournamentId, allMatches)
+        saveMatchesToLocalPrefsOnly(context, tournamentId, matches)
         try {
             SmartBoardHelper.notifyDataChanged(context, "")
         } catch (_: Exception) {}
 
-        if (changedMatches.isNotEmpty()) {
-            syncScope.launch {
-                uploadMatchesToFirestore(context, tournamentId, changedMatches)
-            }
+        syncScope.launch {
+            uploadMatchesToFirestore(context, tournamentId, matches)
         }
     }
 
@@ -284,7 +254,7 @@ object TournamentPersistenceHelper {
     ): Tournament {
         val currentTournaments = loadTournaments(context, classRoomId).toMutableList()
         currentTournaments.add(0, tournament)
-        saveTournamentsDelta(context, classRoomId, currentTournaments, listOf(tournament))
+        saveTournaments(context, classRoomId, currentTournaments)
 
         val isDouble = tournament.matchType == TournamentMatchType.CIFT_MAC
 
@@ -345,8 +315,7 @@ object TournamentPersistenceHelper {
         val tIdx = tournaments.indexOfFirst { it.id == tournamentId }
         val tournament = if (tIdx != -1) tournaments[tIdx] else return Pair(Tournament(classRoomId = classRoomId, name = ""), emptyList())
 
-        val originalMatchesById = loadMatches(context, tournamentId).associateBy { it.id }
-        val currentMatches = originalMatchesById.values.toMutableList()
+        val currentMatches = loadMatches(context, tournamentId).toMutableList()
         val mIdx = currentMatches.indexOfFirst { it.id == matchId }
         if (mIdx == -1) return Pair(tournament, currentMatches)
 
@@ -381,11 +350,7 @@ object TournamentPersistenceHelper {
             )
         }
 
-        val changedMatches = refreshedMatches.filter { candidate ->
-            val prev = originalMatchesById[candidate.id]
-            prev == null || prev != candidate
-        }
-        saveMatchesDelta(context, tournamentId, refreshedMatches, changedMatches)
+        saveMatches(context, tournamentId, refreshedMatches)
 
         // 3. Turnuva Tamamlandı mı?
         val allFinished = refreshedMatches.isNotEmpty() && refreshedMatches.all { it.status == "completed" }
@@ -421,7 +386,7 @@ object TournamentPersistenceHelper {
         }
 
         tournaments[tIdx] = updatedTournament
-        saveTournamentsDelta(context, classRoomId, tournaments, listOf(updatedTournament))
+        saveTournaments(context, classRoomId, tournaments)
 
         return Pair(updatedTournament, refreshedMatches)
     }
@@ -473,7 +438,7 @@ object TournamentPersistenceHelper {
         )
 
         val updatedMatches = currentMatches + knockoutMatches
-        saveMatchesDelta(context, tournamentId, updatedMatches, knockoutMatches)
+        saveMatches(context, tournamentId, updatedMatches)
         return updatedMatches
     }
 
@@ -980,31 +945,14 @@ object TournamentPersistenceHelper {
                                         invalidDocIds.add(doc.id)
                                     }
                                 }
-                                val isFromCache = snapshot.metadata.isFromCache
-                                val isLocalParentRole = appCtx
-                                    .getSharedPreferences("biriz_app_settings", Context.MODE_PRIVATE)
-                                    .getString("key_saved_role", "")
-                                    ?.equals(com.example.data.model.UserRole.PARENT.code, ignoreCase = true) == true
-
-                                if (invalidDocIds.isNotEmpty() && !isFromCache && !isLocalParentRole) {
+                                if (invalidDocIds.isNotEmpty()) {
                                     deleteTournamentDocsFromFirestore(appCtx, classId, invalidDocIds)
                                 }
 
                                 val sorted = list.distinctBy { it.id }.sortedByDescending { it.createdAt }
-                                if (isFromCache && sorted.isEmpty()) {
-                                    val localCached = loadTournaments(appCtx, classId)
-                                    if (localCached.isNotEmpty()) {
-                                        dispatch(localCached)
-                                        return@addSnapshotListener
-                                    }
-                                }
-                                // Firestore SSOT: Sunucu onaylıysa yerel önbelleği güncelle ve yalnızca öğretmen tarafında temizlik çalıştır
-                                if (!isFromCache || sorted.isNotEmpty()) {
-                                    saveTournamentsToLocalPrefsOnly(appCtx, classId, sorted)
-                                }
-                                if (!isFromCache && !isLocalParentRole) {
-                                    cleanupStaleAndOrphanedTournamentData(appCtx, classId)
-                                }
+                                // Firestore SSOT: Boş olsa bile yerel önbelleği Firestore ile birebir eşitle (sıfırlanan turnuvaları geri yükleme!)
+                                saveTournamentsToLocalPrefsOnly(appCtx, classId, sorted)
+                                cleanupStaleAndOrphanedTournamentData(appCtx, classId)
                                 dispatch(sorted)
                             } catch (e: Exception) {
                                 Log.e(TAG, "Error in observeFirestoreTournaments", e)

@@ -1,42 +1,21 @@
-# BİRİZ R8 / ProGuard Koruma Kuralları
-# Kullanılmayan ikonları, kütüphane sınıflarını ve kaynakları güvenle ayıklarken
-# çalışma zamanı refleksiyon / JNI / Firebase / WebRTC / WorkManager çağrılarını korur.
+# Add project specific ProGuard rules here.
+# You can control the set of applied configuration files using the
+# proguardFiles setting in build.gradle.
+#
+# For more details, see
+#   http://developer.android.com/guide/developing/tools/proguard.html
 
--keepattributes SourceFile,LineNumberTable,*Annotation*,Signature,InnerClasses,EnclosingMethod
+# If your project uses WebView with JS, uncomment the following
+# and specify the fully qualified class name to the JavaScript interface
+# class:
+#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
+#   public *;
+#}
 
-# Uygulama veri modelleri ve enum sabitleri (Firestore / JSON / durum serileştirme güvenliği)
--keep class com.example.data.model.** { *; }
--keepclassmembers enum com.example.** {
-    public static **[] values();
-    public static ** valueOf(java.lang.String);
-}
+# Uncomment this to preserve the line number information for
+# debugging stack traces.
+#-keepattributes SourceFile,LineNumberTable
 
-# Android bileşenleri (Activity, Service, Receiver, Worker)
--keep class com.example.MainActivity { *; }
--keep class com.example.util.AppUpdateDownloadService { *; }
--keep class com.example.util.SmartBoardScreenCastService { *; }
--keep class com.example.util.BirizFirebaseMessagingService { *; }
--keep class com.example.util.AppUpdateInstallReceiver { *; }
--keep class * extends androidx.work.ListenableWorker { *; }
-
-# WebRTC (Akıllı Tahta canlı ekran yansıtma JNI çağrıları)
--keep class org.webrtc.** { *; }
--keep class io.getstream.webrtc.** { *; }
--dontwarn org.webrtc.**
--dontwarn io.getstream.webrtc.**
-
-# Firebase, Google Identity & Credential Manager
--keep class com.google.firebase.** { *; }
--keep class com.google.android.libraries.identity.googleid.** { *; }
--keep class androidx.credentials.** { *; }
-
-# ML Kit OCR & CameraX
--keep class com.google.mlkit.** { *; }
--dontwarn com.google.mlkit.**
-
-# OkHttp & Kotlin Coroutines opsiyonel JVM referansları
--dontwarn okhttp3.**
--dontwarn okio.**
--dontwarn org.conscrypt.**
--dontwarn org.openjsse.**
--dontwarn org.bouncycastle.**
+# If you keep the line number information, uncomment this to
+# hide the original source file name.
+#-renamesourcefileattribute SourceFile

@@ -42,13 +42,6 @@ class BirizFirebaseMessagingService : FirebaseMessagingService() {
                             "fcmUpdatedAt" to FieldValue.serverTimestamp()
                         )
                     )
-                    .addOnSuccessListener {
-                        applicationContext.getSharedPreferences("biriz_fcm_sync_prefs", MODE_PRIVATE)
-                            .edit()
-                            .putString("last_synced_sig", "${uid.trim()}|${token.trim()}")
-                            .putLong("last_synced_at", System.currentTimeMillis())
-                            .apply()
-                    }
             } catch (e: Exception) {
                 Log.w("BirizFCM", "Skipped saving refreshed FCM token: ${e.message}")
             }

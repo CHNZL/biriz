@@ -48,7 +48,6 @@ import com.example.data.model.DailyQuizSubmission
 import com.example.data.model.StarCategory
 import com.example.data.model.Student
 import com.example.ui.components.DailyQuizDatePickerCard
-import com.example.ui.components.DailyQuizStartDateFilterBar
 import com.example.util.DailyQuizAnalyticsHelper
 import com.example.util.DailyQuizPersistenceHelper
 import kotlinx.coroutines.launch
@@ -102,38 +101,6 @@ fun TeacherDailyQuizSubScreen(
     var selectedReportQuizId by remember { mutableStateOf<String?>(null) }
     var selectedStudentMastery by remember { mutableStateOf<DailyQuizAnalyticsHelper.StudentMasterySummary?>(null) }
 
-    val todayKey = DailyQuizAnalyticsHelper.todayDateKey()
-    val startDateOptions = remember(quizzes, todayKey) {
-        DailyQuizAnalyticsHelper.collectStartDateOptions(quizzes, todayKey)
-    }
-    var selectedStartDateKey by remember(classId) {
-        mutableStateOf(
-            DailyQuizAnalyticsHelper.resolveDefaultTeacherStartDateKey(
-                options = DailyQuizAnalyticsHelper.collectStartDateOptions(quizzes, todayKey),
-                quizzes = quizzes,
-                todayKey = todayKey
-            )
-        )
-    }
-    var hasUserSelectedDateFilter by remember(classId) { mutableStateOf(false) }
-
-    LaunchedEffect(startDateOptions, todayKey) {
-        val availableKeys = startDateOptions.map { it.dateKey }.toSet()
-        if (!hasUserSelectedDateFilter) {
-            selectedStartDateKey = DailyQuizAnalyticsHelper.resolveDefaultTeacherStartDateKey(
-                options = startDateOptions,
-                quizzes = quizzes,
-                todayKey = todayKey
-            )
-        } else if (selectedStartDateKey != null && selectedStartDateKey !in availableKeys) {
-            selectedStartDateKey = DailyQuizAnalyticsHelper.resolveDefaultTeacherStartDateKey(
-                options = startDateOptions,
-                quizzes = quizzes,
-                todayKey = todayKey
-            )
-        }
-    }
-
     // Tam ekran soru düzenleyici açıksa onu göster
     if (isEditorOpen) {
         val currentSolvedCount = editorQuiz?.let { eq -> submissions.count { it.quizId == eq.id } } ?: 0
@@ -149,10 +116,6 @@ fun TeacherDailyQuizSubScreen(
             },
             onSave = { savedQuiz, pendingAssets ->
                 quizzes = DailyQuizPersistenceHelper.saveQuiz(context, classId, savedQuiz, pendingAssets)
-                if (selectedStartDateKey != null && savedQuiz.publishDateKey.trim().length == 10) {
-                    selectedStartDateKey = savedQuiz.publishDateKey.trim()
-                    hasUserSelectedDateFilter = true
-                }
                 isEditorOpen = false
                 editorQuiz = null
                 val status = DailyQuizAnalyticsHelper.getQuizLifecycleStatus(savedQuiz)
@@ -234,12 +197,6 @@ fun TeacherDailyQuizSubScreen(
                 quizzes = quizzes,
                 submissions = submissions,
                 totalStudents = students.size,
-                startDateOptions = startDateOptions,
-                selectedStartDateKey = selectedStartDateKey,
-                onSelectStartDateKey = { picked ->
-                    selectedStartDateKey = picked
-                    hasUserSelectedDateFilter = true
-                },
                 isDarkTheme = isDarkTheme,
                 isRefreshing = isRefreshing,
                 onRefresh = {
@@ -357,10 +314,6 @@ fun TeacherDailyQuizSubScreen(
                     publishDateKey = newStart,
                     endDateKey = newEnd
                 )
-                if (selectedStartDateKey != null && newStart.trim().length == 10) {
-                    selectedStartDateKey = newStart.trim()
-                    hasUserSelectedDateFilter = true
-                }
                 deadlineEditQuiz = null
                 val rangeStr = DailyQuizAnalyticsHelper.formatDateRangeForDisplay(newStart, newEnd)
                 Toast.makeText(
@@ -388,9 +341,6 @@ private fun TeacherQuizListSection(
     quizzes: List<DailyQuiz>,
     submissions: List<DailyQuizSubmission>,
     totalStudents: Int,
-    startDateOptions: List<DailyQuizAnalyticsHelper.QuizStartDateOption>,
-    selectedStartDateKey: String?,
-    onSelectStartDateKey: (String?) -> Unit,
     isDarkTheme: Boolean,
     isRefreshing: Boolean,
     onRefresh: () -> Unit,
@@ -406,19 +356,6 @@ private fun TeacherQuizListSection(
     val textPrimary = if (isDarkTheme) Color.White else Color(0xFF0F172A)
     val textSecondary = if (isDarkTheme) Color(0xFF94A3B8) else Color(0xFF64748B)
     val todayKey = DailyQuizAnalyticsHelper.todayDateKey()
-
-    val filteredQuizzes = remember(quizzes, selectedStartDateKey) {
-        if (selectedStartDateKey == null) quizzes
-        else quizzes.filter { it.publishDateKey.trim() == selectedStartDateKey }
-    }
-    val otherActiveMultiDayCount = remember(quizzes, selectedStartDateKey, todayKey) {
-        if (selectedStartDateKey == null) 0
-        else quizzes.count {
-            it.publishDateKey.trim() != selectedStartDateKey &&
-                DailyQuizAnalyticsHelper.getQuizLifecycleStatus(it, todayKey) ==
-                DailyQuizAnalyticsHelper.QuizLifecycleStatus.ACTIVE_TODAY
-        }
-    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -505,67 +442,7 @@ private fun TeacherQuizListSection(
                 }
             }
         } else {
-            if (startDateOptions.isNotEmpty()) {
-                item(key = "teacher_start_date_filter_bar") {
-                    DailyQuizStartDateFilterBar(
-                        options = startDateOptions,
-                        totalQuizCount = quizzes.size,
-                        selectedDateKey = selectedStartDateKey,
-                        onSelectDateKey = onSelectStartDateKey,
-                        isDarkTheme = isDarkTheme,
-                        testTagPrefix = "teacher_daily_quiz_date_filter"
-                    )
-                }
-            }
-
-            if (otherActiveMultiDayCount > 0) {
-                item(key = "other_active_multiday_hint") {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = Color(0xFF10B981).copy(alpha = if (isDarkTheme) 0.16f else 0.10f),
-                        border = BorderStroke(1.dp, Color(0xFF10B981).copy(alpha = 0.35f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .testTag("other_active_multiday_quizzes_hint")
-                            .clickable { onSelectStartDateKey(null) }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                modifier = Modifier.weight(1f),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Star,
-                                    contentDescription = null,
-                                    tint = Color(0xFF10B981),
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = "Başka başlangıç günlerinden bugün hâlâ aktif $otherActiveMultiDayCount paket var",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (isDarkTheme) Color(0xFFA7F3D0) else Color(0xFF047857)
-                                )
-                            }
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "Tümünü Gör",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color(0xFF10B981)
-                            )
-                        }
-                    }
-                }
-            }
-
-            items(filteredQuizzes, key = { it.id }) { quiz ->
+            items(quizzes, key = { it.id }) { quiz ->
                 val status = DailyQuizAnalyticsHelper.getQuizLifecycleStatus(quiz, todayKey)
                 val statusColor = when (status) {
                     DailyQuizAnalyticsHelper.QuizLifecycleStatus.ACTIVE_TODAY -> Color(0xFF10B981)

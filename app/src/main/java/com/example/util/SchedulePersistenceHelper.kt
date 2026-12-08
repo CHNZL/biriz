@@ -314,18 +314,12 @@ object SchedulePersistenceHelper {
                                 return@addSnapshotListener
                             }
                             if (snapshot == null) return@addSnapshotListener
-                            val isLocalParentRole = appCtx
-                                .getSharedPreferences("biriz_app_settings", Context.MODE_PRIVATE)
-                                .getString("key_saved_role", "")
-                                ?.equals(com.example.data.model.UserRole.PARENT.code, ignoreCase = true) == true
                             if (!snapshot.exists()) {
-                                // Yalnızca öğretmen cihazında ve sunucu belgenin gerçekten olmadığını doğruladığında yükle
-                                if (!snapshot.metadata.isFromCache && !isLocalParentRole) {
-                                    val localConfig = loadScheduleConfig(appCtx, classId)
-                                    val localLessons = loadScheduleLessons(appCtx, classId)
-                                    if (localConfig != null || !localLessons.isNullOrEmpty()) {
-                                        uploadScheduleToFirestore(appCtx, classId, localConfig, localLessons)
-                                    }
+                                // Firestore'da henüz ders programı yoksa, bu cihazdaki mevcut yerel programı buluta yükle
+                                val localConfig = loadScheduleConfig(appCtx, classId)
+                                val localLessons = loadScheduleLessons(appCtx, classId)
+                                if (localConfig != null || !localLessons.isNullOrEmpty()) {
+                                    uploadScheduleToFirestore(appCtx, classId, localConfig, localLessons)
                                 }
                                 return@addSnapshotListener
                             }
@@ -339,7 +333,7 @@ object SchedulePersistenceHelper {
                                         .putString(KEY_CONFIG_PREFIX + classId, configJsonStr)
                                         .putString(KEY_CONFIG_PREFIX + "default", configJsonStr)
                                         .apply()
-                                } else if (!snapshot.metadata.isFromCache && !isLocalParentRole) {
+                                } else {
                                     val localConfig = loadScheduleConfig(appCtx, classId)
                                     if (localConfig != null) {
                                         uploadScheduleToFirestore(appCtx, classId, localConfig, null)
@@ -371,7 +365,7 @@ object SchedulePersistenceHelper {
                                             .putString(KEY_LESSONS_PREFIX + "default", lessonsJsonStr)
                                             .apply()
                                     }
-                                } else if (!snapshot.metadata.isFromCache && !isLocalParentRole) {
+                                } else {
                                     val localLessons = loadScheduleLessons(appCtx, classId)
                                     if (!localLessons.isNullOrEmpty()) {
                                         uploadScheduleToFirestore(appCtx, classId, null, localLessons)

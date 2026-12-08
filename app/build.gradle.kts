@@ -65,8 +65,7 @@ android {
   buildTypes {
     release {
       isCrunchPngs = false
-      isMinifyEnabled = true
-      isShrinkResources = true
+      isMinifyEnabled = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
@@ -80,13 +79,8 @@ android {
     create("distribute") {
       initWith(getByName("release"))
       isDebuggable = false
-      isMinifyEnabled = true
-      isShrinkResources = true
+      isMinifyEnabled = false
       isCrunchPngs = false
-      ndk {
-        abiFilters.clear()
-        abiFilters += listOf("arm64-v8a", "armeabi-v7a")
-      }
       signingConfig = signingConfigs.getByName("debugConfig")
       matchingFallbacks += listOf("release")
     }
@@ -102,7 +96,7 @@ android {
   testOptions { unitTests { isIncludeAndroidResources = true } }
   sourceSets {
     getByName("main") {
-      assets.srcDirs("src/main/assets")
+      assets.srcDirs("src/main/assets", "../public/assets/aistudio")
     }
   }
   dependenciesInfo {

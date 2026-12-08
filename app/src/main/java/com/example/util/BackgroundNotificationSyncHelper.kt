@@ -447,11 +447,7 @@ object BackgroundNotificationSyncHelper {
         }
         val clearMap = CommunicationPersistenceHelper.loadChatClearTimestamps(appCtx, classId, clearDocKey)
         val chatMessages = if (wantsMessages && !FirestoreQuotaGuard.isBackgroundCoolingDown()) {
-            if (role == UserRole.PARENT && linkedIds.isNotEmpty()) {
-                fetchChatMessagesForStudents(db, classId, linkedIds)
-            } else {
-                fetchChatMessages(db, classId)
-            }
+            fetchChatMessages(db, classId)
         } else {
             emptyList()
         }
@@ -459,11 +455,7 @@ object BackgroundNotificationSyncHelper {
         val generatedNotifications = mutableListOf<BirizNotification>()
 
         val libraryRequests = if (wantsLibrary && !FirestoreQuotaGuard.isBackgroundCoolingDown()) {
-            if (role == UserRole.PARENT && linkedIds.isNotEmpty()) {
-                LibraryRequestPersistenceHelper.fetchFirestoreRequestsForStudentsOnce(db, classId, linkedIds)
-            } else {
-                LibraryRequestPersistenceHelper.fetchFirestoreRequestsOnce(db, classId, maxLimit = 15L)
-            }
+            LibraryRequestPersistenceHelper.fetchFirestoreRequestsOnce(db, classId, maxLimit = 15L)
         } else {
             emptyList()
         }
@@ -902,52 +894,6 @@ object BackgroundNotificationSyncHelper {
         }
     }
 
-    private suspend fun fetchChatMessagesForStudents(
-        db: FirebaseFirestore,
-        classId: String,
-        linkedIds: Set<String>
-    ): List<ChatMessage> {
-        val cleanIds = linkedIds.map { it.trim() }.filter { it.isNotBlank() }.distinct().sorted()
-        if (cleanIds.isEmpty() || cleanIds.size > 10) {
-            return fetchChatMessages(db, classId)
-        }
-        return try {
-            val snap = db.collection("classrooms").document(classId).collection("messages")
-                .whereIn("studentId", cleanIds)
-                .get()
-                .await()
-            snap.documents.mapNotNull { doc ->
-                val raw = doc.getString("json") ?: return@mapNotNull null
-                try {
-                    val msg = CommunicationPersistenceHelper.parseChatMessageJson(JSONObject(raw))
-                    val serverStatus = doc.getString("status")?.let {
-                        try { MessageStatus.valueOf(it) } catch (_: Exception) { null }
-                    }
-                    val serverDeliveredAt = doc.getLong("deliveredAt")
-                    val serverReadAt = doc.getLong("readAt")
-                    val mergedStatus = when {
-                        serverStatus == MessageStatus.READ || msg.status == MessageStatus.READ -> MessageStatus.READ
-                        serverStatus == MessageStatus.DELIVERED || msg.status == MessageStatus.DELIVERED -> MessageStatus.DELIVERED
-                        else -> msg.status
-                    }
-                    msg.copy(
-                        status = mergedStatus,
-                        deliveredAt = serverDeliveredAt ?: msg.deliveredAt,
-                        readAt = serverReadAt ?: msg.readAt
-                    )
-                } catch (_: Exception) {
-                    null
-                }
-            }.filterNot { CommunicationPersistenceHelper.isSampleChatMessage(it) }
-                .sortedBy { it.timestamp }
-        } catch (e: Exception) {
-            if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
-                FirestoreQuotaGuard.recordQuotaExceeded("BgSync.scopedMessages")
-            }
-            emptyList()
-        }
-    }
-
     private suspend fun fetchBorrowedBooks(db: FirebaseFirestore, classId: String): List<Book> {
         return try {
             val snap = db.collection("classrooms").document(classId).collection("library_books")
@@ -1119,10 +1065,7 @@ object BackgroundNotificationSyncHelper {
                 }
             }
             Triple(cfg, lessons, updatedAt)
-        } catch (e: Exception) {
-            if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
-                FirestoreQuotaGuard.recordQuotaExceeded("BgSync.schedule")
-            }
+        } catch (_: Exception) {
             Triple(null, emptyList(), 0L)
         }
     }
@@ -1136,10 +1079,7 @@ object BackgroundNotificationSyncHelper {
             val state = SeatingPlanPersistenceHelper.deserializePlanState(JSONObject(seatsJson))
             val updatedAt = doc.getTimestamp("updatedAt")?.toDate()?.time ?: 0L
             state to updatedAt
-        } catch (e: Exception) {
-            if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
-                FirestoreQuotaGuard.recordQuotaExceeded("BgSync.seating")
-            }
+        } catch (_: Exception) {
             null to 0L
         }
     }
@@ -1153,10 +1093,7 @@ object BackgroundNotificationSyncHelper {
             val state = GroupMakerPersistenceHelper.deserializeState(JSONObject(groupsJson))
             val updatedAt = doc.getTimestamp("updatedAt")?.toDate()?.time ?: 0L
             state to updatedAt
-        } catch (e: Exception) {
-            if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
-                FirestoreQuotaGuard.recordQuotaExceeded("BgSync.groups")
-            }
+        } catch (_: Exception) {
             null to 0L
         }
     }

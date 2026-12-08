@@ -217,16 +217,10 @@ object GroupMakerPersistenceHelper {
                                 }
                                 return@addSnapshotListener
                             }
-                            val isLocalParentRole = appCtx
-                                .getSharedPreferences("biriz_app_settings", Context.MODE_PRIVATE)
-                                .getString("key_saved_role", "")
-                                ?.equals(com.example.data.model.UserRole.PARENT.code, ignoreCase = true) == true
                             if (!snapshot.exists()) {
-                                if (!snapshot.metadata.isFromCache && !isLocalParentRole) {
-                                    val local = loadState(appCtx, classId)
-                                    if (local != null && local.groups.isNotEmpty()) {
-                                        saveState(appCtx, classId, local)
-                                    }
+                                val local = loadState(appCtx, classId)
+                                if (local != null && local.groups.isNotEmpty()) {
+                                    saveState(appCtx, classId, local)
                                 }
                                 return@addSnapshotListener
                             }
@@ -241,7 +235,7 @@ object GroupMakerPersistenceHelper {
                                         .apply()
                                     val updatedAtMs = snapshot.getTimestamp("updatedAt")?.toDate()?.time ?: 0L
                                     dispatch(state to updatedAtMs)
-                                } else if (!snapshot.metadata.isFromCache && !isLocalParentRole) {
+                                } else {
                                     val local = loadState(appCtx, classId)
                                     if (local != null && local.groups.isNotEmpty()) {
                                         saveState(appCtx, classId, local)

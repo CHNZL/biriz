@@ -438,7 +438,7 @@ fun BirizApp(viewModel: BirizViewModel) {
                         DisposableEffect(classRoom.id) {
                             viewModel.syncLivePresenceSocket()
                             onDispose {
-                                viewModel.markTeacherOfflineIfFirestoreUsed()
+                                viewModel.updateTeacherPresence(isOnline = false)
                             }
                         }
 
@@ -615,7 +615,7 @@ fun BirizApp(viewModel: BirizViewModel) {
                     DisposableEffect(uiState.linkedParentStudentIds) {
                         viewModel.syncLivePresenceSocket()
                         onDispose {
-                            viewModel.markParentOfflineIfFirestoreUsed()
+                            viewModel.updateParentPresence(isOnline = false)
                         }
                     }
 

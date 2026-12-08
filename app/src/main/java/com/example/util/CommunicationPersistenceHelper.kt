@@ -21,8 +21,6 @@ import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import org.json.JSONArray
@@ -47,11 +45,6 @@ object CommunicationPersistenceHelper {
     private val deletedAnnouncementIdsByClass = ConcurrentHashMap<String, MutableSet<String>>()
     private val dispatchedReadMessageKeys: MutableSet<String> =
         java.util.Collections.synchronizedSet(mutableSetOf())
-    private val chatRecoveryAttemptedClasses: MutableSet<String> =
-        java.util.Collections.synchronizedSet(mutableSetOf())
-    private val notificationReadSyncDebounceJobs = ConcurrentHashMap<String, Job>()
-    private val lastSyncedNotificationReadState = ConcurrentHashMap<String, NotificationReadSyncState>()
-    private const val NOTIFICATION_READ_SYNC_DEBOUNCE_MS = 1_200L
     private const val LIVE_CHAT_WINDOW_LIMIT = 250L
 
     private fun getFirestore(context: Context): FirebaseFirestore? {
@@ -739,70 +732,8 @@ object CommunicationPersistenceHelper {
         }
     }
 
-    private fun parseChatMessageDocument(
-        doc: com.google.firebase.firestore.DocumentSnapshot
-    ): ChatMessage? {
-        val jsonStr = doc.getString("json")
-        if (jsonStr.isNullOrBlank()) return null
-        return try {
-            val msg = parseChatMessageJson(JSONObject(jsonStr))
-            val statusOverride = doc.getString("status")?.let {
-                try { MessageStatus.valueOf(it) } catch (_: Exception) { null }
-            }
-            val hiddenForTeacherOverride = doc.getBoolean("hiddenForTeacher")
-            val hiddenForParentsOverride = (doc.get("hiddenForParents") as? List<*>)
-                ?.mapNotNull { it?.toString() }
-            val deletedForEveryoneOverride = doc.getBoolean("isDeletedForEveryone")
-            val deliveredAtOverride = if (doc.contains("deliveredAt")) {
-                doc.getLong("deliveredAt")?.takeIf { it > 0L }
-            } else {
-                msg.deliveredAt
-            }
-            val readAtOverride = if (doc.contains("readAt")) {
-                doc.getLong("readAt")?.takeIf { it > 0L }
-            } else {
-                msg.readAt
-            }
-            val scheduledForOverride = if (doc.contains("scheduledFor")) {
-                doc.getLong("scheduledFor")?.takeIf { it > 0L }
-            } else {
-                msg.scheduledFor
-            }
-            val timestampOverride = doc.getLong("timestamp")?.takeIf { it > 0L } ?: msg.timestamp
-            val reactionsOverride = (doc.get("reactions") as? Map<*, *>)?.let { rawMap ->
-                rawMap.entries.mapNotNull { (k, v) ->
-                    val keyStr = k?.toString()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                    val valStr = v?.toString()?.trim().orEmpty()
-                    if (valStr.isNotBlank()) keyStr to valStr else null
-                }.toMap()
-            } ?: msg.reactions
-
-            val mergedHiddenParents = if (hiddenForParentsOverride != null) {
-                (msg.hiddenForParentEmails + hiddenForParentsOverride).distinct()
-            } else {
-                msg.hiddenForParentEmails
-            }
-            val resolvedDeleted = deletedForEveryoneOverride ?: msg.isDeletedForEveryone
-            val resolved = msg.copy(
-                timestamp = timestampOverride,
-                status = statusOverride ?: msg.status,
-                text = if (resolvedDeleted) "" else msg.text,
-                hiddenForTeacher = hiddenForTeacherOverride ?: msg.hiddenForTeacher,
-                hiddenForParentEmails = mergedHiddenParents,
-                isDeletedForEveryone = resolvedDeleted,
-                reactions = reactionsOverride,
-                deliveredAt = deliveredAtOverride,
-                readAt = readAtOverride,
-                scheduledFor = scheduledForOverride
-            )
-            if (!isSampleChatMessage(resolved)) resolved else null
-        } catch (_: Exception) {
-            null
-        }
-    }
-
     /**
-     * Firestore üzerinden sınıfa ait sohbet mesajlarını gerçek zamanlı dinler (Öğretmen görünümü).
+     * Firestore üzerinden sınıfa ait sohbet mesajlarını gerçek zamanlı dinler.
      * Veli öğretmenine, öğretmen veliye mesaj yazdığı anda ekranda anlık belirir.
      */
     fun observeFirestoreChatMessages(
@@ -833,23 +764,66 @@ object CommunicationPersistenceHelper {
                             try {
                                 val list = mutableListOf<ChatMessage>()
                                 for (doc in snapshot.documents) {
-                                    parseChatMessageDocument(doc)?.let { list.add(it) }
-                                }
-                                val isFromCache = snapshot.metadata.isFromCache
-                                if (isFromCache && list.isEmpty()) {
-                                    val localMessages = loadChatMessages(appCtx, classId, emptyList(), allowDefaultFallback = false)
-                                    if (localMessages.isNotEmpty()) {
-                                        dispatch(localMessages)
-                                        return@addSnapshotListener
+                                    val jsonStr = doc.getString("json")
+                                    if (!jsonStr.isNullOrBlank()) {
+                                        try {
+                                            val msg = parseChatMessageJson(JSONObject(jsonStr))
+                                            val statusOverride = doc.getString("status")?.let {
+                                                try { MessageStatus.valueOf(it) } catch (_: Exception) { null }
+                                            }
+                                            val hiddenForTeacherOverride = doc.getBoolean("hiddenForTeacher")
+                                            val hiddenForParentsOverride = (doc.get("hiddenForParents") as? List<*>)
+                                                ?.mapNotNull { it?.toString() }
+                                            val deletedForEveryoneOverride = doc.getBoolean("isDeletedForEveryone")
+                                            val deliveredAtOverride = if (doc.contains("deliveredAt")) {
+                                                doc.getLong("deliveredAt")?.takeIf { it > 0L }
+                                            } else {
+                                                msg.deliveredAt
+                                            }
+                                            val readAtOverride = if (doc.contains("readAt")) {
+                                                doc.getLong("readAt")?.takeIf { it > 0L }
+                                            } else {
+                                                msg.readAt
+                                            }
+                                            val scheduledForOverride = if (doc.contains("scheduledFor")) {
+                                                doc.getLong("scheduledFor")?.takeIf { it > 0L }
+                                            } else {
+                                                msg.scheduledFor
+                                            }
+                                            val timestampOverride = doc.getLong("timestamp")?.takeIf { it > 0L } ?: msg.timestamp
+                                            val reactionsOverride = (doc.get("reactions") as? Map<*, *>)?.let { rawMap ->
+                                                rawMap.entries.mapNotNull { (k, v) ->
+                                                    val keyStr = k?.toString()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                                                    val valStr = v?.toString()?.trim().orEmpty()
+                                                    if (valStr.isNotBlank()) keyStr to valStr else null
+                                                }.toMap()
+                                            } ?: msg.reactions
+
+                                            val mergedHiddenParents = if (hiddenForParentsOverride != null) {
+                                                (msg.hiddenForParentEmails + hiddenForParentsOverride).distinct()
+                                            } else {
+                                                msg.hiddenForParentEmails
+                                            }
+                                            val resolvedDeleted = deletedForEveryoneOverride ?: msg.isDeletedForEveryone
+                                            val resolved = msg.copy(
+                                                timestamp = timestampOverride,
+                                                status = statusOverride ?: msg.status,
+                                                text = if (resolvedDeleted) "" else msg.text,
+                                                hiddenForTeacher = hiddenForTeacherOverride ?: msg.hiddenForTeacher,
+                                                hiddenForParentEmails = mergedHiddenParents,
+                                                isDeletedForEveryone = resolvedDeleted,
+                                                reactions = reactionsOverride,
+                                                deliveredAt = deliveredAtOverride,
+                                                readAt = readAtOverride,
+                                                scheduledFor = scheduledForOverride
+                                            )
+                                            if (!isSampleChatMessage(resolved)) {
+                                                list.add(resolved)
+                                            }
+                                        } catch (_: Exception) {}
                                     }
                                 }
-                                val isLocalParentRole = appCtx
-                                    .getSharedPreferences("biriz_app_settings", Context.MODE_PRIVATE)
-                                    .getString("key_saved_role", "")
-                                    ?.equals(com.example.data.model.UserRole.PARENT.code, ignoreCase = true) == true
-                                if (list.isEmpty() && !isFromCache && !isLocalParentRole &&
-                                    chatRecoveryAttemptedClasses.add(classId)
-                                ) {
+                                if (list.isEmpty() && !snapshot.metadata.isFromCache) {
                                     val localMessages = loadChatMessages(appCtx, classId, emptyList(), allowDefaultFallback = false)
                                     if (localMessages.isNotEmpty()) {
                                         uploadChatMessagesBatchToFirestore(appCtx, classId, localMessages)
@@ -858,9 +832,7 @@ object CommunicationPersistenceHelper {
                                     }
                                 }
                                 list.sortBy { it.timestamp }
-                                if (!isFromCache || list.isNotEmpty()) {
-                                    saveChatMessagesLocal(appCtx, classId, list)
-                                }
+                                saveChatMessagesLocal(appCtx, classId, list)
                                 dispatch(list)
                             } catch (e: Exception) {
                                 Log.e(TAG, "Failed parsing chat messages snapshot", e)
@@ -868,67 +840,6 @@ object CommunicationPersistenceHelper {
                         }
                 } catch (e: Exception) {
                     Log.e(TAG, "Failed to register chat messages snapshot listener", e)
-                    null
-                }
-            },
-            onUpdate = onUpdate
-        )
-    }
-
-    /**
-     * Veli rolü için yalnızca kendi bağlı öğrencilerine ait sohbet mesajlarını gerçek zamanlı dinler.
-     * Tek alanlı yerleşik studentId indeksiyle tüm sınıfın 250 mesajını okumak ve diğer velilerin
-     * mesajlarında gereksiz fan-out okuma tüketmek yerine yalnızca kendi çocuğunun mesajlarını dinler.
-     */
-    fun observeFirestoreChatMessagesForStudents(
-        context: Context,
-        classId: String,
-        studentIds: Collection<String>,
-        onUpdate: (List<ChatMessage>) -> Unit
-    ): ListenerRegistration? {
-        if (classId.isBlank() || classId == "default") return null
-        val cleanIds = studentIds.map { it.trim() }.filter { it.isNotBlank() }.distinct().sorted()
-        if (cleanIds.isEmpty()) return null
-        if (cleanIds.size > 10) {
-            return observeFirestoreChatMessages(context, classId, onUpdate)
-        }
-        val db = getFirestore(context) ?: return null
-        val appCtx = context.applicationContext ?: context
-        val scopedKey = "messages_students:$classId:${cleanIds.joinToString(",")}"
-        val scopedSet = cleanIds.toSet()
-        return FirestoreListenerHub.subscribe(
-            key = scopedKey,
-            keepAliveMs = FirestoreListenerHub.DEFAULT_SCREEN_KEEP_ALIVE_MS,
-            createUpstream = { dispatch ->
-                try {
-                    db.collection("classrooms").document(classId)
-                        .collection("messages")
-                        .whereIn("studentId", cleanIds)
-                        .addSnapshotListener { snapshot, error ->
-                            if (error != null || snapshot == null) {
-                                if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
-                                    FirestoreQuotaGuard.recordQuotaExceeded(scopedKey)
-                                }
-                                if (error != null) Log.e(TAG, "Scoped chat messages snapshot error", error)
-                                return@addSnapshotListener
-                            }
-                            try {
-                                val scopedList = snapshot.documents
-                                    .mapNotNull { parseChatMessageDocument(it) }
-                                    .distinctBy { it.id }
-                                    .sortedBy { it.timestamp }
-                                val mergedLocal = (
-                                    loadChatMessages(appCtx, classId, emptyList(), allowDefaultFallback = false)
-                                        .filterNot { it.studentId in scopedSet } + scopedList
-                                    ).distinctBy { it.id }.sortedBy { it.timestamp }
-                                saveChatMessagesLocal(appCtx, classId, mergedLocal)
-                                dispatch(scopedList)
-                            } catch (e: Exception) {
-                                Log.e(TAG, "Failed parsing scoped chat messages snapshot", e)
-                            }
-                        }
-                } catch (e: Exception) {
-                    Log.e(TAG, "Failed to register scoped chat messages snapshot listener", e)
                     null
                 }
             },
@@ -1062,48 +973,33 @@ object CommunicationPersistenceHelper {
     ): ListenerRegistration? {
         if (classId.isBlank() || classId == "default") return null
         val db = getFirestore(context) ?: return null
-        val appCtx = context.applicationContext ?: context
-        val hubKey = "chat_clear_state:$classId:$viewerDocKey"
-        return FirestoreListenerHub.subscribe<Map<String, Long>>(
-            key = hubKey,
-            keepAliveMs = FirestoreListenerHub.DEFAULT_SCREEN_KEEP_ALIVE_MS,
-            createUpstream = { dispatch ->
-                try {
-                    db.collection("classrooms").document(classId)
-                        .collection("chat_clear_state").document(viewerDocKey)
-                        .addSnapshotListener { snapshot, error ->
-                            if (error != null) {
-                                if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
-                                    FirestoreQuotaGuard.recordQuotaExceeded(hubKey)
-                                }
-                                return@addSnapshotListener
-                            }
-                            if (snapshot == null || !snapshot.exists()) return@addSnapshotListener
-                            try {
-                                @Suppress("UNCHECKED_CAST")
-                                val remoteRaw = snapshot.get("clearedBeforeByKey") as? Map<*, *> ?: emptyMap<Any?, Any?>()
-                                val local = loadChatClearTimestamps(appCtx, classId, viewerDocKey)
-                                val merged = local.toMutableMap()
-                                remoteRaw.forEach { (k, v) ->
-                                    val keyStr = k?.toString()
-                                    val ts = (v as? Number)?.toLong()
-                                    if (!keyStr.isNullOrBlank() && ts != null) {
-                                        merged[keyStr] = maxOf(merged[keyStr] ?: 0L, ts)
-                                    }
-                                }
-                                saveChatClearTimestampsLocal(appCtx, classId, viewerDocKey, merged)
-                                dispatch(merged)
-                            } catch (e: Exception) {
-                                Log.e(TAG, "Failed parsing chat clear state snapshot", e)
+        return try {
+            db.collection("classrooms").document(classId)
+                .collection("chat_clear_state").document(viewerDocKey)
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null || snapshot == null || !snapshot.exists()) return@addSnapshotListener
+                    try {
+                        @Suppress("UNCHECKED_CAST")
+                        val remoteRaw = snapshot.get("clearedBeforeByKey") as? Map<*, *> ?: emptyMap<Any?, Any?>()
+                        val local = loadChatClearTimestamps(context, classId, viewerDocKey)
+                        val merged = local.toMutableMap()
+                        remoteRaw.forEach { (k, v) ->
+                            val keyStr = k?.toString()
+                            val ts = (v as? Number)?.toLong()
+                            if (!keyStr.isNullOrBlank() && ts != null) {
+                                merged[keyStr] = maxOf(merged[keyStr] ?: 0L, ts)
                             }
                         }
-                } catch (e: Exception) {
-                    Log.e(TAG, "Failed registering chat clear state listener", e)
-                    null
+                        saveChatClearTimestampsLocal(context, classId, viewerDocKey, merged)
+                        onUpdate(merged)
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Failed parsing chat clear state snapshot", e)
+                    }
                 }
-            },
-            onUpdate = onUpdate
-        )
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed registering chat clear state listener", e)
+            null
+        }
     }
 
     fun loadNotifiedMessageIds(context: Context, classId: String): Set<String> {
@@ -1223,17 +1119,8 @@ object CommunicationPersistenceHelper {
         val safeViewer = viewerDocKey.ifBlank { "default" }
         saveNotificationReadSyncStateLocal(context, classId, safeViewer, state)
         if (classId.isBlank() || classId == "default") return
-        val syncKey = "$classId|$safeViewer"
-        if (lastSyncedNotificationReadState[syncKey] == state) return
         val db = getFirestore(context) ?: return
-        val appCtx = context.applicationContext ?: context
-
-        // Ardışık hızlı bildirim tıklamalarında çakışan Firestore transaction fırtınasını önle
-        notificationReadSyncDebounceJobs[syncKey]?.cancel()
-        notificationReadSyncDebounceJobs[syncKey] = syncScope.launch {
-            delay(NOTIFICATION_READ_SYNC_DEBOUNCE_MS)
-            if (FirestoreQuotaGuard.isForegroundCoolingDown()) return@launch
-            if (lastSyncedNotificationReadState[syncKey] == state) return@launch
+        syncScope.launch {
             val docRef = db.collection("classrooms").document(classId)
                 .collection("notification_read_state").document(safeViewer)
             try {
@@ -1245,20 +1132,11 @@ object CommunicationPersistenceHelper {
                         NotificationReadSyncState()
                     }
                     val merged = NotificationLifecycleHelper.mergeReadSyncState(state, remote)
-                    if (existingSnap.exists() && merged == remote) {
-                        return@runTransaction merged
-                    }
                     tx.set(docRef, buildNotificationReadSyncPayload(merged), SetOptions.merge())
                     merged
                 }.await()
-                lastSyncedNotificationReadState[syncKey] = finalMerged
-                saveNotificationReadSyncStateLocal(appCtx, classId, safeViewer, finalMerged)
+                saveNotificationReadSyncStateLocal(context, classId, safeViewer, finalMerged)
             } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
-                    FirestoreQuotaGuard.recordQuotaExceeded("Communication.updateNotificationReadSyncState")
-                    return@launch
-                }
                 // Çevrimdışıysa Firestore yerel kuyruğuna yazarak yeniden bağlantıda eşitlenmesini sağla
                 try {
                     docRef.set(buildNotificationReadSyncPayload(state), SetOptions.merge())
@@ -1287,7 +1165,6 @@ object CommunicationPersistenceHelper {
                 false to local
             } else {
                 val remote = parseNotificationReadSyncDoc(doc.data)
-                lastSyncedNotificationReadState["$classId|$safeViewer"] = remote
                 val merged = NotificationLifecycleHelper.mergeReadSyncState(local, remote)
                 saveNotificationReadSyncStateLocal(context, classId, safeViewer, merged)
                 true to merged
@@ -1307,51 +1184,31 @@ object CommunicationPersistenceHelper {
         val safeViewer = viewerDocKey.ifBlank { "default" }
         if (classId.isBlank() || classId == "default") return null
         val db = getFirestore(context) ?: return null
-        val appCtx = context.applicationContext ?: context
-        val hubKey = "notif_read_state:$classId:$safeViewer"
-        return FirestoreListenerHub.subscribe<Pair<Boolean, NotificationReadSyncState>>(
-            key = hubKey,
-            keepAliveMs = FirestoreListenerHub.DEFAULT_SCREEN_KEEP_ALIVE_MS,
-            createUpstream = { dispatch ->
-                try {
-                    db.collection("classrooms").document(classId)
-                        .collection("notification_read_state").document(safeViewer)
-                        .addSnapshotListener { snapshot, error ->
-                            if (error != null) {
-                                if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
-                                    FirestoreQuotaGuard.recordQuotaExceeded(hubKey)
-                                }
-                                return@addSnapshotListener
-                            }
-                            if (snapshot == null) return@addSnapshotListener
-                            try {
-                                val local = loadNotificationReadSyncState(appCtx, classId, safeViewer)
-                                if (!snapshot.exists()) {
-                                    // Yeni cihazda yerel önbellek boşken sunucunun gerçek yanıtını bekle
-                                    if (snapshot.metadata.isFromCache) return@addSnapshotListener
-                                    dispatch(false to local)
-                                    return@addSnapshotListener
-                                }
-                                val remote = parseNotificationReadSyncDoc(snapshot.data)
-                                if (!snapshot.metadata.isFromCache) {
-                                    lastSyncedNotificationReadState["$classId|$safeViewer"] = remote
-                                }
-                                val merged = NotificationLifecycleHelper.mergeReadSyncState(local, remote)
-                                saveNotificationReadSyncStateLocal(appCtx, classId, safeViewer, merged)
-                                dispatch(true to merged)
-                            } catch (e: Exception) {
-                                Log.e(TAG, "Failed parsing notification read sync snapshot", e)
-                            }
+        return try {
+            db.collection("classrooms").document(classId)
+                .collection("notification_read_state").document(safeViewer)
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null || snapshot == null) return@addSnapshotListener
+                    try {
+                        val local = loadNotificationReadSyncState(context, classId, safeViewer)
+                        if (!snapshot.exists()) {
+                            // Yeni cihazda yerel önbellek boşken sunucunun gerçek yanıtını bekle
+                            if (snapshot.metadata.isFromCache) return@addSnapshotListener
+                            onUpdate(false, local)
+                            return@addSnapshotListener
                         }
-                } catch (e: Exception) {
-                    Log.e(TAG, "Failed registering notification read sync listener", e)
-                    null
+                        val remote = parseNotificationReadSyncDoc(snapshot.data)
+                        val merged = NotificationLifecycleHelper.mergeReadSyncState(local, remote)
+                        saveNotificationReadSyncStateLocal(context, classId, safeViewer, merged)
+                        onUpdate(true, merged)
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Failed parsing notification read sync snapshot", e)
+                    }
                 }
-            },
-            onUpdate = { (existsInCloud, merged) ->
-                onUpdate(existsInCloud, merged)
-            }
-        )
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed registering notification read sync listener", e)
+            null
+        }
     }
 
     /**
