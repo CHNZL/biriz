@@ -1,17 +1,21 @@
 {
-  "title": "Yana Kaydırmalı Soru Kartları ve Fotoğraftan Akıllı Soru Tarama",
+  "title": "Önemli Hız ve Bağlantı Güncellemesi (Tüm Velilerin Güncellemesi Önerilir)",
   "items": [
     {
-      "title": "Yana Kaydırmalı Kolay Soru Hazırlama Kartları",
-      "summary": "Günün Soruları hazırlama ekranı uzun dikey liste yerine adım adım yana kaydırılan kartlara dönüştürüldü: önce Ayarlar Kartı, ardından her soru için ayrı odaklanmış Soru Kartı ve sonunda Ekle/Tara ile Yayınla kartı yer alıyor."
+      "title": "Kesintisiz Bağlantı ve Çok Daha Hızlı Açılış (Önemli Güncelleme)",
+      "summary": "Uygulamanın sunucu ve veri kullanımı büyük ölçüde hafifletildi. Tüm velilerin kesintisiz bildirim, mesaj ve ödev takibi için bu sürüme geçmesi önemle rica olunur."
     },
     {
-      "title": "Test Sayfasından Fotoğrafla Hızlı Soru ve Şık Tarama",
-      "summary": "Öğretmenler kamera veya galeriden bir test sayfası fotoğrafı seçtiğinde soru metni ve şıklar hızlıca ilgili alanlara doldurulur; öğretmen doğru şıkkı, kategoriyi ve yıldız ödülünü kendisi işaretleyerek saniyeler içinde yayınlar."
+      "title": "Daha Düşük İnternet ve Pil Tüketimi",
+      "summary": "Ekran geçişleri, arka plan bildirimleri ve duyuru okuma işlemleri çok daha verimli hale getirildi; uygulama arka planda gereksiz veri tüketmez."
     },
     {
-      "title": "Günün Yıldızlı Soruları ve Birikimli Başarı Raporları",
-      "summary": "Fotoğraflı/sesli günlük sorular ileri tarihe planlanabilir, öğrenciler kendi hızında doğru/yanlış geri bildirimiyle soruları çözüp ders kategorilerinde yıldız kazanır ve öğretmen ile veli birikimli kategori başarısını takip eder."
+      "title": "Kitaplıkta Güncel Okuma Durumları Sekmesi",
+      "summary": "Öğretmen kitaplığına öğrenci numarası sıralı Güncel Okuma Durumları sekmesi eklendi; her öğrencinin son kitabı, kaç gündür okuduğu veya kaç gün önce bitirdiği tek ekranda takip edilebilir."
+    },
+    {
+      "title": "Günün Soruları Günlük Rapor ve Soru Bazlı Analiz",
+      "summary": "Günlük rapora tarih/durum filtreleri eklendi; soru bazlı doğruluk analizinde bir soruya dokunulduğunda o soruyu yanlış yapan öğrenciler ve işaretledikleri şıklar anında görüntülenir."
     }
   ]
 }

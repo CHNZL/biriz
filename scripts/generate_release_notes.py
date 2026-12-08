@@ -764,7 +764,8 @@ def main() -> None:
                         merged = deduplicate_items(items + accumulated_items, limit=6)
                         if len(merged) > len(items):
                             items = merged
-                            title = "Yeni Özellikler ve İyileştirmeler"
+                            if not title:
+                                title = "Yeni Özellikler ve İyileştirmeler"
 
     if not items:
         title, items = infer_notes_from_git(prev_tag)
