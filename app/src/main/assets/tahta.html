@@ -3328,7 +3328,8 @@
           if (i !== dbIdxHint) orderedDbs.push({ db: sdkDbs[i], idx: i });
         }
 
-        for (var k = 0; k < orderedDbs.length; k++) {
+        var maxDbCount = Math.min(orderedDbs.length, 1);
+        for (var k = 0; k < maxDbCount; k++) {
           (function(entry) {
             var db = entry.db;
             var dbIdx = entry.idx;

@@ -598,6 +598,11 @@ object StarRewardPersistenceHelper {
         onSummaryUpdate: (Map<String, Int>) -> Unit
     ): ListenerRegistration? {
         if (classId.isBlank() || classId == "default") return null
+        if (com.example.util.FirestoreListenerHub.hasWarmCachedValue("stars:$classId")) {
+            return observeFirestoreStars(context, classId) { full ->
+                onSummaryUpdate(buildStudentTotalsMap(full))
+            }
+        }
         val db = getFirestore(context) ?: return null
         val appCtx = context.applicationContext ?: context
         val path = "classrooms/$classId/$META_COLLECTION/$META_STARS_SUMMARY_DOC"

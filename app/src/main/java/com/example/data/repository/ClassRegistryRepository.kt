@@ -174,6 +174,24 @@ class ClassRegistryRepository(
     }
 
     /**
+     * Uygulama uzun süre arka planda kaldığında canlı Firestore dinleyicilerini duraklatır;
+     * bellekteki mevcut sınıf/öğrenci listelerini koruduğu için ön plana dönüşte ekran kırpışmaz.
+     */
+    fun pauseForegroundObservers() {
+        activeClassroomJob?.cancel()
+        activeClassroomJob = null
+        activeClassroomId = null
+        studentsJob?.cancel()
+        studentsJob = null
+        observedStudentsClassroomId = null
+        classroomsJob?.cancel()
+        classroomsJob = null
+        schoolsJob?.cancel()
+        schoolsJob = null
+        setupWizardCityId = null
+    }
+
+    /**
      * Yalnızca sınıf kurulum sihirbazı açıkken ve seçilen il (`cityId`) belli olduğunda
      * o ile ait okulları ve şubeleri dinler; sihirbaz kapandığında dinleyiciyi kapatır.
      */

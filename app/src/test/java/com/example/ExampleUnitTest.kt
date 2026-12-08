@@ -7152,4 +7152,49 @@ class ExampleUnitTest {
     // 3. Home quiz submissions window stays lightweight (<= 80 docs vs 400 full history)
     assertTrue(com.example.util.DailyQuizPersistenceHelper.LIVE_HOME_SUBMISSIONS_WINDOW_LIMIT in 30L..80L)
   }
+
+  @Test
+  fun testStage4AnnouncementReceiptMergeAndHubCloseIdleChannels() {
+    val commHelper = com.example.util.CommunicationPersistenceHelper
+
+    // 1. Receipt field keys are deterministic and safe for Firestore map fields (no dots/slashes)
+    val key1 = commHelper.buildAnnouncementReceiptFieldKey("Ahmet Yılmaz (Veli.1)")
+    val key2 = commHelper.buildAnnouncementReceiptFieldKey("Ahmet Yılmaz (Veli.1)")
+    assertEquals(key1, key2)
+    assertTrue(key1.startsWith("r_"))
+    assertFalse(key1.contains("."))
+    assertFalse(key1.contains("/"))
+
+    // 2. Merging external announcement_receipts with legacy readReceipts deduplicates & preserves timestamps
+    val announcements = listOf(
+      com.example.data.model.Announcement(
+        id = "ann_1",
+        classId = "c1",
+        title = "Veli Toplantısı",
+        content = "Yarın saat 14:00",
+        readReceipts = mapOf("Ayşe Demir" to 1_000L)
+      ),
+      com.example.data.model.Announcement(
+        id = "ann_2",
+        classId = "c1",
+        title = "Gezi Duyurusu",
+        content = "İzin belgesi",
+        readReceipts = emptyMap()
+      )
+    )
+    val externalReceipts = mapOf(
+      "ann_1" to mapOf("Ayşe Demir" to 2_000L, "Mehmet Kaya" to 3_000L, "Zeynep Çelik" to 4_000L),
+      "ann_2" to mapOf("Can Aksoy" to 5_000L)
+    )
+    val merged = commHelper.mergeAnnouncementReadReceipts(announcements, externalReceipts)
+    assertEquals(setOf("Ayşe Demir", "Mehmet Kaya", "Zeynep Çelik"), merged[0].readReceipts.keys)
+    assertEquals(3_000L, merged[0].readReceipts["Mehmet Kaya"])
+    assertEquals(mapOf("Can Aksoy" to 5_000L), merged[1].readReceipts)
+
+    // 3. Parent Home quiz window stays compact (<= 5 quizzes)
+    assertTrue(com.example.util.DailyQuizPersistenceHelper.LIVE_HOME_QUIZZES_WINDOW_LIMIT in 3L..5L)
+
+    // 4. Hub immediate idle channel close is safe to call even when no channels are open
+    com.example.util.FirestoreListenerHub.closeIdleChannelsNow()
+  }
 }

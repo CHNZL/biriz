@@ -32,8 +32,10 @@ object LibraryPersistenceHelper {
     private const val KEY_BOOKS_PREFIX = "lib_books_"
     private const val KEY_RECORDS_PREFIX = "lib_records_"
     private const val KEY_USER_ADDED_IDS_PREFIX = "lib_user_book_ids_"
+    private const val KEY_READING_SUMMARY_COUNT_PREFIX = "lib_reading_summary_count_"
     private const val META_COLLECTION = "meta"
     private const val META_LIBRARY_CATALOG_DOC = "library_catalog"
+    private const val META_READING_SUMMARY_DOC = "reading_summary"
     private const val CATALOG_SUMMARY_SYNC_DEBOUNCE_MS = 1_200L
     const val MAX_CATALOG_SUMMARY_BYTES = 750_000
     private val syncScope = CoroutineScope(Dispatchers.IO)
@@ -44,6 +46,8 @@ object LibraryPersistenceHelper {
         java.util.Collections.synchronizedSet(mutableSetOf())
     private val catalogSummaryDebounceJobs = ConcurrentHashMap<String, Job>()
     private val lastSyncedCatalogSignatureByClass = ConcurrentHashMap<String, String>()
+    private val readingSummaryDebounceJobs = ConcurrentHashMap<String, Job>()
+    private val lastSyncedReadingSummarySignatureByClass = ConcurrentHashMap<String, String>()
 
     private fun isLocalParentRole(context: Context): Boolean {
         return try {
@@ -162,6 +166,71 @@ object LibraryPersistenceHelper {
                 }
                 .addOnFailureListener { e ->
                     Log.w(TAG, "Kitaplık katalog özeti yazılamadı ($classId): ${e.message}")
+                }
+        }
+    }
+
+    fun loadReadingSummaryCount(context: Context, classId: String): Int {
+        if (classId.isBlank()) return 0
+        val cachedCount = synchronized(prefsLock) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getInt("$KEY_READING_SUMMARY_COUNT_PREFIX$classId", -1)
+        }
+        return if (cachedCount >= 0) cachedCount else loadReadingRecords(context, classId).size
+    }
+
+    private fun saveReadingSummaryCountLocal(context: Context, classId: String, count: Int) {
+        if (classId.isBlank()) return
+        synchronized(prefsLock) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putInt("$KEY_READING_SUMMARY_COUNT_PREFIX$classId", count.coerceAtLeast(0))
+                .apply()
+        }
+    }
+
+    /**
+     * Öğretmen cihazından okuma geçmişi toplamlarını tek bir özet belgeye
+     * (`classrooms/{classId}/meta/reading_summary`) yazar.
+     * Öğretmen Ana Sayfa açılışında yüzlerce okuma belgesi yerine yalnızca bu 1 belge okunur.
+     */
+    private fun scheduleReadingSummarySync(
+        context: Context,
+        classId: String,
+        records: List<ReadingRecord>
+    ) {
+        if (classId.isBlank() || classId == "default") return
+        val appCtx = context.applicationContext ?: context
+        if (isLocalParentRole(appCtx)) return
+
+        val deduped = records.distinctBy { it.id }
+        val totalCount = deduped.size
+        val totalPages = deduped.sumOf { it.pageCount.coerceAtLeast(0) }
+        saveReadingSummaryCountLocal(appCtx, classId, totalCount)
+        val signature = "$totalCount:$totalPages"
+        if (lastSyncedReadingSummarySignatureByClass[classId] == signature) return
+
+        readingSummaryDebounceJobs[classId]?.cancel()
+        readingSummaryDebounceJobs[classId] = syncScope.launch {
+            delay(CATALOG_SUMMARY_SYNC_DEBOUNCE_MS)
+            if (lastSyncedReadingSummarySignatureByClass[classId] == signature) return@launch
+            val db = getFirestore(appCtx) ?: return@launch
+            val docRef = db.collection("classrooms").document(classId)
+                .collection(META_COLLECTION).document(META_READING_SUMMARY_DOC)
+            val payload = mapOf(
+                "initializedByTeacher" to true,
+                "schemaVersion" to 1,
+                "classId" to classId,
+                "totalCount" to totalCount,
+                "totalPages" to totalPages,
+                "updatedAt" to System.currentTimeMillis()
+            )
+            docRef.set(payload)
+                .addOnSuccessListener {
+                    lastSyncedReadingSummarySignatureByClass[classId] = signature
+                }
+                .addOnFailureListener { e ->
+                    Log.w(TAG, "Okuma özet belgesi yazılamadı ($classId): ${e.message}")
                 }
         }
     }
@@ -564,6 +633,7 @@ object LibraryPersistenceHelper {
         syncScope.launch {
             uploadRecordsToFirestore(context, classId, sorted)
         }
+        scheduleReadingSummarySync(context, classId, sorted)
     }
 
     /**
@@ -584,6 +654,7 @@ object LibraryPersistenceHelper {
         if (changedRecords.isNotEmpty()) {
             uploadRecordsToFirestore(context, classId, changedRecords)
         }
+        scheduleReadingSummarySync(context, classId, sorted)
     }
 
     /**
@@ -2072,6 +2143,9 @@ object LibraryPersistenceHelper {
         onUpdate: (List<Book>) -> Unit
     ): ListenerRegistration? {
         if (classId.isBlank() || classId == "default") return null
+        if (FirestoreListenerHub.hasWarmCachedValue("books:$classId")) {
+            return observeFirestoreBooks(context, classId, onUpdate)
+        }
         val db = getFirestore(context) ?: return null
         val appCtx = context.applicationContext ?: context
         return FirestoreListenerHub.subscribe<List<Book>>(
@@ -2244,6 +2318,9 @@ object LibraryPersistenceHelper {
                                 if (!isFromCache || cleanSorted.isNotEmpty()) {
                                     saveRecordsToLocalPrefsOnly(appCtx, classId, cleanSorted)
                                 }
+                                if (!isFromCache && !isLocalParentRole) {
+                                    scheduleReadingSummarySync(appCtx, classId, cleanSorted)
+                                }
                                 dispatch(cleanSorted)
                             } catch (e: Exception) {
                                 Log.e(TAG, "Error in observeFirestoreReadingRecords", e)
@@ -2254,6 +2331,77 @@ object LibraryPersistenceHelper {
                 }
             },
             onUpdate = onUpdate
+        )
+    }
+
+    /**
+     * Öğretmen Ana Sayfa kartı için tek belgelik okuma sayacını (`meta/reading_summary`) dinler.
+     * - Tam koleksiyon kanalı (`reading:$classId`) zaten sıcaksa ek okuma yapmadan onu paylaşır.
+     * - Özet belge henüz yoksa bir kereliğine tam koleksiyon yedeğine düşer ve özeti oluşturur.
+     */
+    fun observeFirestoreReadingSummaryCount(
+        context: Context,
+        classId: String,
+        onCountUpdate: (Int) -> Unit
+    ): ListenerRegistration? {
+        if (classId.isBlank() || classId == "default") return null
+        if (FirestoreListenerHub.hasWarmCachedValue("reading:$classId")) {
+            return observeFirestoreReadingRecords(context, classId) { full ->
+                onCountUpdate(full.size)
+            }
+        }
+        val db = getFirestore(context) ?: return null
+        val appCtx = context.applicationContext ?: context
+        return FirestoreListenerHub.subscribe<Int>(
+            key = "reading_summary:$classId",
+            keepAliveMs = FirestoreListenerHub.DEFAULT_SCREEN_KEEP_ALIVE_MS,
+            createUpstream = { dispatch ->
+                var fallbackReg: ListenerRegistration? = null
+                val fallbackLock = Any()
+                try {
+                    val docReg = db.collection("classrooms").document(classId)
+                        .collection(META_COLLECTION).document(META_READING_SUMMARY_DOC)
+                        .addSnapshotListener { snapshot, error ->
+                            if (error != null || snapshot == null) {
+                                if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
+                                    FirestoreQuotaGuard.recordQuotaExceeded("reading_summary:$classId")
+                                }
+                                return@addSnapshotListener
+                            }
+                            val isFromCache = snapshot.metadata.isFromCache
+                            val initialized = snapshot.exists() && safeDocBoolean(snapshot, "initializedByTeacher", false)
+                            if (initialized) {
+                                synchronized(fallbackLock) {
+                                    fallbackReg?.remove()
+                                    fallbackReg = null
+                                }
+                                val count = safeDocLong(snapshot, "totalCount", 0L).toInt().coerceAtLeast(0)
+                                saveReadingSummaryCountLocal(appCtx, classId, count)
+                                dispatch(count)
+                            } else if (!isFromCache) {
+                                synchronized(fallbackLock) {
+                                    if (fallbackReg == null) {
+                                        fallbackReg = observeFirestoreReadingRecords(appCtx, classId) { fullRecords ->
+                                            saveReadingSummaryCountLocal(appCtx, classId, fullRecords.size)
+                                            dispatch(fullRecords.size)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    ListenerRegistration {
+                        docReg.remove()
+                        synchronized(fallbackLock) {
+                            fallbackReg?.remove()
+                            fallbackReg = null
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error in observeFirestoreReadingSummaryCount", e)
+                    null
+                }
+            },
+            onUpdate = onCountUpdate
         )
     }
 

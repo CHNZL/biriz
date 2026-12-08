@@ -125,15 +125,18 @@ fun TeacherHomeSubScreen(
         }
     }
 
-    // Firestore Canlı Dinleyicileri: Yıldızlar, Kitaplık, Turnuva
+    // Firestore Canlı Dinleyicileri: 1-belgelik Yıldız / Kitaplık / Okuma Özeti, Turnuva, Günün Soruları
     var allClassStars by remember(classId) {
         mutableStateOf(StarRewardPersistenceHelper.loadStarRecords(context, classId))
+    }
+    var starTotalsSummary by remember(classId) {
+        mutableStateOf(StarRewardPersistenceHelper.loadClassStarTotalsSummary(context, classId))
     }
     var classBooks by remember(classId) {
         mutableStateOf<List<Book>>(emptyList())
     }
-    var readingRecords by remember(classId) {
-        mutableStateOf<List<ReadingRecord>>(emptyList())
+    var readingRecordsCount by remember(classId) {
+        mutableStateOf(LibraryPersistenceHelper.loadReadingSummaryCount(context, classId))
     }
     var classTournaments by remember(classId) {
         mutableStateOf<List<Tournament>>(emptyList())
@@ -165,28 +168,30 @@ fun TeacherHomeSubScreen(
             )
             if (libReport.hasChanges || tourneyCleaned > 0 || starCleaned > 0) {
                 classBooks = LibraryPersistenceHelper.loadBooks(context, classId)
-                readingRecords = LibraryPersistenceHelper.loadReadingRecords(context, classId)
+                readingRecordsCount = LibraryPersistenceHelper.loadReadingSummaryCount(context, classId)
                 classTournaments = TournamentPersistenceHelper.loadTournaments(context, classId)
                 allClassStars = StarRewardPersistenceHelper.loadStarRecords(context, classId)
+                starTotalsSummary = StarRewardPersistenceHelper.loadClassStarTotalsSummary(context, classId)
             }
         }
     }
 
     DisposableEffect(classId) {
         classBooks = LibraryPersistenceHelper.loadBooks(context, classId)
-        readingRecords = LibraryPersistenceHelper.loadReadingRecords(context, classId)
+        readingRecordsCount = LibraryPersistenceHelper.loadReadingSummaryCount(context, classId)
+        starTotalsSummary = StarRewardPersistenceHelper.loadClassStarTotalsSummary(context, classId)
         classTournaments = TournamentPersistenceHelper.loadTournaments(context, classId)
         dailyQuizzes = DailyQuizPersistenceHelper.loadQuizzes(context, classId)
         dailyQuizSubmissions = DailyQuizPersistenceHelper.loadSubmissions(context, classId)
 
-        val starsReg = StarRewardPersistenceHelper.observeFirestoreStars(context, classId) { updated ->
-            allClassStars = updated
+        val starsReg = StarRewardPersistenceHelper.observeFirestoreStarsSummaryForParent(context, classId) { totals ->
+            starTotalsSummary = totals
         }
-        val booksReg = LibraryPersistenceHelper.observeFirestoreBooks(context, classId) { updated ->
+        val booksReg = LibraryPersistenceHelper.observeFirestoreBooksSummaryForParent(context, classId) { updated ->
             classBooks = updated
         }
-        val recordsReg = LibraryPersistenceHelper.observeFirestoreReadingRecords(context, classId) { updated ->
-            readingRecords = updated
+        val recordsReg = LibraryPersistenceHelper.observeFirestoreReadingSummaryCount(context, classId) { count ->
+            readingRecordsCount = count
         }
         val tourneysReg = TournamentPersistenceHelper.observeFirestoreTournaments(context, classId) { updated ->
             classTournaments = updated
@@ -221,8 +226,10 @@ fun TeacherHomeSubScreen(
         chatMessages.count { !it.isFromTeacher && it.status != MessageStatus.READ }
     }
 
-    // Yıldız İstatistikleri
-    val totalClassStars = remember(allClassStars) { allClassStars.sumOf { it.starCount } }
+    // Yıldız İstatistikleri (1 belgelik sınıf özetinden)
+    val totalClassStars = remember(starTotalsSummary, allClassStars) {
+        if (starTotalsSummary.isNotEmpty()) starTotalsSummary.values.sum() else allClassStars.sumOf { it.starCount }
+    }
 
     // Aktif Turnuva
     val activeTournament = remember(classTournaments) {
@@ -889,7 +896,7 @@ fun TeacherHomeSubScreen(
                     TeacherModuleBentoTile(
                         emoji = "📚",
                         title = "Sınıf Kitaplığı",
-                        subtitle = "${classBooks.size} Kitap • ${readingRecords.size} Okuma",
+                        subtitle = "${classBooks.size} Kitap • $readingRecordsCount Okuma",
                         badgeText = if (activeLoansCount > 0) "$activeLoansCount Okunuyor" else "Aç →",
                         accentColor = Color(0xFF7C3AED),
                         isDark = isDarkTheme,

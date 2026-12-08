@@ -64,6 +64,7 @@ object DailyQuizPersistenceHelper {
     private const val GRPC_FALLBACK_WAIT_MS = 25_000L
     private const val MISSING_MEDIA_CACHE_MS = 2 * 60_000L
     private const val LIVE_QUIZZES_WINDOW_LIMIT = 30L
+    const val LIVE_HOME_QUIZZES_WINDOW_LIMIT = 5L
     private const val LIVE_SUBMISSIONS_WINDOW_LIMIT = 400L
     const val LIVE_HOME_SUBMISSIONS_WINDOW_LIMIT = 60L
 
@@ -512,6 +513,65 @@ object DailyQuizPersistenceHelper {
 
                 ListenerRegistration {
                     fallbackJob.cancel()
+                    upstream.remove()
+                }
+            },
+            onUpdate = onUpdate
+        )
+    }
+
+    /**
+     * Veli Ana Sayfa özeti ("Bugün X yeni soru var") için hafif canlı soru dinleyicisi.
+     * - Tam soru kanalı (`daily_quizzes:$classId`) zaten sıcaksa ek okuma yapmadan onu paylaşır.
+     * - Aksi halde 30 yerine yalnızca en yeni [LIVE_HOME_QUIZZES_WINDOW_LIMIT] (5) soruyu dinler
+     *   ve yerel önbellekteki eski soruları silmeden birleştirir.
+     */
+    fun observeRecentFirestoreQuizzesForHome(
+        context: Context,
+        classId: String,
+        onUpdate: (List<DailyQuiz>) -> Unit
+    ): ListenerRegistration? {
+        if (classId.isBlank() || classId == "default") return null
+        if (FirestoreListenerHub.hasWarmCachedValue("daily_quizzes:$classId")) {
+            return observeFirestoreQuizzes(context, classId, onUpdate)
+        }
+        val appCtx = context.applicationContext ?: context
+        val db = getFirestore(appCtx) ?: return null
+
+        return FirestoreListenerHub.subscribe<List<DailyQuiz>>(
+            key = "daily_quizzes_home:$classId",
+            keepAliveMs = FirestoreListenerHub.DEFAULT_SCREEN_KEEP_ALIVE_MS,
+            createUpstream = { emit ->
+                val upstream = db.collection("classrooms").document(classId)
+                    .collection(COLL_QUIZZES)
+                    .orderBy("createdAt", Query.Direction.DESCENDING)
+                    .limit(LIVE_HOME_QUIZZES_WINDOW_LIMIT)
+                    .addSnapshotListener { snapshot, error ->
+                        if (error != null || snapshot == null) {
+                            if (error != null && FirestoreQuotaGuard.isQuotaExceededError(error)) {
+                                FirestoreQuotaGuard.recordQuotaExceeded("DailyQuiz.observeHomeQuizzes")
+                            }
+                            return@addSnapshotListener
+                        }
+                        if (snapshot.metadata.isFromCache && snapshot.documents.isEmpty()) {
+                            val cached = loadQuizzes(appCtx, classId)
+                            if (cached.isNotEmpty()) {
+                                return@addSnapshotListener
+                            }
+                        }
+                        try {
+                            val recent = sortQuizzesCanonical(snapshot.documents.mapNotNull { parseQuizDocument(it, classId) })
+                            val merged = sortQuizzesCanonical(recent + loadQuizzes(appCtx, classId))
+                            if (!snapshot.metadata.isFromCache || recent.isNotEmpty()) {
+                                saveQuizzesLocalOnly(appCtx, classId, merged)
+                            }
+                            emit(merged)
+                        } catch (e: Exception) {
+                            Log.e(TAG, "Ana sayfa quiz özeti okunamadı: ${e.message}")
+                        }
+                    }
+
+                ListenerRegistration {
                     upstream.remove()
                 }
             },

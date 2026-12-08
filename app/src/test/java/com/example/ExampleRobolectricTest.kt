@@ -863,6 +863,28 @@ class ExampleRobolectricTest {
         assertEquals("12", parsed[1].studentNumber)
         assertEquals("Kız", parsed[1].gender)
     }
+
+    @Test
+    fun `test stage 4 local announcement read receipts persistence and clear`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val classId = "test_stage4_receipts_class"
+        val commHelper = com.example.util.CommunicationPersistenceHelper
+
+        commHelper.saveLocalAnnouncementReadReceipt(context, classId, "ann_1", "Ahmet Veli", 1_000L)
+        commHelper.saveLocalAnnouncementReadReceipt(context, classId, "ann_1", "Ahmet Veli", 1_500L)
+        commHelper.saveLocalAnnouncementReadReceipt(context, classId, "ann_1", "Ayşe Veli", 2_000L)
+        commHelper.saveLocalAnnouncementReadReceipt(context, classId, "ann_2", "Mehmet Veli", 3_000L)
+
+        val loaded = commHelper.loadLocalAnnouncementReadReceipts(context, classId)
+        assertEquals(setOf("Ahmet Veli", "Ayşe Veli"), loaded["ann_1"]?.keys)
+        assertEquals(2_000L, loaded["ann_1"]?.get("Ayşe Veli"))
+        assertEquals(mapOf("Mehmet Veli" to 3_000L), loaded["ann_2"])
+
+        commHelper.clearLocalAnnouncementReadReceiptsForAnnouncement(context, classId, "ann_1")
+        val afterClear = commHelper.loadLocalAnnouncementReadReceipts(context, classId)
+        assertFalse(afterClear.containsKey("ann_1"))
+        assertEquals(mapOf("Mehmet Veli" to 3_000L), afterClear["ann_2"])
+    }
 }
 
 

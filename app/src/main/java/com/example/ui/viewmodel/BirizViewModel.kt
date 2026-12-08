@@ -268,6 +268,7 @@ class BirizViewModel(
     private var updateCheckJob: Job? = null
     private var scheduleListenerRegistration: ListenerRegistration? = null
     private var communicationAnnouncementsListener: ListenerRegistration? = null
+    private var announcementReceiptsListener: ListenerRegistration? = null
     private var communicationMessagesListener: ListenerRegistration? = null
     private var observedChatListenerScopeKey: String? = null
     private var communicationClearStateListener: ListenerRegistration? = null
@@ -284,6 +285,8 @@ class BirizViewModel(
     private var groupMakerListenerRegistration: ListenerRegistration? = null
     private var parentPresenceJob: Job? = null
     private var teacherPresenceJob: Job? = null
+    private var backgroundListenerPauseJob: Job? = null
+    private var listenersHibernatedInBackground: Boolean = false
     private var lastForegroundPresenceMs: Long = 0L
     private var lastBackgroundPresenceMs: Long = 0L
     private var lastTeacherPresenceWriteKey: String? = null
@@ -302,6 +305,7 @@ class BirizViewModel(
     private var loadedClearStateKey: String? = null
 
     private var latestAnnouncements: List<Announcement> = emptyList()
+    private var latestAnnouncementReceipts: Map<String, Map<String, Long>> = emptyMap()
     private var latestStars: List<StarRewardRecord> = emptyList()
     private var latestBooks: List<Book> = emptyList()
     private var latestReadingRecords: List<ReadingRecord> = emptyList()
@@ -675,6 +679,8 @@ class BirizViewModel(
     private fun clearActivityListeners() {
         communicationAnnouncementsListener?.remove()
         communicationAnnouncementsListener = null
+        announcementReceiptsListener?.remove()
+        announcementReceiptsListener = null
         communicationMessagesListener?.remove()
         communicationMessagesListener = null
         observedChatListenerScopeKey = null
@@ -701,7 +707,44 @@ class BirizViewModel(
         scheduledMessagesDueJob = null
     }
 
+    private fun hibernateActiveListenersForBackground() {
+        listenersHibernatedInBackground = true
+        scheduleListenerRegistration?.remove()
+        scheduleListenerRegistration = null
+        seatingPlanListenerRegistration?.remove()
+        seatingPlanListenerRegistration = null
+        groupMakerListenerRegistration?.remove()
+        groupMakerListenerRegistration = null
+        clearActivityListeners()
+        repository.pauseForegroundObservers()
+        com.example.util.FirestoreListenerHub.closeIdleChannelsNow()
+    }
+
+    private fun resumeHibernatedListenersIfNeeded() {
+        if (!listenersHibernatedInBackground) return
+        listenersHibernatedInBackground = false
+        val state = _uiState.value
+        val activeClassId = resolveActiveClassId()
+        if (activeClassId.isBlank() || activeClassId == "default") return
+        if (state.isDeleting || repository.isAccountDeleting) return
+
+        repository.observeActiveClassroom(activeClassId)
+        if (state.currentRole == UserRole.PARENT && state.linkedParentStudentIds.isNotEmpty()) {
+            repository.observeStudentsForParent(activeClassId, state.linkedParentStudentIds)
+        } else if (state.currentRole == UserRole.TEACHER || state.currentRole == UserRole.PARENT) {
+            repository.observeStudents(activeClassId)
+        }
+        loadScheduleFromStorage(activeClassId, resetDayToToday = false)
+        loadSeatingPlanFromStorage(activeClassId)
+        loadGroupMakerFromStorage(activeClassId)
+        loadCommunicationFromStorage(activeClassId)
+    }
+
     private fun clearAllListenersAndSessionCaches() {
+        backgroundListenerPauseJob?.cancel()
+        backgroundListenerPauseJob = null
+        listenersHibernatedInBackground = false
+        latestAnnouncementReceipts = emptyMap()
         scheduleListenerRegistration?.remove()
         scheduleListenerRegistration = null
         seatingPlanListenerRegistration?.remove()
@@ -1536,9 +1579,12 @@ class BirizViewModel(
     fun onAppForegrounded() {
         val wasInForeground = isAppInForeground
         isAppInForeground = true
+        backgroundListenerPauseJob?.cancel()
+        backgroundListenerPauseJob = null
         com.example.util.FirestoreListenerHub.onAppForegroundChanged(true)
         val state = _uiState.value
         if (state.isDeleting || repository.isAccountDeleting) return
+        resumeHibernatedListenersIfNeeded()
         val now = System.currentTimeMillis()
         syncLivePresenceSocket(state)
 
@@ -1617,6 +1663,19 @@ class BirizViewModel(
         if (hadFirestorePresenceWrite) {
             updateParentPresence(isOnline = false)
             updateTeacherPresence(isOnline = false)
+        }
+        // Uygulama 3 dakikadan uzun süre arka planda kalırsa tüm canlı Firestore dinleyicilerini uyut
+        // (ekran kapalıyken/ağ kopup gelirken sessiz tam yeniden okumaları ve arka plan fan-out'unu sıfırlar).
+        val activeClassIdForBg = resolveActiveClassId()
+        if (activeClassIdForBg.isNotBlank() && activeClassIdForBg != "default" &&
+            !listenersHibernatedInBackground && backgroundListenerPauseJob?.isActive != true
+        ) {
+            backgroundListenerPauseJob = viewModelScope.launch {
+                kotlinx.coroutines.delay(com.example.util.FirestoreListenerHub.BACKGROUND_IDLE_CLOSE_MS)
+                if (!isAppInForeground && !_uiState.value.isDeleting && !repository.isAccountDeleting) {
+                    hibernateActiveListenersForBackground()
+                }
+            }
         }
     }
 
@@ -1834,8 +1893,8 @@ class BirizViewModel(
             delay(1500L)
             while (isActive) {
                 checkUpdatesSilently()
-                // Program açıkken her 30 saniyede bir otomatik denetle (kullanıcı uygulamadayken anında haberdar olsun)
-                delay(30_000L)
+                // Program açıkken 10 dakikada bir hafif sürüm denetimi yap (pil/ağ ve GitHub limit dostu)
+                delay(10L * 60_000L)
             }
         }
     }
@@ -2370,12 +2429,15 @@ class BirizViewModel(
         }
 
         if (classChanged || communicationAnnouncementsListener == null) {
+            if (classChanged) {
+                latestAnnouncementReceipts = emptyMap()
+            }
             // Firestore üzerinden anlık canlı duyuru ve anket senkronizasyonu
             communicationAnnouncementsListener?.remove()
             communicationAnnouncementsListener = CommunicationPersistenceHelper.observeFirestoreAnnouncements(ctx, classId) { cloudAnnouncements ->
                 val cloudIds = cloudAnnouncements.map { it.id }.toSet()
                 pendingPollVotes.keys.retainAll(cloudIds)
-                val reconciled = cloudAnnouncements.map { ann ->
+                val reconciledRaw = cloudAnnouncements.map { ann ->
                     val pending = pendingPollVotes[ann.id]
                     val poll = ann.poll
                     if (pending != null && poll != null) {
@@ -2401,6 +2463,11 @@ class BirizViewModel(
                         ann
                     }
                 }
+                val reconciled = if (_uiState.value.currentRole == UserRole.TEACHER && latestAnnouncementReceipts.isNotEmpty()) {
+                    CommunicationPersistenceHelper.mergeAnnouncementReadReceipts(reconciledRaw, latestAnnouncementReceipts)
+                } else {
+                    reconciledRaw
+                }
                 latestAnnouncements = reconciled
                 hasCloudAnnouncements = true
                 _uiState.value = _uiState.value.copy(announcements = reconciled)
@@ -2409,6 +2476,29 @@ class BirizViewModel(
         }
 
         val currentRoleForSync = _uiState.value.currentRole
+        if (currentRoleForSync == UserRole.TEACHER) {
+            if (classChanged || announcementReceiptsListener == null) {
+                announcementReceiptsListener?.remove()
+                announcementReceiptsListener = CommunicationPersistenceHelper.observeFirestoreAnnouncementReadReceiptsForTeacher(
+                    context = ctx,
+                    classId = classId
+                ) { externalReceipts ->
+                    latestAnnouncementReceipts = externalReceipts
+                    val currentAnns = if (latestAnnouncements.isNotEmpty()) latestAnnouncements else _uiState.value.announcements
+                    val merged = CommunicationPersistenceHelper.mergeAnnouncementReadReceipts(currentAnns, externalReceipts)
+                    if (merged != currentAnns) {
+                        latestAnnouncements = merged
+                        _uiState.value = _uiState.value.copy(announcements = merged)
+                        CommunicationPersistenceHelper.saveAnnouncementsLocalOnly(ctx, classId, merged)
+                    }
+                }
+            }
+        } else {
+            announcementReceiptsListener?.remove()
+            announcementReceiptsListener = null
+            latestAnnouncementReceipts = emptyMap()
+        }
+
         val parentScopedIds = if (currentRoleForSync == UserRole.PARENT) {
             _uiState.value.linkedParentStudentIds.filter { it.isNotBlank() }.distinct().sorted()
         } else {
@@ -2444,7 +2534,12 @@ class BirizViewModel(
             }
         }
 
-        if (classChanged || observedStarsListenerScopeKey != desiredScopedKey || starsNotificationListener == null) {
+        val isSmartBoardActiveForTeacher = currentRoleForSync != UserRole.PARENT &&
+            !SmartBoardHelper.getSavedSessionCode(ctx).isNullOrBlank()
+
+        if (classChanged || observedStarsListenerScopeKey != desiredScopedKey ||
+            (starsNotificationListener == null && (currentRoleForSync == UserRole.PARENT || isSmartBoardActiveForTeacher))
+        ) {
             starsNotificationListener?.remove()
             observedStarsListenerScopeKey = desiredScopedKey
             starsNotificationListener = if (currentRoleForSync == UserRole.PARENT && parentScopedIds.isNotEmpty()) {
@@ -2459,23 +2554,28 @@ class BirizViewModel(
                 }
             } else if (currentRoleForSync == UserRole.PARENT) {
                 null
-            } else {
+            } else if (isSmartBoardActiveForTeacher || FirestoreListenerHub.hasWarmCachedValue("stars:$classId")) {
+                // Öğretmen rolü: tüm yıldız koleksiyonu (yüzlerce belge) yalnızca Akıllı Tahta bağlıyken
+                // veya Yıldızlar sayfası açılmışken canlı dinlenir; soğuk açılışta 0 ek okuma tüketir.
                 StarRewardPersistenceHelper.observeFirestoreStars(ctx, classId) { cloudStars ->
                     latestStars = cloudStars
                     hasCloudStars = true
                     triggerSmartBoardSync()
                     evaluateActivityNotifications(classId)
                 }
+            } else {
+                null
             }
         }
 
-        // Öğretmen rolünde kitaplık/turnuva/talep canlı akışı Akıllı Tahta ve talep rozeti için açık kalır.
-        // Veli rolünde ise bu ağır koleksiyonlar açılışta gereksiz 250-400 okuma yapmaması için tembel (lazy)
-        // olarak ilgili sekmeye (Kitaplık / Turnuva) girildiğinde açılır.
+        // Öğretmen rolünde açılışta sınırsız 250-1000+ kitap/okuma belgesi okumamak için:
+        // - Kitaplık bildirim/gecikme kontrolü 1 belgelik `meta/library_catalog` özetini kullanır.
+        // - Tüm okuma kayıtları yalnızca Akıllı Tahta bağlıyken veya Kitaplık sayfası açıldığında dinlenir.
+        // - Veli istekleri rozeti ve aktif turnuva kanalı hafif limitli olarak açık kalır.
         if (currentRoleForSync != UserRole.PARENT) {
             if (classChanged || libraryBooksNotificationListener == null) {
                 libraryBooksNotificationListener?.remove()
-                libraryBooksNotificationListener = LibraryPersistenceHelper.observeFirestoreBooks(ctx, classId) { cloudBooks ->
+                libraryBooksNotificationListener = LibraryPersistenceHelper.observeFirestoreBooksSummaryForParent(ctx, classId) { cloudBooks ->
                     latestBooks = cloudBooks
                     hasCloudBooks = true
                     triggerSmartBoardSync()
@@ -2483,13 +2583,17 @@ class BirizViewModel(
                 }
             }
 
-            if (classChanged || libraryRecordsNotificationListener == null) {
+            if (classChanged || (libraryRecordsNotificationListener == null && (isSmartBoardActiveForTeacher || FirestoreListenerHub.hasWarmCachedValue("reading:$classId")))) {
                 libraryRecordsNotificationListener?.remove()
-                libraryRecordsNotificationListener = LibraryPersistenceHelper.observeFirestoreReadingRecords(ctx, classId) { cloudRecords ->
-                    latestReadingRecords = cloudRecords
-                    hasCloudReadingRecords = true
-                    triggerSmartBoardSync()
-                    evaluateActivityNotifications(classId)
+                libraryRecordsNotificationListener = if (isSmartBoardActiveForTeacher || FirestoreListenerHub.hasWarmCachedValue("reading:$classId")) {
+                    LibraryPersistenceHelper.observeFirestoreReadingRecords(ctx, classId) { cloudRecords ->
+                        latestReadingRecords = cloudRecords
+                        hasCloudReadingRecords = true
+                        triggerSmartBoardSync()
+                        evaluateActivityNotifications(classId)
+                    }
+                } else {
+                    null
                 }
             }
 
@@ -2688,9 +2792,11 @@ class BirizViewModel(
             snackbarMessage = "Duyuru güncellendi. Veli okuma durumu sıfırlandı."
         )
         appContext?.let { ctx ->
+            latestAnnouncementReceipts = latestAnnouncementReceipts - id
             CommunicationPersistenceHelper.saveAnnouncementsLocalOnly(ctx, classId, updatedList)
             editedAnnouncement?.let { edited ->
                 CommunicationPersistenceHelper.unmarkAnnouncementDeleted(ctx, classId, edited.id)
+                CommunicationPersistenceHelper.clearAnnouncementReadReceiptsInFirestore(ctx, classId, edited.id)
                 CommunicationPersistenceHelper.uploadAnnouncementToFirestore(ctx, classId, edited)
             }
             if (allowAnnNotif) {
@@ -5582,6 +5688,8 @@ class BirizViewModel(
                         smartBoardMessage = null,
                         snackbarMessage = "Akıllı Tahta Bağlandı: $cleanCode 🖥️"
                     )
+                    // Akıllı Tahta bağlandığında yıldız ve okuma akışlarını canlı senkronize et
+                    loadCommunicationFromStorage(activeClass.id)
                 },
                 onFailure = { err ->
                     Log.w("BirizViewModel", "Smart board connect failed: ${err.message}")

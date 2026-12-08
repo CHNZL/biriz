@@ -38,6 +38,8 @@ object CommunicationPersistenceHelper {
     private const val PREFS_NAME = "biriz_communication_storage"
     private const val KEY_ANNOUNCEMENTS_PREFIX = "announcements_"
     private const val KEY_DELETED_ANNOUNCEMENT_IDS_PREFIX = "deleted_announcements_"
+    private const val KEY_LOCAL_ANN_READ_RECEIPTS_PREFIX = "local_ann_read_receipts_"
+    private const val COLL_ANNOUNCEMENT_RECEIPTS = "announcement_receipts"
     private const val KEY_CHAT_MESSAGES_PREFIX = "chat_messages_"
     private const val KEY_NOTIFICATIONS_PREFIX = "notifications_"
     private const val KEY_NOTIFICATION_READ_STATE_PREFIX = "notif_read_sync_state_"
@@ -294,7 +296,141 @@ object CommunicationPersistenceHelper {
     }
 
     /**
-     * Duyuru okundu bilgisini Firestore üzerinde atomik işlemle (diğer velilerin okuma kayıtlarını ezmeden ve silinen duyuruyu diriltmeden) kaydeder.
+     * Firestore map alan adı için nokta/özel karakter içermeyen deterministik güvenli anahtar üretir.
+     */
+    fun buildAnnouncementReceiptFieldKey(readerLabel: String): String {
+        val normalized = readerLabel.trim().lowercase(Locale("tr", "TR"))
+        val digest = try {
+            java.security.MessageDigest.getInstance("SHA-256")
+                .digest(normalized.toByteArray(Charsets.UTF_8))
+                .take(10)
+                .joinToString("") { "%02x".format(it) }
+        } catch (_: Exception) {
+            normalized.hashCode().toUInt().toString(16)
+        }
+        return "r_$digest"
+    }
+
+    /**
+     * Ayrı `announcement_receipts` koleksiyonundan (veya yerel cihaz önbelleğinden) gelen
+     * okundu kayıtlarını duyuru listesiyle kayıpsız birleştirir.
+     */
+    fun mergeAnnouncementReadReceipts(
+        announcements: List<Announcement>,
+        externalReceiptsByAnnId: Map<String, Map<String, Long>>
+    ): List<Announcement> {
+        if (announcements.isEmpty() || externalReceiptsByAnnId.isEmpty()) return announcements
+        return announcements.map { ann ->
+            val extra = externalReceiptsByAnnId[ann.id]
+            if (extra.isNullOrEmpty()) {
+                ann
+            } else {
+                val merged = LinkedHashMap<String, Long>(ann.readReceipts)
+                extra.forEach { (label, ts) ->
+                    if (label.isNotBlank() && ts > 0L) {
+                        val existing = merged[label]
+                        if (existing == null || ts < existing) {
+                            merged[label] = ts
+                        }
+                    }
+                }
+                if (merged == ann.readReceipts) ann else ann.copy(readReceipts = merged)
+            }
+        }
+    }
+
+    fun saveLocalAnnouncementReadReceipt(
+        context: Context,
+        classId: String,
+        announcementId: String,
+        readerLabel: String,
+        readTimestamp: Long
+    ) {
+        if (classId.isBlank() || announcementId.isBlank() || readerLabel.isBlank()) return
+        try {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val key = "$KEY_LOCAL_ANN_READ_RECEIPTS_PREFIX$classId"
+            val root = try {
+                JSONObject(prefs.getString(key, null) ?: "{}")
+            } catch (_: Exception) {
+                JSONObject()
+            }
+            val annObj = root.optJSONObject(announcementId) ?: JSONObject()
+            if (!annObj.has(readerLabel)) {
+                annObj.put(readerLabel, readTimestamp)
+                root.put(announcementId, annObj)
+                if (root.length() > 80) {
+                    val removeCount = root.length() - 80
+                    val iter = root.keys()
+                    val toRemove = mutableListOf<String>()
+                    while (iter.hasNext() && toRemove.size < removeCount) {
+                        val k = iter.next()
+                        if (k != announcementId) toRemove.add(k)
+                    }
+                    toRemove.forEach { root.remove(it) }
+                }
+                prefs.edit().putString(key, root.toString()).apply()
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    fun loadLocalAnnouncementReadReceipts(
+        context: Context,
+        classId: String
+    ): Map<String, Map<String, Long>> {
+        if (classId.isBlank()) return emptyMap()
+        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString("$KEY_LOCAL_ANN_READ_RECEIPTS_PREFIX$classId", null)
+            ?: return emptyMap()
+        return try {
+            val root = JSONObject(raw)
+            val result = LinkedHashMap<String, Map<String, Long>>()
+            val annKeys = root.keys()
+            while (annKeys.hasNext()) {
+                val annId = annKeys.next()
+                val annObj = root.optJSONObject(annId) ?: continue
+                val map = LinkedHashMap<String, Long>()
+                val labelKeys = annObj.keys()
+                while (labelKeys.hasNext()) {
+                    val label = labelKeys.next()
+                    val ts = annObj.optLong(label, 0L)
+                    if (label.isNotBlank() && ts > 0L) {
+                        map[label] = ts
+                    }
+                }
+                if (map.isNotEmpty()) {
+                    result[annId] = map
+                }
+            }
+            result
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    fun clearLocalAnnouncementReadReceiptsForAnnouncement(
+        context: Context,
+        classId: String,
+        announcementId: String
+    ) {
+        if (classId.isBlank() || announcementId.isBlank()) return
+        try {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val key = "$KEY_LOCAL_ANN_READ_RECEIPTS_PREFIX$classId"
+            val raw = prefs.getString(key, null) ?: return
+            val root = JSONObject(raw)
+            if (root.has(announcementId)) {
+                root.remove(announcementId)
+                prefs.edit().putString(key, root.toString()).apply()
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    /**
+     * Duyuru okundu bilgisini ortak `announcements/{id}` belgesine yazmak yerine
+     * yalnızca öğretmenin dinlediği ayrı `announcement_receipts/{id}` belgesine yazar (0x veli fan-out).
      */
     fun recordAnnouncementReadInFirestore(
         context: Context,
@@ -304,41 +440,118 @@ object CommunicationPersistenceHelper {
         readTimestamp: Long,
         fallbackAnnouncement: Announcement
     ) {
-        if (classId.isBlank() || classId == "default") return
-        val db = getFirestore(context) ?: return
-        val docRef = db.collection("classrooms").document(classId)
-            .collection("announcements").document(announcementId)
+        val appCtx = context.applicationContext ?: context
+        saveLocalAnnouncementReadReceipt(appCtx, classId, announcementId, readerLabel, readTimestamp)
+        if (classId.isBlank() || classId == "default" || announcementId.isBlank() || readerLabel.isBlank()) return
+        val db = getFirestore(appCtx) ?: return
+        val safeKey = buildAnnouncementReceiptFieldKey(readerLabel)
+        val receiptRef = db.collection("classrooms").document(classId)
+            .collection(COLL_ANNOUNCEMENT_RECEIPTS).document(announcementId)
+        val payload = mapOf(
+            "announcementId" to announcementId,
+            "classId" to classId,
+            "updatedAt" to System.currentTimeMillis(),
+            "entries" to mapOf(
+                safeKey to mapOf(
+                    "label" to readerLabel,
+                    "ts" to readTimestamp
+                )
+            )
+        )
         syncScope.launch {
             try {
-                db.runTransaction { tx ->
-                    val snap = tx.get(docRef)
-                    // Öğretmen duyuruyu sildiyse yeniden oluşturma
-                    if (!snap.exists()) return@runTransaction null
-                    val raw = snap.getString("json") ?: return@runTransaction null
-                    val baseAnn = try {
-                        parseAnnouncementJson(JSONObject(raw))
-                    } catch (_: Exception) {
-                        return@runTransaction null
-                    }
-
-                    if (baseAnn.readReceipts.containsKey(readerLabel)) return@runTransaction null
-                    val mergedReceipts = baseAnn.readReceipts + (readerLabel to readTimestamp)
-                    val mergedAnn = baseAnn.copy(classId = classId, readReceipts = mergedReceipts)
-                    val data = mapOf(
-                        "id" to mergedAnn.id,
-                        "classId" to classId,
-                        "title" to mergedAnn.title,
-                        "createdAt" to mergedAnn.createdAt,
-                        "json" to serializeAnnouncementJson(mergedAnn).toString(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                    tx.set(docRef, data, SetOptions.merge())
-                    null
-                }.await()
+                receiptRef.set(payload, SetOptions.merge()).await()
             } catch (e: Exception) {
-                Log.e(TAG, "Failed transactionally recording read receipt", e)
+                Log.e(TAG, "Failed recording announcement read receipt", e)
             }
         }
+    }
+
+    /**
+     * Duyuru düzenlendiğinde veya silindiğinde ayrı okundu kayıtlarını da temizler.
+     */
+    fun clearAnnouncementReadReceiptsInFirestore(
+        context: Context,
+        classId: String,
+        announcementId: String
+    ) {
+        val appCtx = context.applicationContext ?: context
+        clearLocalAnnouncementReadReceiptsForAnnouncement(appCtx, classId, announcementId)
+        if (classId.isBlank() || classId == "default" || announcementId.isBlank()) return
+        val db = getFirestore(appCtx) ?: return
+        syncScope.launch {
+            try {
+                db.collection("classrooms").document(classId)
+                    .collection(COLL_ANNOUNCEMENT_RECEIPTS).document(announcementId)
+                    .delete()
+                    .await()
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed clearing announcement read receipts for $announcementId: ${e.message}")
+            }
+        }
+    }
+
+    /**
+     * Yalnızca öğretmen rolü için ayrı `announcement_receipts` koleksiyonunu canlı dinler.
+     * Veliler bu koleksiyonu hiç dinlemediği için okundu bildirimleri veli kotası tüketmez.
+     */
+    fun observeFirestoreAnnouncementReadReceiptsForTeacher(
+        context: Context,
+        classId: String,
+        onUpdate: (Map<String, Map<String, Long>>) -> Unit
+    ): ListenerRegistration? {
+        if (classId.isBlank() || classId == "default") return null
+        val db = getFirestore(context) ?: return null
+        return FirestoreListenerHub.subscribe<Map<String, Map<String, Long>>>(
+            key = "announcement_receipts:$classId",
+            keepAliveMs = FirestoreListenerHub.DEFAULT_SCREEN_KEEP_ALIVE_MS,
+            createUpstream = { dispatch ->
+                try {
+                    db.collection("classrooms").document(classId)
+                        .collection(COLL_ANNOUNCEMENT_RECEIPTS)
+                        .orderBy("updatedAt", Query.Direction.DESCENDING)
+                        .limit(30L)
+                        .addSnapshotListener { snapshot, error ->
+                            if (error != null || snapshot == null) {
+                                if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
+                                    FirestoreQuotaGuard.recordQuotaExceeded("announcement_receipts:$classId")
+                                }
+                                return@addSnapshotListener
+                            }
+                            try {
+                                val byAnn = LinkedHashMap<String, Map<String, Long>>()
+                                for (doc in snapshot.documents) {
+                                    val annId = doc.getString("announcementId")?.takeIf { it.isNotBlank() } ?: doc.id
+                                    val rawEntries = doc.get("entries") as? Map<*, *> ?: continue
+                                    val receipts = LinkedHashMap<String, Long>()
+                                    rawEntries.values.forEach { rawVal ->
+                                        val entryMap = rawVal as? Map<*, *> ?: return@forEach
+                                        val label = (entryMap["label"] as? String)?.trim().orEmpty()
+                                        val ts = when (val rawTs = entryMap["ts"]) {
+                                            is Number -> rawTs.toLong()
+                                            is String -> rawTs.trim().toLongOrNull() ?: 0L
+                                            else -> 0L
+                                        }
+                                        if (label.isNotBlank() && ts > 0L) {
+                                            receipts[label] = ts
+                                        }
+                                    }
+                                    if (receipts.isNotEmpty()) {
+                                        byAnn[annId] = receipts
+                                    }
+                                }
+                                dispatch(byAnn)
+                            } catch (e: Exception) {
+                                Log.e(TAG, "Failed parsing announcement_receipts snapshot", e)
+                            }
+                        }
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed subscribing to announcement_receipts", e)
+                    null
+                }
+            },
+            onUpdate = onUpdate
+        )
     }
 
     /**
@@ -346,6 +559,7 @@ object CommunicationPersistenceHelper {
      */
     fun deleteAnnouncementFromFirestore(context: Context, classId: String, announcementId: String) {
         markAnnouncementDeleted(context, classId, announcementId)
+        clearAnnouncementReadReceiptsInFirestore(context, classId, announcementId)
         if (classId.isBlank() || classId == "default") return
         val db = getFirestore(context) ?: return
         syncScope.launch {
@@ -410,10 +624,12 @@ object CommunicationPersistenceHelper {
                                     }
                                 }
                                 list.sortByDescending { it.createdAt }
-                                if (!snapshot.metadata.isFromCache || list.isNotEmpty()) {
-                                    saveAnnouncementsLocalOnly(appCtx, classId, list)
+                                val localReceipts = loadLocalAnnouncementReadReceipts(appCtx, classId)
+                                val mergedList = mergeAnnouncementReadReceipts(list, localReceipts)
+                                if (!snapshot.metadata.isFromCache || mergedList.isNotEmpty()) {
+                                    saveAnnouncementsLocalOnly(appCtx, classId, mergedList)
                                 }
-                                dispatch(list)
+                                dispatch(mergedList)
                             } catch (e: Exception) {
                                 Log.e(TAG, "Failed parsing announcements snapshot", e)
                             }

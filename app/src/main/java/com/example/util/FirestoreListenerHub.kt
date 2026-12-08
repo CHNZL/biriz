@@ -275,6 +275,34 @@ object FirestoreListenerHub {
         }
     }
 
+    /**
+     * Uygulama arka planda bekleme süresini doldurup uyku moduna geçtiğinde abonesi kalmamış
+     * tüm sıcak kanalları ek gecikme olmadan anında kapatır.
+     */
+    fun closeIdleChannelsNow() {
+        val toClose = mutableListOf<ListenerRegistration>()
+        synchronized(lock) {
+            if (isAppInForeground) return
+            val keysToRemove = mutableListOf<String>()
+            channels.forEach { (key, ch) ->
+                if (ch.subscribers.isEmpty()) {
+                    ch.pendingClose?.cancel(false)
+                    ch.pendingClose = null
+                    ch.upstream?.let { toClose.add(it) }
+                    ch.upstream = null
+                    keysToRemove.add(key)
+                }
+            }
+            keysToRemove.forEach { channels.remove(it) }
+        }
+        toClose.forEach {
+            try {
+                it.remove()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     fun activeChannelCount(): Int {
         synchronized(lock) {
             return channels.size

@@ -454,8 +454,8 @@ fun ParentPortalSubScreen(
         }
     }
 
-    // 1) Açılışta yerel önbellekleri anında doldur (0 Firestore okuması) + yalnızca hafif Günün Soruları ve
-    // velinin kendi çocuğuna ait çözüm dinleyicilerini başlat
+    // 1) Açılışta yerel önbellekleri anında doldur (0 Firestore okuması) + Ana Sayfa için
+    // yalnızca en yeni 5 Günün Sorusunu hafifçe dinle (30 soru + tüm çözüm geçmişi yerine)
     DisposableEffect(classRoom?.id, linkedStudentIdsKey) {
         val cid = classRoom?.id
         if (!cid.isNullOrBlank()) {
@@ -468,6 +468,28 @@ fun ParentPortalSubScreen(
             classDailyQuizSubmissions = com.example.util.DailyQuizPersistenceHelper.loadSubmissions(context, cid)
                 .let { all -> if (scopedSet.isNotEmpty()) all.filter { it.studentId in scopedSet } else all }
 
+            val homeQuizListener = com.example.util.DailyQuizPersistenceHelper.observeRecentFirestoreQuizzesForHome(context, cid) { updated ->
+                classDailyQuizzes = updated
+            }
+            onDispose {
+                homeQuizListener?.remove()
+            }
+        } else {
+            classBooks = emptyList()
+            rawReadingRecords = emptyList()
+            classLibraryRequests = emptyList()
+            classTournaments = emptyList()
+            classDailyQuizzes = emptyList()
+            classDailyQuizSubmissions = emptyList()
+            onDispose {}
+        }
+    }
+
+    // 1b) Tembel Yükleme (Lazy Loading): Tam Günün Soruları geçmişi ve öğrencinin tüm çözümleri
+    // yalnızca veli Günün Soruları sekmesine girdiğinde canlı dinlenir.
+    DisposableEffect(classRoom?.id, linkedStudentIdsKey, activeTab == ParentPortalTab.DAILY_QUIZ) {
+        val cid = classRoom?.id
+        if (!cid.isNullOrBlank() && activeTab == ParentPortalTab.DAILY_QUIZ) {
             val dailyQuizListener = com.example.util.DailyQuizPersistenceHelper.observeFirestoreQuizzes(context, cid) { updated ->
                 classDailyQuizzes = updated
             }
@@ -483,12 +505,6 @@ fun ParentPortalSubScreen(
                 dailySubListener?.remove()
             }
         } else {
-            classBooks = emptyList()
-            rawReadingRecords = emptyList()
-            classLibraryRequests = emptyList()
-            classTournaments = emptyList()
-            classDailyQuizzes = emptyList()
-            classDailyQuizSubmissions = emptyList()
             onDispose {}
         }
     }
