@@ -179,13 +179,14 @@ fun LibrarySubScreen(
     var libraryRequests by remember { mutableStateOf<List<LibraryBookRequest>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
 
-    // Active tab (0: Envanter, 1: Ödünç & İade Geçmişi, 2: Okuma Analitiği, 3: Veli Kitap İstekleri)
+    // Active tab (0: Envanter, 1: Ödünç & İade Geçmişi, 2: Okuma Analitiği, 3: Veli Kitap İstekleri, 4: Güncel Okuma Durumları)
     var selectedTab by remember {
         mutableIntStateOf(
             when (currentSubPage) {
                 DashboardSubPage.KITAPLIK_KAYITLAR -> 1
                 DashboardSubPage.KITAPLIK_DEGERLENDIRME -> 2
                 DashboardSubPage.KITAPLIK_ISTEKLER -> 3
+                DashboardSubPage.KITAPLIK_GUNCEL_DURUM -> 4
                 else -> 0
             }
         )
@@ -197,6 +198,7 @@ fun LibrarySubScreen(
             DashboardSubPage.KITAPLIK_KAYITLAR -> 1
             DashboardSubPage.KITAPLIK_DEGERLENDIRME -> 2
             DashboardSubPage.KITAPLIK_ISTEKLER -> 3
+            DashboardSubPage.KITAPLIK_GUNCEL_DURUM -> 4
             else -> 0
         }
         if (selectedTab != targetTab) {
@@ -463,6 +465,20 @@ fun LibrarySubScreen(
                             )
                             refreshData()
                             Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
+                        }
+                    )
+                }
+
+                4 -> {
+                    // TAB 4: GÜNCEL KİTAP OKUMA DURUMLARI (Öğrenci No Sıralı — Her Zaman Son Kitap)
+                    LibraryCurrentReadingStatusView(
+                        books = books,
+                        records = records,
+                        students = students,
+                        isDarkTheme = isDarkTheme,
+                        onReturnBook = { book ->
+                            bookToReturn = book
+                            showReturnDialog = true
                         }
                     )
                 }

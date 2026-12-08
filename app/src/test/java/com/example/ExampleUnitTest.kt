@@ -7242,4 +7242,98 @@ class ExampleUnitTest {
     reg?.remove()
     hub.clearAll()
   }
+
+  @Test
+  fun testLibraryCurrentReadingStatusLatestBookAndDayPhrases() {
+    val helper = com.example.ui.screens.LibraryCurrentReadingStatusHelper
+    val dayMs = 86_400_000L
+    val cal = java.util.Calendar.getInstance().apply {
+      set(2026, java.util.Calendar.DECEMBER, 8, 12, 0, 0)
+      set(java.util.Calendar.MILLISECOND, 0)
+    }
+    val now = cal.timeInMillis
+
+    val students = listOf(
+      com.example.data.model.Student(id = "s3", studentNumber = "102", fullName = "Can Aksoy", gender = "Erkek"),
+      com.example.data.model.Student(id = "s1", studentNumber = "5", fullName = "Ali Kaya", gender = "Erkek"),
+      com.example.data.model.Student(id = "s2", studentNumber = "12", fullName = "Ayşe Demir", gender = "Kız")
+    )
+
+    val books = listOf(
+      com.example.data.model.Book(
+        id = "b_old",
+        registrationNo = 1,
+        name = "Eski Aktif Kitap",
+        pageCount = 64,
+        status = "Okunuyor",
+        activeAssignments = listOf(
+          com.example.data.model.ActiveAssignment(studentId = "s1", studentName = "Ali Kaya", assignmentDate = now - 10 * dayMs)
+        )
+      ),
+      com.example.data.model.Book(
+        id = "b_latest",
+        registrationNo = 2,
+        name = "Küçük Prens",
+        pageCount = 96,
+        status = "Okunuyor",
+        activeAssignments = listOf(
+          com.example.data.model.ActiveAssignment(studentId = "s1", studentName = "Ali Kaya", assignmentDate = now - 3 * dayMs)
+        )
+      )
+    )
+
+    val records = listOf(
+      com.example.data.model.ReadingRecord(
+        id = "r_old",
+        bookId = "b_a",
+        bookName = "İlk Okunan Kitap",
+        pageCount = 80,
+        studentId = "s2",
+        studentName = "Ayşe Demir",
+        studentNumber = "12",
+        startDate = now - 25 * dayMs,
+        endDate = now - 20 * dayMs
+      ),
+      com.example.data.model.ReadingRecord(
+        id = "r_latest",
+        bookId = "b_b",
+        bookName = "Şeker Portakalı",
+        pageCount = 184,
+        studentId = "s2",
+        studentName = "Ayşe Demir",
+        studentNumber = "12",
+        startDate = now - 11 * dayMs,
+        endDate = now - 5 * dayMs
+      )
+    )
+
+    val rows = helper.buildStudentReadingStatuses(students, books, records, nowMillis = now)
+    // Numeric studentNumber ordering: 5 -> 12 -> 102
+    assertEquals(listOf("5", "12", "102"), rows.map { it.student.studentNumber })
+
+    // Student #5 (Ali): READING latest active book ("Küçük Prens"), 3 days, 1 extra active book
+    assertEquals(com.example.ui.screens.StudentCurrentReadingState.READING, rows[0].state)
+    assertEquals("Okuyor", rows[0].statusBadgeLabel)
+    assertEquals("Küçük Prens", rows[0].bookName)
+    assertEquals(3, rows[0].elapsedDays)
+    assertEquals("3 gündür okuyor", rows[0].durationPhrase)
+    assertEquals(1, rows[0].extraActiveBooksCount)
+    assertNull(rows[0].endDate)
+
+    // Student #12 (Ayşe): FINISHED latest record ("Şeker Portakalı"), 5 days ago
+    assertEquals(com.example.ui.screens.StudentCurrentReadingState.FINISHED, rows[1].state)
+    assertEquals("Bitti", rows[1].statusBadgeLabel)
+    assertEquals("Şeker Portakalı", rows[1].bookName)
+    assertEquals(5, rows[1].elapsedDays)
+    assertEquals("5 gün önce bitti", rows[1].durationPhrase)
+    assertNotNull(rows[1].endDate)
+
+    // Student #102 (Can): NO_RECORD
+    assertEquals(com.example.ui.screens.StudentCurrentReadingState.NO_RECORD, rows[2].state)
+    assertEquals("Kayıt Yok", rows[2].statusBadgeLabel)
+
+    // Same-day phrases
+    assertEquals("Bugün başladı", helper.formatDurationPhrase(com.example.ui.screens.StudentCurrentReadingState.READING, 0))
+    assertEquals("Bugün bitti", helper.formatDurationPhrase(com.example.ui.screens.StudentCurrentReadingState.FINISHED, 0))
+  }
 }

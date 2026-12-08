@@ -326,6 +326,7 @@ fun TeacherDashboardScreen(
         DashboardSubPage.ILETISIM_MESAJLAR -> "ILETISIM"
 
         DashboardSubPage.KITAPLIK_LISTE,
+        DashboardSubPage.KITAPLIK_GUNCEL_DURUM,
         DashboardSubPage.KITAPLIK_KAYITLAR,
         DashboardSubPage.KITAPLIK_DEGERLENDIRME,
         DashboardSubPage.KITAPLIK_ISTEKLER -> "KITAPLIK"
@@ -639,6 +640,7 @@ fun TeacherDashboardScreen(
                 )
                 "KITAPLIK" -> listOf(
                     DashboardSubPage.KITAPLIK_LISTE,
+                    DashboardSubPage.KITAPLIK_GUNCEL_DURUM,
                     DashboardSubPage.KITAPLIK_KAYITLAR,
                     DashboardSubPage.KITAPLIK_DEGERLENDIRME,
                     DashboardSubPage.KITAPLIK_ISTEKLER
@@ -1280,6 +1282,7 @@ fun TeacherDashboardScreen(
                     }
 
                     DashboardSubPage.KITAPLIK_LISTE,
+                    DashboardSubPage.KITAPLIK_GUNCEL_DURUM,
                     DashboardSubPage.KITAPLIK_KAYITLAR,
                     DashboardSubPage.KITAPLIK_DEGERLENDIRME,
                     DashboardSubPage.KITAPLIK_ISTEKLER -> {

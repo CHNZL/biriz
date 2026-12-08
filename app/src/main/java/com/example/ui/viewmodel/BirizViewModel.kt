@@ -128,6 +128,7 @@ enum class DashboardSubPage(val title: String, val category: String) {
 
     // 4. KİTAPLIK YÖNETİMİ
     KITAPLIK_LISTE("Kitaplık Listesi", "KİTAPLIK YÖNETİMİ"),
+    KITAPLIK_GUNCEL_DURUM("Güncel Okuma Durumları", "KİTAPLIK YÖNETİMİ"),
     KITAPLIK_KAYITLAR("Ödünç & İade Geçmişi", "KİTAPLIK YÖNETİMİ"),
     KITAPLIK_DEGERLENDIRME("Okuma İstatistikleri", "KİTAPLIK YÖNETİMİ"),
     KITAPLIK_ISTEKLER("Veli Kitap İstekleri", "KİTAPLIK YÖNETİMİ"),

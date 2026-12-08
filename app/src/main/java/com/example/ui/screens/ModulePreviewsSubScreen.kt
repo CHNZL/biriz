@@ -77,6 +77,7 @@ fun ModulePreviewsSubScreen(
         DashboardSubPage.YILDIZLAR_SINIFI -> Icons.Default.Star
         DashboardSubPage.ZAMANLAYICI -> Icons.Default.HourglassBottom
         DashboardSubPage.KITAPLIK_LISTE,
+        DashboardSubPage.KITAPLIK_GUNCEL_DURUM,
         DashboardSubPage.KITAPLIK_KAYITLAR,
         DashboardSubPage.KITAPLIK_DEGERLENDIRME,
         DashboardSubPage.KITAPLIK_ISTEKLER -> Icons.Default.MenuBook
@@ -93,6 +94,7 @@ fun ModulePreviewsSubScreen(
         DashboardSubPage.YILDIZLAR_SINIFI -> "Haftanın ve ayın yıldız öğrencileri, olumlu davranış rozetleri ve veli tebrik kartları."
         DashboardSubPage.ZAMANLAYICI -> "Sınav, etkinlik ve kitap okuma saatleri için animasyonlu sınıf geri sayım sayacı."
         DashboardSubPage.KITAPLIK_LISTE -> "Sınıf kitaplığındaki tüm hikaye ve masal kitaplarının barkod ve ISBN takibi."
+        DashboardSubPage.KITAPLIK_GUNCEL_DURUM -> "Her öğrencinin şu an okuduğu veya en son bitirdiği kitabın anlık takip tablosu."
         DashboardSubPage.KITAPLIK_KAYITLAR -> "Hangi öğrencinin hangi kitabı okuduğu ve iade geçmişi kayıtları."
         DashboardSubPage.KITAPLIK_DEGERLENDIRME -> "Okunan kitaplara ilişkin öğrenci anlama ve özet değerlendirme notları."
         DashboardSubPage.KITAPLIK_ISTEKLER -> "Velilerden gelen kitap ekleme ve kitap bitirme taleplerinin öğretmen onay merkezi."
