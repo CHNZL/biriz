@@ -146,10 +146,12 @@ import com.example.ui.theme.BirizTextSecondary
 import com.example.ui.theme.BirizTurquoise
 import com.example.ui.viewmodel.DashboardSubPage
 import com.example.util.ExcelPdfHelper
+import com.example.util.FirestoreQuotaGuard
 import com.example.util.LibraryPdfReportsHelper
 import com.example.util.LibraryPersistenceHelper
 import com.example.util.LibraryRequestPersistenceHelper
 import com.example.util.TurkishTextHelper
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -233,11 +235,41 @@ fun LibrarySubScreen(
     var showBulkDeleteConfirmDialog by remember { mutableStateOf(false) }
     var showClearReadingHistoryDialog by remember { mutableStateOf(false) }
 
+    var isSyncingRequests by remember { mutableStateOf(false) }
+    var pendingOutboxCount by remember(classRoom.id) {
+        mutableIntStateOf(LibraryRequestPersistenceHelper.getPendingOutboxCount(context, classRoom.id))
+    }
+    var needsQuotaRecovery by remember(classRoom.id) {
+        mutableStateOf(
+            FirestoreQuotaGuard.hasDomainNeedsRecovery(
+                context,
+                classRoom.id,
+                LibraryRequestPersistenceHelper.DOMAIN_LIBRARY_REQUESTS
+            )
+        )
+    }
+    var isQuotaCoolingDown by remember {
+        mutableStateOf(FirestoreQuotaGuard.isForegroundCoolingDown())
+    }
+    var requestSyncBannerMsg by remember(classRoom.id) { mutableStateOf<String?>(null) }
+    var requestActionFeedback by remember(classRoom.id) { mutableStateOf<Pair<Boolean, String>?>(null) }
+
+    fun refreshSyncIndicators() {
+        pendingOutboxCount = LibraryRequestPersistenceHelper.getPendingOutboxCount(context, classRoom.id)
+        needsQuotaRecovery = FirestoreQuotaGuard.hasDomainNeedsRecovery(
+            context,
+            classRoom.id,
+            LibraryRequestPersistenceHelper.DOMAIN_LIBRARY_REQUESTS
+        )
+        isQuotaCoolingDown = FirestoreQuotaGuard.isForegroundCoolingDown()
+    }
+
     // Load data
     fun refreshData() {
         books = LibraryPersistenceHelper.loadBooks(context, classRoom.id)
         records = LibraryPersistenceHelper.loadReadingRecords(context, classRoom.id)
         libraryRequests = LibraryRequestPersistenceHelper.loadRequests(context, classRoom.id)
+        refreshSyncIndicators()
         isLoading = false
     }
 
@@ -265,13 +297,60 @@ fun LibrarySubScreen(
         val recordsListener = LibraryPersistenceHelper.observeFirestoreReadingRecords(context, classRoom.id) { updatedRecords ->
             records = updatedRecords
         }
+        val localRequestsListener = LibraryRequestPersistenceHelper.observeLocalRequests(context, classRoom.id) { updatedRequests ->
+            libraryRequests = updatedRequests
+            refreshSyncIndicators()
+        }
         val requestsListener = LibraryRequestPersistenceHelper.observeFirestoreRequests(context, classRoom.id) { updatedRequests ->
             libraryRequests = updatedRequests
+            refreshSyncIndicators()
         }
         onDispose {
             booksListener?.remove()
             recordsListener?.remove()
+            localRequestsListener.remove()
             requestsListener?.remove()
+        }
+    }
+
+    // Veli Kitap İstekleri sekmesi açıldığında (veya kota geri kazanımı beklerken) otomatik kurtarma eşitlemesi
+    LaunchedEffect(classRoom.id, selectedTab) {
+        if (classRoom.id.isBlank() || classRoom.id == "default") return@LaunchedEffect
+        refreshSyncIndicators()
+        if (selectedTab == 3 || pendingOutboxCount > 0 || needsQuotaRecovery) {
+            isSyncingRequests = true
+            val result = LibraryRequestPersistenceHelper.syncPendingAndRecoverIfNeeded(
+                context = context,
+                classId = classRoom.id,
+                force = false
+            )
+            isSyncingRequests = false
+            refreshData()
+            if (result.succeeded && result.newPendingFetchedCount > 0) {
+                requestSyncBannerMsg = result.statusMessage
+            } else if (result.succeeded && result.statusMessage.isNotBlank()) {
+                requestSyncBannerMsg = null
+            }
+
+            while (selectedTab == 3 && (pendingOutboxCount > 0 || needsQuotaRecovery || isQuotaCoolingDown)) {
+                delay(30_000L)
+                refreshSyncIndicators()
+                if (!FirestoreQuotaGuard.isForegroundCoolingDown() &&
+                    (pendingOutboxCount > 0 || needsQuotaRecovery)
+                ) {
+                    isSyncingRequests = true
+                    val retryRes = LibraryRequestPersistenceHelper.syncPendingAndRecoverIfNeeded(
+                        context = context,
+                        classId = classRoom.id,
+                        force = false
+                    )
+                    isSyncingRequests = false
+                    refreshData()
+                    if (retryRes.succeeded && retryRes.statusMessage.isNotBlank()) {
+                        requestSyncBannerMsg = retryRes.statusMessage
+                    }
+                }
+            }
         }
     }
 
@@ -446,6 +525,34 @@ fun LibrarySubScreen(
                         students = students,
                         records = records,
                         isDarkTheme = isDarkTheme,
+                        pendingOutboxCount = pendingOutboxCount,
+                        needsQuotaRecovery = needsQuotaRecovery,
+                        isQuotaCoolingDown = isQuotaCoolingDown,
+                        isSyncing = isSyncingRequests,
+                        syncStatusBanner = requestSyncBannerMsg,
+                        lastActionFeedback = requestActionFeedback,
+                        onSyncNowClick = {
+                            if (isSyncingRequests) return@LibraryRequestsManagementView
+                            scope.launch {
+                                isSyncingRequests = true
+                                val status = LibraryRequestPersistenceHelper.syncPendingAndRecoverIfNeeded(
+                                    context = context,
+                                    classId = classRoom.id,
+                                    force = true
+                                )
+                                isSyncingRequests = false
+                                refreshData()
+                                if (status.statusMessage.isNotBlank()) {
+                                    requestSyncBannerMsg = if (status.succeeded && status.newPendingFetchedCount == 0 && status.pendingOutboxCount == 0) {
+                                        null
+                                    } else {
+                                        status.statusMessage
+                                    }
+                                    Toast.makeText(context, status.statusMessage, Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        },
+                        onDismissFeedback = { requestActionFeedback = null },
                         onApprove = { req ->
                             val result = LibraryRequestPersistenceHelper.approveRequest(
                                 context = context,
@@ -453,6 +560,7 @@ fun LibrarySubScreen(
                                 request = req,
                                 students = students
                             )
+                            requestActionFeedback = result.success to result.message
                             refreshData()
                             Toast.makeText(context, result.message, Toast.LENGTH_LONG).show()
                         },
@@ -463,8 +571,9 @@ fun LibrarySubScreen(
                                 request = req,
                                 reason = reason
                             )
+                            requestActionFeedback = result.success to result.message
                             refreshData()
-                            Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, result.message, Toast.LENGTH_LONG).show()
                         }
                     )
                 }

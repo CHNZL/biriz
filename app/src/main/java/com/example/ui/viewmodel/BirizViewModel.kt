@@ -7,6 +7,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.flow.update
 import com.example.util.SchedulePersistenceHelper
 import com.example.data.model.BranchStatus
 import com.example.data.model.City
@@ -280,6 +281,7 @@ class BirizViewModel(
     private var libraryBooksNotificationListener: ListenerRegistration? = null
     private var libraryRecordsNotificationListener: ListenerRegistration? = null
     private var libraryRequestsNotificationListener: ListenerRegistration? = null
+    private var libraryRequestsLocalListener: ListenerRegistration? = null
     private var tournamentsNotificationListener: ListenerRegistration? = null
     private val tournamentMatchListeners = mutableMapOf<String, ListenerRegistration>()
     private var seatingPlanListenerRegistration: ListenerRegistration? = null
@@ -700,6 +702,8 @@ class BirizViewModel(
         libraryRecordsNotificationListener = null
         libraryRequestsNotificationListener?.remove()
         libraryRequestsNotificationListener = null
+        libraryRequestsLocalListener?.remove()
+        libraryRequestsLocalListener = null
         tournamentsNotificationListener?.remove()
         tournamentsNotificationListener = null
         tournamentMatchListeners.values.forEach { it.remove() }
@@ -1592,6 +1596,12 @@ class BirizViewModel(
         appContext?.let { ctx ->
             BackgroundNotificationSyncHelper.markAppForegroundActive(ctx, now)
             flushPendingMorningDigest(ctx, currentViewerKey(state), forceEvenIfWithinWindow = false)
+            val fgClassId = resolveActiveClassId()
+            if (fgClassId.isNotBlank() && fgClassId != "default") {
+                viewModelScope.launch {
+                    LibraryRequestPersistenceHelper.syncPendingAndRecoverIfNeeded(ctx, fgClassId, force = false)
+                }
+            }
         }
         evaluateDueScheduledMessages()
 
@@ -2598,16 +2608,34 @@ class BirizViewModel(
                 }
             }
 
+            if (classChanged || libraryRequestsLocalListener == null) {
+                libraryRequestsLocalListener?.remove()
+                libraryRequestsLocalListener = LibraryRequestPersistenceHelper.observeLocalRequests(ctx, classId) { localReqs ->
+                    latestLibraryRequests = localReqs
+                    val pendingCount = localReqs.count { it.status == LibraryRequestStatus.PENDING }
+                    _uiState.update { cur ->
+                        if (cur.pendingLibraryRequestsCount != pendingCount) {
+                            cur.copy(pendingLibraryRequestsCount = pendingCount)
+                        } else cur
+                    }
+                }
+            }
+
             if (classChanged || libraryRequestsNotificationListener == null) {
                 libraryRequestsNotificationListener?.remove()
                 libraryRequestsNotificationListener = LibraryRequestPersistenceHelper.observeFirestoreRequests(ctx, classId) { cloudRequests ->
                     latestLibraryRequests = cloudRequests
                     hasCloudLibraryRequests = true
                     val pendingCount = cloudRequests.count { it.status == LibraryRequestStatus.PENDING }
-                    if (_uiState.value.pendingLibraryRequestsCount != pendingCount) {
-                        _uiState.value = _uiState.value.copy(pendingLibraryRequestsCount = pendingCount)
+                    _uiState.update { cur ->
+                        if (cur.pendingLibraryRequestsCount != pendingCount) {
+                            cur.copy(pendingLibraryRequestsCount = pendingCount)
+                        } else cur
                     }
                     evaluateActivityNotifications(classId)
+                }
+                viewModelScope.launch {
+                    LibraryRequestPersistenceHelper.syncPendingAndRecoverIfNeeded(ctx, classId, force = false)
                 }
             }
 
@@ -2628,6 +2656,8 @@ class BirizViewModel(
             libraryRecordsNotificationListener = null
             libraryRequestsNotificationListener?.remove()
             libraryRequestsNotificationListener = null
+            libraryRequestsLocalListener?.remove()
+            libraryRequestsLocalListener = null
             tournamentsNotificationListener?.remove()
             tournamentsNotificationListener = null
             tournamentMatchListeners.values.forEach { it.remove() }

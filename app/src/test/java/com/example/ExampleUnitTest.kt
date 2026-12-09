@@ -7372,4 +7372,252 @@ class ExampleUnitTest {
     assertEquals("Bugün başladı", helper.formatDurationPhrase(com.example.ui.screens.StudentCurrentReadingState.READING, 0))
     assertEquals("Bugün bitti", helper.formatDurationPhrase(com.example.ui.screens.StudentCurrentReadingState.FINISHED, 0))
   }
+
+  @Test
+  fun testLibraryRequestMergeProtectsOutboxApprovalsAndTruncation() {
+    val helper = com.example.util.LibraryRequestPersistenceHelper
+    val pendingCloud = com.example.data.model.LibraryBookRequest(
+      id = "req_1",
+      classId = "c1",
+      studentId = "s1",
+      studentName = "Ali Kaya",
+      requestType = com.example.data.model.LibraryRequestType.FINISH_BOOK,
+      status = com.example.data.model.LibraryRequestStatus.PENDING,
+      existingBookId = "b1",
+      bookName = "Küçük Prens",
+      createdAt = 10_000L
+    )
+    val teacherApprovedOutbox = pendingCloud.copy(
+      status = com.example.data.model.LibraryRequestStatus.APPROVED,
+      reviewedAt = 11_000L,
+      reviewedByTeacherUid = "teacher_1"
+    )
+    val parentPendingOutbox = com.example.data.model.LibraryBookRequest(
+      id = "req_parent_pending",
+      classId = "c1",
+      studentId = "s2",
+      studentName = "Ayşe Demir",
+      requestType = com.example.data.model.LibraryRequestType.START_BOOK,
+      status = com.example.data.model.LibraryRequestStatus.PENDING,
+      bookName = "Şeker Portakalı",
+      createdAt = 12_000L
+    )
+    val parentServerApproved = parentPendingOutbox.copy(
+      status = com.example.data.model.LibraryRequestStatus.APPROVED,
+      reviewedAt = 13_000L,
+      reviewedByTeacherUid = "teacher_1"
+    )
+    val olderLocalApproved = com.example.data.model.LibraryBookRequest(
+      id = "req_older",
+      classId = "c1",
+      studentId = "s3",
+      studentName = "Can Aksoy",
+      requestType = com.example.data.model.LibraryRequestType.START_BOOK,
+      status = com.example.data.model.LibraryRequestStatus.APPROVED,
+      bookName = "Pal Sokağı Çocukları",
+      createdAt = 5_000L,
+      reviewedAt = 6_000L
+    )
+
+    // 1. Stale server snapshot (PENDING) MUST NOT overwrite teacher's local APPROVED outbox decision
+    val (mergedStaleServer, confirmedStale) = helper.mergeCloudRequestsWithLocalState(
+      localRequests = listOf(teacherApprovedOutbox, olderLocalApproved),
+      outboxRequests = listOf(teacherApprovedOutbox, parentPendingOutbox),
+      cloudRequests = listOf(pendingCloud, parentServerApproved),
+      queryLimit = 2,
+      isFromCache = false
+    )
+    val req1AfterStale = mergedStaleServer.first { it.id == "req_1" }
+    assertEquals(com.example.data.model.LibraryRequestStatus.APPROVED, req1AfterStale.status)
+    assertFalse(confirmedStale.contains("req_1"))
+    // Parent pending outbox accepts teacher's server decision and clears from outbox
+    assertEquals(
+      com.example.data.model.LibraryRequestStatus.APPROVED,
+      mergedStaleServer.first { it.id == "req_parent_pending" }.status
+    )
+    assertTrue(confirmedStale.contains("req_parent_pending"))
+    // Truncated snapshot (size == queryLimit) retains older local records
+    assertTrue(mergedStaleServer.any { it.id == "req_older" })
+
+    // 2. Cache snapshot matching APPROVED must keep outbox until real server confirms
+    val (_, confirmedCacheOnly) = helper.mergeCloudRequestsWithLocalState(
+      localRequests = listOf(teacherApprovedOutbox),
+      outboxRequests = listOf(teacherApprovedOutbox),
+      cloudRequests = listOf(teacherApprovedOutbox),
+      queryLimit = 50,
+      isFromCache = true
+    )
+    assertFalse(confirmedCacheOnly.contains("req_1"))
+
+    // 3. Authoritative server snapshot matching APPROVED clears outbox entry
+    val (_, confirmedServer) = helper.mergeCloudRequestsWithLocalState(
+      localRequests = listOf(teacherApprovedOutbox),
+      outboxRequests = listOf(teacherApprovedOutbox),
+      cloudRequests = listOf(teacherApprovedOutbox),
+      queryLimit = 50,
+      isFromCache = false
+    )
+    assertTrue(confirmedServer.contains("req_1"))
+  }
+
+  @Test
+  fun testLibraryRequestSettleDuplicatePendingSiblings() {
+    val helper = com.example.util.LibraryRequestPersistenceHelper
+    val primary = com.example.data.model.LibraryBookRequest(
+      id = "r_primary",
+      classId = "c1",
+      studentId = "s1",
+      studentName = "Ali Kaya",
+      requestType = com.example.data.model.LibraryRequestType.START_BOOK,
+      status = com.example.data.model.LibraryRequestStatus.PENDING,
+      bookName = "Küçük Prens",
+      createdAt = 20_000L
+    )
+    val duplicateDifferentCase = primary.copy(
+      id = "r_dup",
+      bookName = "  KÜÇÜK PRENS ",
+      createdAt = 19_000L
+    )
+    val differentTypeSameBook = primary.copy(
+      id = "r_finish",
+      requestType = com.example.data.model.LibraryRequestType.FINISH_BOOK,
+      createdAt = 18_000L
+    )
+    val differentStudent = primary.copy(
+      id = "r_other_student",
+      studentId = "s2",
+      studentName = "Ayşe Demir",
+      createdAt = 17_000L
+    )
+
+    val resolvedPrimary = primary.copy(
+      status = com.example.data.model.LibraryRequestStatus.APPROVED,
+      existingBookId = "book_99",
+      reviewedAt = 25_000L,
+      reviewedByTeacherUid = "t1"
+    )
+
+    val (updated, settledSiblings) = helper.settleDuplicatePendingSiblings(
+      allRequests = listOf(primary, duplicateDifferentCase, differentTypeSameBook, differentStudent),
+      resolvedRequest = resolvedPrimary
+    )
+
+    assertEquals(1, settledSiblings.size)
+    assertEquals("r_dup", settledSiblings.first().id)
+    assertEquals(com.example.data.model.LibraryRequestStatus.APPROVED, settledSiblings.first().status)
+    assertEquals("book_99", settledSiblings.first().existingBookId)
+
+    assertEquals(
+      com.example.data.model.LibraryRequestStatus.APPROVED,
+      updated.first { it.id == "r_dup" }.status
+    )
+    assertEquals(
+      com.example.data.model.LibraryRequestStatus.PENDING,
+      updated.first { it.id == "r_finish" }.status
+    )
+    assertEquals(
+      com.example.data.model.LibraryRequestStatus.PENDING,
+      updated.first { it.id == "r_other_student" }.status
+    )
+  }
+
+  @Test
+  fun testFirestoreQuotaGuardPacificResetDayClearsCooldowns() {
+    val guard = com.example.util.FirestoreQuotaGuard
+    guard.reset()
+    try {
+      val laTz = java.util.TimeZone.getTimeZone("America/Los_Angeles")
+      val beforeMidnightCal = java.util.Calendar.getInstance(laTz).apply {
+        set(2026, java.util.Calendar.DECEMBER, 8, 23, 55, 0)
+        set(java.util.Calendar.MILLISECOND, 0)
+      }
+      val hitMs = beforeMidnightCal.timeInMillis
+      val stillSameDayMs = hitMs + 60_000L // 23:56 LA
+      val afterMidnightMs = hitMs + 10 * 60_000L // 00:05 Dec 9 LA
+
+      assertEquals("2026-12-08", guard.quotaResetDayKey(hitMs))
+      assertEquals("2026-12-09", guard.quotaResetDayKey(afterMidnightMs))
+      assertFalse(guard.hasQuotaResetDayChanged(hitMs, stillSameDayMs))
+      assertTrue(guard.hasQuotaResetDayChanged(hitMs, afterMidnightMs))
+
+      guard.recordQuotaExceeded(source = "unit_test", nowMs = hitMs)
+      assertTrue(guard.isForegroundCoolingDown(stillSameDayMs))
+      assertTrue(guard.isBackgroundCoolingDown(stillSameDayMs))
+
+      // Immediately after Pacific midnight reset, cooldowns lift even though < 2 min / 60 min elapsed
+      assertFalse(guard.isForegroundCoolingDown(afterMidnightMs))
+      assertFalse(guard.isBackgroundCoolingDown(afterMidnightMs))
+    } finally {
+      guard.reset()
+    }
+  }
+
+  @Test
+  fun testFirestoreListenerHubErroredChannelRecovery() {
+    val hub = com.example.util.FirestoreListenerHub
+    val guard = com.example.util.FirestoreQuotaGuard
+    hub.clearAll()
+    guard.reset()
+    try {
+      hub.onAppForegroundChanged(true)
+      var createCalls = 0
+      var removedCalls = 0
+      val updates = mutableListOf<String>()
+
+      val reg = hub.subscribe<String>(
+        key = "lib_requests:c_recover",
+        createUpstream = { emit ->
+          createCalls++
+          emit("batch_$createCalls")
+          com.google.firebase.firestore.ListenerRegistration { removedCalls++ }
+        },
+        onUpdate = { updates.add(it) }
+      )
+      assertNotNull(reg)
+      assertEquals(1, createCalls)
+      assertEquals(1, hub.openUpstreamCount())
+
+      // Simulate upstream listener failing with quota error
+      hub.reportUpstreamError(
+        key = "lib_requests:c_recover",
+        error = RuntimeException("RESOURCE_EXHAUSTED: Quota exceeded"),
+        nowMs = System.currentTimeMillis()
+      )
+      assertEquals(1, removedCalls)
+      assertEquals(0, hub.openUpstreamCount())
+      assertTrue(hub.hasErroredUpstream("lib_requests:c_recover"))
+
+      // Force retry (or after quota reset) recreates upstream without orphan listeners
+      val resumed = hub.retryErroredChannels(keyPrefix = "lib_requests:", force = true)
+      assertEquals(1, resumed)
+      assertEquals(2, createCalls)
+      assertEquals(1, hub.openUpstreamCount())
+      assertFalse(hub.hasErroredUpstream("lib_requests:c_recover"))
+      assertEquals(listOf("batch_1", "batch_2"), updates)
+
+      reg?.remove()
+    } finally {
+      hub.clearAll()
+      guard.reset()
+    }
+  }
+
+  @Test
+  fun testBackgroundQuietPulseRecoveryBypass() {
+    val helper = com.example.util.BackgroundNotificationSyncHelper
+    assertTrue(
+      helper.shouldSkipQuietPulseForRecovery(
+        hasAnyNewActivity = false,
+        needsDailyOverdueBookCheck = false,
+        needsLibraryRecovery = false
+      )
+    )
+    assertFalse(
+      helper.shouldSkipQuietPulseForRecovery(
+        hasAnyNewActivity = false,
+        needsDailyOverdueBookCheck = false,
+        needsLibraryRecovery = true
+      )
+    )
+  }
 }

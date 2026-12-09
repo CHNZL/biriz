@@ -18,6 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -32,6 +33,8 @@ object LibraryPersistenceHelper {
     private const val KEY_BOOKS_PREFIX = "lib_books_"
     private const val KEY_RECORDS_PREFIX = "lib_records_"
     private const val KEY_USER_ADDED_IDS_PREFIX = "lib_user_book_ids_"
+    private const val KEY_PENDING_BOOK_SYNC_PREFIX = "lib_pending_book_sync_"
+    private const val KEY_PENDING_RECORD_SYNC_PREFIX = "lib_pending_record_sync_"
     private const val KEY_READING_SUMMARY_COUNT_PREFIX = "lib_reading_summary_count_"
     private const val META_COLLECTION = "meta"
     private const val META_LIBRARY_CATALOG_DOC = "library_catalog"
@@ -323,6 +326,49 @@ object LibraryPersistenceHelper {
         }
     }
 
+    private fun getPendingSyncIds(context: Context, keyPrefix: String, classId: String): Set<String> {
+        if (classId.isBlank() || classId == "default") return emptySet()
+        synchronized(prefsLock) {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val stored = prefs.getStringSet("$keyPrefix$classId", null)
+            return if (stored != null) HashSet(stored) else emptySet()
+        }
+    }
+
+    private fun addPendingSyncIds(context: Context, keyPrefix: String, classId: String, ids: Collection<String>) {
+        if (classId.isBlank() || classId == "default") return
+        val clean = ids.map { it.trim() }.filter { it.isNotBlank() }
+        if (clean.isEmpty()) return
+        synchronized(prefsLock) {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val stored = prefs.getStringSet("$keyPrefix$classId", null)
+            val current = if (stored != null) HashSet(stored) else HashSet()
+            if (current.addAll(clean)) {
+                prefs.edit().putStringSet("$keyPrefix$classId", current).apply()
+            }
+        }
+    }
+
+    private fun removePendingSyncIds(context: Context, keyPrefix: String, classId: String, ids: Collection<String>) {
+        if (classId.isBlank() || classId == "default") return
+        val clean = ids.map { it.trim() }.filter { it.isNotBlank() }.toSet()
+        if (clean.isEmpty()) return
+        synchronized(prefsLock) {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val stored = prefs.getStringSet("$keyPrefix$classId", null) ?: return
+            val current = HashSet(stored)
+            if (current.removeAll(clean)) {
+                val editor = prefs.edit()
+                if (current.isEmpty()) {
+                    editor.remove("$keyPrefix$classId")
+                } else {
+                    editor.putStringSet("$keyPrefix$classId", current)
+                }
+                editor.apply()
+            }
+        }
+    }
+
     /**
      * Bir kitabın sistem tarafından önceden eklenmiş sanal/örnek veya bozuk bir kayıt olup olmadığını tespit eder.
      */
@@ -560,6 +606,7 @@ object LibraryPersistenceHelper {
 
         if (changedBooks.isNotEmpty()) {
             val normalizedChanged = changedBooks.map { normalizeBookState(it) }
+            addPendingSyncIds(context, KEY_PENDING_BOOK_SYNC_PREFIX, classId, normalizedChanged.map { it.id })
             uploadBooksToFirestore(context, classId, normalizedChanged)
         }
         scheduleBooksCatalogSummarySync(context, classId, normalizedAll)
@@ -652,6 +699,7 @@ object LibraryPersistenceHelper {
         } catch (_: Exception) {}
 
         if (changedRecords.isNotEmpty()) {
+            addPendingSyncIds(context, KEY_PENDING_RECORD_SYNC_PREFIX, classId, changedRecords.map { it.id })
             uploadRecordsToFirestore(context, classId, changedRecords)
         }
         scheduleReadingSummarySync(context, classId, sorted)
@@ -1912,15 +1960,17 @@ object LibraryPersistenceHelper {
 
     fun uploadBooksToFirestore(context: Context, classId: String, books: List<Book>) {
         if (classId.isBlank() || classId == "default" || books.isEmpty()) return
-        val db = getFirestore(context) ?: return
-        val knownUserIds = getUserAddedBookIds(context, classId)
+        val appCtx = context.applicationContext ?: context
+        val db = getFirestore(appCtx) ?: return
         syncScope.launch {
             try {
                 val col = db.collection("classrooms").document(classId).collection("library_books")
                 books.chunked(400).forEach { chunk ->
                     val batch = db.batch()
+                    val chunkIds = mutableListOf<String>()
                     chunk.forEach { rawBook ->
                         val book = normalizeBookState(rawBook)
+                        chunkIds.add(book.id)
                         val isExplicitTeacherBook = true
                         val doc = col.document(book.id)
                         batch.set(
@@ -1943,9 +1993,21 @@ object LibraryPersistenceHelper {
                         )
                     }
                     batch.commit()
+                        .addOnSuccessListener {
+                            removePendingSyncIds(appCtx, KEY_PENDING_BOOK_SYNC_PREFIX, classId, chunkIds)
+                        }
+                        .addOnFailureListener { e ->
+                            if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                                FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "books_upload:$classId", classId, "library_books")
+                            }
+                            Log.w(TAG, "Book batch commit failed ($classId): ${e.message}")
+                        }
                 }
-                ClassActivityPulseHelper.markActivity(context, classId, ActivityPulseDomain.BOOKS)
+                ClassActivityPulseHelper.markActivity(appCtx, classId, ActivityPulseDomain.BOOKS)
             } catch (e: Exception) {
+                if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                    FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "books_upload:$classId", classId, "library_books")
+                }
                 Log.e(TAG, "Failed uploading books to Firestore", e)
             }
         }
@@ -1953,13 +2015,16 @@ object LibraryPersistenceHelper {
 
     fun uploadRecordsToFirestore(context: Context, classId: String, records: List<ReadingRecord>) {
         if (classId.isBlank() || classId == "default" || records.isEmpty()) return
-        val db = getFirestore(context) ?: return
+        val appCtx = context.applicationContext ?: context
+        val db = getFirestore(appCtx) ?: return
         syncScope.launch {
             try {
                 val col = db.collection("classrooms").document(classId).collection("reading_records")
                 records.chunked(400).forEach { chunk ->
                     val batch = db.batch()
+                    val chunkIds = mutableListOf<String>()
                     chunk.forEach { r ->
+                        chunkIds.add(r.id)
                         val doc = col.document(r.id)
                         batch.set(
                             doc,
@@ -1983,12 +2048,132 @@ object LibraryPersistenceHelper {
                         )
                     }
                     batch.commit()
+                        .addOnSuccessListener {
+                            removePendingSyncIds(appCtx, KEY_PENDING_RECORD_SYNC_PREFIX, classId, chunkIds)
+                        }
+                        .addOnFailureListener { e ->
+                            if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                                FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "reading_upload:$classId", classId, "reading_records")
+                            }
+                            Log.w(TAG, "Reading record batch commit failed ($classId): ${e.message}")
+                        }
                 }
-                ClassActivityPulseHelper.markActivity(context, classId, ActivityPulseDomain.READING)
+                ClassActivityPulseHelper.markActivity(appCtx, classId, ActivityPulseDomain.READING)
             } catch (e: Exception) {
+                if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                    FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "reading_upload:$classId", classId, "reading_records")
+                }
                 Log.e(TAG, "Failed uploading reading records to Firestore", e)
             }
         }
+    }
+
+    /**
+     * Kota kesintisi veya çevrimdışı durum nedeniyle Firestore'a yazılamamış yerel kitap ve
+     * okuma kayıtlarını bekleyen kuyruktan sunucuya gönderir.
+     */
+    suspend fun flushPendingSyncToFirestore(context: Context, classId: String): Boolean {
+        if (classId.isBlank() || classId == "default") return true
+        val appCtx = context.applicationContext ?: context
+        val pendingBookIds = getPendingSyncIds(appCtx, KEY_PENDING_BOOK_SYNC_PREFIX, classId)
+        val pendingRecordIds = getPendingSyncIds(appCtx, KEY_PENDING_RECORD_SYNC_PREFIX, classId)
+        if (pendingBookIds.isEmpty() && pendingRecordIds.isEmpty()) return true
+        val db = getFirestore(appCtx) ?: return false
+
+        var allOk = true
+        if (pendingBookIds.isNotEmpty()) {
+            val pendingBooks = loadBooks(appCtx, classId).filter { it.id in pendingBookIds }
+            val missingIds = pendingBookIds - pendingBooks.map { it.id }.toSet()
+            if (missingIds.isNotEmpty()) {
+                removePendingSyncIds(appCtx, KEY_PENDING_BOOK_SYNC_PREFIX, classId, missingIds)
+            }
+            if (pendingBooks.isNotEmpty()) {
+                val col = db.collection("classrooms").document(classId).collection("library_books")
+                for (chunk in pendingBooks.chunked(400)) {
+                    try {
+                        val batch = db.batch()
+                        chunk.forEach { rawBook ->
+                            val book = normalizeBookState(rawBook)
+                            batch.set(
+                                col.document(book.id),
+                                mapOf(
+                                    "id" to book.id,
+                                    "registrationNo" to book.registrationNo,
+                                    "name" to book.name,
+                                    "author" to book.author,
+                                    "pageCount" to book.pageCount,
+                                    "status" to book.status,
+                                    "currentStudentId" to (book.currentStudentId ?: ""),
+                                    "currentStudentName" to (book.currentStudentName ?: ""),
+                                    "userCreated" to true,
+                                    "explicitlyAddedByTeacher" to true,
+                                    "json" to serializeBook(book, userCreated = true).toString(),
+                                    "updatedAt" to System.currentTimeMillis()
+                                ),
+                                SetOptions.merge()
+                            )
+                        }
+                        batch.commit().await()
+                        removePendingSyncIds(appCtx, KEY_PENDING_BOOK_SYNC_PREFIX, classId, chunk.map { it.id })
+                        ClassActivityPulseHelper.markActivity(appCtx, classId, ActivityPulseDomain.BOOKS)
+                    } catch (e: Exception) {
+                        if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                            FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "books_flush:$classId", classId, "library_books")
+                        }
+                        allOk = false
+                        break
+                    }
+                }
+            }
+        }
+
+        if (allOk && pendingRecordIds.isNotEmpty()) {
+            val pendingRecords = loadReadingRecords(appCtx, classId).filter { it.id in pendingRecordIds }
+            val missingIds = pendingRecordIds - pendingRecords.map { it.id }.toSet()
+            if (missingIds.isNotEmpty()) {
+                removePendingSyncIds(appCtx, KEY_PENDING_RECORD_SYNC_PREFIX, classId, missingIds)
+            }
+            if (pendingRecords.isNotEmpty()) {
+                val col = db.collection("classrooms").document(classId).collection("reading_records")
+                for (chunk in pendingRecords.chunked(400)) {
+                    try {
+                        val batch = db.batch()
+                        chunk.forEach { r ->
+                            batch.set(
+                                col.document(r.id),
+                                mapOf(
+                                    "id" to r.id,
+                                    "bookId" to r.bookId,
+                                    "bookName" to r.bookName,
+                                    "pageCount" to r.pageCount,
+                                    "studentId" to r.studentId,
+                                    "studentName" to r.studentName,
+                                    "studentNumber" to r.studentNumber,
+                                    "startDate" to r.startDate,
+                                    "endDate" to r.endDate,
+                                    "earnedStars" to r.earnedStars,
+                                    "teacherUid" to r.teacherUid,
+                                    "createdAt" to r.createdAt,
+                                    "json" to serializeReadingRecord(r).toString(),
+                                    "updatedAt" to System.currentTimeMillis()
+                                ),
+                                SetOptions.merge()
+                            )
+                        }
+                        batch.commit().await()
+                        removePendingSyncIds(appCtx, KEY_PENDING_RECORD_SYNC_PREFIX, classId, chunk.map { it.id })
+                        ClassActivityPulseHelper.markActivity(appCtx, classId, ActivityPulseDomain.READING)
+                    } catch (e: Exception) {
+                        if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                            FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "reading_flush:$classId", classId, "reading_records")
+                        }
+                        allOk = false
+                        break
+                    }
+                }
+            }
+        }
+        return allOk
     }
 
     fun observeFirestoreBooks(
@@ -2007,8 +2192,9 @@ object LibraryPersistenceHelper {
                     db.collection("classrooms").document(classId).collection("library_books")
                         .addSnapshotListener { snapshot, error ->
                             if (error != null || snapshot == null) {
+                                FirestoreListenerHub.reportUpstreamError("books:$classId", error)
                                 if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
-                                    FirestoreQuotaGuard.recordQuotaExceeded("books:$classId")
+                                    FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "books:$classId", classId, "library_books")
                                 }
                                 return@addSnapshotListener
                             }
@@ -2111,14 +2297,32 @@ object LibraryPersistenceHelper {
                                         }
                                     }
                                 }
-                                // Firestore SSOT: Sunucu onaylıysa yerel önbelleği Firestore ile birebir eşitle
-                                if (!isFromCache || dedupedSorted.isNotEmpty()) {
-                                    saveBooksToLocalPrefsOnly(appCtx, classId, dedupedSorted)
+                                val pendingBookIds = getPendingSyncIds(appCtx, KEY_PENDING_BOOK_SYNC_PREFIX, classId)
+                                val effectiveBooks = if (pendingBookIds.isNotEmpty()) {
+                                    val localPendingById = loadBooks(appCtx, classId)
+                                        .filter { it.id in pendingBookIds }
+                                        .associateBy { it.id }
+                                    val merged = dedupedSorted.map { cloudBook ->
+                                        localPendingById[cloudBook.id] ?: cloudBook
+                                    }.toMutableList()
+                                    val existingIds = merged.map { it.id }.toSet()
+                                    localPendingById.values.forEach { pendingBook ->
+                                        if (pendingBook.id !in existingIds) {
+                                            merged.add(pendingBook)
+                                        }
+                                    }
+                                    merged.distinctBy { it.id }.sortedBy { it.registrationNo }
+                                } else {
+                                    dedupedSorted
+                                }
+                                // Firestore SSOT: Sunucu onaylıysa yerel önbelleği Firestore ile birebir eşitle (bekleyen yerel yazımlar korunarak)
+                                if (!isFromCache || effectiveBooks.isNotEmpty()) {
+                                    saveBooksToLocalPrefsOnly(appCtx, classId, effectiveBooks)
                                 }
                                 if (!isFromCache && !isLocalParentRole) {
-                                    scheduleBooksCatalogSummarySync(appCtx, classId, dedupedSorted)
+                                    scheduleBooksCatalogSummarySync(appCtx, classId, effectiveBooks)
                                 }
-                                dispatch(dedupedSorted)
+                                dispatch(effectiveBooks)
                             } catch (e: Exception) {
                                 Log.e(TAG, "Error in observeFirestoreBooks", e)
                             }
@@ -2159,8 +2363,9 @@ object LibraryPersistenceHelper {
                         .collection(META_COLLECTION).document(META_LIBRARY_CATALOG_DOC)
                         .addSnapshotListener { snapshot, error ->
                             if (error != null || snapshot == null) {
+                                FirestoreListenerHub.reportUpstreamError("books_catalog_summary:$classId", error)
                                 if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
-                                    FirestoreQuotaGuard.recordQuotaExceeded("books_catalog_summary:$classId")
+                                    FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "books_catalog_summary:$classId", classId, "library_books")
                                 }
                                 return@addSnapshotListener
                             }
@@ -2221,8 +2426,9 @@ object LibraryPersistenceHelper {
                     db.collection("classrooms").document(classId).collection("reading_records")
                         .addSnapshotListener { snapshot, error ->
                             if (error != null || snapshot == null) {
+                                FirestoreListenerHub.reportUpstreamError("reading:$classId", error)
                                 if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
-                                    FirestoreQuotaGuard.recordQuotaExceeded("reading:$classId")
+                                    FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "reading:$classId", classId, "reading_records")
                                 }
                                 return@addSnapshotListener
                             }
@@ -2314,14 +2520,32 @@ object LibraryPersistenceHelper {
                                         }
                                     }
                                 }
-                                // Firestore SSOT: Sunucu onaylıysa yerel önbelleği Firestore ile birebir eşitle
-                                if (!isFromCache || cleanSorted.isNotEmpty()) {
-                                    saveRecordsToLocalPrefsOnly(appCtx, classId, cleanSorted)
+                                val pendingRecordIds = getPendingSyncIds(appCtx, KEY_PENDING_RECORD_SYNC_PREFIX, classId)
+                                val effectiveRecords = if (pendingRecordIds.isNotEmpty()) {
+                                    val localPendingById = loadReadingRecords(appCtx, classId)
+                                        .filter { it.id in pendingRecordIds }
+                                        .associateBy { it.id }
+                                    val merged = cleanSorted.map { cloudRec ->
+                                        localPendingById[cloudRec.id] ?: cloudRec
+                                    }.toMutableList()
+                                    val existingIds = merged.map { it.id }.toSet()
+                                    localPendingById.values.forEach { pendingRec ->
+                                        if (pendingRec.id !in existingIds) {
+                                            merged.add(pendingRec)
+                                        }
+                                    }
+                                    merged.distinctBy { it.id }.sortedByDescending { it.endDate }
+                                } else {
+                                    cleanSorted
+                                }
+                                // Firestore SSOT: Sunucu onaylıysa yerel önbelleği Firestore ile birebir eşitle (bekleyen yerel yazımlar korunarak)
+                                if (!isFromCache || effectiveRecords.isNotEmpty()) {
+                                    saveRecordsToLocalPrefsOnly(appCtx, classId, effectiveRecords)
                                 }
                                 if (!isFromCache && !isLocalParentRole) {
-                                    scheduleReadingSummarySync(appCtx, classId, cleanSorted)
+                                    scheduleReadingSummarySync(appCtx, classId, effectiveRecords)
                                 }
-                                dispatch(cleanSorted)
+                                dispatch(effectiveRecords)
                             } catch (e: Exception) {
                                 Log.e(TAG, "Error in observeFirestoreReadingRecords", e)
                             }
@@ -2363,8 +2587,9 @@ object LibraryPersistenceHelper {
                         .collection(META_COLLECTION).document(META_READING_SUMMARY_DOC)
                         .addSnapshotListener { snapshot, error ->
                             if (error != null || snapshot == null) {
+                                FirestoreListenerHub.reportUpstreamError("reading_summary:$classId", error)
                                 if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
-                                    FirestoreQuotaGuard.recordQuotaExceeded("reading_summary:$classId")
+                                    FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "reading_summary:$classId", classId, "reading_records")
                                 }
                                 return@addSnapshotListener
                             }
@@ -2432,8 +2657,9 @@ object LibraryPersistenceHelper {
                         .whereIn("studentId", cleanIds)
                         .addSnapshotListener { snapshot, error ->
                             if (error != null || snapshot == null) {
+                                FirestoreListenerHub.reportUpstreamError(scopedKey, error)
                                 if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
-                                    FirestoreQuotaGuard.recordQuotaExceeded(scopedKey)
+                                    FirestoreQuotaGuard.recordQuotaExceeded(appCtx, scopedKey, classId, "reading_records")
                                 }
                                 return@addSnapshotListener
                             }

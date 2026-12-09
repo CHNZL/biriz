@@ -74,6 +74,14 @@ object BackgroundNotificationSyncHelper {
      */
     val DAILY_SYNC_SLOT_HOURS: List<Int> = listOf(12, 16, 20)
 
+    internal fun shouldSkipQuietPulseForRecovery(
+        hasAnyNewActivity: Boolean,
+        needsDailyOverdueBookCheck: Boolean,
+        needsLibraryRecovery: Boolean
+    ): Boolean {
+        return !hasAnyNewActivity && !needsDailyOverdueBookCheck && !needsLibraryRecovery
+    }
+
     fun markAppForegroundActive(context: Context, nowMillis: Long = System.currentTimeMillis()) {
         val appCtx = context.applicationContext ?: context
         try {
@@ -337,7 +345,15 @@ object BackgroundNotificationSyncHelper {
         }
 
         val nowMs = System.currentTimeMillis()
+        FirestoreQuotaGuard.hydrateFromPrefs(appCtx)
         val guardPrefs = appCtx.getSharedPreferences(BG_SYNC_GUARD_PREFS, Context.MODE_PRIVATE)
+        val needsLibraryRecovery = FirestoreQuotaGuard.hasDomainNeedsRecovery(
+            appCtx,
+            classId,
+            LibraryRequestPersistenceHelper.DOMAIN_LIBRARY_REQUESTS
+        ) || LibraryRequestPersistenceHelper.getPendingOutboxCount(appCtx, classId) > 0
+        var activeSlotToCommit: String? = null
+
         if (!allowWhenForeground) {
             // Kota dolduğunda Firestore'a hiç dokunma
             if (FirestoreQuotaGuard.isBackgroundCoolingDown(nowMs)) {
@@ -351,13 +367,14 @@ object BackgroundNotificationSyncHelper {
                 return
             }
             val completedSlot = guardPrefs.getString("$KEY_COMPLETED_SLOT_PREFIX$classId", "")
-            if (completedSlot == activeSlotKey) {
+            if (completedSlot == activeSlotKey && !needsLibraryRecovery) {
                 flushQuietHoursDigestIfDue(appCtx, viewerKey, nowMillis = nowMs)
                 return
             }
             // Kullanıcı son 2 saat içinde uygulamayı zaten açtıysa canlı veriyi gördü — arka plan okuması yapma!
+            // Ancak kota kesintisi nedeniyle geri kazanım bekliyorsa taramayı atlama.
             val lastFgMs = guardPrefs.getLong(KEY_LAST_FOREGROUND_MS, 0L)
-            if (lastFgMs > 0L && (nowMs - lastFgMs) < FOREGROUND_FRESHNESS_SKIP_MS) {
+            if (lastFgMs > 0L && (nowMs - lastFgMs) < FOREGROUND_FRESHNESS_SKIP_MS && !needsLibraryRecovery) {
                 guardPrefs.edit()
                     .putString("$KEY_COMPLETED_SLOT_PREFIX$classId", activeSlotKey)
                     .apply()
@@ -365,13 +382,13 @@ object BackgroundNotificationSyncHelper {
                 return
             }
             val lastSyncMs = guardPrefs.getLong("$KEY_LAST_BG_SYNC_PREFIX$classId", 0L)
-            if (lastSyncMs > 0L && (nowMs - lastSyncMs) < MIN_BG_SYNC_INTERVAL_MS) {
+            if (lastSyncMs > 0L && (nowMs - lastSyncMs) < MIN_BG_SYNC_INTERVAL_MS && !needsLibraryRecovery) {
                 flushQuietHoursDigestIfDue(appCtx, viewerKey, nowMillis = nowMs)
                 return
             }
+            activeSlotToCommit = activeSlotKey
             guardPrefs.edit()
                 .putLong("$KEY_LAST_BG_SYNC_PREFIX$classId", nowMs)
-                .putString("$KEY_COMPLETED_SLOT_PREFIX$classId", activeSlotKey)
                 .apply()
         }
 
@@ -417,13 +434,26 @@ object BackgroundNotificationSyncHelper {
         } else {
             null
         }
-        if (FirestoreQuotaGuard.isBackgroundCoolingDown()) return
+        if (FirestoreQuotaGuard.isBackgroundCoolingDown()) {
+            if (wantsLibrary) {
+                FirestoreQuotaGuard.markDomainNeedsRecovery(
+                    appCtx,
+                    classId,
+                    LibraryRequestPersistenceHelper.DOMAIN_LIBRARY_REQUESTS
+                )
+            }
+            return
+        }
 
+        val pulseHasNew = ClassActivityPulseHelper.hasAnyNewActivity(activityPulse, pulseCursorMs)
         if (activityPulse != null &&
             activityPulse.initialized &&
             pulseCursorMs > 0L &&
-            !ClassActivityPulseHelper.hasAnyNewActivity(activityPulse, pulseCursorMs) &&
-            !needsDailyOverdueBookCheck
+            shouldSkipQuietPulseForRecovery(
+                hasAnyNewActivity = pulseHasNew,
+                needsDailyOverdueBookCheck = needsDailyOverdueBookCheck,
+                needsLibraryRecovery = needsLibraryRecovery
+            )
         ) {
             val cachedDeferral = if (role == UserRole.PARENT) {
                 NotificationPreferencesHelper.loadTeacherParentDeferral(appCtx, classId)
@@ -436,9 +466,12 @@ object BackgroundNotificationSyncHelper {
                 nowMillis = nowMs,
                 teacherDeferralOverride = cachedDeferral
             )
-            guardPrefs.edit()
+            val quietEditor = guardPrefs.edit()
                 .putLong("$KEY_LAST_PULSE_SYNC_PREFIX$classId", maxOf(nowMs, activityPulse.updatedAt))
-                .apply()
+            if (activeSlotToCommit != null) {
+                quietEditor.putString("$KEY_COMPLETED_SLOT_PREFIX$classId", activeSlotToCommit)
+            }
+            quietEditor.apply()
             return
         }
 
@@ -447,7 +480,16 @@ object BackgroundNotificationSyncHelper {
         } else {
             ParentNotificationDeferralConfig(enabled = false)
         }
-        if (FirestoreQuotaGuard.isBackgroundCoolingDown()) return
+        if (FirestoreQuotaGuard.isBackgroundCoolingDown()) {
+            if (wantsLibrary) {
+                FirestoreQuotaGuard.markDomainNeedsRecovery(
+                    appCtx,
+                    classId,
+                    LibraryRequestPersistenceHelper.DOMAIN_LIBRARY_REQUESTS
+                )
+            }
+            return
+        }
 
         val clearDocKey = ChatVisibilityHelper.viewerDocumentKey(
             viewerIsTeacher = role == UserRole.TEACHER,
@@ -495,8 +537,10 @@ object BackgroundNotificationSyncHelper {
             )
         val fetchReadingNeeded = wantsLibrary &&
             ClassActivityPulseHelper.shouldFetchDomain(activityPulse, ActivityPulseDomain.READING, pulseCursorMs)
-        val fetchRequestsNeeded = wantsLibrary &&
-            ClassActivityPulseHelper.shouldFetchDomain(activityPulse, ActivityPulseDomain.LIBRARY_REQUESTS, pulseCursorMs)
+        val fetchRequestsNeeded = needsLibraryRecovery || (
+            wantsLibrary &&
+                ClassActivityPulseHelper.shouldFetchDomain(activityPulse, ActivityPulseDomain.LIBRARY_REQUESTS, pulseCursorMs)
+            )
         val fetchTournamentsNeeded = wantsTournaments &&
             ClassActivityPulseHelper.shouldFetchDomain(activityPulse, ActivityPulseDomain.TOURNAMENTS, pulseCursorMs)
         val fetchScheduleNeeded = wantsClassroomLayout &&
@@ -540,9 +584,25 @@ object BackgroundNotificationSyncHelper {
 
         val libraryRequests = if (fetchRequestsNeeded && !FirestoreQuotaGuard.isBackgroundCoolingDown()) {
             if (role == UserRole.PARENT && linkedIds.isNotEmpty()) {
-                LibraryRequestPersistenceHelper.fetchFirestoreRequestsForStudentsOnce(db, classId, linkedIds)
+                if (needsLibraryRecovery) {
+                    LibraryRequestPersistenceHelper.syncPendingAndRecoverIfNeeded(appCtx, classId, force = false)
+                }
+                LibraryRequestPersistenceHelper.fetchFirestoreRequestsForStudentsOnce(
+                    db = db,
+                    classId = classId,
+                    studentIds = linkedIds,
+                    context = appCtx
+                )
+            } else if (needsLibraryRecovery) {
+                LibraryRequestPersistenceHelper.syncPendingAndRecoverIfNeeded(appCtx, classId, force = false)
+                LibraryRequestPersistenceHelper.loadRequests(appCtx, classId)
             } else {
-                LibraryRequestPersistenceHelper.fetchFirestoreRequestsOnce(db, classId, maxLimit = 10L)
+                LibraryRequestPersistenceHelper.fetchFirestoreRequestsOnce(
+                    db = db,
+                    classId = classId,
+                    maxLimit = 10L,
+                    context = appCtx
+                )
             }
         } else {
             emptyList()
@@ -679,13 +739,27 @@ object BackgroundNotificationSyncHelper {
                 seenKeys = updatedSeenKeys
             )
         }
-        if (!FirestoreQuotaGuard.isBackgroundCoolingDown()) {
+        val hasRemainingRecovery = FirestoreQuotaGuard.hasDomainNeedsRecovery(
+            appCtx,
+            classId,
+            LibraryRequestPersistenceHelper.DOMAIN_LIBRARY_REQUESTS
+        )
+        if (!FirestoreQuotaGuard.isBackgroundCoolingDown() && !hasRemainingRecovery) {
             val editor = guardPrefs.edit()
                 .putLong("$KEY_LAST_PULSE_SYNC_PREFIX$classId", maxOf(nowMs, activityPulse?.updatedAt ?: 0L))
             if (fetchBooksNeeded) {
                 editor.putString("$KEY_LAST_OVERDUE_CHECK_DAY_PREFIX$classId", todayDayKey)
             }
+            if (activeSlotToCommit != null) {
+                editor.putString("$KEY_COMPLETED_SLOT_PREFIX$classId", activeSlotToCommit)
+            }
             editor.apply()
+        } else if (FirestoreQuotaGuard.isBackgroundCoolingDown() && wantsLibrary) {
+            FirestoreQuotaGuard.markDomainNeedsRecovery(
+                appCtx,
+                classId,
+                LibraryRequestPersistenceHelper.DOMAIN_LIBRARY_REQUESTS
+            )
         }
 
         // Kapalı uygulama sırasında gelen okunmamış sohbet mesajlarını kontrol et

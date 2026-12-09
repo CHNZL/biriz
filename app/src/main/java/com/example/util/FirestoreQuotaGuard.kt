@@ -1,28 +1,39 @@
 package com.example.util
 
+import android.content.Context
 import android.util.Log
 import com.google.firebase.firestore.FirebaseFirestoreException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Firestore günlük kota aşımı (RESOURCE_EXHAUSTED / HTTP 429) durumlarını algılayan
- * ve tüm uygulama genelinde gereksiz yeniden deneme fırtınalarını engelleyen merkezi koruma katmanı.
- *
- * Kota dolduğunda:
- * - Arka plan senkronizasyonu (WorkManager) 60 dakika boyunca duraklatılır.
- * - Ön plan otomatik yeniden denemeleri 2 dakika boyunca bastırılır ve yerel önbellek korunur.
- * - Kullanıcıya ağ hatası yerine anlaşılır kota mesajı gösterilebilir.
+ * Firestore günlük kota aşımı (RESOURCE_EXHAUSTED / HTTP 429) durumlarını algılayan,
+ * uygulama kapatılıp açılsa dahi kota kesintisini hatırlayan ve kota yenilendiğinde
+ * (Pasifik gece yarısı / TR 10:00-11:00 veya soğuma bitimi) eksik verilerin geri kazanılmasını
+ * koordine eden merkezi koruma katmanı.
  */
 object FirestoreQuotaGuard {
 
     private const val TAG = "FirestoreQuotaGuard"
+    private const val PREFS_NAME = "biriz_quota_guard_prefs"
+    private const val KEY_LAST_QUOTA_HIT_MS = "last_quota_hit_ms"
+    private const val KEY_NEEDS_RECOVERY_PREFIX = "needs_recovery_"
+    private const val KEY_LAST_RECOVERY_ATTEMPT_PREFIX = "last_recovery_attempt_"
+
     const val FOREGROUND_COOLDOWN_MS = 2 * 60_000L
     const val BACKGROUND_COOLDOWN_MS = 60 * 60_000L
+    const val AUTO_RECOVERY_RETRY_COOLDOWN_MS = 3 * 60_000L
 
     const val QUOTA_USER_MESSAGE =
-        "Sunucu günlük kullanım kotası geçici olarak doldu. Kayıtlı verileriniz cihazınızda korunuyor; lütfen daha sonra tekrar deneyin."
+        "Sunucu günlük kullanım kotası geçici olarak doldu. İşlemleriniz cihazınızda güvenle saklanıyor; kota yenilenince otomatik eşitleme yapılacaktır."
 
     private val lastQuotaHitAtMs = AtomicLong(0L)
+    private val hydratedFromPrefs = AtomicBoolean(false)
+    private val prefsLock = Any()
 
     fun isQuotaHttpCode(httpCode: Int): Boolean = httpCode == 429
 
@@ -50,6 +61,46 @@ object FirestoreQuotaGuard {
         return false
     }
 
+    /**
+     * Firebase Spark/Blaze günlük kotası Pasifik saatiyle (America/Los_Angeles) 00:00'da yenilenir
+     * (Türkiye saatine göre kışın ~11:00, yazın ~10:00). Gün değiştiğinde soğuma anında kalkar.
+     */
+    fun quotaResetDayKey(timeMs: Long): String {
+        if (timeMs <= 0L) return ""
+        val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("America/Los_Angeles")
+        }
+        return fmt.format(Date(timeMs))
+    }
+
+    fun hasQuotaResetDayChanged(
+        previousHitMs: Long,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (previousHitMs <= 0L || nowMs <= previousHitMs) return false
+        return quotaResetDayKey(previousHitMs) != quotaResetDayKey(nowMs)
+    }
+
+    fun hydrateFromPrefs(context: Context?) {
+        if (context == null) return
+        if (hydratedFromPrefs.get()) return
+        try {
+            val appCtx = context.applicationContext ?: context
+            val persisted = synchronized(prefsLock) {
+                appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .getLong(KEY_LAST_QUOTA_HIT_MS, 0L)
+            }
+            if (persisted > 0L) {
+                val current = lastQuotaHitAtMs.get()
+                if (persisted > current) {
+                    lastQuotaHitAtMs.compareAndSet(current, persisted)
+                }
+            }
+            hydratedFromPrefs.set(true)
+        } catch (_: Throwable) {
+        }
+    }
+
     fun recordQuotaExceeded(source: String, nowMs: Long = System.currentTimeMillis()) {
         val prev = lastQuotaHitAtMs.getAndSet(nowMs)
         if (nowMs - prev > 15_000L) {
@@ -60,19 +111,141 @@ object FirestoreQuotaGuard {
         }
     }
 
+    fun recordQuotaExceeded(
+        context: Context?,
+        source: String,
+        classId: String = "",
+        domain: String = "",
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        recordQuotaExceeded(source = source, nowMs = nowMs)
+        val appCtx = context?.applicationContext ?: context ?: return
+        try {
+            synchronized(prefsLock) {
+                val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val editor = prefs.edit().putLong(KEY_LAST_QUOTA_HIT_MS, nowMs)
+                if (classId.isNotBlank() && classId != "default" && domain.isNotBlank()) {
+                    editor.putBoolean(recoveryKey(classId, domain), true)
+                }
+                editor.apply()
+            }
+            hydratedFromPrefs.set(true)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun recoveryKey(classId: String, domain: String): String {
+        return "${KEY_NEEDS_RECOVERY_PREFIX}${classId.trim()}_${domain.trim()}"
+    }
+
+    private fun recoveryAttemptKey(classId: String, domain: String): String {
+        return "${KEY_LAST_RECOVERY_ATTEMPT_PREFIX}${classId.trim()}_${domain.trim()}"
+    }
+
+    fun markDomainNeedsRecovery(context: Context?, classId: String, domain: String) {
+        if (context == null || classId.isBlank() || classId == "default" || domain.isBlank()) return
+        val appCtx = context.applicationContext ?: context
+        try {
+            synchronized(prefsLock) {
+                appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(recoveryKey(classId, domain), true)
+                    .apply()
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun hasDomainNeedsRecovery(context: Context?, classId: String, domain: String): Boolean {
+        if (context == null || classId.isBlank() || classId == "default" || domain.isBlank()) return false
+        val appCtx = context.applicationContext ?: context
+        return try {
+            synchronized(prefsLock) {
+                appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .getBoolean(recoveryKey(classId, domain), false)
+            }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun clearDomainRecovery(context: Context?, classId: String, domain: String) {
+        if (context == null || classId.isBlank() || domain.isBlank()) return
+        val appCtx = context.applicationContext ?: context
+        try {
+            synchronized(prefsLock) {
+                appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .remove(recoveryKey(classId, domain))
+                    .remove(recoveryAttemptKey(classId, domain))
+                    .apply()
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun shouldAttemptAutoRecovery(
+        context: Context?,
+        classId: String,
+        domain: String,
+        nowMs: Long = System.currentTimeMillis(),
+        force: Boolean = false
+    ): Boolean {
+        if (force) return true
+        if (isForegroundCoolingDown(nowMs)) return false
+        if (context == null || classId.isBlank() || domain.isBlank()) return true
+        val appCtx = context.applicationContext ?: context
+        val lastAttempt = try {
+            synchronized(prefsLock) {
+                appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .getLong(recoveryAttemptKey(classId, domain), 0L)
+            }
+        } catch (_: Throwable) {
+            0L
+        }
+        if (lastAttempt <= 0L) return true
+        if (hasQuotaResetDayChanged(lastAttempt, nowMs)) return true
+        return (nowMs - lastAttempt) >= AUTO_RECOVERY_RETRY_COOLDOWN_MS
+    }
+
+    fun markRecoveryAttempted(
+        context: Context?,
+        classId: String,
+        domain: String,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        if (context == null || classId.isBlank() || domain.isBlank()) return
+        val appCtx = context.applicationContext ?: context
+        try {
+            synchronized(prefsLock) {
+                appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putLong(recoveryAttemptKey(classId, domain), nowMs)
+                    .apply()
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
     fun isForegroundCoolingDown(nowMs: Long = System.currentTimeMillis()): Boolean {
         val last = lastQuotaHitAtMs.get()
-        return last > 0L && (nowMs - last) in 0L until FOREGROUND_COOLDOWN_MS
+        if (last <= 0L) return false
+        if (hasQuotaResetDayChanged(last, nowMs)) return false
+        return (nowMs - last) in 0L until FOREGROUND_COOLDOWN_MS
     }
 
     fun isBackgroundCoolingDown(nowMs: Long = System.currentTimeMillis()): Boolean {
         val last = lastQuotaHitAtMs.get()
-        return last > 0L && (nowMs - last) in 0L until BACKGROUND_COOLDOWN_MS
+        if (last <= 0L) return false
+        if (hasQuotaResetDayChanged(last, nowMs)) return false
+        return (nowMs - last) in 0L until BACKGROUND_COOLDOWN_MS
     }
 
     fun lastQuotaHitTimestampMs(): Long = lastQuotaHitAtMs.get()
 
     fun reset() {
         lastQuotaHitAtMs.set(0L)
+        hydratedFromPrefs.set(false)
     }
 }
+

@@ -38,6 +38,9 @@ object FirestoreListenerHub {
         var upstreamFactory: (((T) -> Unit) -> ListenerRegistration?)? = null
         var isCreatingUpstream: Boolean = false
         var isHibernated: Boolean = false
+        var hadError: Boolean = false
+        var hadQuotaError: Boolean = false
+        var lastErrorAtMs: Long = 0L
         var hasLatest: Boolean = false
         var latestValue: T? = null
         var keepAliveMs: Long = 0L
@@ -72,13 +75,17 @@ object FirestoreListenerHub {
                     ch.pendingClose?.cancel(false)
                     ch.pendingClose = null
                     val factory = ch.upstreamFactory
-                    if (ch.isHibernated &&
+                    val canRetryErrored = ch.hadError &&
+                        (!ch.hadQuotaError || !FirestoreQuotaGuard.isForegroundCoolingDown())
+                    if ((ch.isHibernated || canRetryErrored) &&
                         ch.upstream == null &&
                         !ch.isCreatingUpstream &&
                         ch.subscribers.isNotEmpty() &&
                         factory != null
                     ) {
                         ch.isHibernated = false
+                        ch.hadError = false
+                        ch.hadQuotaError = false
                         ch.isCreatingUpstream = true
                         toResume.add(key to factory)
                     }
@@ -184,9 +191,13 @@ object FirestoreListenerHub {
             }
 
             channel.subscribers[token] = onUpdate
-            if (channel.upstream == null && !channel.isCreatingUpstream) {
+            val canRetryErrored = channel.hadError &&
+                (!channel.hadQuotaError || !FirestoreQuotaGuard.isForegroundCoolingDown())
+            if (channel.upstream == null && !channel.isCreatingUpstream && (!channel.hadError || canRetryErrored)) {
                 channel.isCreatingUpstream = true
                 channel.isHibernated = false
+                channel.hadError = false
+                channel.hadQuotaError = false
                 needsUpstream = true
             } else if (channel.hasLatest) {
                 hasCached = true
@@ -263,6 +274,8 @@ object FirestoreListenerHub {
     private fun <T> dispatch(key: String, value: T) {
         val snapshotCallbacks: List<(T) -> Unit> = synchronized(lock) {
             val channel = channels[key] as? SharedChannel<T> ?: return
+            channel.hadError = false
+            channel.hadQuotaError = false
             channel.latestValue = value
             channel.hasLatest = true
             channel.subscribers.values.toList()
@@ -273,6 +286,106 @@ object FirestoreListenerHub {
             } catch (_: Exception) {
             }
         }
+    }
+
+    /**
+     * Firestore snapshot dinleyicisi hata (ör. RESOURCE_EXHAUSTED veya geçici bağlantı hatası)
+     * aldığında SDK ilgili [ListenerRegistration] akışını kalıcı olarak durdurur.
+     * Bu metod ölü üst akışı temizleyerek ön plana dönüşte veya kota yenilendiğinde
+     * [retryErroredChannels] / [onAppForegroundChanged] ile akışın yeniden kurulmasını sağlar.
+     */
+    fun reportUpstreamError(
+        key: String,
+        error: Throwable? = null,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        if (key.isBlank()) return
+        val toRemove: ListenerRegistration? = synchronized(lock) {
+            val ch = channels[key] ?: return
+            val existing = ch.upstream
+            ch.upstream = null
+            ch.isCreatingUpstream = false
+            ch.hadError = true
+            ch.hadQuotaError = FirestoreQuotaGuard.isQuotaExceededError(error)
+            ch.lastErrorAtMs = nowMs
+            existing
+        }
+        if (toRemove != null) {
+            try {
+                toRemove.remove()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun hasErroredUpstream(key: String): Boolean {
+        if (key.isBlank()) return false
+        synchronized(lock) {
+            val ch = channels[key] ?: return false
+            return ch.upstream == null && ch.hadError
+        }
+    }
+
+    fun retryErroredChannels(keyPrefix: String? = null, force: Boolean = false): Int {
+        val toResume = mutableListOf<Pair<String, (((Any?) -> Unit) -> ListenerRegistration?)>>()
+        val cooldownActive = !force && FirestoreQuotaGuard.isForegroundCoolingDown()
+        synchronized(lock) {
+            channels.forEach { (key, ch) ->
+                if (!keyPrefix.isNullOrBlank() && !key.startsWith(keyPrefix)) return@forEach
+                val factory = ch.upstreamFactory ?: return@forEach
+                val eligible = ch.upstream == null &&
+                    !ch.isCreatingUpstream &&
+                    ch.subscribers.isNotEmpty() &&
+                    (ch.hadError || ch.isHibernated) &&
+                    (force || !ch.hadQuotaError || !cooldownActive)
+                if (eligible) {
+                    ch.isHibernated = false
+                    ch.hadError = false
+                    ch.hadQuotaError = false
+                    ch.isCreatingUpstream = true
+                    toResume.add(key to factory)
+                }
+            }
+        }
+        var resumedCount = 0
+        toResume.forEach { (key, factory) ->
+            val upstreamReg = try {
+                factory { value ->
+                    dispatch(key, value)
+                }
+            } catch (_: Exception) {
+                null
+            }
+            var shouldCloseImmediately = false
+            synchronized(lock) {
+                val ch = channels[key]
+                if (ch != null) {
+                    ch.isCreatingUpstream = false
+                }
+                if (upstreamReg == null) {
+                    if (ch != null && ch.subscribers.isNotEmpty() && ch.upstream == null) {
+                        ch.hadError = true
+                    }
+                } else if (ch == null || ch.subscribers.isEmpty()) {
+                    shouldCloseImmediately = true
+                } else if (ch.upstream == null) {
+                    ch.upstream = upstreamReg
+                    ch.isHibernated = false
+                    ch.hadError = false
+                    ch.hadQuotaError = false
+                    resumedCount++
+                } else {
+                    shouldCloseImmediately = true
+                }
+            }
+            if (shouldCloseImmediately && upstreamReg != null) {
+                try {
+                    upstreamReg.remove()
+                } catch (_: Exception) {
+                }
+            }
+        }
+        return resumedCount
     }
 
     private fun unsubscribe(key: String, token: Long) {

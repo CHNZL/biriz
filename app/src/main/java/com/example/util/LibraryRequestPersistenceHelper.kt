@@ -12,10 +12,14 @@ import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
+import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
+import com.google.firebase.firestore.Source
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 import org.json.JSONArray
 import org.json.JSONObject
@@ -24,6 +28,8 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 
 data class StartBookRequestValidation(
     val isValid: Boolean,
@@ -43,22 +49,39 @@ data class LibraryRequestActionResult(
     val success: Boolean,
     val message: String,
     val earnedStars: Int = 0,
-    val request: LibraryBookRequest? = null
+    val request: LibraryBookRequest? = null,
+    val queuedForQuotaSync: Boolean = false
+)
+
+data class LibrarySyncStatus(
+    val attempted: Boolean = false,
+    val succeeded: Boolean = false,
+    val quotaExceeded: Boolean = false,
+    val pendingOutboxCount: Int = 0,
+    val needsRecovery: Boolean = false,
+    val syncedRequestsCount: Int = 0,
+    val newPendingFetchedCount: Int = 0,
+    val statusMessage: String = ""
 )
 
 /**
  * Veli -> Öğretmen Kitap Ekleme / Okumaya Başlama ve Kitap Bitirme Talepleri
- * Kalıcı Veri & İş Mantığı Yöneticisi (Firestore SSOT + Yerel Önbellek)
+ * Kalıcı Veri & İş Mantığı Yöneticisi (Firestore SSOT + Yerel Önbellek + Kota Giden Kutusu)
  */
 object LibraryRequestPersistenceHelper {
     private const val TAG = "LibraryRequestHelper"
     private const val PREFS_NAME = "biriz_library_requests_prefs"
     private const val KEY_REQUESTS_PREFIX = "lib_requests_"
+    private const val KEY_PENDING_SYNC_PREFIX = "lib_requests_pending_sync_"
     private const val COLLECTION_NAME = "library_requests"
+    const val DOMAIN_LIBRARY_REQUESTS = "library_requests"
+    const val FIRESTORE_REQUESTS_LIMIT = 150L
 
     private val syncScope = CoroutineScope(Dispatchers.IO)
     private val prefsLock = Any()
     private val actionLock = Any()
+    private val localListeners = ConcurrentHashMap<String, CopyOnWriteArrayList<(List<LibraryBookRequest>) -> Unit>>()
+    private val classSyncMutexes = ConcurrentHashMap<String, Mutex>()
 
     private fun getFirestore(context: Context): FirebaseFirestore? {
         return try {
@@ -241,11 +264,230 @@ object LibraryRequestPersistenceHelper {
         val arr = JSONArray()
         sorted.forEach { arr.put(serializeRequest(it)) }
         synchronized(prefsLock) {
-            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .putString("$KEY_REQUESTS_PREFIX$classId", arr.toString())
                 .apply()
         }
+    }
+
+    fun observeLocalRequests(
+        context: Context,
+        classId: String,
+        onUpdate: (List<LibraryBookRequest>) -> Unit
+    ): ListenerRegistration {
+        if (classId.isBlank()) return ListenerRegistration { }
+        val bucket = localListeners.computeIfAbsent(classId) { CopyOnWriteArrayList() }
+        bucket.add(onUpdate)
+        try {
+            onUpdate(loadRequests(context, classId))
+        } catch (_: Exception) {
+        }
+        return ListenerRegistration {
+            localListeners[classId]?.remove(onUpdate)
+        }
+    }
+
+    private fun notifyLocalListeners(classId: String, requests: List<LibraryBookRequest>) {
+        if (classId.isBlank()) return
+        val listeners = localListeners[classId] ?: return
+        val snapshot = requests.distinctBy { it.id }.sortedByDescending { it.createdAt }
+        listeners.forEach { cb ->
+            try {
+                cb(snapshot)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun loadOutboxRequests(context: Context, classId: String): List<LibraryBookRequest> {
+        if (classId.isBlank() || classId == "default") return emptyList()
+        val jsonStr = synchronized(prefsLock) {
+            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString("$KEY_PENDING_SYNC_PREFIX$classId", null)
+        } ?: return emptyList()
+        return try {
+            val arr = JSONArray(jsonStr)
+            val list = mutableListOf<LibraryBookRequest>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val req = deserializeRequest(obj)
+                if (req.id.isNotBlank() && req.studentId.isNotBlank() && req.bookName.isNotBlank()) {
+                    list.add(req)
+                }
+            }
+            list.distinctBy { it.id }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to parse pending library request outbox for $classId", e)
+            emptyList()
+        }
+    }
+
+    fun getPendingOutboxCount(context: Context, classId: String): Int {
+        return loadOutboxRequests(context, classId).size
+    }
+
+    private fun saveOutboxRequestsLocalOnly(context: Context, classId: String, outbox: List<LibraryBookRequest>) {
+        if (classId.isBlank() || classId == "default") return
+        val deduped = outbox.distinctBy { it.id }
+        synchronized(prefsLock) {
+            val editor = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            if (deduped.isEmpty()) {
+                editor.remove("$KEY_PENDING_SYNC_PREFIX$classId")
+            } else {
+                val arr = JSONArray()
+                deduped.forEach { arr.put(serializeRequest(it)) }
+                editor.putString("$KEY_PENDING_SYNC_PREFIX$classId", arr.toString())
+            }
+            editor.apply()
+        }
+    }
+
+    private fun enqueueOutboxRequests(context: Context, classId: String, items: List<LibraryBookRequest>) {
+        if (classId.isBlank() || classId == "default" || items.isEmpty()) return
+        val map = LinkedHashMap<String, LibraryBookRequest>()
+        loadOutboxRequests(context, classId).forEach { map[it.id] = it }
+        items.forEach { map[it.id] = it }
+        saveOutboxRequestsLocalOnly(context, classId, map.values.toList())
+    }
+
+    private fun removeFromOutbox(context: Context, classId: String, requestIds: Collection<String>) {
+        if (classId.isBlank() || classId == "default" || requestIds.isEmpty()) return
+        val removeSet = requestIds.filter { it.isNotBlank() }.toSet()
+        if (removeSet.isEmpty()) return
+        val current = loadOutboxRequests(context, classId)
+        val remaining = current.filterNot { it.id in removeSet }
+        if (remaining.size != current.size) {
+            saveOutboxRequestsLocalOnly(context, classId, remaining)
+        }
+    }
+
+    internal fun isSameBookTarget(a: LibraryBookRequest, b: LibraryBookRequest): Boolean {
+        val aBookId = a.existingBookId?.trim().orEmpty()
+        val bBookId = b.existingBookId?.trim().orEmpty()
+        if (aBookId.isNotBlank() && bBookId.isNotBlank() && aBookId == bBookId) {
+            return true
+        }
+        val aName = TurkishTextHelper.toTurkishUpperCase(a.bookName.trim())
+        val bName = TurkishTextHelper.toTurkishUpperCase(b.bookName.trim())
+        return aName.isNotBlank() && aName == bName
+    }
+
+    /**
+     * Aynı öğrenci + aynı kitap + aynı talep türü için oluşmuş mükerrer bekleyen talepleri
+     * (ör. çift tıklama veya çoklu cihaz çevrimdışı gönderim) tek seferde aynı kararla sonuçlandırır.
+     */
+    internal fun settleDuplicatePendingSiblings(
+        allRequests: List<LibraryBookRequest>,
+        resolvedRequest: LibraryBookRequest
+    ): Pair<List<LibraryBookRequest>, List<LibraryBookRequest>> {
+        val settledSiblings = mutableListOf<LibraryBookRequest>()
+        val updatedList = allRequests.map { item ->
+            when {
+                item.id == resolvedRequest.id -> resolvedRequest
+                item.status == LibraryRequestStatus.PENDING &&
+                    item.studentId == resolvedRequest.studentId &&
+                    item.requestType == resolvedRequest.requestType &&
+                    isSameBookTarget(item, resolvedRequest) -> {
+                    val syncedSibling = item.copy(
+                        status = resolvedRequest.status,
+                        existingBookId = resolvedRequest.existingBookId ?: item.existingBookId,
+                        pageCount = resolvedRequest.pageCount.takeIf { it > 0 } ?: item.pageCount,
+                        earnedStarsPreview = resolvedRequest.earnedStarsPreview,
+                        rejectionReason = resolvedRequest.rejectionReason,
+                        reviewedAt = resolvedRequest.reviewedAt,
+                        reviewedByTeacherUid = resolvedRequest.reviewedByTeacherUid
+                    )
+                    settledSiblings.add(syncedSibling)
+                    syncedSibling
+                }
+                else -> item
+            }
+        }.toMutableList()
+
+        if (updatedList.none { it.id == resolvedRequest.id }) {
+            updatedList.add(0, resolvedRequest)
+        }
+        return updatedList.distinctBy { it.id }.sortedByDescending { it.createdAt } to settledSiblings
+    }
+
+    /**
+     * Sunucudan gelen talepleri yerel önbellek ve giden kutusuyla (outbox) güvenli biçimde birleştirir:
+     * - Kota/ağ kesintisi nedeniyle sunucuya yazılamamış öğretmen onay/red kararları (outbox)
+     *   sunucudan gelen eski PENDING anlık görüntüsü tarafından ASLA geri döndürülmez.
+     * - Sorgu limiti (`limit`) dolduğunda yerel geçmiş/bekleyen talepler silinmez.
+     * Returns (mergedRequests, confirmedOutboxIdsToRemove).
+     */
+    internal fun mergeCloudRequestsWithLocalState(
+        localRequests: List<LibraryBookRequest>,
+        outboxRequests: List<LibraryBookRequest>,
+        cloudRequests: List<LibraryBookRequest>,
+        queryLimit: Int,
+        isFromCache: Boolean,
+        includesDedicatedPendingQuery: Boolean = false
+    ): Pair<List<LibraryBookRequest>, Set<String>> {
+        val outboxById = outboxRequests.associateBy { it.id }
+        val cloudById = cloudRequests.associateBy { it.id }
+        val confirmedIds = mutableSetOf<String>()
+        val merged = LinkedHashMap<String, LibraryBookRequest>()
+
+        cloudRequests.forEach { cloudReq ->
+            val outboxReq = outboxById[cloudReq.id]
+            if (outboxReq != null) {
+                if (outboxReq.status != LibraryRequestStatus.PENDING) {
+                    val serverConfirmedDecision = !isFromCache &&
+                        cloudReq.status == outboxReq.status &&
+                        (outboxReq.reviewedAt == null || cloudReq.reviewedAt == outboxReq.reviewedAt)
+                    if (serverConfirmedDecision) {
+                        confirmedIds.add(cloudReq.id)
+                        merged[cloudReq.id] = cloudReq
+                    } else {
+                        // Öğretmenin yerel onayı/reddi sunucu rollback veya eski önbellek karşısında korunur
+                        merged[cloudReq.id] = outboxReq
+                    }
+                } else {
+                    if (cloudReq.status != LibraryRequestStatus.PENDING) {
+                        confirmedIds.add(cloudReq.id)
+                        merged[cloudReq.id] = cloudReq
+                    } else {
+                        if (!isFromCache) {
+                            confirmedIds.add(cloudReq.id)
+                        }
+                        merged[cloudReq.id] = cloudReq
+                    }
+                }
+            } else {
+                merged[cloudReq.id] = cloudReq
+            }
+        }
+
+        val mayBeTruncated = isFromCache || (queryLimit > 0 && cloudRequests.size >= queryLimit)
+        if (mayBeTruncated) {
+            localRequests.forEach { localReq ->
+                if (localReq.id !in merged && localReq.id !in cloudById) {
+                    merged[localReq.id] = localReq
+                }
+            }
+        } else if (!includesDedicatedPendingQuery) {
+            // Limit dolmamış olsa bile eski bir PENDING yerel talebin kazara kaybolmasını engelle
+            localRequests.forEach { localReq ->
+                if (localReq.status == LibraryRequestStatus.PENDING &&
+                    localReq.id in outboxById &&
+                    localReq.id !in merged
+                ) {
+                    merged[localReq.id] = localReq
+                }
+            }
+        }
+
+        outboxById.forEach { (id, outboxReq) ->
+            if (id !in confirmedIds && id !in merged) {
+                merged[id] = outboxReq
+            }
+        }
+
+        val sorted = merged.values.distinctBy { it.id }.sortedByDescending { it.createdAt }
+        return sorted to confirmedIds
     }
 
     /**
@@ -311,7 +553,9 @@ object LibraryRequestPersistenceHelper {
 
         val updatedList = listOf(request) + currentRequests.filter { it.id != request.id }
         saveRequestsLocalOnly(context, classId, updatedList)
-        uploadRequestToFirestore(context, classId, request)
+        enqueueOutboxRequests(context, classId, listOf(request))
+        notifyLocalListeners(classId, updatedList)
+        uploadRequestsToFirestore(context, classId, listOf(request))
         CloudflarePushRelayHelper.notifyPush(
             classId = classId,
             targetRole = "teacher",
@@ -332,7 +576,8 @@ object LibraryRequestPersistenceHelper {
             success = true,
             message = submitMsg,
             earnedStars = previewStars,
-            request = request
+            request = request,
+            queuedForQuotaSync = FirestoreQuotaGuard.isForegroundCoolingDown()
         )
     }
 
@@ -396,7 +641,9 @@ object LibraryRequestPersistenceHelper {
 
         val updatedList = listOf(request) + currentRequests.filter { it.id != request.id }
         saveRequestsLocalOnly(context, classId, updatedList)
-        uploadRequestToFirestore(context, classId, request)
+        enqueueOutboxRequests(context, classId, listOf(request))
+        notifyLocalListeners(classId, updatedList)
+        uploadRequestsToFirestore(context, classId, listOf(request))
         CloudflarePushRelayHelper.notifyPush(
             classId = classId,
             targetRole = "teacher",
@@ -417,7 +664,8 @@ object LibraryRequestPersistenceHelper {
             success = true,
             message = finishSubmitMsg,
             earnedStars = expectedStars,
-            request = request
+            request = request,
+            queuedForQuotaSync = FirestoreQuotaGuard.isForegroundCoolingDown()
         )
     }
 
@@ -512,12 +760,20 @@ object LibraryRequestPersistenceHelper {
                 persistUpdatedRequest(context, classId, updatedReq)
 
                 val repeatSuffix = if (alreadyReadBefore) " (tekrar okuma • 0 ⭐)" else ""
+                val isQuotaCoolingDown = FirestoreQuotaGuard.isForegroundCoolingDown()
+                val quotaSuffix = if (isQuotaCoolingDown) " (Kota yenilenince buluta otomatik gönderilecek)" else ""
                 val actionMsg = if (existingBook != null) {
-                    "✅ Onaylandı! \"${request.bookName}\" kitabı $resolvedStudentName için okuma kaydına alındı$repeatSuffix."
+                    "✅ Onaylandı! \"${request.bookName}\" kitabı $resolvedStudentName için okuma kaydına alındı$repeatSuffix.$quotaSuffix"
                 } else {
-                    "✅ Onaylandı! \"${request.bookName}\" kitaplığa eklendi ve $resolvedStudentName için okuma kaydı başlatıldı$repeatSuffix."
+                    "✅ Onaylandı! \"${request.bookName}\" kitaplığa eklendi ve $resolvedStudentName için okuma kaydı başlatıldı$repeatSuffix.$quotaSuffix"
                 }
-                LibraryRequestActionResult(true, actionMsg, earnedStars = previewStars, request = updatedReq)
+                LibraryRequestActionResult(
+                    success = true,
+                    message = actionMsg,
+                    earnedStars = previewStars,
+                    request = updatedReq,
+                    queuedForQuotaSync = isQuotaCoolingDown
+                )
             }
 
             LibraryRequestType.FINISH_BOOK -> {
@@ -552,16 +808,19 @@ object LibraryRequestPersistenceHelper {
                 )
                 persistUpdatedRequest(context, classId, updatedReq)
 
+                val isQuotaCoolingDown = FirestoreQuotaGuard.isForegroundCoolingDown()
+                val quotaSuffix = if (isQuotaCoolingDown) " (Kota yenilenince buluta otomatik gönderilecek)" else ""
                 val finishMsg = if (earnedStars > 0) {
-                    "🎉 Onaylandı! $resolvedStudentName \"${targetBook.name}\" kitabını tamamladı (+$earnedStars ⭐)."
+                    "🎉 Onaylandı! $resolvedStudentName \"${targetBook.name}\" kitabını tamamladı (+$earnedStars ⭐).$quotaSuffix"
                 } else {
-                    "✅ Onaylandı! $resolvedStudentName \"${targetBook.name}\" kitabını tekrar tamamladı (yıldız yalnızca ilk okumada verilir • 0 ⭐)."
+                    "✅ Onaylandı! $resolvedStudentName \"${targetBook.name}\" kitabını tekrar tamamladı (yıldız yalnızca ilk okumada verilir • 0 ⭐).$quotaSuffix"
                 }
                 LibraryRequestActionResult(
                     success = true,
                     message = finishMsg,
                     earnedStars = earnedStars,
-                    request = updatedReq
+                    request = updatedReq,
+                    queuedForQuotaSync = isQuotaCoolingDown
                 )
             }
         }
@@ -591,10 +850,13 @@ object LibraryRequestPersistenceHelper {
             reviewedByTeacherUid = teacherUid
         )
         persistUpdatedRequest(context, classId, updatedReq)
+        val isQuotaCoolingDown = FirestoreQuotaGuard.isForegroundCoolingDown()
+        val quotaSuffix = if (isQuotaCoolingDown) " (Kota yenilenince buluta gönderilecek)" else ""
         LibraryRequestActionResult(
             success = true,
-            message = "Talep reddedildi ve veliye bilgi iletildi.",
-            request = updatedReq
+            message = "Talep reddedildi ve veliye bilgi iletildi.$quotaSuffix",
+            request = updatedReq,
+            queuedForQuotaSync = isQuotaCoolingDown
         )
     }
 
@@ -606,6 +868,8 @@ object LibraryRequestPersistenceHelper {
         val current = loadRequests(context, classId)
         val filtered = current.filter { it.id != requestId }
         saveRequestsLocalOnly(context, classId, filtered)
+        removeFromOutbox(context, classId, listOf(requestId))
+        notifyLocalListeners(classId, filtered)
 
         if (classId != "default") {
             syncScope.launch {
@@ -622,15 +886,15 @@ object LibraryRequestPersistenceHelper {
     }
 
     private fun persistUpdatedRequest(context: Context, classId: String, updated: LibraryBookRequest) {
-        val current = loadRequests(context, classId).toMutableList()
-        val idx = current.indexOfFirst { it.id == updated.id }
-        if (idx >= 0) {
-            current[idx] = updated
-        } else {
-            current.add(0, updated)
-        }
-        saveRequestsLocalOnly(context, classId, current)
-        uploadRequestToFirestore(context, classId, updated)
+        val current = loadRequests(context, classId)
+        val (updatedList, settledSiblings) = settleDuplicatePendingSiblings(current, updated)
+        val changedRequests = listOf(updated) + settledSiblings
+
+        saveRequestsLocalOnly(context, classId, updatedList)
+        enqueueOutboxRequests(context, classId, changedRequests)
+        notifyLocalListeners(classId, updatedList)
+        uploadRequestsToFirestore(context, classId, changedRequests)
+
         if (updated.status == LibraryRequestStatus.APPROVED || updated.status == LibraryRequestStatus.REJECTED) {
             val isApproved = updated.status == LibraryRequestStatus.APPROVED
             val title = if (isApproved) "✅ Kitap Talebi Onaylandı" else "📚 Kitap Talebi Sonuçlandı"
@@ -657,39 +921,71 @@ object LibraryRequestPersistenceHelper {
         }
     }
 
-    private fun uploadRequestToFirestore(context: Context, classId: String, request: LibraryBookRequest) {
-        if (classId.isBlank() || classId == "default") return
-        try {
-            val db = getFirestore(context) ?: return
-            val data = hashMapOf<String, Any?>(
-                "id" to request.id,
-                "classId" to classId,
-                "studentId" to request.studentId,
-                "studentName" to request.studentName,
-                "studentNumber" to request.studentNumber,
-                "parentEmail" to request.parentEmail,
-                "parentName" to request.parentName,
-                "requestType" to request.requestType.name,
-                "status" to request.status.name,
-                "existingBookId" to request.existingBookId,
-                "bookName" to request.bookName,
-                "author" to request.author,
-                "pageCount" to request.pageCount,
-                "startDate" to request.startDate,
-                "endDate" to request.endDate,
-                "earnedStarsPreview" to request.earnedStarsPreview,
-                "rejectionReason" to request.rejectionReason,
-                "createdAt" to request.createdAt,
-                "reviewedAt" to request.reviewedAt,
-                "reviewedByTeacherUid" to request.reviewedByTeacherUid
-            )
-            // Non-blocking Firestore SDK write: yerel önbelleği anında günceller, snapshot yarışını önler.
-            db.collection("classrooms").document(classId)
-                .collection(COLLECTION_NAME).document(request.id)
-                .set(data, SetOptions.merge())
-            ClassActivityPulseHelper.markActivity(context, classId, ActivityPulseDomain.LIBRARY_REQUESTS)
-        } catch (e: Exception) {
-            Log.e(TAG, "Error uploading library request ${request.id} to Firestore", e)
+    private fun buildFirestoreMap(classId: String, request: LibraryBookRequest): HashMap<String, Any?> {
+        return hashMapOf(
+            "id" to request.id,
+            "classId" to classId,
+            "studentId" to request.studentId,
+            "studentName" to request.studentName,
+            "studentNumber" to request.studentNumber,
+            "parentEmail" to request.parentEmail,
+            "parentName" to request.parentName,
+            "requestType" to request.requestType.name,
+            "status" to request.status.name,
+            "existingBookId" to request.existingBookId,
+            "bookName" to request.bookName,
+            "author" to request.author,
+            "pageCount" to request.pageCount,
+            "startDate" to request.startDate,
+            "endDate" to request.endDate,
+            "earnedStarsPreview" to request.earnedStarsPreview,
+            "rejectionReason" to request.rejectionReason,
+            "createdAt" to request.createdAt,
+            "reviewedAt" to request.reviewedAt,
+            "reviewedByTeacherUid" to request.reviewedByTeacherUid
+        )
+    }
+
+    private fun uploadRequestsToFirestore(
+        context: Context,
+        classId: String,
+        requests: List<LibraryBookRequest>
+    ) {
+        if (classId.isBlank() || classId == "default" || requests.isEmpty()) return
+        val appCtx = context.applicationContext ?: context
+        if (FirestoreQuotaGuard.isForegroundCoolingDown()) {
+            FirestoreQuotaGuard.markDomainNeedsRecovery(appCtx, classId, DOMAIN_LIBRARY_REQUESTS)
+            return
+        }
+        val db = getFirestore(appCtx) ?: return
+        requests.forEach { request ->
+            try {
+                db.collection("classrooms").document(classId)
+                    .collection(COLLECTION_NAME).document(request.id)
+                    .set(buildFirestoreMap(classId, request), SetOptions.merge())
+                    .addOnSuccessListener {
+                        removeFromOutbox(appCtx, classId, listOf(request.id))
+                        ClassActivityPulseHelper.markActivity(appCtx, classId, ActivityPulseDomain.LIBRARY_REQUESTS)
+                    }
+                    .addOnFailureListener { e ->
+                        if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                            FirestoreQuotaGuard.recordQuotaExceeded(
+                                context = appCtx,
+                                source = "library_requests_write:$classId",
+                                classId = classId,
+                                domain = DOMAIN_LIBRARY_REQUESTS
+                            )
+                        } else {
+                            FirestoreQuotaGuard.markDomainNeedsRecovery(appCtx, classId, DOMAIN_LIBRARY_REQUESTS)
+                        }
+                        Log.w(TAG, "Library request ${request.id} queued in outbox after Firestore failure: ${e.message}")
+                    }
+            } catch (e: Exception) {
+                if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                    FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "library_requests_write:$classId", classId, DOMAIN_LIBRARY_REQUESTS)
+                }
+                Log.e(TAG, "Error uploading library request ${request.id} to Firestore", e)
+            }
         }
     }
 
@@ -701,33 +997,72 @@ object LibraryRequestPersistenceHelper {
         if (classId.isBlank() || classId == "default") return null
         val db = getFirestore(context) ?: return null
         val appCtx = context.applicationContext ?: context
+        val channelKey = "library_requests:$classId"
         return FirestoreListenerHub.subscribe(
-            key = "library_requests:$classId",
+            key = channelKey,
             keepAliveMs = FirestoreListenerHub.DEFAULT_SCREEN_KEEP_ALIVE_MS,
             createUpstream = { dispatch ->
                 try {
                     db.collection("classrooms").document(classId)
                         .collection(COLLECTION_NAME)
-                        .orderBy("createdAt", com.google.firebase.firestore.Query.Direction.DESCENDING)
-                        .limit(60L)
+                        .orderBy("createdAt", Query.Direction.DESCENDING)
+                        .limit(FIRESTORE_REQUESTS_LIMIT)
                         .addSnapshotListener { snapshot, error ->
                             if (error != null || snapshot == null) {
+                                FirestoreListenerHub.reportUpstreamError(channelKey, error)
                                 if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
-                                    FirestoreQuotaGuard.recordQuotaExceeded("library_requests:$classId")
+                                    FirestoreQuotaGuard.recordQuotaExceeded(
+                                        context = appCtx,
+                                        source = channelKey,
+                                        classId = classId,
+                                        domain = DOMAIN_LIBRARY_REQUESTS
+                                    )
                                 }
                                 return@addSnapshotListener
                             }
                             try {
-                                val list = snapshot.documents.mapNotNull { parseDocument(it, classId) }
+                                val cloudList = snapshot.documents.mapNotNull { parseDocument(it, classId) }
                                     .distinctBy { it.id }
                                     .sortedByDescending { it.createdAt }
-                                saveRequestsLocalOnly(appCtx, classId, list)
-                                dispatch(list)
+                                val isFromCache = snapshot.metadata.isFromCache
+                                val localList = loadRequests(appCtx, classId)
+                                val outboxList = loadOutboxRequests(appCtx, classId)
+                                val (merged, confirmedOutboxIds) = mergeCloudRequestsWithLocalState(
+                                    localRequests = localList,
+                                    outboxRequests = outboxList,
+                                    cloudRequests = cloudList,
+                                    queryLimit = FIRESTORE_REQUESTS_LIMIT.toInt(),
+                                    isFromCache = isFromCache,
+                                    includesDedicatedPendingQuery = false
+                                )
+                                if (confirmedOutboxIds.isNotEmpty()) {
+                                    removeFromOutbox(appCtx, classId, confirmedOutboxIds)
+                                }
+                                saveRequestsLocalOnly(appCtx, classId, merged)
+                                notifyLocalListeners(classId, merged)
+                                dispatch(merged)
+
+                                if (!isFromCache) {
+                                    val remainingOutbox = loadOutboxRequests(appCtx, classId)
+                                    val stillNeedsRecovery = FirestoreQuotaGuard.hasDomainNeedsRecovery(
+                                        appCtx,
+                                        classId,
+                                        DOMAIN_LIBRARY_REQUESTS
+                                    )
+                                    if (remainingOutbox.isNotEmpty() || (stillNeedsRecovery && cloudList.size >= FIRESTORE_REQUESTS_LIMIT.toInt())) {
+                                        syncScope.launch {
+                                            syncPendingAndRecoverIfNeeded(appCtx, classId, force = false)
+                                        }
+                                    } else if (stillNeedsRecovery) {
+                                        FirestoreQuotaGuard.clearDomainRecovery(appCtx, classId, DOMAIN_LIBRARY_REQUESTS)
+                                    }
+                                }
                             } catch (e: Exception) {
                                 Log.e(TAG, "Error parsing library requests snapshot", e)
                             }
                         }
                 } catch (e: Exception) {
+                    FirestoreListenerHub.reportUpstreamError(channelKey, e)
                     Log.e(TAG, "Error subscribing to library requests for $classId", e)
                     null
                 }
@@ -763,26 +1098,49 @@ object LibraryRequestPersistenceHelper {
                         .whereIn("studentId", cleanIds)
                         .addSnapshotListener { snapshot, error ->
                             if (error != null || snapshot == null) {
+                                FirestoreListenerHub.reportUpstreamError(scopedKey, error)
                                 if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
-                                    FirestoreQuotaGuard.recordQuotaExceeded(scopedKey)
+                                    FirestoreQuotaGuard.recordQuotaExceeded(
+                                        context = appCtx,
+                                        source = scopedKey,
+                                        classId = classId,
+                                        domain = DOMAIN_LIBRARY_REQUESTS
+                                    )
                                 }
                                 return@addSnapshotListener
                             }
                             try {
-                                val list = snapshot.documents.mapNotNull { parseDocument(it, classId) }
+                                val cloudList = snapshot.documents.mapNotNull { parseDocument(it, classId) }
                                     .distinctBy { it.id }
                                     .sortedByDescending { it.createdAt }
+                                val isFromCache = snapshot.metadata.isFromCache
                                 val scopedSet = cleanIds.toSet()
-                                val mergedLocal = (
-                                    loadRequests(appCtx, classId).filterNot { it.studentId in scopedSet } + list
+                                val allLocal = loadRequests(appCtx, classId)
+                                val scopedLocal = allLocal.filter { it.studentId in scopedSet }
+                                val scopedOutbox = loadOutboxRequests(appCtx, classId).filter { it.studentId in scopedSet }
+                                val (mergedScoped, confirmedIds) = mergeCloudRequestsWithLocalState(
+                                    localRequests = scopedLocal,
+                                    outboxRequests = scopedOutbox,
+                                    cloudRequests = cloudList,
+                                    queryLimit = Int.MAX_VALUE,
+                                    isFromCache = isFromCache,
+                                    includesDedicatedPendingQuery = true
+                                )
+                                if (confirmedIds.isNotEmpty()) {
+                                    removeFromOutbox(appCtx, classId, confirmedIds)
+                                }
+                                val mergedLocalAll = (
+                                    allLocal.filterNot { it.studentId in scopedSet } + mergedScoped
                                     ).distinctBy { it.id }.sortedByDescending { it.createdAt }
-                                saveRequestsLocalOnly(appCtx, classId, mergedLocal)
-                                dispatch(list)
+                                saveRequestsLocalOnly(appCtx, classId, mergedLocalAll)
+                                notifyLocalListeners(classId, mergedLocalAll)
+                                dispatch(mergedScoped)
                             } catch (e: Exception) {
                                 Log.e(TAG, "Error parsing scoped library requests snapshot", e)
                             }
                         }
                 } catch (e: Exception) {
+                    FirestoreListenerHub.reportUpstreamError(scopedKey, e)
                     Log.e(TAG, "Error subscribing to scoped library requests for $classId", e)
                     null
                 }
@@ -791,16 +1149,269 @@ object LibraryRequestPersistenceHelper {
         )
     }
 
+    /**
+     * Kota yenilendiğinde veya elle yenileme istendiğinde:
+     * 1. Giden kutusundaki yerel kitap, okuma kaydı ve talep onay/red kararlarını Firestore'a gönderir.
+     * 2. Sunucudan (Source.SERVER) tüm PENDING talepleri + son 150 talebi çeker; kota sırasında
+     *    kaçırılmış tek bir veli isteğinin bile gözden kaçmamasını garanti eder.
+     * 3. Hata almış canlı Firestore dinleyicilerini yeniden ayağa kaldırır.
+     */
+    suspend fun syncPendingAndRecoverIfNeeded(
+        context: Context,
+        classId: String,
+        force: Boolean = false
+    ): LibrarySyncStatus {
+        if (classId.isBlank() || classId == "default") {
+            return LibrarySyncStatus(attempted = false, succeeded = true)
+        }
+        val appCtx = context.applicationContext ?: context
+        FirestoreQuotaGuard.hydrateFromPrefs(appCtx)
+
+        val mutex = classSyncMutexes.computeIfAbsent(classId) { Mutex() }
+        return mutex.withLock {
+            val outboxBefore = loadOutboxRequests(appCtx, classId)
+            val needsRecoveryBefore = FirestoreQuotaGuard.hasDomainNeedsRecovery(appCtx, classId, DOMAIN_LIBRARY_REQUESTS)
+            val listenerDead = FirestoreListenerHub.hasErroredUpstream("library_requests:$classId")
+            val shouldRun = force || outboxBefore.isNotEmpty() || needsRecoveryBefore || listenerDead
+            if (!shouldRun) {
+                return@withLock LibrarySyncStatus(
+                    attempted = false,
+                    succeeded = true,
+                    quotaExceeded = FirestoreQuotaGuard.isForegroundCoolingDown(),
+                    pendingOutboxCount = 0,
+                    needsRecovery = false
+                )
+            }
+
+            if (!force && FirestoreQuotaGuard.isForegroundCoolingDown()) {
+                return@withLock LibrarySyncStatus(
+                    attempted = false,
+                    succeeded = false,
+                    quotaExceeded = true,
+                    pendingOutboxCount = outboxBefore.size,
+                    needsRecovery = needsRecoveryBefore,
+                    statusMessage = "Kota soğuma süresi bekleniyor; yenilenince otomatik eşitlenecek."
+                )
+            }
+            if (!force && !FirestoreQuotaGuard.shouldAttemptAutoRecovery(appCtx, classId, DOMAIN_LIBRARY_REQUESTS)) {
+                return@withLock LibrarySyncStatus(
+                    attempted = false,
+                    succeeded = false,
+                    quotaExceeded = false,
+                    pendingOutboxCount = outboxBefore.size,
+                    needsRecovery = needsRecoveryBefore
+                )
+            }
+
+            val db = getFirestore(appCtx) ?: return@withLock LibrarySyncStatus(
+                attempted = false,
+                succeeded = false,
+                pendingOutboxCount = outboxBefore.size,
+                needsRecovery = needsRecoveryBefore
+            )
+            FirestoreQuotaGuard.markRecoveryAttempted(appCtx, classId, DOMAIN_LIBRARY_REQUESTS)
+
+            // 1. Önce yerel kitap / okuma kaydı değişimlerini buluta aktar
+            val libFlushed = LibraryPersistenceHelper.flushPendingSyncToFirestore(appCtx, classId)
+            if (!libFlushed && FirestoreQuotaGuard.isForegroundCoolingDown()) {
+                FirestoreQuotaGuard.markDomainNeedsRecovery(appCtx, classId, DOMAIN_LIBRARY_REQUESTS)
+                return@withLock LibrarySyncStatus(
+                    attempted = true,
+                    succeeded = false,
+                    quotaExceeded = true,
+                    pendingOutboxCount = loadOutboxRequests(appCtx, classId).size,
+                    needsRecovery = true,
+                    statusMessage = "Günlük kota henüz sıfırlanmadı; yerel onaylarınız güvende."
+                )
+            }
+
+            // 2. Giden kutusundaki yerel talep kararlarını / yeni talepleri sırayla buluta yaz
+            val outboxToFlush = loadOutboxRequests(appCtx, classId)
+            val flushedIds = mutableListOf<String>()
+            var hadQuotaFailure = false
+            var hadWriteFailure = false
+            for (req in outboxToFlush) {
+                try {
+                    db.collection("classrooms").document(classId)
+                        .collection(COLLECTION_NAME).document(req.id)
+                        .set(buildFirestoreMap(classId, req), SetOptions.merge())
+                        .await()
+                    flushedIds.add(req.id)
+                } catch (e: Exception) {
+                    if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                        FirestoreQuotaGuard.recordQuotaExceeded(
+                            appCtx,
+                            "library_requests_flush:$classId",
+                            classId,
+                            DOMAIN_LIBRARY_REQUESTS
+                        )
+                        hadQuotaFailure = true
+                    } else {
+                        hadWriteFailure = true
+                    }
+                    break
+                }
+            }
+            if (flushedIds.isNotEmpty()) {
+                removeFromOutbox(appCtx, classId, flushedIds)
+                ClassActivityPulseHelper.markActivity(appCtx, classId, ActivityPulseDomain.LIBRARY_REQUESTS)
+            }
+            if (hadQuotaFailure || hadWriteFailure) {
+                FirestoreQuotaGuard.markDomainNeedsRecovery(appCtx, classId, DOMAIN_LIBRARY_REQUESTS)
+                return@withLock LibrarySyncStatus(
+                    attempted = true,
+                    succeeded = false,
+                    quotaExceeded = hadQuotaFailure,
+                    pendingOutboxCount = loadOutboxRequests(appCtx, classId).size,
+                    needsRecovery = true,
+                    statusMessage = if (hadQuotaFailure) {
+                        "Sunucu kotası henüz sıfırlanmadı; yerel onaylarınız kota açılınca gönderilecek."
+                    } else {
+                        "Bağlantı nedeniyle eşitleme tamamlanamadı; yeniden denenecek."
+                    }
+                )
+            }
+
+            // 3. Sunucudan (Source.SERVER) hem tüm PENDING talepleri hem son 150 kaydı çek
+            val fetchedResult = fetchPendingAndRecentRequestsForSync(
+                db = db,
+                context = appCtx,
+                classId = classId,
+                maxRecent = FIRESTORE_REQUESTS_LIMIT,
+                source = Source.SERVER
+            )
+            if (!fetchedResult.succeeded) {
+                return@withLock LibrarySyncStatus(
+                    attempted = true,
+                    succeeded = false,
+                    quotaExceeded = fetchedResult.quotaExceeded,
+                    pendingOutboxCount = loadOutboxRequests(appCtx, classId).size,
+                    needsRecovery = true,
+                    statusMessage = if (fetchedResult.quotaExceeded) {
+                        "Sunucu kotası henüz yenilenmedi; yenilenince bekleyen istekler otomatik getirilecek."
+                    } else {
+                        "Sunucudan talepler alınamadı; lütfen bağlantınızı kontrol edin."
+                    }
+                )
+            }
+
+            // 4. Ölü dinleyicileri yeniden başlat
+            FirestoreListenerHub.retryErroredChannels(keyPrefix = "library_requests:$classId", force = true)
+            FirestoreListenerHub.retryErroredChannels(keyPrefix = "books:$classId", force = true)
+            FirestoreListenerHub.retryErroredChannels(keyPrefix = "reading:$classId", force = true)
+
+            return@withLock LibrarySyncStatus(
+                attempted = true,
+                succeeded = true,
+                quotaExceeded = false,
+                pendingOutboxCount = loadOutboxRequests(appCtx, classId).size,
+                needsRecovery = FirestoreQuotaGuard.hasDomainNeedsRecovery(appCtx, classId, DOMAIN_LIBRARY_REQUESTS),
+                syncedRequestsCount = fetchedResult.mergedRequests.size,
+                newPendingFetchedCount = fetchedResult.newPendingDiscoveredCount,
+                statusMessage = when {
+                    fetchedResult.newPendingDiscoveredCount > 0 ->
+                        "${fetchedResult.newPendingDiscoveredCount} yeni bekleyen veli kitap isteği sunucudan getirildi."
+                    flushedIds.isNotEmpty() ->
+                        "${flushedIds.size} bekleyen işlem bulutla eşitlendi."
+                    else -> "Veli kitap istekleri bulutla güncellendi."
+                }
+            )
+        }
+    }
+
+    data class PendingAndRecentFetchResult(
+        val succeeded: Boolean,
+        val quotaExceeded: Boolean = false,
+        val mergedRequests: List<LibraryBookRequest> = emptyList(),
+        val newPendingDiscoveredCount: Int = 0
+    )
+
+    suspend fun fetchPendingAndRecentRequestsForSync(
+        db: FirebaseFirestore,
+        context: Context,
+        classId: String,
+        maxRecent: Long = FIRESTORE_REQUESTS_LIMIT,
+        source: Source = Source.DEFAULT
+    ): PendingAndRecentFetchResult {
+        if (classId.isBlank() || classId == "default") {
+            return PendingAndRecentFetchResult(succeeded = true)
+        }
+        val appCtx = context.applicationContext ?: context
+        val previousPendingIds = loadRequests(appCtx, classId)
+            .filter { it.status == LibraryRequestStatus.PENDING }
+            .map { it.id }
+            .toSet()
+
+        return try {
+            val col = db.collection("classrooms").document(classId).collection(COLLECTION_NAME)
+            val pendingSnap = col.whereEqualTo("status", LibraryRequestStatus.PENDING.name)
+                .get(source)
+                .await()
+            val recentSnap = col.orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(maxRecent.coerceAtLeast(1L))
+                .get(source)
+                .await()
+
+            val combinedCloud = (pendingSnap.documents + recentSnap.documents)
+                .mapNotNull { parseDocument(it, classId) }
+                .distinctBy { it.id }
+                .sortedByDescending { it.createdAt }
+
+            val localList = loadRequests(appCtx, classId)
+            val outboxList = loadOutboxRequests(appCtx, classId)
+            val (merged, confirmedIds) = mergeCloudRequestsWithLocalState(
+                localRequests = localList,
+                outboxRequests = outboxList,
+                cloudRequests = combinedCloud,
+                queryLimit = maxRecent.toInt(),
+                isFromCache = false,
+                includesDedicatedPendingQuery = true
+            )
+            if (confirmedIds.isNotEmpty()) {
+                removeFromOutbox(appCtx, classId, confirmedIds)
+            }
+            saveRequestsLocalOnly(appCtx, classId, merged)
+            notifyLocalListeners(classId, merged)
+            if (loadOutboxRequests(appCtx, classId).isEmpty()) {
+                FirestoreQuotaGuard.clearDomainRecovery(appCtx, classId, DOMAIN_LIBRARY_REQUESTS)
+            }
+
+            val newPendingCount = merged.count {
+                it.status == LibraryRequestStatus.PENDING && it.id !in previousPendingIds
+            }
+            PendingAndRecentFetchResult(
+                succeeded = true,
+                mergedRequests = merged,
+                newPendingDiscoveredCount = newPendingCount
+            )
+        } catch (e: Exception) {
+            val isQuota = FirestoreQuotaGuard.isQuotaExceededError(e)
+            if (isQuota) {
+                FirestoreQuotaGuard.recordQuotaExceeded(
+                    context = appCtx,
+                    source = "library_requests_recovery:$classId",
+                    classId = classId,
+                    domain = DOMAIN_LIBRARY_REQUESTS
+                )
+            } else {
+                FirestoreQuotaGuard.markDomainNeedsRecovery(appCtx, classId, DOMAIN_LIBRARY_REQUESTS)
+            }
+            Log.w(TAG, "Error recovering library requests for $classId: ${e.message}")
+            PendingAndRecentFetchResult(succeeded = false, quotaExceeded = isQuota)
+        }
+    }
+
     suspend fun fetchFirestoreRequestsOnce(
         db: FirebaseFirestore,
         classId: String,
-        maxLimit: Long = 25L
+        maxLimit: Long = 25L,
+        context: Context? = null
     ): List<LibraryBookRequest> {
         if (classId.isBlank() || classId == "default") return emptyList()
         return try {
             val snap = db.collection("classrooms").document(classId)
                 .collection(COLLECTION_NAME)
-                .orderBy("createdAt", com.google.firebase.firestore.Query.Direction.DESCENDING)
+                .orderBy("createdAt", Query.Direction.DESCENDING)
                 .limit(maxLimit.coerceAtLeast(1L))
                 .get()
                 .await()
@@ -809,7 +1420,14 @@ object LibraryRequestPersistenceHelper {
                 .sortedByDescending { it.createdAt }
         } catch (e: Exception) {
             if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
-                FirestoreQuotaGuard.recordQuotaExceeded("library_requests_once:$classId")
+                FirestoreQuotaGuard.recordQuotaExceeded(
+                    context = context,
+                    source = "library_requests_once:$classId",
+                    classId = classId,
+                    domain = DOMAIN_LIBRARY_REQUESTS
+                )
+            } else if (context != null) {
+                FirestoreQuotaGuard.markDomainNeedsRecovery(context, classId, DOMAIN_LIBRARY_REQUESTS)
             }
             Log.e(TAG, "Error fetching library requests once for $classId", e)
             emptyList()
@@ -822,12 +1440,13 @@ object LibraryRequestPersistenceHelper {
     suspend fun fetchFirestoreRequestsForStudentsOnce(
         db: FirebaseFirestore,
         classId: String,
-        studentIds: Collection<String>
+        studentIds: Collection<String>,
+        context: Context? = null
     ): List<LibraryBookRequest> {
         if (classId.isBlank() || classId == "default") return emptyList()
         val cleanIds = studentIds.map { it.trim() }.filter { it.isNotBlank() }.distinct().sorted()
         if (cleanIds.isEmpty() || cleanIds.size > 10) {
-            return fetchFirestoreRequestsOnce(db, classId, maxLimit = 15L)
+            return fetchFirestoreRequestsOnce(db, classId, maxLimit = 15L, context = context)
         }
         return try {
             val snap = db.collection("classrooms").document(classId)
@@ -840,7 +1459,14 @@ object LibraryRequestPersistenceHelper {
                 .sortedByDescending { it.createdAt }
         } catch (e: Exception) {
             if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
-                FirestoreQuotaGuard.recordQuotaExceeded("library_requests_students_once:$classId")
+                FirestoreQuotaGuard.recordQuotaExceeded(
+                    context = context,
+                    source = "library_requests_students_once:$classId",
+                    classId = classId,
+                    domain = DOMAIN_LIBRARY_REQUESTS
+                )
+            } else if (context != null) {
+                FirestoreQuotaGuard.markDomainNeedsRecovery(context, classId, DOMAIN_LIBRARY_REQUESTS)
             }
             Log.e(TAG, "Error fetching scoped library requests once for $classId", e)
             emptyList()

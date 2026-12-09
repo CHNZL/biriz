@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -116,6 +117,14 @@ internal fun LibraryRequestsManagementView(
     students: List<Student>,
     records: List<ReadingRecord> = emptyList(),
     isDarkTheme: Boolean,
+    pendingOutboxCount: Int = 0,
+    needsQuotaRecovery: Boolean = false,
+    isQuotaCoolingDown: Boolean = false,
+    isSyncing: Boolean = false,
+    syncStatusBanner: String? = null,
+    lastActionFeedback: Pair<Boolean, String>? = null,
+    onSyncNowClick: () -> Unit = {},
+    onDismissFeedback: () -> Unit = {},
     onApprove: (LibraryBookRequest) -> Unit,
     onReject: (LibraryBookRequest, String) -> Unit
 ) {
@@ -224,25 +233,185 @@ internal fun LibraryRequestsManagementView(
             )
         }
 
-        // İnce, yer kaplamayan aktif filtre göstergesi
-        Text(
-            text = when (activeFilter) {
-                LibraryRequestFilter.PENDING -> "Onay bekleyen talepler gösteriliyor ($pendingCount)"
-                LibraryRequestFilter.APPROVED -> "Onaylanan talepler gösteriliyor ($approvedCount)"
-                LibraryRequestFilter.REJECTED -> "Reddedilen talepler gösteriliyor ($rejectedCount)"
-                LibraryRequestFilter.ALL -> "Tüm talepler gösteriliyor (${requests.size} • Bekleyenler üstte)"
-            },
-            fontSize = 10.5.sp,
-            fontWeight = FontWeight.Medium,
-            color = mutedText,
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+        // İnce, yer kaplamayan aktif filtre göstergesi + elle yenileme düğmesi
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 5.dp, bottom = 8.dp)
-                .testTag("library_request_active_filter_hint")
-        )
+                .padding(top = 4.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = when (activeFilter) {
+                    LibraryRequestFilter.PENDING -> "Onay bekleyen talepler gösteriliyor ($pendingCount)"
+                    LibraryRequestFilter.APPROVED -> "Onaylanan talepler gösteriliyor ($approvedCount)"
+                    LibraryRequestFilter.REJECTED -> "Reddedilen talepler gösteriliyor ($rejectedCount)"
+                    LibraryRequestFilter.ALL -> "Tüm talepler gösteriliyor (${requests.size} • Bekleyenler üstte)"
+                },
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = mutedText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("library_request_active_filter_hint")
+            )
+            TextButton(
+                onClick = onSyncNowClick,
+                enabled = !isSyncing,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                modifier = Modifier
+                    .heightIn(min = 40.dp)
+                    .testTag("btn_refresh_library_requests")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Refresh,
+                    contentDescription = "İstekleri yenile",
+                    tint = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = if (isSyncing) "Kontrol..." else "Yenile",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
+                )
+            }
+        }
+
+        // Kota Geri Kazanımı / Giden Kutusu Eşitleme Durum Bandı
+        val showSyncBanner = pendingOutboxCount > 0 || needsQuotaRecovery || isQuotaCoolingDown || !syncStatusBanner.isNullOrBlank()
+        if (showSyncBanner) {
+            val isWarningBanner = pendingOutboxCount > 0 || needsQuotaRecovery || isQuotaCoolingDown
+            val bannerBg = if (isWarningBanner) {
+                if (isDarkTheme) Color(0x32D97706) else Color(0xFFFFFBEB)
+            } else {
+                if (isDarkTheme) Color(0x280284C7) else Color(0xFFF0F9FF)
+            }
+            val bannerBorder = if (isWarningBanner) {
+                if (isDarkTheme) Color(0xFFF59E0B) else Color(0xFFFCD34D)
+            } else {
+                if (isDarkTheme) Color(0xFF38BDF8) else Color(0xFFBAE6FD)
+            }
+            val bannerTextColor = if (isWarningBanner) {
+                if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFF92400E)
+            } else {
+                if (isDarkTheme) Color(0xFFBAE6FD) else Color(0xFF0369A1)
+            }
+            val bannerMessage = when {
+                pendingOutboxCount > 0 && needsQuotaRecovery ->
+                    "$pendingOutboxCount onay/red işleminiz sıraya alındı; kota yenilenince gönderilecek ve kaçırılan talepler getirilecek."
+                pendingOutboxCount > 0 ->
+                    "$pendingOutboxCount onay/red işleminiz bulut eşitlemesi bekliyor."
+                needsQuotaRecovery || isQuotaCoolingDown ->
+                    "Kota kesintisi sırasında gelmiş olabilecek istekler kota yenilenince otomatik getirilecek."
+                else -> syncStatusBanner.orEmpty()
+            }
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = bannerBg,
+                border = BorderStroke(1.dp, bannerBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp)
+                    .testTag("library_request_quota_sync_banner")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Schedule,
+                        contentDescription = null,
+                        tint = bannerTextColor,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = bannerMessage,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = bannerTextColor,
+                        lineHeight = 14.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedButton(
+                        onClick = onSyncNowClick,
+                        enabled = !isSyncing,
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        border = BorderStroke(1.dp, bannerBorder),
+                        modifier = Modifier
+                            .heightIn(min = 40.dp)
+                            .testTag("btn_sync_library_requests_now")
+                    ) {
+                        Text(
+                            text = if (isSyncing) "..." else "Eşitle",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = bannerTextColor
+                        )
+                    }
+                }
+            }
+        }
+
+        // Son onay/red aksiyonunun anlık doğrulama şeridi
+        if (lastActionFeedback != null && lastActionFeedback.second.isNotBlank()) {
+            val (ok, msg) = lastActionFeedback
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = if (ok) {
+                    if (isDarkTheme) Color(0x3010B981) else Color(0xFFECFDF5)
+                } else {
+                    if (isDarkTheme) Color(0x30EF4444) else Color(0xFFFEF2F2)
+                },
+                border = BorderStroke(
+                    1.dp,
+                    if (ok) BirizSuccess.copy(alpha = 0.55f) else BirizError.copy(alpha = 0.55f)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp)
+                    .testTag("library_request_action_feedback_banner")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = msg,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (ok) {
+                            if (isDarkTheme) Color(0xFF6EE7B7) else Color(0xFF047857)
+                        } else {
+                            if (isDarkTheme) Color(0xFFFCA5A5) else Color(0xFFB91C1C)
+                        },
+                        lineHeight = 15.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = onDismissFeedback,
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                        modifier = Modifier.heightIn(min = 40.dp)
+                    ) {
+                        Text(
+                            text = "Kapat",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = mutedText
+                        )
+                    }
+                }
+            }
+        }
 
         // 3. Talep Listesi
         if (filteredRequests.isEmpty()) {
