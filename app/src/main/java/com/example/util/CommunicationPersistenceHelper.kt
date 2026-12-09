@@ -57,6 +57,8 @@ object CommunicationPersistenceHelper {
     private const val NOTIFICATION_READ_SYNC_DEBOUNCE_MS = 2_500L
     private const val LIVE_CHAT_WINDOW_LIMIT = 120L
     const val LIVE_PARENT_CHAT_WINDOW_LIMIT = 40L
+    const val LIVE_ANNOUNCEMENTS_WINDOW_LIMIT = 5L
+    const val OLDER_ANNOUNCEMENTS_PAGE_SIZE = 5L
     const val EXPIRED_CHAT_CLEANUP_INTERVAL_MS = 6L * 60L * 60_000L
     private const val KEY_EXPIRED_CHAT_CLEANUP_AT_PREFIX = "expired_chat_cleanup_at_"
     private const val PARENT_CHAT_ORDER_INDEX_SCOPE = "messages_student_ts_idx"
@@ -505,19 +507,21 @@ object CommunicationPersistenceHelper {
     fun observeFirestoreAnnouncementReadReceiptsForTeacher(
         context: Context,
         classId: String,
+        limitCount: Long = LIVE_ANNOUNCEMENTS_WINDOW_LIMIT,
         onUpdate: (Map<String, Map<String, Long>>) -> Unit
     ): ListenerRegistration? {
         if (classId.isBlank() || classId == "default") return null
         val db = getFirestore(context) ?: return null
+        val safeLimit = limitCount.coerceIn(5L, 30L)
         return FirestoreListenerHub.subscribe<Map<String, Map<String, Long>>>(
-            key = "announcement_receipts:$classId",
+            key = "announcement_receipts:$classId:$safeLimit",
             keepAliveMs = FirestoreListenerHub.DEFAULT_SCREEN_KEEP_ALIVE_MS,
             createUpstream = { dispatch ->
                 try {
                     db.collection("classrooms").document(classId)
                         .collection(COLL_ANNOUNCEMENT_RECEIPTS)
                         .orderBy("updatedAt", Query.Direction.DESCENDING)
-                        .limit(30L)
+                        .limit(safeLimit)
                         .addSnapshotListener { snapshot, error ->
                             if (error != null || snapshot == null) {
                                 if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
@@ -588,27 +592,30 @@ object CommunicationPersistenceHelper {
     fun observeFirestoreAnnouncements(
         context: Context,
         classId: String,
+        limitCount: Long = LIVE_ANNOUNCEMENTS_WINDOW_LIMIT,
         onUpdate: (List<Announcement>) -> Unit
     ): ListenerRegistration? {
         if (classId.isBlank() || classId == "default") return null
         val db = getFirestore(context) ?: return null
         val appCtx = context.applicationContext ?: context
+        val safeLimit = limitCount.coerceIn(5L, 30L)
+        val hubKey = "announcements:$classId:$safeLimit"
         return FirestoreListenerHub.subscribe(
-            key = "announcements:$classId",
+            key = hubKey,
             keepAliveMs = FirestoreListenerHub.DEFAULT_SCREEN_KEEP_ALIVE_MS,
             createUpstream = { dispatch ->
                 try {
                     db.collection("classrooms").document(classId)
                         .collection("announcements")
                         .orderBy("createdAt", Query.Direction.DESCENDING)
-                        .limit(30L)
+                        .limit(safeLimit)
                         .addSnapshotListener { snapshot, error ->
                             if (error != null || snapshot == null) {
                                 if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
-                                    FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "announcements:$classId")
+                                    FirestoreQuotaGuard.recordQuotaExceeded(appCtx, hubKey)
                                 }
                                 if (error != null) {
-                                    FirestoreListenerHub.reportUpstreamError("announcements:$classId", error)
+                                    FirestoreListenerHub.reportUpstreamError(hubKey, error)
                                 }
                                 return@addSnapshotListener
                             }
@@ -651,6 +658,130 @@ object CommunicationPersistenceHelper {
             },
             onUpdate = onUpdate
         )
+    }
+
+    /**
+     * Canlı 5 duyuru ile isteğe bağlı olarak yüklenen daha eski duyuruları birleştirir.
+     * Canlı akışta gelen güncel sürüm aynı kimlikteki eski kopyanın üzerine yazılır.
+     */
+    fun mergeLiveAndOlderAnnouncements(
+        liveAnnouncements: List<Announcement>,
+        olderAnnouncements: List<Announcement>,
+        deletedIds: Set<String> = emptySet()
+    ): List<Announcement> {
+        val byId = LinkedHashMap<String, Announcement>()
+        liveAnnouncements.forEach { ann ->
+            if (ann.id.isNotBlank() && ann.id !in deletedIds) {
+                byId[ann.id] = ann
+            }
+        }
+        olderAnnouncements.forEach { ann ->
+            if (ann.id.isNotBlank() && ann.id !in deletedIds && !byId.containsKey(ann.id)) {
+                byId[ann.id] = ann
+            }
+        }
+        return byId.values.sortedByDescending { it.createdAt }
+    }
+
+    /**
+     * "Daha eski duyuruları yükle" tıklandığında tek seferlik sorguyla sıradaki 5 duyuruyu getirir.
+     * Öğretmen rolündeyse yalnızca yeni yüklenen bu 5 duyurunun okunma raporlarını doğrudan belge ID ile çeker.
+     */
+    fun loadOlderAnnouncementsPage(
+        context: Context,
+        classId: String,
+        beforeCreatedAt: Long,
+        pageSize: Long = OLDER_ANNOUNCEMENTS_PAGE_SIZE,
+        fetchTeacherReceipts: Boolean = false,
+        onResult: (
+            olderAnnouncements: List<Announcement>,
+            olderReceipts: Map<String, Map<String, Long>>,
+            hasMore: Boolean
+        ) -> Unit
+    ) {
+        if (classId.isBlank() || classId == "default" || beforeCreatedAt <= 0L) {
+            onResult(emptyList(), emptyMap(), false)
+            return
+        }
+        val appCtx = context.applicationContext ?: context
+        val db = getFirestore(appCtx)
+        if (db == null) {
+            onResult(emptyList(), emptyMap(), false)
+            return
+        }
+        val safePageSize = pageSize.coerceIn(1L, 15L)
+        syncScope.launch {
+            try {
+                val deletedIds = getDeletedIdsForClass(appCtx, classId)
+                val snap = db.collection("classrooms").document(classId)
+                    .collection("announcements")
+                    .orderBy("createdAt", Query.Direction.DESCENDING)
+                    .startAfter(beforeCreatedAt)
+                    .limit(safePageSize + 1)
+                    .get()
+                    .await()
+
+                val parsed = mutableListOf<Announcement>()
+                for (doc in snap.documents) {
+                    val jsonStr = doc.getString("json")
+                    if (!jsonStr.isNullOrBlank()) {
+                        try {
+                            val ann = parseAnnouncementJson(JSONObject(jsonStr))
+                            if (ann.id == "ann_1" || ann.id == "ann_2" || ann.id in deletedIds) continue
+                            parsed.add(ann)
+                        } catch (_: Exception) {}
+                    }
+                }
+                parsed.sortByDescending { it.createdAt }
+                val hasMore = snap.documents.size > safePageSize || parsed.size > safePageSize
+                val pageRaw = parsed.take(safePageSize.toInt())
+                val localReceipts = loadLocalAnnouncementReadReceipts(appCtx, classId)
+
+                val teacherReceiptsMap = LinkedHashMap<String, Map<String, Long>>()
+                if (fetchTeacherReceipts && pageRaw.isNotEmpty()) {
+                    val receiptsCol = db.collection("classrooms").document(classId)
+                        .collection(COLL_ANNOUNCEMENT_RECEIPTS)
+                    pageRaw.forEach { ann ->
+                        try {
+                            val rDoc = receiptsCol.document(ann.id).get().await()
+                            if (rDoc.exists()) {
+                                val rawEntries = rDoc.get("entries") as? Map<*, *>
+                                if (rawEntries != null) {
+                                    val receipts = LinkedHashMap<String, Long>()
+                                    rawEntries.values.forEach { rawVal ->
+                                        val entryMap = rawVal as? Map<*, *> ?: return@forEach
+                                        val label = (entryMap["label"] as? String)?.trim().orEmpty()
+                                        val ts = when (val rawTs = entryMap["ts"]) {
+                                            is Number -> rawTs.toLong()
+                                            is String -> rawTs.trim().toLongOrNull() ?: 0L
+                                            else -> 0L
+                                        }
+                                        if (label.isNotBlank() && ts > 0L) {
+                                            receipts[label] = ts
+                                        }
+                                    }
+                                    if (receipts.isNotEmpty()) {
+                                        teacherReceiptsMap[ann.id] = receipts
+                                    }
+                                }
+                            }
+                        } catch (_: Exception) {}
+                    }
+                }
+
+                var mergedPage = mergeAnnouncementReadReceipts(pageRaw, localReceipts)
+                if (teacherReceiptsMap.isNotEmpty()) {
+                    mergedPage = mergeAnnouncementReadReceipts(mergedPage, teacherReceiptsMap)
+                }
+                onResult(mergedPage, teacherReceiptsMap, hasMore)
+            } catch (e: Exception) {
+                if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                    FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "announcements_load_older:$classId")
+                }
+                Log.w(TAG, "loadOlderAnnouncementsPage failed: ${e.message}")
+                onResult(emptyList(), emptyMap(), false)
+            }
+        }
     }
 
     private val SAMPLE_MESSAGE_IDS = setOf("msg_1", "msg_2", "msg_3", "msg_4", "msg_5")

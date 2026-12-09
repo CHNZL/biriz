@@ -208,6 +208,8 @@ data class BirizUiState(
 
     // İletişim, Duyurular ve Mesajlaşma Durumu
     val announcements: List<Announcement> = emptyList(),
+    val isLoadingOlderAnnouncements: Boolean = false,
+    val hasMoreOlderAnnouncements: Boolean = false,
     val chatMessages: List<ChatMessage> = emptyList(),
     val isLoadingOlderChatMessages: Boolean = false,
     val hasMoreOlderChatMessages: Boolean = false,
@@ -1185,6 +1187,8 @@ class BirizViewModel(
 
     private var parentLoadedOlderMessages: List<ChatMessage> = emptyList()
     private var parentOlderMessagesExhausted: Boolean = false
+    private var loadedOlderAnnouncements: List<Announcement> = emptyList()
+    private var olderAnnouncementsExhausted: Boolean = false
 
     private fun filterMessagesForCurrentViewer(
         messages: List<ChatMessage>,
@@ -2450,13 +2454,24 @@ class BirizViewModel(
         if (classChanged || communicationAnnouncementsListener == null) {
             if (classChanged) {
                 latestAnnouncementReceipts = emptyMap()
+                loadedOlderAnnouncements = emptyList()
+                olderAnnouncementsExhausted = false
             }
-            // Firestore üzerinden anlık canlı duyuru ve anket senkronizasyonu
+            // Firestore üzerinden anlık canlı duyuru ve anket senkronizasyonu (açılışta son 5 duyuru;
+            // daha eskiler kullanıcı "Daha eski duyuruları yükle"ye bastıkça 5'er 5'er getirilir)
             communicationAnnouncementsListener?.remove()
-            communicationAnnouncementsListener = CommunicationPersistenceHelper.observeFirestoreAnnouncements(ctx, classId) { cloudAnnouncements ->
-                val cloudIds = cloudAnnouncements.map { it.id }.toSet()
-                pendingPollVotes.keys.retainAll(cloudIds)
-                val reconciledRaw = cloudAnnouncements.map { ann ->
+            communicationAnnouncementsListener = CommunicationPersistenceHelper.observeFirestoreAnnouncements(
+                context = ctx,
+                classId = classId,
+                limitCount = CommunicationPersistenceHelper.LIVE_ANNOUNCEMENTS_WINDOW_LIMIT
+            ) { cloudAnnouncements ->
+                val mergedLiveAndOlder = CommunicationPersistenceHelper.mergeLiveAndOlderAnnouncements(
+                    liveAnnouncements = cloudAnnouncements,
+                    olderAnnouncements = loadedOlderAnnouncements
+                )
+                val allVisibleIds = mergedLiveAndOlder.map { it.id }.toSet()
+                pendingPollVotes.keys.retainAll(allVisibleIds)
+                val reconciledRaw = mergedLiveAndOlder.map { ann ->
                     val pending = pendingPollVotes[ann.id]
                     val poll = ann.poll
                     if (pending != null && poll != null) {
@@ -2489,7 +2504,12 @@ class BirizViewModel(
                 }
                 latestAnnouncements = reconciled
                 hasCloudAnnouncements = true
-                _uiState.value = _uiState.value.copy(announcements = reconciled)
+                val mayHaveMoreOlder = !olderAnnouncementsExhausted &&
+                    cloudAnnouncements.size >= CommunicationPersistenceHelper.LIVE_ANNOUNCEMENTS_WINDOW_LIMIT.toInt()
+                _uiState.value = _uiState.value.copy(
+                    announcements = reconciled,
+                    hasMoreOlderAnnouncements = mayHaveMoreOlder
+                )
                 evaluateActivityNotifications(classId)
             }
         }
@@ -2500,11 +2520,13 @@ class BirizViewModel(
                 announcementReceiptsListener?.remove()
                 announcementReceiptsListener = CommunicationPersistenceHelper.observeFirestoreAnnouncementReadReceiptsForTeacher(
                     context = ctx,
-                    classId = classId
+                    classId = classId,
+                    limitCount = CommunicationPersistenceHelper.LIVE_ANNOUNCEMENTS_WINDOW_LIMIT
                 ) { externalReceipts ->
-                    latestAnnouncementReceipts = externalReceipts
+                    // Daha eski yüklenen duyuruların çekilmiş raporlarını koruyarak canlı 5 raporu birleştir
+                    latestAnnouncementReceipts = latestAnnouncementReceipts + externalReceipts
                     val currentAnns = if (latestAnnouncements.isNotEmpty()) latestAnnouncements else _uiState.value.announcements
-                    val merged = CommunicationPersistenceHelper.mergeAnnouncementReadReceipts(currentAnns, externalReceipts)
+                    val merged = CommunicationPersistenceHelper.mergeAnnouncementReadReceipts(currentAnns, latestAnnouncementReceipts)
                     if (merged != currentAnns) {
                         latestAnnouncements = merged
                         _uiState.value = _uiState.value.copy(announcements = merged)
@@ -2771,6 +2793,8 @@ class BirizViewModel(
             } else ann
         }
         val targetUpdated = changedAnnouncement ?: return
+        loadedOlderAnnouncements = loadedOlderAnnouncements.map { if (it.id == announcementId) targetUpdated else it }
+        latestAnnouncements = updatedList
         _uiState.value = _uiState.value.copy(announcements = updatedList)
         appContext?.let { ctx ->
             CommunicationPersistenceHelper.saveAnnouncementsLocalOnly(ctx, classId, updatedList)
@@ -2840,6 +2864,9 @@ class BirizViewModel(
         } else {
             _uiState.value.notifications
         }
+        editedAnnouncement?.let { edited ->
+            loadedOlderAnnouncements = loadedOlderAnnouncements.map { if (it.id == id) edited else it }
+        }
         latestAnnouncements = updatedList
 
         _uiState.value = _uiState.value.copy(
@@ -2866,6 +2893,7 @@ class BirizViewModel(
         if (_uiState.value.currentRole != UserRole.TEACHER) return
         val classId = resolveActiveClassId()
         pendingPollVotes.remove(id)
+        loadedOlderAnnouncements = loadedOlderAnnouncements.filter { it.id != id }
         val updatedList = _uiState.value.announcements.filter { it.id != id }
         latestAnnouncements = updatedList
         _uiState.value = _uiState.value.copy(
@@ -2876,6 +2904,71 @@ class BirizViewModel(
             CommunicationPersistenceHelper.markAnnouncementDeleted(ctx, classId, id)
             CommunicationPersistenceHelper.saveAnnouncementsLocalOnly(ctx, classId, updatedList)
             CommunicationPersistenceHelper.deleteAnnouncementFromFirestore(ctx, classId, id)
+        }
+    }
+
+    /**
+     * Hem öğretmen hem veli duyuru ekranında "Daha Eski Duyuruları Yükle" butonuna tıklandığında
+     * tek seferlik sorguyla sıradaki 5 duyuruyu getirir.
+     */
+    fun loadOlderAnnouncements() {
+        val state = _uiState.value
+        if (state.isLoadingOlderAnnouncements) return
+        val ctx = appContext ?: return
+        val classId = resolveActiveClassId()
+        if (classId.isBlank() || classId == "default") return
+
+        val baseList = if (latestAnnouncements.isNotEmpty()) latestAnnouncements else state.announcements
+        val oldestCreatedAt = baseList.minOfOrNull { it.createdAt } ?: 0L
+        if (oldestCreatedAt <= 0L) {
+            olderAnnouncementsExhausted = true
+            _uiState.value = state.copy(hasMoreOlderAnnouncements = false, isLoadingOlderAnnouncements = false)
+            return
+        }
+
+        val isTeacher = state.currentRole == UserRole.TEACHER
+        _uiState.value = state.copy(isLoadingOlderAnnouncements = true)
+        CommunicationPersistenceHelper.loadOlderAnnouncementsPage(
+            context = ctx,
+            classId = classId,
+            beforeCreatedAt = oldestCreatedAt,
+            pageSize = CommunicationPersistenceHelper.OLDER_ANNOUNCEMENTS_PAGE_SIZE,
+            fetchTeacherReceipts = isTeacher
+        ) { olderPage, olderReceipts, hasMore ->
+            viewModelScope.launch {
+                if (olderReceipts.isNotEmpty()) {
+                    latestAnnouncementReceipts = latestAnnouncementReceipts + olderReceipts
+                }
+                if (olderPage.isNotEmpty()) {
+                    loadedOlderAnnouncements = CommunicationPersistenceHelper.mergeLiveAndOlderAnnouncements(
+                        liveAnnouncements = olderPage,
+                        olderAnnouncements = loadedOlderAnnouncements
+                    )
+                    val combined = CommunicationPersistenceHelper.mergeLiveAndOlderAnnouncements(
+                        liveAnnouncements = latestAnnouncements,
+                        olderAnnouncements = loadedOlderAnnouncements
+                    )
+                    val mergedWithReceipts = if (isTeacher && latestAnnouncementReceipts.isNotEmpty()) {
+                        CommunicationPersistenceHelper.mergeAnnouncementReadReceipts(combined, latestAnnouncementReceipts)
+                    } else {
+                        combined
+                    }
+                    latestAnnouncements = mergedWithReceipts
+                    CommunicationPersistenceHelper.saveAnnouncementsLocalOnly(ctx, classId, mergedWithReceipts)
+                }
+                olderAnnouncementsExhausted = !hasMore || olderPage.isEmpty()
+                val cur = _uiState.value
+                _uiState.value = cur.copy(
+                    announcements = latestAnnouncements.ifEmpty { cur.announcements },
+                    isLoadingOlderAnnouncements = false,
+                    hasMoreOlderAnnouncements = !olderAnnouncementsExhausted,
+                    snackbarMessage = if (olderPage.isEmpty()) {
+                        "Gösterilecek daha eski duyuru bulunmuyor"
+                    } else {
+                        "${olderPage.size} eski duyuru yüklendi"
+                    }
+                )
+            }
         }
     }
 
@@ -2947,6 +3040,7 @@ class BirizViewModel(
             } else ann
         }
         val savedAnn = updatedAnnouncement ?: return
+        loadedOlderAnnouncements = loadedOlderAnnouncements.map { if (it.id == announcementId) savedAnn else it }
         latestAnnouncements = updatedList
         _uiState.value = state.copy(
             announcements = updatedList,

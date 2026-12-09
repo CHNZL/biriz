@@ -265,6 +265,9 @@ fun ParentPortalSubScreen(
     hasMoreOlderChatMessages: Boolean = false,
     isLoadingOlderChatMessages: Boolean = false,
     onLoadOlderChatMessages: () -> Unit = {},
+    hasMoreOlderAnnouncements: Boolean = false,
+    isLoadingOlderAnnouncements: Boolean = false,
+    onLoadOlderAnnouncements: () -> Unit = {},
     notificationPreferences: Map<String, Boolean> = NotificationPreferencesHelper.defaultPreferences(),
     onToggleNotificationCategory: (NotificationCategory, Boolean) -> Unit = { _, _ -> },
     onSetAllNotificationCategories: (Boolean) -> Unit = {},
@@ -1036,7 +1039,10 @@ fun ParentPortalSubScreen(
                                 onClearChatHistoryForMe = { onClearChatHistoryForMe(activeStudent.id) },
                                 hasMoreOlderChatMessages = hasMoreOlderChatMessages,
                                 isLoadingOlderChatMessages = isLoadingOlderChatMessages,
-                                onLoadOlderChatMessages = onLoadOlderChatMessages
+                                onLoadOlderChatMessages = onLoadOlderChatMessages,
+                                hasMoreOlderAnnouncements = hasMoreOlderAnnouncements,
+                                isLoadingOlderAnnouncements = isLoadingOlderAnnouncements,
+                                onLoadOlderAnnouncements = onLoadOlderAnnouncements
                             )
                         }
                     }
@@ -2883,7 +2889,10 @@ private fun ParentCommunicationDetailView(
     onClearChatHistoryForMe: () -> Unit = {},
     hasMoreOlderChatMessages: Boolean = false,
     isLoadingOlderChatMessages: Boolean = false,
-    onLoadOlderChatMessages: () -> Unit = {}
+    onLoadOlderChatMessages: () -> Unit = {},
+    hasMoreOlderAnnouncements: Boolean = false,
+    isLoadingOlderAnnouncements: Boolean = false,
+    onLoadOlderAnnouncements: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -3769,6 +3778,9 @@ private fun ParentCommunicationDetailView(
                     voterAccountKeys = voterAccountKeys,
                     isDarkTheme = isDarkTheme,
                     fontOffset = fontOffset,
+                    hasMoreOlderAnnouncements = hasMoreOlderAnnouncements,
+                    isLoadingOlderAnnouncements = isLoadingOlderAnnouncements,
+                    onLoadOlderAnnouncements = onLoadOlderAnnouncements,
                     onAnnouncementClick = { ann -> selectedAnnouncementId = ann.id }
                 )
             }
@@ -3895,6 +3907,9 @@ private fun ParentAnnouncementsListView(
     voterAccountKeys: Set<String> = emptySet(),
     isDarkTheme: Boolean,
     fontOffset: Int,
+    hasMoreOlderAnnouncements: Boolean = false,
+    isLoadingOlderAnnouncements: Boolean = false,
+    onLoadOlderAnnouncements: () -> Unit = {},
     onAnnouncementClick: (Announcement) -> Unit
 ) {
     val secondaryText = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
@@ -4057,6 +4072,43 @@ private fun ParentAnnouncementsListView(
                     fontOffset = fontOffset,
                     onClick = { onAnnouncementClick(ann) }
                 )
+            }
+        }
+
+        if (hasMoreOlderAnnouncements || isLoadingOlderAnnouncements) {
+            item {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp, bottom = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    OutlinedButton(
+                        onClick = onLoadOlderAnnouncements,
+                        enabled = !isLoadingOlderAnnouncements,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isDarkTheme) BirizTurquoise.copy(alpha = 0.6f) else BirizNavyPrimary.copy(alpha = 0.4f)
+                        ),
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("btn_parent_load_older_announcements")
+                    ) {
+                        Text(
+                            text = if (isLoadingOlderAnnouncements) {
+                                "Daha eski duyurular yükleniyor..."
+                            } else {
+                                "⬇️ Daha Eski Duyuruları Yükle (+5)"
+                            },
+                            fontSize = (12.5 + (fontOffset / 2).coerceAtLeast(0)).sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
+                        )
+                    }
+                }
             }
         }
     }

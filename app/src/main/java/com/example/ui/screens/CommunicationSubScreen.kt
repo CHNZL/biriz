@@ -216,7 +216,10 @@ fun CommunicationSubScreen(
     onDeleteMessagesForMe: (Set<String>) -> Unit = {},
     onDeleteMessagesForEveryone: (Set<String>) -> Unit = {},
     onClearChatHistoryForMe: (String, String) -> Unit = { _, _ -> },
-    onPermanentlyClearChats: (Set<String>, Boolean) -> Unit = { _, _ -> }
+    onPermanentlyClearChats: (Set<String>, Boolean) -> Unit = { _, _ -> },
+    hasMoreOlderAnnouncements: Boolean = false,
+    isLoadingOlderAnnouncements: Boolean = false,
+    onLoadOlderAnnouncements: () -> Unit = {}
 ) {
     val context = LocalContext.current
 
@@ -396,6 +399,9 @@ fun CommunicationSubScreen(
                         announcements = announcements,
                         isDarkTheme = isDarkTheme,
                         fontOffset = fontOffset,
+                        hasMoreOlderAnnouncements = hasMoreOlderAnnouncements,
+                        isLoadingOlderAnnouncements = isLoadingOlderAnnouncements,
+                        onLoadOlderAnnouncements = onLoadOlderAnnouncements,
                         onNewAnnouncementClick = {
                             editingAnnouncement = null
                             isCreateOrEditDialogOpen = true
@@ -577,6 +583,9 @@ private fun AnnouncementsListView(
     announcements: List<Announcement>,
     isDarkTheme: Boolean,
     fontOffset: Int,
+    hasMoreOlderAnnouncements: Boolean = false,
+    isLoadingOlderAnnouncements: Boolean = false,
+    onLoadOlderAnnouncements: () -> Unit = {},
     onNewAnnouncementClick: () -> Unit,
     onAnnouncementClick: (Announcement) -> Unit
 ) {
@@ -723,6 +732,43 @@ private fun AnnouncementsListView(
                     fontOffset = fontOffset,
                     onClick = { onAnnouncementClick(ann) }
                 )
+            }
+        }
+
+        if (hasMoreOlderAnnouncements || isLoadingOlderAnnouncements) {
+            item {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp, bottom = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    OutlinedButton(
+                        onClick = onLoadOlderAnnouncements,
+                        enabled = !isLoadingOlderAnnouncements,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isDarkTheme) BirizTurquoise.copy(alpha = 0.6f) else BirizNavyPrimary.copy(alpha = 0.4f)
+                        ),
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("btn_load_older_announcements")
+                    ) {
+                        Text(
+                            text = if (isLoadingOlderAnnouncements) {
+                                "Daha eski duyurular yükleniyor..."
+                            } else {
+                                "⬇️ Daha Eski Duyuruları Yükle (+5)"
+                            },
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
+                        )
+                    }
+                }
             }
         }
     }

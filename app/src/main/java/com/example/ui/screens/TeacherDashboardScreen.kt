@@ -218,6 +218,9 @@ fun TeacherDashboardScreen(
     onDeleteChatMessagesForEveryone: (Set<String>) -> Unit = {},
     onClearChatHistoryForMe: (String, String) -> Unit = { _, _ -> },
     onPermanentlyClearChats: (Set<String>, Boolean) -> Unit = { _, _ -> },
+    hasMoreOlderAnnouncements: Boolean = false,
+    isLoadingOlderAnnouncements: Boolean = false,
+    onLoadOlderAnnouncements: () -> Unit = {},
     onOpenNotificationCenter: () -> Unit = {},
     onCloseNotificationCenter: () -> Unit = {},
     onMarkNotificationAsRead: (String) -> Unit = {},
@@ -1248,7 +1251,10 @@ fun TeacherDashboardScreen(
                             onDeleteMessagesForMe = onDeleteChatMessagesForMe,
                             onDeleteMessagesForEveryone = onDeleteChatMessagesForEveryone,
                             onClearChatHistoryForMe = onClearChatHistoryForMe,
-                            onPermanentlyClearChats = onPermanentlyClearChats
+                            onPermanentlyClearChats = onPermanentlyClearChats,
+                            hasMoreOlderAnnouncements = hasMoreOlderAnnouncements,
+                            isLoadingOlderAnnouncements = isLoadingOlderAnnouncements,
+                            onLoadOlderAnnouncements = onLoadOlderAnnouncements
                         )
                     }
 

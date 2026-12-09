@@ -540,6 +540,9 @@ fun BirizApp(viewModel: BirizViewModel) {
                             onPermanentlyClearChats = { studentIds, clearAll ->
                                 viewModel.permanentlyClearChatsByTeacher(studentIds, clearAll)
                             },
+                            hasMoreOlderAnnouncements = uiState.hasMoreOlderAnnouncements,
+                            isLoadingOlderAnnouncements = uiState.isLoadingOlderAnnouncements,
+                            onLoadOlderAnnouncements = { viewModel.loadOlderAnnouncements() },
                             onOpenNotificationCenter = { viewModel.setNotificationCenterOpen(true) },
                             onCloseNotificationCenter = { viewModel.setNotificationCenterOpen(false) },
                             onMarkNotificationAsRead = { viewModel.markNotificationAsRead(it) },
@@ -682,6 +685,9 @@ fun BirizApp(viewModel: BirizViewModel) {
                         hasMoreOlderChatMessages = uiState.hasMoreOlderChatMessages,
                         isLoadingOlderChatMessages = uiState.isLoadingOlderChatMessages,
                         onLoadOlderChatMessages = { viewModel.loadOlderParentChatMessages() },
+                        hasMoreOlderAnnouncements = uiState.hasMoreOlderAnnouncements,
+                        isLoadingOlderAnnouncements = uiState.isLoadingOlderAnnouncements,
+                        onLoadOlderAnnouncements = { viewModel.loadOlderAnnouncements() },
                         notificationPreferences = uiState.notificationPreferences,
                         onToggleNotificationCategory = { category, enabled ->
                             viewModel.toggleNotificationCategory(category, enabled)

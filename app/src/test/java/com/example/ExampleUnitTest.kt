@@ -8064,4 +8064,36 @@ class ExampleUnitTest {
       )
     )
   }
+
+  @Test
+  fun testLiveAnnouncementsCapOf5AndOlderMergePrecedence() {
+    val helper = com.example.util.CommunicationPersistenceHelper
+    assertEquals(5L, helper.LIVE_ANNOUNCEMENTS_WINDOW_LIMIT)
+    assertEquals(5L, helper.OLDER_ANNOUNCEMENTS_PAGE_SIZE)
+
+    val liveNew = com.example.data.model.Announcement(
+      id = "a6", classId = "c1", title = "Yeni Duyuru", content = "Güncel", createdAt = 6_000L
+    )
+    val liveUpdated = com.example.data.model.Announcement(
+      id = "a5", classId = "c1", title = "Güncellenmiş #5", content = "Canlı", createdAt = 5_000L
+    )
+    val olderStaleCopy = com.example.data.model.Announcement(
+      id = "a5", classId = "c1", title = "Eski Kopya #5", content = "Eski", createdAt = 5_000L
+    )
+    val olderPageItem = com.example.data.model.Announcement(
+      id = "a4", classId = "c1", title = "Duyuru #4", content = "Arşiv", createdAt = 4_000L
+    )
+    val deletedOldItem = com.example.data.model.Announcement(
+      id = "a3", classId = "c1", title = "Silinmiş #3", content = "Silindi", createdAt = 3_000L
+    )
+
+    val merged = helper.mergeLiveAndOlderAnnouncements(
+      liveAnnouncements = listOf(liveUpdated, liveNew),
+      olderAnnouncements = listOf(olderStaleCopy, olderPageItem, deletedOldItem),
+      deletedIds = setOf("a3")
+    )
+
+    assertEquals(listOf("a6", "a5", "a4"), merged.map { it.id })
+    assertEquals("Güncellenmiş #5", merged.first { it.id == "a5" }.title)
+  }
 }
