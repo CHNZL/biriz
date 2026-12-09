@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -63,6 +64,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -726,24 +728,34 @@ fun BirizApp(viewModel: BirizViewModel) {
                 val updateInfo = installingState?.info ?: readyState?.info ?: downloadingState?.info ?: uiState.availableUpdateInfo
 
                 updateInfo?.let { info ->
-                    val borderAccent = if (readyState != null || installingState != null) com.example.ui.theme.BirizSuccess else com.example.ui.theme.BirizTurquoise
+                    val isMandatoryBanner = info.isMandatoryUpdate()
+                    val borderAccent = when {
+                        readyState != null || installingState != null -> com.example.ui.theme.BirizSuccess
+                        isMandatoryBanner -> Color(0xFFF59E0B)
+                        else -> com.example.ui.theme.BirizTurquoise
+                    }
                     var isNotesExpanded by remember(info.latestVersionCode) { mutableStateOf(false) }
                     val releaseItems = remember(info) { info.parsedReleaseItems() }
                     val isIdleAnnouncement = installingState == null && downloadingState == null && readyState == null
 
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (uiState.isDarkTheme) Color(0xFF0F2942) else Color(0xFF0F172A),
-                        border = BorderStroke(1.2.dp, borderAccent),
-                        shadowElevation = 10.dp,
+                        shape = RoundedCornerShape(16.dp),
+                        color = when {
+                            isMandatoryBanner -> Color(0xFF1F1607)
+                            uiState.isDarkTheme -> Color(0xFF0A2540)
+                            else -> Color(0xFF0B1E36)
+                        },
+                        border = BorderStroke(1.6.dp, borderAccent),
+                        shadowElevation = 12.dp,
                         modifier = Modifier
                             .fillMaxWidth()
                             .animateContentSize()
+                            .testTag("global_app_update_banner")
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                .padding(horizontal = 12.dp, vertical = 11.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -756,15 +768,15 @@ fun BirizApp(viewModel: BirizViewModel) {
                                 ) {
                                     Surface(
                                         shape = CircleShape,
-                                        color = borderAccent.copy(alpha = 0.2f),
-                                        modifier = Modifier.size(32.dp)
+                                        color = borderAccent.copy(alpha = 0.24f),
+                                        modifier = Modifier.size(36.dp)
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(
                                                 imageVector = Icons.Default.SystemUpdate,
                                                 contentDescription = null,
                                                 tint = borderAccent,
-                                                modifier = Modifier.size(18.dp)
+                                                modifier = Modifier.size(19.dp)
                                             )
                                         }
                                     }
@@ -774,7 +786,8 @@ fun BirizApp(viewModel: BirizViewModel) {
                                             installingState != null -> "⚙️ BİRİZ v${info.latestVersionName} Kuruluyor..."
                                             readyState != null -> "✅ BİRİZ v${info.latestVersionName} Hazır!"
                                             downloadingState != null -> "⬇️ v${info.latestVersionName} Yükleniyor (%${(downloadingState.progress * 100).toInt()})"
-                                            else -> "🚀 Yeni BİRİZ v${info.latestVersionName} Yayında!"
+                                            isMandatoryBanner -> "🔒 Zorunlu Güncelleme: v${info.latestVersionName}"
+                                            else -> "🚀 Yeni Güncelleme: v${info.currentVersionName} → v${info.latestVersionName}"
                                         }
                                         val subStr = when {
                                             installingState != null -> "Otomatik kurulum başlatılıyor, tamamlandığında uygulama kapanır"
@@ -784,18 +797,21 @@ fun BirizApp(viewModel: BirizViewModel) {
                                             } else {
                                                 "İndirme tamamlanınca otomatik kurulur"
                                             }
+                                            isMandatoryBanner -> info.releaseTitle.ifBlank { "Devam etmek için tek dokunuşla güncelleyin" }
                                             else -> info.releaseTitle.ifBlank { "Tek dokunuşla indir ve otomatik kur" }
                                         }
                                         Text(
                                             text = titleStr,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color.White
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
                                             text = subStr,
-                                            fontSize = 10.5.sp,
-                                            color = Color(0xFF94A3B8),
+                                            fontSize = 11.sp,
+                                            color = if (isMandatoryBanner) Color(0xFFFDE68A) else Color(0xFFCBD5E1),
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -823,21 +839,24 @@ fun BirizApp(viewModel: BirizViewModel) {
                                                 },
                                                 shape = RoundedCornerShape(10.dp),
                                                 colors = ButtonDefaults.buttonColors(containerColor = com.example.ui.theme.BirizSuccess),
-                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                                modifier = Modifier
+                                                    .heightIn(min = 40.dp)
+                                                    .testTag("banner_install_update_button")
                                             ) {
-                                                Text("Şimdi Kur", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                                Text("Şimdi Kur", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
                                             }
                                         }
 
                                         downloadingState != null -> {
                                             IconButton(
                                                 onClick = { AppUpdateDownloadController.cancelDownload(context) },
-                                                modifier = Modifier.size(30.dp)
+                                                modifier = Modifier.size(32.dp)
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Default.Close,
                                                     contentDescription = "İndirmeyi İptal Et",
-                                                    tint = Color(0xFF94A3B8),
+                                                    tint = Color(0xFFCBD5E1),
                                                     modifier = Modifier.size(16.dp)
                                                 )
                                             }
@@ -849,22 +868,31 @@ fun BirizApp(viewModel: BirizViewModel) {
                                                     viewModel.startDirectUpdate(context, info)
                                                 },
                                                 shape = RoundedCornerShape(10.dp),
-                                                colors = ButtonDefaults.buttonColors(containerColor = com.example.ui.theme.BirizTurquoise),
-                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = if (isMandatoryBanner) Color(0xFFD97706) else com.example.ui.theme.BirizTurquoise
+                                                ),
+                                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                                modifier = Modifier
+                                                    .heightIn(min = 40.dp)
+                                                    .testTag("banner_start_update_button")
                                             ) {
-                                                Text("Yükle", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                                Text("Güncelle", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
                                             }
 
-                                            IconButton(
-                                                onClick = { viewModel.dismissUpdateBanner() },
-                                                modifier = Modifier.size(28.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Default.Close,
-                                                    contentDescription = "Kapat",
-                                                    tint = Color(0xFF94A3B8),
-                                                    modifier = Modifier.size(16.dp)
-                                                )
+                                            if (!isMandatoryBanner) {
+                                                IconButton(
+                                                    onClick = { viewModel.dismissUpdateBanner() },
+                                                    modifier = Modifier
+                                                        .size(30.dp)
+                                                        .testTag("banner_dismiss_update_button")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Close,
+                                                        contentDescription = "Kapat",
+                                                        tint = Color(0xFF94A3B8),
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
                                             }
                                         }
                                     }

@@ -8199,4 +8199,120 @@ class ExampleUnitTest {
     assertEquals("r10", mergedFull.first().id)
     assertEquals("r1", mergedFull.last().id)
   }
+
+  @Test
+  fun testAppUpdateMandatoryDetectionAndDailyPromptPolicy() {
+    val manager = com.example.util.AppUpdateManager
+    val dayMs = manager.UPDATE_AUTO_PROMPT_INTERVAL_MS
+    val now = 1_765_000_000_000L
+
+    // 1. Mandatory marker detection (Turkish & ASCII markers)
+    assertTrue(manager.detectMandatoryUpdate("[ZORUNLU] Biriz v1.06.0", "Kritik iyileştirme"))
+    assertTrue(manager.detectMandatoryUpdate("Biriz v1.06.0", "Bu sürüm [kritik] güvenlik yaması içerir."))
+    assertTrue(manager.detectMandatoryUpdate("Biriz v1.06.0", "Zorunlu Güncelleme — lütfen kurun."))
+    assertTrue(manager.detectMandatoryUpdate("Release [MANDATORY]", ""))
+    assertFalse(manager.detectMandatoryUpdate("Biriz v1.06.0", "Performans ve arayüz iyileştirmeleri"))
+
+    val mandatoryInfo = com.example.util.UpdateInfo(
+      isUpdateAvailable = true,
+      currentVersionName = "1.05.0",
+      currentVersionCode = 1050,
+      latestVersionName = "1.06.0",
+      latestVersionCode = 1060,
+      downloadUrl = "https://example.com/biriz.apk",
+      releaseNotes = "[ZORUNLU] Yeni veritabanı optimizasyonu"
+    )
+    assertTrue(mandatoryInfo.isMandatoryUpdate())
+
+    val optionalInfo = mandatoryInfo.copy(
+      releaseNotes = "Küçük arayüz iyileştirmeleri",
+      isMandatory = false
+    )
+    assertFalse(optionalInfo.isMandatoryUpdate())
+
+    // 2. Daily 1x auto-prompt policy for standard updates; always open for mandatory updates
+    assertTrue(
+      manager.shouldAutoOpenUpdateDialog(
+        latestVersionCode = 1060,
+        isMandatory = false,
+        lastPromptedVersionCode = -1,
+        lastPromptedAtMs = 0L,
+        nowMs = now
+      )
+    )
+    assertFalse(
+      manager.shouldAutoOpenUpdateDialog(
+        latestVersionCode = 1060,
+        isMandatory = false,
+        lastPromptedVersionCode = 1060,
+        lastPromptedAtMs = now - (dayMs - 60_000L),
+        nowMs = now
+      )
+    )
+    assertTrue(
+      manager.shouldAutoOpenUpdateDialog(
+        latestVersionCode = 1060,
+        isMandatory = false,
+        lastPromptedVersionCode = 1060,
+        lastPromptedAtMs = now - dayMs,
+        nowMs = now
+      )
+    )
+    assertTrue(
+      manager.shouldAutoOpenUpdateDialog(
+        latestVersionCode = 1061,
+        isMandatory = false,
+        lastPromptedVersionCode = 1060,
+        lastPromptedAtMs = now - 10_000L,
+        nowMs = now
+      )
+    )
+    assertTrue(
+      manager.shouldAutoOpenUpdateDialog(
+        latestVersionCode = 1060,
+        isMandatory = true,
+        lastPromptedVersionCode = 1060,
+        lastPromptedAtMs = now - 5_000L,
+        nowMs = now
+      )
+    )
+
+    // 3. Banner dismissal window (24h for optional updates, never dismissed for mandatory updates)
+    assertTrue(
+      manager.isUpdateBannerDismissedWithinWindow(
+        latestVersionCode = 1060,
+        isMandatory = false,
+        dismissedVersionCode = 1060,
+        dismissedAtMs = now - 3_600_000L,
+        nowMs = now
+      )
+    )
+    assertFalse(
+      manager.isUpdateBannerDismissedWithinWindow(
+        latestVersionCode = 1060,
+        isMandatory = false,
+        dismissedVersionCode = 1060,
+        dismissedAtMs = now - dayMs,
+        nowMs = now
+      )
+    )
+    assertFalse(
+      manager.isUpdateBannerDismissedWithinWindow(
+        latestVersionCode = 1061,
+        isMandatory = false,
+        dismissedVersionCode = 1060,
+        dismissedAtMs = now - 60_000L,
+        nowMs = now
+      )
+    )
+    assertFalse(
+      manager.isUpdateBannerDismissedWithinWindow(
+        latestVersionCode = 1060,
+        isMandatory = true,
+        dismissedVersionCode = 1060,
+        dismissedAtMs = now - 1_000L,
+        nowMs = now
+      )
+    )
+  }
 }

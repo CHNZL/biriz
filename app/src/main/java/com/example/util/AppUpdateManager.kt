@@ -45,17 +45,132 @@ data class UpdateInfo(
     val releaseNotes: String,
     val releaseTag: String = "",
     val releaseTitle: String = "",
-    val releaseItems: List<UpdateReleaseItem> = emptyList()
+    val releaseItems: List<UpdateReleaseItem> = emptyList(),
+    val isMandatory: Boolean = false
 ) {
     fun parsedReleaseItems(): List<UpdateReleaseItem> =
         releaseItems.ifEmpty { AppUpdateManager.parseReleaseNotes(releaseNotes) }
+
+    fun isMandatoryUpdate(): Boolean =
+        isMandatory || AppUpdateManager.detectMandatoryUpdate(releaseTitle, releaseNotes)
 }
 
 object AppUpdateManager {
 
     private const val PREFS_NAME = "biriz_update_prefs"
     private const val KEY_SAVED_REPO = "github_repo_owner_name"
+    private const val KEY_AUTO_PROMPT_VERSION = "auto_prompt_version_code"
+    private const val KEY_AUTO_PROMPT_TIME = "auto_prompt_timestamp_ms"
+    private const val KEY_BANNER_DISMISSED_VERSION = "banner_dismissed_version_code"
+    private const val KEY_BANNER_DISMISSED_TIME = "banner_dismissed_timestamp_ms"
+    const val UPDATE_AUTO_PROMPT_INTERVAL_MS: Long = 24L * 60L * 60L * 1000L
     const val DEFAULT_REPO = "CHNZL/biriz"
+
+    /**
+     * GitHub sürüm başlığı veya notlarında `[ZORUNLU]`, `[KRİTİK]`, `ZORUNLU GÜNCELLEME`
+     * gibi işaretler varsa ilgili güncellemeyi zorunlu olarak tanımlar.
+     */
+    fun detectMandatoryUpdate(releaseTitle: String, releaseNotes: String): Boolean {
+        val combined = "$releaseTitle\n$releaseNotes"
+        if (combined.isBlank()) return false
+        val upper = TurkishTextHelper.toTurkishUpperCase(combined)
+        val asciiUpper = combined.uppercase(java.util.Locale.ROOT)
+        return upper.contains("[ZORUNLU]") ||
+            upper.contains("[KRİTİK]") ||
+            asciiUpper.contains("[KRITIK]") ||
+            asciiUpper.contains("[MANDATORY]") ||
+            asciiUpper.contains("[FORCE]") ||
+            upper.contains("ZORUNLU GÜNCELLEME") ||
+            asciiUpper.contains("ZORUNLU GUNCELLEME")
+    }
+
+    fun shouldAutoOpenUpdateDialog(
+        latestVersionCode: Int,
+        isMandatory: Boolean,
+        lastPromptedVersionCode: Int,
+        lastPromptedAtMs: Long,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (latestVersionCode <= 0) return false
+        if (isMandatory) return true
+        if (lastPromptedVersionCode != latestVersionCode) return true
+        if (lastPromptedAtMs <= 0L || nowMs < lastPromptedAtMs) return true
+        return (nowMs - lastPromptedAtMs) >= UPDATE_AUTO_PROMPT_INTERVAL_MS
+    }
+
+    fun shouldAutoOpenUpdateDialogNow(
+        context: Context,
+        info: UpdateInfo,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (!info.isUpdateAvailable) return false
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val lastCode = prefs.getInt(KEY_AUTO_PROMPT_VERSION, -1)
+        val lastAt = prefs.getLong(KEY_AUTO_PROMPT_TIME, 0L)
+        return shouldAutoOpenUpdateDialog(
+            latestVersionCode = info.latestVersionCode,
+            isMandatory = info.isMandatoryUpdate(),
+            lastPromptedVersionCode = lastCode,
+            lastPromptedAtMs = lastAt,
+            nowMs = nowMs
+        )
+    }
+
+    fun markUpdateDialogAutoPrompted(
+        context: Context,
+        versionCode: Int,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        if (versionCode <= 0) return
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_AUTO_PROMPT_VERSION, versionCode)
+            .putLong(KEY_AUTO_PROMPT_TIME, nowMs)
+            .apply()
+    }
+
+    fun isUpdateBannerDismissedWithinWindow(
+        latestVersionCode: Int,
+        isMandatory: Boolean,
+        dismissedVersionCode: Int,
+        dismissedAtMs: Long,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (isMandatory || latestVersionCode <= 0) return false
+        if (dismissedVersionCode != latestVersionCode) return false
+        if (dismissedAtMs <= 0L || nowMs < dismissedAtMs) return false
+        return (nowMs - dismissedAtMs) < UPDATE_AUTO_PROMPT_INTERVAL_MS
+    }
+
+    fun isUpdateBannerCurrentlyDismissed(
+        context: Context,
+        info: UpdateInfo,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val dismissedCode = prefs.getInt(KEY_BANNER_DISMISSED_VERSION, -1)
+        val dismissedAt = prefs.getLong(KEY_BANNER_DISMISSED_TIME, 0L)
+        return isUpdateBannerDismissedWithinWindow(
+            latestVersionCode = info.latestVersionCode,
+            isMandatory = info.isMandatoryUpdate(),
+            dismissedVersionCode = dismissedCode,
+            dismissedAtMs = dismissedAt,
+            nowMs = nowMs
+        )
+    }
+
+    fun markUpdateBannerDismissed(
+        context: Context,
+        versionCode: Int,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        if (versionCode <= 0) return
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_BANNER_DISMISSED_VERSION, versionCode)
+            .putLong(KEY_BANNER_DISMISSED_TIME, nowMs)
+            .apply()
+    }
 
     /**
      * Kullanıcının kayıtlı veya varsayılan GitHub deposunu döner (örn: "kullanici/repo").
@@ -217,6 +332,9 @@ object AppUpdateManager {
                 apkUrl = "https://github.com/$repo/releases/download/$tag/Biriz.apk"
             }
 
+            val isMandatory = json.optBoolean("mandatory", false) ||
+                json.optBoolean("isMandatory", false) ||
+                detectMandatoryUpdate(releaseTitle, releaseNotes)
             val isUpdate = isRemoteNewer(rawName, latestVersionCode, currentVersionName, currentVersionCode)
             UpdateInfo(
                 isUpdateAvailable = isUpdate,
@@ -228,7 +346,8 @@ object AppUpdateManager {
                 releaseNotes = releaseNotes,
                 releaseTag = tag,
                 releaseTitle = releaseTitle,
-                releaseItems = releaseItems
+                releaseItems = releaseItems,
+                isMandatory = isMandatory
             )
         } catch (_: Exception) {
             null
@@ -423,6 +542,9 @@ object AppUpdateManager {
                 apkUrl = "https://github.com/$repo/releases/download/$tag/Biriz.apk"
             }
 
+            val isMandatory = json.optBoolean("mandatory", false) ||
+                json.optBoolean("isMandatory", false) ||
+                detectMandatoryUpdate(releaseTitle, releaseNotes)
             val isUpdate = isRemoteNewer(latestVersionName, latestVersionCode, currentVersionName, currentVersionCode)
 
             UpdateInfo(
@@ -435,7 +557,8 @@ object AppUpdateManager {
                 releaseNotes = releaseNotes,
                 releaseTag = tag,
                 releaseTitle = releaseTitle,
-                releaseItems = releaseItems
+                releaseItems = releaseItems,
+                isMandatory = isMandatory
             )
         } catch (e: Exception) {
             null

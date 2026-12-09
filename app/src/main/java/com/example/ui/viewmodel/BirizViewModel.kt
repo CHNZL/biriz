@@ -1975,10 +1975,7 @@ class BirizViewModel(
         try {
             val update = AppUpdateManager.checkForUpdates(ctx)
             if (update != null && update.isUpdateAvailable) {
-                _uiState.value = _uiState.value.copy(
-                    availableUpdateInfo = update,
-                    isUpdateBannerDismissed = false
-                )
+                val isMandatory = update.isMandatoryUpdate()
                 pruneStaleUpdateNotifications(update)
                 syncUpdateNotification(update)
                 AppUpdateDownloadController.restoreCachedUpdateIfReady(ctx, update)
@@ -1986,11 +1983,30 @@ class BirizViewModel(
                 val isDownloadingOrReady = (bg is BackgroundUpdateState.Downloading && bg.info.latestVersionCode == update.latestVersionCode) ||
                     (bg is BackgroundUpdateState.ReadyToInstall && bg.info.latestVersionCode == update.latestVersionCode) ||
                     (bg is BackgroundUpdateState.Installing && bg.info.latestVersionCode == update.latestVersionCode)
+                val currentUi = _uiState.value
+                val canAutoPromptOnScreen = currentUi.currentScreen != ScreenState.GOOGLE_SIGN_IN &&
+                    !currentUi.isDeleting &&
+                    !isDownloadingOrReady
+                val shouldAutoOpenDialog = canAutoPromptOnScreen &&
+                    AppUpdateManager.shouldAutoOpenUpdateDialogNow(ctx, update)
+                if (shouldAutoOpenDialog) {
+                    AppUpdateManager.markUpdateDialogAutoPrompted(ctx, update.latestVersionCode)
+                }
+                val bannerDismissed = if (isMandatory) {
+                    false
+                } else {
+                    AppUpdateManager.isUpdateBannerCurrentlyDismissed(ctx, update)
+                }
+                _uiState.value = _uiState.value.copy(
+                    availableUpdateInfo = update,
+                    isUpdateBannerDismissed = bannerDismissed,
+                    isGlobalUpdateDialogOpen = _uiState.value.isGlobalUpdateDialogOpen || shouldAutoOpenDialog
+                )
                 val isAppUpdateNotifEnabled = NotificationPreferencesHelper.isCategoryEnabled(
                     _uiState.value.notificationPreferences,
                     NotificationCategory.APP_UPDATES
                 )
-                // Uygulama ön plandayken zaten üst banner görünür; çift pencere/bildirim yağmuru yaratma
+                // Uygulama ön plandayken zaten üst banner / güncelleme penceresi görünür; çift bildirim yağmuru yaratma
                 val shouldPostSystemNotif = forceResendNotification ||
                     (!AppUpdateDownloadController.isAppInForeground && isAppUpdateNotifEnabled)
                 if (!isDownloadingOrReady && shouldPostSystemNotif) {
@@ -2084,12 +2100,16 @@ class BirizViewModel(
         )
     }
 
-    fun dismissGlobalUpdateDialog() {
+    fun dismissGlobalUpdateDialog(force: Boolean = false) {
+        val currentUpdate = _uiState.value.availableUpdateInfo
+        if (!force && currentUpdate?.isUpdateAvailable == true && currentUpdate.isMandatoryUpdate()) {
+            return
+        }
         _uiState.value = _uiState.value.copy(isGlobalUpdateDialogOpen = false, isAutoDownloadOnOpen = false)
     }
 
     fun startDirectUpdate(context: Context, info: UpdateInfo? = _uiState.value.availableUpdateInfo) {
-        dismissGlobalUpdateDialog()
+        dismissGlobalUpdateDialog(force = true)
         if (info != null && info.isUpdateAvailable) {
             if (!AppUpdateManager.canInstallPackages(context)) {
                 android.widget.Toast.makeText(
@@ -2130,6 +2150,15 @@ class BirizViewModel(
     }
 
     fun dismissUpdateBanner() {
+        val currentUpdate = _uiState.value.availableUpdateInfo
+        if (currentUpdate?.isUpdateAvailable == true && currentUpdate.isMandatoryUpdate()) {
+            return
+        }
+        appContext?.let { ctx ->
+            currentUpdate?.latestVersionCode?.takeIf { it > 0 }?.let { versionCode ->
+                AppUpdateManager.markUpdateBannerDismissed(ctx, versionCode)
+            }
+        }
         _uiState.value = _uiState.value.copy(isUpdateBannerDismissed = true)
     }
 

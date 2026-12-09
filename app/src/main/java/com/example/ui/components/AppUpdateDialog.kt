@@ -50,6 +50,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.ui.theme.BirizDarkCardBorder
@@ -236,17 +237,38 @@ fun AppUpdateDialog(
         is BackgroundUpdateState.Idle -> localState
     }
 
-    Dialog(onDismissRequest = onDismiss) {
+    val activeUpdateInfo = when (val st = effectiveState) {
+        is UpdateDialogState.Available -> st.info
+        is UpdateDialogState.Downloading -> st.info
+        is UpdateDialogState.ReadyToInstall -> st.info
+        is UpdateDialogState.Installing -> st.info
+        is UpdateDialogState.Error -> st.retryInfo
+        else -> initialInfo
+    }
+    val isMandatoryUpdate = activeUpdateInfo?.isUpdateAvailable == true && activeUpdateInfo.isMandatoryUpdate()
+
+    Dialog(
+        onDismissRequest = { if (!isMandatoryUpdate) onDismiss() },
+        properties = DialogProperties(
+            dismissOnBackPress = !isMandatoryUpdate,
+            dismissOnClickOutside = !isMandatoryUpdate
+        )
+    ) {
         Surface(
             shape = RoundedCornerShape(20.dp),
             color = if (isDarkTheme) Color(0xFF0D1B2A) else Color.White,
             border = BorderStroke(
-                1.dp,
-                if (isDarkTheme) BirizDarkCardBorder else Color(0xFFE2E8F0)
+                if (isMandatoryUpdate) 1.5.dp else 1.dp,
+                when {
+                    isMandatoryUpdate -> Color(0xFFF59E0B)
+                    isDarkTheme -> BirizDarkCardBorder
+                    else -> Color(0xFFE2E8F0)
+                }
             ),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 8.dp)
+                .testTag("app_update_dialog")
         ) {
             Column(
                 modifier = Modifier
@@ -262,14 +284,22 @@ fun AppUpdateDialog(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Surface(
                             shape = CircleShape,
-                            color = if (isDarkTheme) Color(0x3028B8C2) else Color(0xFFE0F2FE),
-                            modifier = Modifier.size(36.dp)
+                            color = when {
+                                isMandatoryUpdate -> Color(0x30F59E0B)
+                                isDarkTheme -> Color(0x3028B8C2)
+                                else -> Color(0xFFE0F2FE)
+                            },
+                            modifier = Modifier.size(38.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Default.SystemUpdate,
                                     contentDescription = null,
-                                    tint = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary,
+                                    tint = when {
+                                        isMandatoryUpdate -> Color(0xFFF59E0B)
+                                        isDarkTheme -> BirizTurquoise
+                                        else -> BirizNavyPrimary
+                                    },
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -277,7 +307,7 @@ fun AppUpdateDialog(
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
                             Text(
-                                text = "BİRİZ Güncelleme",
+                                text = if (isMandatoryUpdate) "Önemli BİRİZ Güncellemesi" else "BİRİZ Güncelleme",
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = if (isDarkTheme) BirizDarkTextPrimary else BirizNavyPrimary
@@ -290,16 +320,20 @@ fun AppUpdateDialog(
                         }
                     }
 
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.size(32.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Kapat",
-                            tint = if (isDarkTheme) BirizDarkTextMuted else BirizTextMuted,
-                            modifier = Modifier.size(18.dp)
-                        )
+                    if (!isMandatoryUpdate) {
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier
+                                .size(36.dp)
+                                .testTag("close_app_update_dialog_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Kapat",
+                                tint = if (isDarkTheme) BirizDarkTextMuted else BirizTextMuted,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
 
@@ -330,33 +364,78 @@ fun AppUpdateDialog(
 
                     is UpdateDialogState.Available -> {
                         val info = current.info
+                        val mandatoryHere = info.isMandatoryUpdate()
                         Column(modifier = Modifier.fillMaxWidth()) {
                             Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (isDarkTheme) Color(0x3010B981) else Color(0xFFECFDF5),
+                                shape = RoundedCornerShape(14.dp),
+                                color = when {
+                                    mandatoryHere -> if (isDarkTheme) Color(0x33F59E0B) else Color(0xFFFFFBEB)
+                                    isDarkTheme -> Color(0x3010B981)
+                                    else -> Color(0xFFECFDF5)
+                                },
                                 border = BorderStroke(
-                                    1.dp,
-                                    if (isDarkTheme) Color(0xFF10B981) else Color(0xFFA7F3D0)
+                                    1.2.dp,
+                                    when {
+                                        mandatoryHere -> Color(0xFFF59E0B)
+                                        isDarkTheme -> Color(0xFF10B981)
+                                        else -> Color(0xFFA7F3D0)
+                                    }
                                 ),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Row(
+                                Column(
                                     modifier = Modifier.padding(14.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Text(text = "🎉", fontSize = 26.sp)
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Column {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(text = if (mandatoryHere) "🔒" else "🚀", fontSize = 26.sp)
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = if (mandatoryHere) {
+                                                    "Zorunlu Sürüm Hazır: v${info.latestVersionName}"
+                                                } else {
+                                                    "Yeni Sürüm Hazır: v${info.latestVersionName}"
+                                                },
+                                                fontSize = 14.5.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = when {
+                                                    mandatoryHere -> if (isDarkTheme) Color(0xFFFCD34D) else Color(0xFFB45309)
+                                                    isDarkTheme -> Color(0xFF6EE7B7)
+                                                    else -> Color(0xFF047857)
+                                                }
+                                            )
+                                            Text(
+                                                text = info.releaseTitle.ifBlank {
+                                                    "Tek dokunuşla indirilir ve otomatik kurulur"
+                                                },
+                                                fontSize = 11.5.sp,
+                                                color = when {
+                                                    mandatoryHere -> if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFF92400E)
+                                                    isDarkTheme -> Color(0xFF6EE7B7).copy(alpha = 0.88f)
+                                                    else -> Color(0xFF059669)
+                                                }
+                                            )
+                                        }
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (isDarkTheme) Color(0x30FFFFFF) else Color.White.copy(alpha = 0.85f)
+                                    ) {
                                         Text(
-                                            text = "Yeni Sürüm Hazır: v${info.latestVersionName}",
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (isDarkTheme) Color(0xFF6EE7B7) else Color(0xFF047857)
-                                        )
-                                        Text(
-                                            text = info.releaseTitle.ifBlank { "Yapı #${info.latestVersionCode} • Tek tıkla kuruluma hazır" },
+                                            text = "v${info.currentVersionName}  →  v${info.latestVersionName}",
                                             fontSize = 11.5.sp,
-                                            color = if (isDarkTheme) Color(0xFF6EE7B7).copy(alpha = 0.85f) else Color(0xFF059669)
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isDarkTheme) Color.White else BirizNavyPrimary,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                    if (mandatoryHere) {
+                                        Text(
+                                            text = "Sorunsuz kullanım ve güncel iyileştirmeler için devam etmeden önce bu güncellemeyi kurmanız gerekiyor.",
+                                            fontSize = 11.5.sp,
+                                            lineHeight = 15.sp,
+                                            color = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFF92400E)
                                         )
                                     }
                                 }
@@ -377,29 +456,43 @@ fun AppUpdateDialog(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                OutlinedButton(
-                                    onClick = onDismiss,
-                                    modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(10.dp)
-                                ) {
-                                    Text("Daha Sonra", fontSize = 12.sp)
+                                if (!mandatoryHere) {
+                                    OutlinedButton(
+                                        onClick = onDismiss,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("defer_app_update_button"),
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) {
+                                        Text("Daha Sonra", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                                    }
                                 }
 
                                 Button(
                                     onClick = { startBackgroundDownload(info) },
                                     modifier = Modifier
-                                        .weight(1.3f)
+                                        .weight(1.35f)
+                                        .heightIn(min = 48.dp)
                                         .testTag("start_app_update_button"),
-                                    shape = RoundedCornerShape(10.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = BirizTurquoise)
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (mandatoryHere) Color(0xFFD97706) else BirizTurquoise
+                                    )
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Download,
                                         contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Hemen Güncelle", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        text = "Hemen Güncelle",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color.White
+                                    )
                                 }
                             }
                         }
