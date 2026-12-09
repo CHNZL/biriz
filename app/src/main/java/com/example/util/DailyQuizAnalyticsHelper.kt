@@ -79,6 +79,14 @@ object DailyQuizAnalyticsHelper {
         val selectedAnswerLabel: String
     )
 
+    data class WrongAnswerGroup(
+        val selectedAnswerLabel: String,
+        val optionDetailText: String = "",
+        val students: List<WrongAnswerStudentDetail>
+    ) {
+        val count: Int get() = students.size
+    }
+
     data class QuestionDifficultyStat(
         val questionIndex: Int,
         val question: DailyQuizQuestion,
@@ -88,7 +96,8 @@ object DailyQuizAnalyticsHelper {
         val accuracyPercent: Int,
         val correctAnswerLabel: String = "",
         val correctAnswerDetailText: String = "",
-        val wrongAnswerDetails: List<WrongAnswerStudentDetail> = emptyList()
+        val wrongAnswerDetails: List<WrongAnswerStudentDetail> = emptyList(),
+        val wrongAnswerGroups: List<WrongAnswerGroup> = emptyList()
     )
 
     data class DailyQuizReportSummary(
@@ -750,6 +759,47 @@ object DailyQuizAnalyticsHelper {
     }
 
     /**
+     * Çoktan seçmeli sorularda verilen şık etiketine (A, B, C...) karşılık gelen seçenek metnini döndürür.
+     */
+    fun resolveOptionDetailTextForLabel(
+        question: DailyQuizQuestion,
+        answerLabel: String
+    ): String {
+        if (question.type != DailyQuestionType.MULTIPLE_CHOICE) return ""
+        val clean = answerLabel.trim()
+        val index = question.options.indices.firstOrNull { idx ->
+            optionLetterForIndex(idx).equals(clean, ignoreCase = true)
+        } ?: return ""
+        return question.options.getOrNull(index)?.text?.trim().orEmpty()
+    }
+
+    /**
+     * Yanlış cevaplayan öğrencileri verdikleri yanıta göre gruplar (örn: B (17) -> öğrenciler).
+     * En çok tercih edilen yanlış yanıtlar en üstte listelenir; eşitlikte "Boş" en sona alınır.
+     */
+    fun groupWrongAnswers(
+        question: DailyQuizQuestion,
+        wrongDetails: List<WrongAnswerStudentDetail>
+    ): List<WrongAnswerGroup> {
+        if (wrongDetails.isEmpty()) return emptyList()
+        val trLocale = Locale.forLanguageTag("tr")
+        return wrongDetails
+            .groupBy { it.selectedAnswerLabel.ifBlank { "Boş" } }
+            .map { (label, studentsInGroup) ->
+                WrongAnswerGroup(
+                    selectedAnswerLabel = label,
+                    optionDetailText = resolveOptionDetailTextForLabel(question, label),
+                    students = studentsInGroup
+                )
+            }
+            .sortedWith(
+                compareByDescending<WrongAnswerGroup> { it.count }
+                    .thenBy { it.selectedAnswerLabel.equals("Boş", ignoreCase = true) }
+                    .thenBy { it.selectedAnswerLabel.lowercase(trLocale) }
+            )
+    }
+
+    /**
      * Tek bir Günün Sorusu görevi için katılım, çözmeyenler ve soru bazlı zorlanma raporu üretir.
      */
     fun computeDailyQuizReport(
@@ -814,7 +864,8 @@ object DailyQuizAnalyticsHelper {
                 accuracyPercent = pct,
                 correctAnswerLabel = formatCorrectAnswerLabel(q),
                 correctAnswerDetailText = formatCorrectAnswerDetailText(q),
-                wrongAnswerDetails = wrongDetails
+                wrongAnswerDetails = wrongDetails,
+                wrongAnswerGroups = groupWrongAnswers(q, wrongDetails)
             )
         }
 

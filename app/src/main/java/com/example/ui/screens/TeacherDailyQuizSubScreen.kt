@@ -1055,7 +1055,7 @@ private fun TeacherDailyReportSection(
                                             }
                                         }
 
-                                        // Yanlış Cevaplayan Öğrenciler Listesi: Ahmet (C), Ali (B)
+                                        // Yanlış Cevaplayan Öğrenciler: Yanıta göre gruplu görünüm — örn. B (17) ve altında/yanında öğrenciler
                                         when {
                                             qs.totalAnswered == 0 -> {
                                                 Text(
@@ -1084,45 +1084,192 @@ private fun TeacherDailyReportSection(
                                                 }
                                             }
                                             else -> {
-                                                Text(
-                                                    text = "Yanlış Cevaplayanlar (${qs.wrongAnswerDetails.size})",
-                                                    fontSize = 11.5.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = if (isDarkTheme) Color(0xFFFCA5A5) else Color(0xFFB91C1C)
-                                                )
-                                                FlowRow(
+                                                val totalWrong = qs.wrongAnswerDetails.size.coerceAtLeast(1)
+                                                val wrongGroups = qs.wrongAnswerGroups.ifEmpty {
+                                                    DailyQuizAnalyticsHelper.groupWrongAnswers(
+                                                        qs.question,
+                                                        qs.wrongAnswerDetails
+                                                    )
+                                                }
+
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.SpaceBetween
+                                                ) {
+                                                    Text(
+                                                        text = "Yanlış Cevap Dağılımı ($totalWrong öğrenci)",
+                                                        fontSize = 11.5.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (isDarkTheme) Color(0xFFFCA5A5) else Color(0xFFB91C1C)
+                                                    )
+                                                    if (wrongGroups.size > 1) {
+                                                        Text(
+                                                            text = "${wrongGroups.size} farklı yanıt",
+                                                            fontSize = 10.5.sp,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = textSecondary
+                                                        )
+                                                    }
+                                                }
+
+                                                Column(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
                                                         .testTag("report_question_wrong_students_${qs.questionIndex}"),
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                                 ) {
-                                                    qs.wrongAnswerDetails.forEach { detail ->
+                                                    wrongGroups.forEachIndexed { groupIndex, group ->
+                                                        val groupSharePercent = kotlin.math.round(
+                                                            (group.count * 100.0) / totalWrong
+                                                        ).toInt().coerceIn(1, 100)
+                                                        val groupFraction = (group.count.toFloat() / totalWrong).coerceIn(0.06f, 1f)
+                                                        val isTopDistractor = groupIndex == 0 && wrongGroups.size > 1
+                                                        val groupAccent = if (isTopDistractor) {
+                                                            Color(0xFFDC2626)
+                                                        } else {
+                                                            Color(0xFFEF4444)
+                                                        }
+
                                                         Surface(
-                                                            shape = RoundedCornerShape(10.dp),
-                                                            color = Color(0xFFEF4444).copy(alpha = if (isDarkTheme) 0.18f else 0.09f),
+                                                            shape = RoundedCornerShape(12.dp),
+                                                            color = cardBg,
                                                             border = BorderStroke(
-                                                                1.dp,
-                                                                Color(0xFFEF4444).copy(alpha = if (isDarkTheme) 0.45f else 0.28f)
-                                                            )
+                                                                width = if (isTopDistractor) 1.2.dp else 1.dp,
+                                                                color = groupAccent.copy(
+                                                                    alpha = if (isDarkTheme) {
+                                                                        if (isTopDistractor) 0.55f else 0.35f
+                                                                    } else {
+                                                                        if (isTopDistractor) 0.38f else 0.24f
+                                                                    }
+                                                                )
+                                                            ),
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .testTag("report_question_wrong_group_${qs.questionIndex}_$groupIndex")
                                                         ) {
-                                                            Row(
-                                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                                                                verticalAlignment = Alignment.CenterVertically,
-                                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                            Column(
+                                                                modifier = Modifier
+                                                                    .fillMaxWidth()
+                                                                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                                                                verticalArrangement = Arrangement.spacedBy(7.dp)
                                                             ) {
-                                                                Text(
-                                                                    text = detail.studentName,
-                                                                    fontSize = 11.5.sp,
-                                                                    fontWeight = FontWeight.SemiBold,
-                                                                    color = textPrimary
+                                                                // Üst Şerit: B (17) rozeti + seçenek metni + yanlış oranı %
+                                                                Row(
+                                                                    modifier = Modifier.fillMaxWidth(),
+                                                                    verticalAlignment = Alignment.CenterVertically,
+                                                                    horizontalArrangement = Arrangement.SpaceBetween
+                                                                ) {
+                                                                    Row(
+                                                                        modifier = Modifier.weight(1f),
+                                                                        verticalAlignment = Alignment.CenterVertically,
+                                                                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                                                    ) {
+                                                                        Surface(
+                                                                            shape = RoundedCornerShape(8.dp),
+                                                                            color = groupAccent,
+                                                                            modifier = Modifier.testTag(
+                                                                                "report_question_wrong_group_badge_${qs.questionIndex}_$groupIndex"
+                                                                            )
+                                                                        ) {
+                                                                            Row(
+                                                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                                            ) {
+                                                                                Text(
+                                                                                    text = group.selectedAnswerLabel,
+                                                                                    fontSize = 12.sp,
+                                                                                    fontWeight = FontWeight.ExtraBold,
+                                                                                    color = Color.White,
+                                                                                    maxLines = 1,
+                                                                                    overflow = TextOverflow.Ellipsis,
+                                                                                    modifier = Modifier.widthIn(max = 150.dp)
+                                                                                )
+                                                                                Text(
+                                                                                    text = "(${group.count})",
+                                                                                    fontSize = 12.sp,
+                                                                                    fontWeight = FontWeight.ExtraBold,
+                                                                                    color = Color.White.copy(alpha = 0.95f)
+                                                                                )
+                                                                            }
+                                                                        }
+
+                                                                        if (group.optionDetailText.isNotBlank()) {
+                                                                            Text(
+                                                                                text = group.optionDetailText,
+                                                                                fontSize = 11.5.sp,
+                                                                                fontWeight = FontWeight.Medium,
+                                                                                color = textSecondary,
+                                                                                maxLines = 1,
+                                                                                overflow = TextOverflow.Ellipsis,
+                                                                                modifier = Modifier.weight(1f, fill = false)
+                                                                            )
+                                                                        }
+                                                                    }
+
+                                                                    Spacer(modifier = Modifier.width(6.dp))
+
+                                                                    Surface(
+                                                                        shape = RoundedCornerShape(999.dp),
+                                                                        color = groupAccent.copy(alpha = if (isDarkTheme) 0.20f else 0.10f)
+                                                                    ) {
+                                                                        Text(
+                                                                            text = "%$groupSharePercent",
+                                                                            fontSize = 10.5.sp,
+                                                                            fontWeight = FontWeight.ExtraBold,
+                                                                            color = if (isDarkTheme) Color(0xFFFCA5A5) else Color(0xFFB91C1C),
+                                                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                                        )
+                                                                    }
+                                                                }
+
+                                                                // Oransal Yoğunluk Çubuğu
+                                                                LinearProgressIndicator(
+                                                                    progress = { groupFraction },
+                                                                    color = groupAccent,
+                                                                    trackColor = groupAccent.copy(alpha = 0.14f),
+                                                                    modifier = Modifier
+                                                                        .fillMaxWidth()
+                                                                        .height(4.dp)
+                                                                        .clip(RoundedCornerShape(999.dp))
                                                                 )
-                                                                Text(
-                                                                    text = "(${detail.selectedAnswerLabel})",
-                                                                    fontSize = 11.5.sp,
-                                                                    fontWeight = FontWeight.ExtraBold,
-                                                                    color = if (isDarkTheme) Color(0xFFFCA5A5) else Color(0xFFDC2626)
-                                                                )
+
+                                                                // Bu cevabı veren öğrenciler (İsim etiketleri)
+                                                                FlowRow(
+                                                                    modifier = Modifier.fillMaxWidth(),
+                                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                                ) {
+                                                                    group.students.forEach { detail ->
+                                                                        Surface(
+                                                                            shape = RoundedCornerShape(8.dp),
+                                                                            color = subtleSurfaceBg,
+                                                                            border = BorderStroke(1.dp, borderCol.copy(alpha = 0.85f))
+                                                                        ) {
+                                                                            Row(
+                                                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                                            ) {
+                                                                                if (detail.studentNumber.isNotBlank()) {
+                                                                                    Text(
+                                                                                        text = detail.studentNumber,
+                                                                                        fontSize = 10.5.sp,
+                                                                                        fontWeight = FontWeight.Bold,
+                                                                                        color = textSecondary
+                                                                                    )
+                                                                                }
+                                                                                Text(
+                                                                                    text = detail.studentName,
+                                                                                    fontSize = 11.5.sp,
+                                                                                    fontWeight = FontWeight.SemiBold,
+                                                                                    color = textPrimary
+                                                                                )
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
                                                             }
                                                         }
                                                     }

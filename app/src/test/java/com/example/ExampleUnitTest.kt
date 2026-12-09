@@ -6935,6 +6935,42 @@ class ExampleUnitTest {
       listOf("Ahmet (İstanbul)", "Ali (Boş)"),
       shortStat.wrongAnswerDetails.map { "${it.studentName} (${it.selectedAnswerLabel})" }
     )
+    // "Boş" eşit sayıda son sırada yer almalı
+    assertEquals(
+      listOf("İstanbul (1)", "Boş (1)"),
+      shortStat.wrongAnswerGroups.map { "${it.selectedAnswerLabel} (${it.count})" }
+    )
+
+    // 3. Çoklu öğrencili senaryoda gruplar en çok seçilenden aza sıralanmalı (örn. B (2), C (1))
+    val zeynep = com.example.data.model.Student(id = "s4", studentNumber = "104", fullName = "Zeynep", gender = "Kız")
+    val subZeynep = helper.buildSubmissionAndStarPlan(
+      quiz = quizTodayA,
+      student = zeynep,
+      answers = listOf(
+        com.example.data.model.DailyQuestionAnswerRecord("q_mc", "matematik", selectedOptionId = "o2", isCorrect = false, earnedStars = 0),
+        com.example.data.model.DailyQuestionAnswerRecord("q_tf", "fen", selectedOptionId = "tf_true", isCorrect = true, earnedStars = 1),
+        com.example.data.model.DailyQuestionAnswerRecord("q_short", "hayat_bilgisi", typedAnswer = "Ankara", isCorrect = true, earnedStars = 2)
+      ),
+      parentEmail = "veli4@example.com",
+      parentName = "Veli 4",
+      referenceDateKey = "2026-12-08"
+    ).submission
+
+    val groupedReport = helper.computeDailyQuizReport(
+      quiz = quizTodayA,
+      students = listOf(ali, ayse, ahmet, zeynep),
+      allSubmissions = listOf(subAli, subAyse, subAhmet, subZeynep)
+    )
+    val groupedMc = groupedReport.questionStats[0]
+    assertEquals(2, groupedMc.wrongAnswerGroups.size)
+    assertEquals("B", groupedMc.wrongAnswerGroups[0].selectedAnswerLabel)
+    assertEquals(2, groupedMc.wrongAnswerGroups[0].count)
+    assertEquals("56", groupedMc.wrongAnswerGroups[0].optionDetailText)
+    assertEquals(listOf("Ali", "Zeynep"), groupedMc.wrongAnswerGroups[0].students.map { it.studentName })
+    assertEquals("C", groupedMc.wrongAnswerGroups[1].selectedAnswerLabel)
+    assertEquals(1, groupedMc.wrongAnswerGroups[1].count)
+    assertEquals("62", groupedMc.wrongAnswerGroups[1].optionDetailText)
+    assertEquals(listOf("Ahmet"), groupedMc.wrongAnswerGroups[1].students.map { it.studentName })
   }
 
   @Test
