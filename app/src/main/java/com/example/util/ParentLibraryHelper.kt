@@ -2,6 +2,7 @@ package com.example.util
 
 import com.example.data.model.Book
 import com.example.data.model.ReadingRecord
+import com.example.data.model.StudentReadingSummary
 import java.util.Locale
 
 enum class ParentLibraryTab(
@@ -66,10 +67,24 @@ object ParentLibraryHelper {
             )
     }
 
-    fun isBookCompletedByStudent(book: Book, studentRecords: List<ReadingRecord>): Boolean {
+    fun isBookCompletedByStudent(
+        book: Book,
+        studentRecords: List<ReadingRecord>,
+        readingSummary: StudentReadingSummary? = null
+    ): Boolean {
+        val cleanBookId = book.id.trim()
+        val upperBookName = TurkishTextHelper.toTurkishUpperCase(book.name.trim())
+        if (readingSummary != null) {
+            if (cleanBookId.isNotEmpty() && (readingSummary.readBookIdCounts[cleanBookId] ?: 0) > 0) {
+                return true
+            }
+            if (upperBookName.isNotEmpty() && (readingSummary.readBookNameCounts[upperBookName] ?: 0) > 0) {
+                return true
+            }
+        }
         val cleanBookName = book.name.trim().lowercase(trLocale)
         return studentRecords.any { rec ->
-            rec.bookId == book.id ||
+            (cleanBookId.isNotEmpty() && rec.bookId.trim() == cleanBookId) ||
                 (cleanBookName.isNotEmpty() && rec.bookName.trim().lowercase(trLocale) == cleanBookName)
         }
     }
@@ -77,13 +92,14 @@ object ParentLibraryHelper {
     fun resolveBookStatus(
         book: Book,
         studentId: String,
-        studentRecords: List<ReadingRecord>
+        studentRecords: List<ReadingRecord>,
+        readingSummary: StudentReadingSummary? = null
     ): ParentBookStatus {
         val isMyChildReading = studentId.isNotBlank() &&
             (book.activeAssignments.any { it.studentId == studentId } || book.currentStudentId == studentId)
         if (isMyChildReading) return ParentBookStatus.MY_CHILD_READING
 
-        if (isBookCompletedByStudent(book, studentRecords)) {
+        if (isBookCompletedByStudent(book, studentRecords, readingSummary)) {
             return ParentBookStatus.COMPLETED_BY_CHILD
         }
 
@@ -101,7 +117,8 @@ object ParentLibraryHelper {
     fun computeInventoryCounts(
         classBooks: List<Book>,
         studentId: String,
-        studentRecords: List<ReadingRecord>
+        studentRecords: List<ReadingRecord>,
+        readingSummary: StudentReadingSummary? = null
     ): ParentInventoryCounts {
         val uniqueBooks = classBooks.distinctBy { it.id }
         var onShelf = 0
@@ -116,7 +133,7 @@ object ParentLibraryHelper {
                 !book.currentStudentId.isNullOrBlank() ||
                 book.status.trim().equals("Okunuyor", ignoreCase = true)
 
-            if (isBookCompletedByStudent(book, studentRecords)) {
+            if (isBookCompletedByStudent(book, studentRecords, readingSummary)) {
                 completed++
             }
             if (isBorrowed) {
@@ -167,7 +184,8 @@ object ParentLibraryHelper {
         studentId: String,
         studentRecords: List<ReadingRecord>,
         query: String,
-        filter: ParentInventoryFilter
+        filter: ParentInventoryFilter,
+        readingSummary: StudentReadingSummary? = null
     ): List<Book> {
         val cleanQuery = query.trim().lowercase(trLocale)
         val numericQuery = cleanQuery.removePrefix("#").trim()
@@ -195,7 +213,7 @@ object ParentLibraryHelper {
                             book.status.trim().equals("Okunuyor", ignoreCase = true)
                         !isBorrowed
                     }
-                    ParentInventoryFilter.COMPLETED_BY_CHILD -> isBookCompletedByStudent(book, studentRecords)
+                    ParentInventoryFilter.COMPLETED_BY_CHILD -> isBookCompletedByStudent(book, studentRecords, readingSummary)
                     ParentInventoryFilter.BORROWED -> {
                         val isMyChildReading = studentId.isNotBlank() &&
                             (book.activeAssignments.any { it.studentId == studentId } || book.currentStudentId == studentId)

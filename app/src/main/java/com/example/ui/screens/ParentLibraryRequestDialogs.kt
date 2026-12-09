@@ -61,6 +61,7 @@ import com.example.data.model.Book
 import com.example.data.model.LibraryBookRequest
 import com.example.data.model.ReadingRecord
 import com.example.data.model.Student
+import com.example.data.model.StudentReadingSummary
 import com.example.ui.theme.BirizAmber
 import com.example.ui.theme.BirizDarkCardBorder
 import com.example.ui.theme.BirizDarkTextPrimary
@@ -100,6 +101,7 @@ internal fun ParentAddBookRequestDialog(
     student: Student,
     classBooks: List<Book>,
     studentRecords: List<ReadingRecord> = emptyList(),
+    readingSummary: StudentReadingSummary? = null,
     existingRequests: List<LibraryBookRequest>,
     isDarkTheme: Boolean,
     onDismiss: () -> Unit,
@@ -140,8 +142,9 @@ internal fun ParentAddBookRequestDialog(
 
     val startDateMs = remember(startDateStr) { parseTurkishDateToMillis(startDateStr) }
     val effectivePageCount = matchedBook?.pageCount ?: (pageCountStr.toIntOrNull() ?: 0)
-    val previousReadCount = remember(studentRecords, student.id, matchedBook?.id, matchedBook?.name, bookName) {
-        LibraryPersistenceHelper.countPreviousReadsForBook(
+    val previousReadCount = remember(readingSummary, studentRecords, student.id, matchedBook?.id, matchedBook?.name, bookName) {
+        LibraryPersistenceHelper.countPreviousReadsForBookWithSummary(
+            summary = readingSummary,
             records = studentRecords,
             studentId = student.id,
             bookId = matchedBook?.id,
@@ -301,7 +304,8 @@ internal fun ParentAddBookRequestDialog(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     bookSuggestions.forEach { suggestedBook ->
-                                        val suggestedPrevCount = LibraryPersistenceHelper.countPreviousReadsForBook(
+                                        val suggestedPrevCount = LibraryPersistenceHelper.countPreviousReadsForBookWithSummary(
+                                            summary = readingSummary,
                                             records = studentRecords,
                                             studentId = student.id,
                                             bookId = suggestedBook.id,
@@ -615,6 +619,7 @@ internal fun ParentFinishBookRequestDialog(
     book: Book,
     startDateMs: Long,
     studentRecords: List<ReadingRecord> = emptyList(),
+    readingSummary: StudentReadingSummary? = null,
     existingRequests: List<LibraryBookRequest>,
     isDarkTheme: Boolean,
     onDismiss: () -> Unit,
@@ -637,8 +642,9 @@ internal fun ParentFinishBookRequestDialog(
         }
     }
 
-    val previousReadCount = remember(studentRecords, student.id, book.id, book.name) {
-        LibraryPersistenceHelper.countPreviousReadsForBook(
+    val previousReadCount = remember(readingSummary, studentRecords, student.id, book.id, book.name) {
+        LibraryPersistenceHelper.countPreviousReadsForBookWithSummary(
+            summary = readingSummary,
             records = studentRecords,
             studentId = student.id,
             bookId = book.id,

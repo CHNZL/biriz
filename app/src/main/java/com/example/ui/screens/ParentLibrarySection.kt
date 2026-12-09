@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -63,6 +64,7 @@ import com.example.data.model.LibraryRequestStatus
 import com.example.data.model.LibraryRequestType
 import com.example.data.model.ReadingRecord
 import com.example.data.model.Student
+import com.example.data.model.StudentReadingSummary
 import com.example.ui.theme.BirizAmber
 import com.example.ui.theme.BirizBorder
 import com.example.ui.theme.BirizDarkCardBorder
@@ -106,6 +108,11 @@ fun ParentReadingDetailView(
     records: List<ReadingRecord>,
     classBooks: List<Book>,
     isDarkTheme: Boolean,
+    readingSummary: StudentReadingSummary? = null,
+    hasMoreOlderRecords: Boolean = false,
+    isLoadingOlderRecords: Boolean = false,
+    olderRecordsError: String? = null,
+    onLoadOlderRecords: () -> Unit = {},
     classId: String = "",
     parentName: String = "",
     parentEmail: String = "",
@@ -132,23 +139,35 @@ fun ParentReadingDetailView(
     val pendingRequestCount = remember(studentRequests) {
         studentRequests.count { it.status == LibraryRequestStatus.PENDING }
     }
-    val totalPagesRead = remember(records) { records.sumOf { it.pageCount } }
-    val totalReadingStars = remember(records) { records.sumOf { it.earnedStars } }
+    val loadedUniqueRecordsCount = remember(records) { records.distinctBy { it.id }.size }
+    val totalBooksRead = remember(readingSummary, loadedUniqueRecordsCount) {
+        readingSummary?.takeIf { it.initializedByTeacher }?.totalBooksRead
+            ?: maxOf(readingSummary?.totalBooksRead ?: 0, loadedUniqueRecordsCount)
+    }
+    val totalPagesRead = remember(readingSummary, records) {
+        readingSummary?.takeIf { it.initializedByTeacher }?.totalPagesRead
+            ?: maxOf(readingSummary?.totalPagesRead ?: 0, records.sumOf { it.pageCount })
+    }
+    val totalReadingStars = remember(readingSummary, records) {
+        readingSummary?.takeIf { it.initializedByTeacher }?.totalReadingStars
+            ?: maxOf(readingSummary?.totalReadingStars ?: 0, records.sumOf { it.earnedStars })
+    }
     val uniqueInventoryCount = remember(classBooks) { classBooks.distinctBy { it.id }.size }
 
     val filteredRecords = remember(records, historySearchQuery, historySortOrder) {
         ParentLibraryHelper.filterAndSortHistory(records, historySearchQuery, historySortOrder)
     }
-    val inventoryCounts = remember(classBooks, student.id, records) {
-        ParentLibraryHelper.computeInventoryCounts(classBooks, student.id, records)
+    val inventoryCounts = remember(classBooks, student.id, records, readingSummary) {
+        ParentLibraryHelper.computeInventoryCounts(classBooks, student.id, records, readingSummary)
     }
-    val filteredInventoryBooks = remember(classBooks, student.id, records, inventorySearchQuery, inventoryFilter) {
+    val filteredInventoryBooks = remember(classBooks, student.id, records, readingSummary, inventorySearchQuery, inventoryFilter) {
         ParentLibraryHelper.filterInventoryBooks(
             classBooks = classBooks,
             studentId = student.id,
             studentRecords = records,
             query = inventorySearchQuery,
-            filter = inventoryFilter
+            filter = inventoryFilter,
+            readingSummary = readingSummary
         )
     }
 
@@ -223,7 +242,7 @@ fun ParentReadingDetailView(
                             }
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = "${records.distinctBy { it.id }.size} Kitap Tamamlandı",
+                                text = "$totalBooksRead Kitap Tamamlandı",
                                 fontSize = 20.sp,
                                 fontWeight = FontWeight.Black,
                                 color = primaryText
@@ -300,7 +319,7 @@ fun ParentReadingDetailView(
                 ) {
                     val tabCounts = mapOf(
                         ParentLibraryTab.READING to activeReadingBooks.size,
-                        ParentLibraryTab.HISTORY to records.distinctBy { it.id }.size,
+                        ParentLibraryTab.HISTORY to totalBooksRead,
                         ParentLibraryTab.CLASS_LIBRARY to uniqueInventoryCount
                     )
 
@@ -390,6 +409,7 @@ fun ParentReadingDetailView(
                         student = student,
                         activeReadingBooks = activeReadingBooks,
                         studentRecords = records,
+                        readingSummary = readingSummary,
                         studentRequests = studentRequests,
                         canSendRequests = classId.isNotBlank(),
                         isDarkTheme = isDarkTheme,
@@ -412,10 +432,15 @@ fun ParentReadingDetailView(
 
                 ParentLibraryTab.HISTORY -> {
                     ParentReadingHistoryTabContent(
-                        allRecordsCount = records.distinctBy { it.id }.size,
+                        totalBooksCount = totalBooksRead,
+                        loadedRecordsCount = loadedUniqueRecordsCount,
                         filteredRecords = filteredRecords,
                         searchQuery = historySearchQuery,
                         sortOrder = historySortOrder,
+                        hasMoreOlderRecords = hasMoreOlderRecords,
+                        isLoadingOlderRecords = isLoadingOlderRecords,
+                        olderRecordsError = olderRecordsError,
+                        onLoadOlderRecords = onLoadOlderRecords,
                         isDarkTheme = isDarkTheme,
                         primaryText = primaryText,
                         secondaryText = secondaryText,
@@ -429,6 +454,7 @@ fun ParentReadingDetailView(
                     ParentClassLibraryTabContent(
                         studentId = student.id,
                         studentRecords = records,
+                        readingSummary = readingSummary,
                         counts = inventoryCounts,
                         filteredBooks = filteredInventoryBooks,
                         searchQuery = inventorySearchQuery,
@@ -451,6 +477,7 @@ fun ParentReadingDetailView(
             student = student,
             classBooks = classBooks,
             studentRecords = records,
+            readingSummary = readingSummary,
             existingRequests = studentRequests,
             isDarkTheme = isDarkTheme,
             onDismiss = { showAddBookRequestDialog = false },
@@ -484,6 +511,7 @@ fun ParentReadingDetailView(
             book = targetBook,
             startDateMs = startDateMs,
             studentRecords = records,
+            readingSummary = readingSummary,
             existingRequests = studentRequests,
             isDarkTheme = isDarkTheme,
             onDismiss = { finishBookTarget = null },
@@ -513,6 +541,7 @@ private fun ParentActiveReadingTabContent(
     student: Student,
     activeReadingBooks: List<Book>,
     studentRecords: List<ReadingRecord> = emptyList(),
+    readingSummary: StudentReadingSummary? = null,
     studentRequests: List<LibraryBookRequest>,
     canSendRequests: Boolean,
     isDarkTheme: Boolean,
@@ -723,8 +752,9 @@ private fun ParentActiveReadingTabContent(
 
                         Spacer(modifier = Modifier.height(8.dp))
 
-                        val previousReadCount = remember(studentRecords, student.id, book.id, book.name) {
-                            LibraryPersistenceHelper.countPreviousReadsForBook(
+                        val previousReadCount = remember(readingSummary, studentRecords, student.id, book.id, book.name) {
+                            LibraryPersistenceHelper.countPreviousReadsForBookWithSummary(
+                                summary = readingSummary,
                                 records = studentRecords,
                                 studentId = student.id,
                                 bookId = book.id,
@@ -978,10 +1008,15 @@ private fun ParentActiveReadingTabContent(
 
 @Composable
 private fun ParentReadingHistoryTabContent(
-    allRecordsCount: Int,
+    totalBooksCount: Int,
+    loadedRecordsCount: Int,
     filteredRecords: List<ReadingRecord>,
     searchQuery: String,
     sortOrder: ParentHistorySortOrder,
+    hasMoreOlderRecords: Boolean,
+    isLoadingOlderRecords: Boolean,
+    olderRecordsError: String?,
+    onLoadOlderRecords: () -> Unit,
     isDarkTheme: Boolean,
     primaryText: Color,
     secondaryText: Color,
@@ -989,8 +1024,9 @@ private fun ParentReadingHistoryTabContent(
     onSearchQueryChange: (String) -> Unit,
     onSortOrderChange: (ParentHistorySortOrder) -> Unit
 ) {
+    val remainingOlderCount = (totalBooksCount - loadedRecordsCount).coerceAtLeast(0)
     Column(modifier = Modifier.fillMaxSize()) {
-        if (allRecordsCount > 0) {
+        if (totalBooksCount > 0) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1064,7 +1100,11 @@ private fun ParentReadingHistoryTabContent(
 
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = if (searchQuery.isNotBlank()) "${filteredRecords.size}/$allRecordsCount" else "$allRecordsCount Kitap",
+                        text = when {
+                            searchQuery.isNotBlank() -> "${filteredRecords.size}/$loadedRecordsCount"
+                            hasMoreOlderRecords -> "Son $loadedRecordsCount / $totalBooksCount"
+                            else -> "$totalBooksCount Kitap"
+                        },
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         color = secondaryText
@@ -1081,7 +1121,7 @@ private fun ParentReadingHistoryTabContent(
             contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (allRecordsCount == 0) {
+            if (totalBooksCount == 0) {
                 item {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
@@ -1117,8 +1157,16 @@ private fun ParentReadingHistoryTabContent(
             } else if (filteredRecords.isEmpty()) {
                 item {
                     ParentLibraryEmptySearchCard(
-                        title = "Aranan kitap geçmişte bulunamadı",
-                        subtitle = "\"$searchQuery\" ile eşleşen bir okuma kaydı yok.",
+                        title = if (hasMoreOlderRecords) {
+                            "Son $loadedRecordsCount kitapta bulunamadı"
+                        } else {
+                            "Aranan kitap geçmişte bulunamadı"
+                        },
+                        subtitle = if (hasMoreOlderRecords) {
+                            "\"$searchQuery\" daha eski kayıtlarda olabilir. Aşağıdan tüm $totalBooksCount kaydı yükleyebilirsiniz."
+                        } else {
+                            "\"$searchQuery\" ile eşleşen bir okuma kaydı yok."
+                        },
                         isDarkTheme = isDarkTheme,
                         primaryText = primaryText,
                         secondaryText = secondaryText,
@@ -1186,6 +1234,66 @@ private fun ParentReadingHistoryTabContent(
                     }
                 }
             }
+
+            if (hasMoreOlderRecords) {
+                item(key = "load_older_reading_records_footer") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (!olderRecordsError.isNullOrBlank()) {
+                            Text(
+                                text = olderRecordsError,
+                                fontSize = 11.5.sp,
+                                color = BirizError,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onLoadOlderRecords,
+                            enabled = !isLoadingOlderRecords,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (isDarkTheme) BirizTurquoise.copy(alpha = 0.65f) else BirizNavyPrimary.copy(alpha = 0.45f)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("parent_load_older_reading_records_button")
+                        ) {
+                            if (isLoadingOlderRecords) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Eski okumalar yükleniyor...",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
+                                )
+                            } else {
+                                Text(
+                                    text = if (remainingOlderCount > 0) {
+                                        "📚 Daha Eski Okumaları Yükle (+$remainingOlderCount Kitap)"
+                                    } else {
+                                        "📚 Daha Eski Okumaları Yükle"
+                                    },
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -1194,6 +1302,7 @@ private fun ParentReadingHistoryTabContent(
 private fun ParentClassLibraryTabContent(
     studentId: String,
     studentRecords: List<ReadingRecord>,
+    readingSummary: StudentReadingSummary? = null,
     counts: ParentInventoryCounts,
     filteredBooks: List<Book>,
     searchQuery: String,
@@ -1326,7 +1435,8 @@ private fun ParentClassLibraryTabContent(
                     val status = ParentLibraryHelper.resolveBookStatus(
                         book = book,
                         studentId = studentId,
-                        studentRecords = studentRecords
+                        studentRecords = studentRecords,
+                        readingSummary = readingSummary
                     )
                     val isMyChildReading = status == ParentBookStatus.MY_CHILD_READING
 

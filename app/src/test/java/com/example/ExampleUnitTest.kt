@@ -8096,4 +8096,95 @@ class ExampleUnitTest {
     assertEquals(listOf("a6", "a5", "a4"), merged.map { it.id })
     assertEquals("Güncellenmiş #5", merged.first { it.id == "a5" }.title)
   }
+
+  @Test
+  fun testStudentReadingSummaryTop5TotalsInventoryAndRepeatReads() {
+    val libHelper = com.example.util.LibraryPersistenceHelper
+    assertEquals(5, libHelper.MAX_RECENT_PARENT_READING_RECORDS)
+
+    // 8 finished books for student s1 (including a repeat read of book_1 with 0 stars) + 1 record for another student s2
+    val records = listOf(
+      com.example.data.model.ReadingRecord("r1", "b1", "Küçük Prens", 100, "s1", "Ali", "1", 1000L, 2000L, 2, createdAt = 2000L),
+      com.example.data.model.ReadingRecord("r2", "b1", "Küçük Prens", 100, "s1", "Ali", "1", 2100L, 3000L, 0, createdAt = 3000L),
+      com.example.data.model.ReadingRecord("r3", "b2", "Şeker Portakalı", 180, "s1", "Ali", "1", 3100L, 4000L, 3, createdAt = 4000L),
+      com.example.data.model.ReadingRecord("r4", "b3", "Pal Sokağı Çocukları", 200, "s1", "Ali", "1", 4100L, 5000L, 4, createdAt = 5000L),
+      com.example.data.model.ReadingRecord("r5", "b4", "Define Adası", 150, "s1", "Ali", "1", 5100L, 6000L, 3, createdAt = 6000L),
+      com.example.data.model.ReadingRecord("r6", "b5", "Martı", 90, "s1", "Ali", "1", 6100L, 7000L, 2, createdAt = 7000L),
+      com.example.data.model.ReadingRecord("r7", "b6", "Pinokyo", 120, "s1", "Ali", "1", 7100L, 8000L, 2, createdAt = 8000L),
+      com.example.data.model.ReadingRecord("r8", "b7", "Heidi", 160, "s1", "Ali", "1", 8100L, 9000L, 3, createdAt = 9000L),
+      com.example.data.model.ReadingRecord("r9", "b8", "Başka Öğrenci Kitabı", 300, "s2", "Ayşe", "2", 9100L, 9500L, 5, createdAt = 9500L)
+    )
+
+    val summary = libHelper.buildStudentReadingSummary(
+      studentId = "s1",
+      recordsForStudent = records,
+      nowMs = 10_000L,
+      initializedByTeacher = true
+    )
+
+    // Exact totals across all 8 records for s1 (excluding s2)
+    assertEquals(8, summary.totalBooksRead)
+    assertEquals(1100, summary.totalPagesRead)
+    assertEquals(19, summary.totalReadingStars)
+    // Strictly last 5 newest records for initial display
+    assertEquals(listOf("r8", "r7", "r6", "r5", "r4"), summary.recentRecords.map { it.id })
+    // Repeat-read and older-book counts preserved accurately even though b1 & b2 are outside recent 5
+    assertEquals(2, summary.readBookIdCounts["b1"])
+    assertEquals(1, summary.readBookIdCounts["b2"])
+
+    // Signature is deterministic and changes when summary contents change
+    val sig1 = libHelper.computeStudentReadingSummarySignature(summary)
+    val sig2 = libHelper.computeStudentReadingSummarySignature(
+      libHelper.buildStudentReadingSummary(
+        studentId = "s1",
+        recordsForStudent = records.reversed(),
+        nowMs = 20_000L,
+        initializedByTeacher = true
+      )
+    )
+    assertEquals(sig1, sig2)
+    assertNotEquals(sig1, libHelper.computeStudentReadingSummarySignature(summary.copy(totalBooksRead = 9)))
+
+    // ParentLibraryHelper keeps Class Library "Okundu ✓" badges and repeat-read counts 100% accurate
+    // even when only the last 5 records are loaded in memory!
+    val olderBook1 = com.example.data.model.Book(id = "b1", registrationNo = 1, name = "Küçük Prens", pageCount = 100)
+    val olderBook2 = com.example.data.model.Book(id = "b2", registrationNo = 2, name = "Şeker Portakalı", pageCount = 180)
+    val unreadBook = com.example.data.model.Book(id = "b99", registrationNo = 3, name = "Okunmamış Kitap", pageCount = 80)
+    val catalog = listOf(olderBook1, olderBook2, unreadBook)
+
+    assertEquals(
+      com.example.util.ParentBookStatus.COMPLETED_BY_CHILD,
+      com.example.util.ParentLibraryHelper.resolveBookStatus(olderBook1, "s1", summary.recentRecords, summary)
+    )
+    assertEquals(
+      com.example.util.ParentBookStatus.ON_SHELF,
+      com.example.util.ParentLibraryHelper.resolveBookStatus(unreadBook, "s1", summary.recentRecords, summary)
+    )
+    val counts = com.example.util.ParentLibraryHelper.computeInventoryCounts(catalog, "s1", summary.recentRecords, summary)
+    assertEquals(3, counts.all)
+    assertEquals(2, counts.completedByChild)
+    assertEquals(
+      listOf("b1", "b2"),
+      com.example.util.ParentLibraryHelper.filterInventoryBooks(
+        classBooks = catalog,
+        studentId = "s1",
+        studentRecords = summary.recentRecords,
+        query = "",
+        filter = com.example.util.ParentInventoryFilter.COMPLETED_BY_CHILD,
+        readingSummary = summary
+      ).map { it.id }
+    )
+    assertEquals(
+      2,
+      libHelper.countPreviousReadsForBookWithSummary(summary, summary.recentRecords, "s1", "b1", "Küçük Prens")
+    )
+
+    // Merge combines newly approved live summary record with full on-demand history without duplicates
+    val newlyApproved = com.example.data.model.ReadingRecord("r10", "b99", "Okunmamış Kitap", 80, "s1", "Ali", "1", 9500L, 12000L, 2, createdAt = 12000L)
+    val updatedSummary = summary.copy(recentRecords = listOf(newlyApproved) + summary.recentRecords.take(4))
+    val mergedFull = libHelper.mergeSummaryAndFullReadingRecords(updatedSummary, records.filter { it.studentId == "s1" })
+    assertEquals(9, mergedFull.size)
+    assertEquals("r10", mergedFull.first().id)
+    assertEquals("r1", mergedFull.last().id)
+  }
 }

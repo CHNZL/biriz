@@ -2624,10 +2624,16 @@ class BirizViewModel(
             if (classChanged) {
                 viewModelScope.launch(Dispatchers.IO) {
                     com.example.util.ClassActivityPulseHelper.ensureInitializedForTeacher(ctx, classId)
+                    val knownIds = repository.students.value.map { it.id }
                     StarRewardPersistenceHelper.ensureClassStarsSummaryBootstrappedForTeacher(
                         context = ctx,
                         classId = classId,
-                        knownStudentIds = repository.students.value.map { it.id }
+                        knownStudentIds = knownIds
+                    )
+                    LibraryPersistenceHelper.ensureReadingSummariesBootstrappedForTeacher(
+                        context = ctx,
+                        classId = classId,
+                        knownStudentIds = knownIds
                     )
                 }
             }

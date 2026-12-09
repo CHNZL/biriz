@@ -455,6 +455,20 @@ fun ParentPortalSubScreen(
     // Kitaplık, turnuva ve Günün Soruları durumları (açılışta anında yerel önbellekten yüklenir; ağır dinleyiciler tembel açılır)
     var classBooks by remember { mutableStateOf(emptyList<Book>()) }
     var rawReadingRecords by remember { mutableStateOf(emptyList<com.example.data.model.ReadingRecord>()) }
+    var studentReadingSummaries by remember(classRoomId, linkedStudentIdsKey) {
+        mutableStateOf<Map<String, com.example.data.model.StudentReadingSummary>>(
+            if (classRoom != null && linkedStudentIds.isNotEmpty()) {
+                linkedStudentIds.mapNotNull { sid ->
+                    LibraryPersistenceHelper.loadStudentReadingSummary(context, classRoom.id, sid)?.let { sid to it }
+                }.toMap()
+            } else emptyMap()
+        )
+    }
+    var fullLoadedReadingRecordsByStudent by remember(classRoomId) {
+        mutableStateOf<Map<String, List<com.example.data.model.ReadingRecord>>>(emptyMap())
+    }
+    var isLoadingOlderReadingRecords by remember(classRoomId) { mutableStateOf(false) }
+    var olderReadingRecordsError by remember(classRoomId) { mutableStateOf<String?>(null) }
     var classLibraryRequests by remember { mutableStateOf(emptyList<com.example.data.model.LibraryBookRequest>()) }
     var classTournaments by remember { mutableStateOf(emptyList<Tournament>()) }
     var tournamentMatches by remember { mutableStateOf(emptyList<TournamentMatch>()) }
@@ -548,20 +562,21 @@ fun ParentPortalSubScreen(
         }
     }
 
-    // 2) Tembel Yükleme (Lazy Loading): Kitaplık canlı dinleyicileri yalnızca Kitaplık sekmesine girilince açılır
-    // ve uygulama ön planda kaldığı sürece FirestoreListenerHub'da sıcak tutulduğu için geri dönünce 0 okuma harcar.
+    // 2) Tembel Yükleme (Lazy Loading): Kitaplık canlı dinleyicileri yalnızca Kitaplık sekmesine girilince açılır.
+    // Okuma geçmişi için 60-150 belge yerine öğrenci başına TEK BELGELİK özet (`student_reading_summaries/{sid}`)
+    // dinlenir (1 okuma); toplamlar ve "Okundu" rozetleri %100 doğru kalırken açılışta son 5 kitap gösterilir.
     DisposableEffect(classRoom?.id, linkedStudentIdsKey, activeTab == ParentPortalTab.READING) {
         val cid = classRoom?.id
         if (!cid.isNullOrBlank() && activeTab == ParentPortalTab.READING) {
             val booksListener = LibraryPersistenceHelper.observeFirestoreBooksSummaryForParent(context, cid) { updated ->
                 classBooks = updated
             }
-            val recordsListener = LibraryPersistenceHelper.observeFirestoreReadingRecordsForStudents(
+            val readingSummaryListener = LibraryPersistenceHelper.observeStudentReadingSummariesForParent(
                 context = context,
                 classId = cid,
                 studentIds = linkedStudentIds
-            ) { updated ->
-                rawReadingRecords = updated
+            ) { summaryMap ->
+                studentReadingSummaries = summaryMap
             }
             val requestsListener = com.example.util.LibraryRequestPersistenceHelper.observeFirestoreRequestsForStudents(
                 context = context,
@@ -572,7 +587,7 @@ fun ParentPortalSubScreen(
             }
             onDispose {
                 booksListener?.remove()
-                recordsListener?.remove()
+                readingSummaryListener?.remove()
                 requestsListener?.remove()
             }
         } else {
@@ -595,10 +610,43 @@ fun ParentPortalSubScreen(
         }
     }
 
-    val studentReadingRecords = remember(rawReadingRecords, activeStudent) {
-        if (activeStudent != null) {
-            rawReadingRecords.filter { it.studentId == activeStudent.id }
-        } else emptyList()
+    val activeStudentReadingSummary = remember(studentReadingSummaries, rawReadingRecords, activeStudent) {
+        val sid = activeStudent?.id ?: return@remember null
+        studentReadingSummaries[sid] ?: run {
+            val fallbackLocal = rawReadingRecords.filter { it.studentId == sid }
+            if (fallbackLocal.isNotEmpty()) {
+                LibraryPersistenceHelper.buildStudentReadingSummary(
+                    studentId = sid,
+                    recordsForStudent = fallbackLocal,
+                    initializedByTeacher = false
+                )
+            } else null
+        }
+    }
+    val activeStudentFullLoadedRecords = remember(fullLoadedReadingRecordsByStudent, activeStudent) {
+        val sid = activeStudent?.id ?: return@remember null
+        fullLoadedReadingRecordsByStudent[sid]
+    }
+    val studentReadingRecords = remember(activeStudentReadingSummary, activeStudentFullLoadedRecords, rawReadingRecords, activeStudent) {
+        val sid = activeStudent?.id ?: return@remember emptyList()
+        when {
+            activeStudentFullLoadedRecords != null -> {
+                LibraryPersistenceHelper.mergeSummaryAndFullReadingRecords(
+                    summary = activeStudentReadingSummary,
+                    fullLoadedRecords = activeStudentFullLoadedRecords
+                )
+            }
+            activeStudentReadingSummary != null -> activeStudentReadingSummary.recentRecords
+            else -> rawReadingRecords
+                .filter { it.studentId == sid }
+                .distinctBy { it.id }
+                .sortedByDescending { maxOf(it.endDate, it.createdAt) }
+                .take(LibraryPersistenceHelper.MAX_RECENT_PARENT_READING_RECORDS)
+        }
+    }
+    val hasMoreOlderReadingRecords = remember(activeStudentReadingSummary, activeStudentFullLoadedRecords, studentReadingRecords) {
+        val totalCount = activeStudentReadingSummary?.totalBooksRead ?: studentReadingRecords.size
+        activeStudentFullLoadedRecords == null && totalCount > studentReadingRecords.size
     }
     val activeStudentLibraryRequests = remember(classLibraryRequests, activeStudent) {
         if (activeStudent != null) {
@@ -886,6 +934,8 @@ fun ParentPortalSubScreen(
                                 todayLessons = todayLessons,
                                 studentSeatDesc = studentSeatDesc,
                                 readingRecords = studentReadingRecords,
+                                totalBooksReadCount = activeStudentReadingSummary?.takeIf { it.initializedByTeacher }?.totalBooksRead
+                                    ?: maxOf(activeStudentReadingSummary?.totalBooksRead ?: 0, studentReadingRecords.distinctBy { it.id }.size),
                                 classBooks = classBooks,
                                 activeTournament = activeTournament,
                                 activeTournamentMatches = if (selectedPortalTournament?.id == activeTournament?.id) tournamentMatches else emptyList(),
@@ -960,6 +1010,33 @@ fun ParentPortalSubScreen(
                                 records = studentReadingRecords,
                                 classBooks = classBooks,
                                 isDarkTheme = isDarkTheme,
+                                readingSummary = activeStudentReadingSummary,
+                                hasMoreOlderRecords = hasMoreOlderReadingRecords,
+                                isLoadingOlderRecords = isLoadingOlderReadingRecords,
+                                olderRecordsError = olderReadingRecordsError,
+                                onLoadOlderRecords = {
+                                    val cid = classRoom?.id.orEmpty()
+                                    val sid = activeStudent.id
+                                    if (cid.isNotBlank() && !isLoadingOlderReadingRecords) {
+                                        dailyQuizSyncScope.launch {
+                                            isLoadingOlderReadingRecords = true
+                                            olderReadingRecordsError = null
+                                            try {
+                                                LibraryPersistenceHelper.fetchAllReadingRecordsForStudentFromCloud(
+                                                    context = context,
+                                                    classId = cid,
+                                                    studentId = sid
+                                                ).onSuccess { fetched ->
+                                                    fullLoadedReadingRecordsByStudent = fullLoadedReadingRecordsByStudent + (sid to fetched)
+                                                }.onFailure {
+                                                    olderReadingRecordsError = "Eski okumalar yüklenemedi. Lütfen tekrar deneyin."
+                                                }
+                                            } finally {
+                                                isLoadingOlderReadingRecords = false
+                                            }
+                                        }
+                                    }
+                                },
                                 classId = classRoom?.id.orEmpty(),
                                 parentName = currentUser.fullName,
                                 parentEmail = currentUser.email,

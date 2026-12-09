@@ -495,6 +495,18 @@ data class ReadingRecord(
     val createdAt: Long = System.currentTimeMillis()
 )
 
+data class StudentReadingSummary(
+    val studentId: String,
+    val totalBooksRead: Int = 0,
+    val totalPagesRead: Int = 0,
+    val totalReadingStars: Int = 0,
+    val readBookIdCounts: Map<String, Int> = emptyMap(),
+    val readBookNameCounts: Map<String, Int> = emptyMap(),
+    val recentRecords: List<ReadingRecord> = emptyList(),
+    val updatedAt: Long = 0L,
+    val initializedByTeacher: Boolean = false
+)
+
 enum class LibraryRequestType {
     START_BOOK,
     FINISH_BOOK

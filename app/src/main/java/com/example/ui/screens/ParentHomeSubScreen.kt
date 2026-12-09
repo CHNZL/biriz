@@ -105,6 +105,7 @@ fun ParentDashboardHomeView(
     todayLessons: List<ScheduleLesson>,
     studentSeatDesc: String,
     readingRecords: List<ReadingRecord>,
+    totalBooksReadCount: Int = readingRecords.size,
     classBooks: List<Book> = emptyList(),
     activeTournament: Tournament?,
     activeTournamentMatches: List<TournamentMatch> = emptyList(),
@@ -529,7 +530,7 @@ fun ParentDashboardHomeView(
                             ParentHeroMetricPill(
                                 emoji = if (currentlyReadingBook != null) "📖" else "📚",
                                 label = "Kitaplık",
-                                value = "${readingRecords.size}",
+                                value = "$totalBooksReadCount",
                                 subLabel = if (currentlyReadingBook != null) "● Okuyor" else "Okunan",
                                 accentColor = if (currentlyReadingBook != null) Color(0xFFFDBA74) else Color(0xFFC4B5FD),
                                 modifier = Modifier.weight(1f),
@@ -1051,12 +1052,12 @@ fun ParentDashboardHomeView(
                     }
                     val readingHighlight = when {
                         currentlyReadingBook != null -> currentlyReadingBook.name
-                        readingRecords.isNotEmpty() -> "${readingRecords.size} Kitap Bitti"
+                        totalBooksReadCount > 0 -> "$totalBooksReadCount Kitap Bitti"
                         else -> "Kitap Seçilmedi"
                     }
                     val readingSub = when {
-                        currentlyReadingBook != null -> "Şu an okunuyor • ${readingRecords.size} tamamlandı"
-                        readingRecords.isNotEmpty() -> "Okuma geçmişini incele"
+                        currentlyReadingBook != null -> "Şu an okunuyor • $totalBooksReadCount tamamlandı"
+                        totalBooksReadCount > 0 -> "Okuma geçmişini incele"
                         else -> "Kitaplıktan kitap isteyebilirsin"
                     }
                     ParentBentoFeatureTile(
