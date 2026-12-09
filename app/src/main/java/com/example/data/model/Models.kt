@@ -58,14 +58,19 @@ data class ClassRoom(
     /**
      * Öğretmenin şu an sistemde gerçekten bağlı olup olmadığını döndürür.
      * Canlı WebSocket aktifken anlık (~0-1 sn) güncellenir; yedek Firestore modunda
-     * 75 sn kalp atışı + 30 sn tolerans (105 sn) penceresini ve arka plan çıkışını kullanır.
+     * 5 dakikalık (300 sn) kalp atışı + 1 dk tolerans (360 sn) penceresini ve arka plan çıkışını kullanır.
      */
     fun isTeacherCurrentlyActive(nowMillis: Long = System.currentTimeMillis()): Boolean {
         return teacherIsOnline &&
             teacherLastActiveMillis != null &&
-            (nowMillis - teacherLastActiveMillis) in -60_000L..105_000L
+            (nowMillis - teacherLastActiveMillis) in -60_000L..PRESENCE_ACTIVE_WINDOW_MS
     }
 }
+
+const val PRESENCE_FALLBACK_HEARTBEAT_INTERVAL_MS: Long = 300_000L
+const val PRESENCE_ONLINE_WRITE_COOLDOWN_MS: Long = 270_000L
+const val PRESENCE_ACTIVE_WINDOW_MS: Long = 360_000L
+const val PRESENCE_BACKGROUND_OFFLINE_DEBOUNCE_MS: Long = 10_000L
 
 data class LinkedParentAccount(
     val email: String,
@@ -80,7 +85,7 @@ data class LinkedParentAccount(
     fun isCurrentlyActive(nowMillis: Long = System.currentTimeMillis()): Boolean {
         return isOnline &&
             lastActiveMillis != null &&
-            (nowMillis - lastActiveMillis) in -60_000L..105_000L
+            (nowMillis - lastActiveMillis) in -60_000L..PRESENCE_ACTIVE_WINDOW_MS
     }
 }
 
@@ -124,8 +129,8 @@ data class Student(
 
     /**
      * Velinin şu an sistemde gerçekten aktif olup olmadığını döndürür.
-     * Veli ekranı açıkken periyodik (60 sn) canlı kalp atışı (heartbeat) gönderir ve
-     * uygulama penceresi alta alındığı / kapatıldığı anda (onPause/onStop) anında parentIsOnline = false yazar.
+     * Canlı WebSocket aktifken anlık güncellenir; yedek Firestore modunda 5 dakikalık (300 sn)
+     * kalp atışı + 1 dk tolerans (360 sn) penceresini ve arka plan çıkışını kullanır.
      */
     fun isParentCurrentlyActive(nowMillis: Long = System.currentTimeMillis()): Boolean {
         if (!isParentLinked) return false
@@ -134,7 +139,7 @@ data class Student(
         val primary = allLinkedParents.firstOrNull()
         val onlineFlag = if (!parentIsOnline) false else (primary?.isOnline ?: parentIsOnline)
         val activeTs = parentLastActiveMillis ?: primary?.lastActiveMillis
-        return onlineFlag && activeTs != null && (nowMillis - activeTs) in -60_000L..105_000L
+        return onlineFlag && activeTs != null && (nowMillis - activeTs) in -60_000L..PRESENCE_ACTIVE_WINDOW_MS
     }
 
     /**
@@ -152,7 +157,7 @@ data class Student(
         if (matched != null) {
             if (matched.isCurrentlyActive(nowMillis)) return true
             if (allLinkedParents.size <= 1 && parentIsOnline && parentLastActiveMillis != null) {
-                return (nowMillis - parentLastActiveMillis) in -60_000L..105_000L
+                return (nowMillis - parentLastActiveMillis) in -60_000L..PRESENCE_ACTIVE_WINDOW_MS
             }
             return false
         }

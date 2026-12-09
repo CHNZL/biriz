@@ -3123,11 +3123,23 @@ class ExampleUnitTest {
     )
     assertFalse(offlineClass.isTeacherCurrentlyActive(now))
 
+    // Timing invariants: 4.5m write cooldown < 5m fallback heartbeat < 6m active window, 10s offline debounce
+    assertEquals(300_000L, com.example.data.model.PRESENCE_FALLBACK_HEARTBEAT_INTERVAL_MS)
+    assertEquals(270_000L, com.example.data.model.PRESENCE_ONLINE_WRITE_COOLDOWN_MS)
+    assertEquals(360_000L, com.example.data.model.PRESENCE_ACTIVE_WINDOW_MS)
+    assertEquals(10_000L, com.example.data.model.PRESENCE_BACKGROUND_OFFLINE_DEBOUNCE_MS)
+
     val staleClass = offlineClass.copy(
       teacherIsOnline = true,
-      teacherLastActiveMillis = now - 120_000L
+      teacherLastActiveMillis = now - 380_000L
     )
     assertFalse(staleClass.isTeacherCurrentlyActive(now))
+
+    val midCycleClass = offlineClass.copy(
+      teacherIsOnline = true,
+      teacherLastActiveMillis = now - 270_000L
+    )
+    assertTrue(midCycleClass.isTeacherCurrentlyActive(now))
 
     val connectedClass = offlineClass.copy(
       teacherIsOnline = true,

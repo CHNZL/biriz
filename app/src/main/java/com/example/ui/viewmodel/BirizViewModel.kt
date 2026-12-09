@@ -41,6 +41,8 @@ import com.example.data.model.LibraryBookRequest
 import com.example.data.model.LibraryRequestStatus
 import com.example.data.model.MessageStatus
 import com.example.data.model.NotificationType
+import com.example.data.model.PRESENCE_BACKGROUND_OFFLINE_DEBOUNCE_MS
+import com.example.data.model.PRESENCE_ONLINE_WRITE_COOLDOWN_MS
 import com.example.data.model.ReadingRecord
 import com.example.data.model.StarRewardRecord
 import com.example.data.model.Student
@@ -293,6 +295,7 @@ class BirizViewModel(
     private var parentPresenceJob: Job? = null
     private var teacherPresenceJob: Job? = null
     private var backgroundListenerPauseJob: Job? = null
+    private var backgroundPresenceOfflineJob: Job? = null
     private var listenersHibernatedInBackground: Boolean = false
     private var lastForegroundPresenceMs: Long = 0L
     private var lastBackgroundPresenceMs: Long = 0L
@@ -1595,6 +1598,9 @@ class BirizViewModel(
     fun onAppForegrounded() {
         val wasInForeground = isAppInForeground
         isAppInForeground = true
+        val cancelledPendingOffline = backgroundPresenceOfflineJob?.isActive == true
+        backgroundPresenceOfflineJob?.cancel()
+        backgroundPresenceOfflineJob = null
         backgroundListenerPauseJob?.cancel()
         backgroundListenerPauseJob = null
         com.example.util.FirestoreListenerHub.onAppForegroundChanged(true)
@@ -1617,10 +1623,13 @@ class BirizViewModel(
         }
         evaluateDueScheduledMessages()
 
-        // WebSocket bağlıysa Firestore'a hiç presence yazması yapma; bağlı değilse WS el sıkışması için 6.5 sn bekle
+        // WebSocket bağlıysa Firestore'a hiç presence yazması yapma; bağlı değilse WS el sıkışması için 6.5 sn bekle.
+        // Kullanıcı 10 sn içinde uygulamaya geri döndüyse çevrimdışı yazması zaten iptal edildiği için
+        // gereksiz Firestore yazması ve tüm velilerde okuma dalgası (fan-out) tetikleme.
         foregroundPresenceFallbackJob?.cancel()
         val activeClassId = resolveActiveClassId()
-        val shouldSyncPresenceWrite = !wasInForeground || (now - lastForegroundPresenceMs > 60_000L)
+        val shouldSyncPresenceWrite = (!wasInForeground && !cancelledPendingOffline) ||
+            (now - lastForegroundPresenceMs >= PRESENCE_ONLINE_WRITE_COOLDOWN_MS)
         if (state.currentRole == UserRole.PARENT) {
             if (shouldSyncPresenceWrite && !PresenceSocketManager.isLiveConnected(activeClassId)) {
                 foregroundPresenceFallbackJob = viewModelScope.launch {
@@ -1682,10 +1691,17 @@ class BirizViewModel(
         if (!wasInForeground && (now - lastBackgroundPresenceMs < 4_000L)) return
         lastBackgroundPresenceMs = now
         val hadFirestorePresenceWrite = wroteFirestorePresenceThisSession
-        wroteFirestorePresenceThisSession = false
-        if (hadFirestorePresenceWrite) {
-            updateParentPresence(isOnline = false)
-            updateTeacherPresence(isOnline = false)
+        if (hadFirestorePresenceWrite && backgroundPresenceOfflineJob?.isActive != true) {
+            // Kısa (10 sn altı) uygulama geçişlerinde ve bildirim çubuğu açılışlarında
+            // gereksiz Firestore offline/online fan-out yazmasını önle.
+            backgroundPresenceOfflineJob = viewModelScope.launch {
+                kotlinx.coroutines.delay(PRESENCE_BACKGROUND_OFFLINE_DEBOUNCE_MS)
+                if (!isAppInForeground && !_uiState.value.isDeleting && !repository.isAccountDeleting && wroteFirestorePresenceThisSession) {
+                    wroteFirestorePresenceThisSession = false
+                    updateParentPresence(isOnline = false)
+                    updateTeacherPresence(isOnline = false)
+                }
+            }
         }
         // Uygulama 3 dakikadan uzun süre arka planda kalırsa tüm canlı Firestore dinleyicilerini uyut
         // (ekran kapalıyken/ağ kopup gelirken sessiz tam yeniden okumaları ve arka plan fan-out'unu sıfırlar).
@@ -1752,11 +1768,14 @@ class BirizViewModel(
             return
         }
         val writeKey = "$classId|$isOnline"
-        if (lastTeacherPresenceWriteKey == writeKey && (nowMillis - lastTeacherPresenceWriteMs) < if (isOnline) 180_000L else 4_000L) {
+        if (lastTeacherPresenceWriteKey == writeKey && (nowMillis - lastTeacherPresenceWriteMs) < if (isOnline) PRESENCE_ONLINE_WRITE_COOLDOWN_MS else 4_000L) {
             return
         }
         lastTeacherPresenceWriteKey = writeKey
         lastTeacherPresenceWriteMs = nowMillis
+        if (isOnline) {
+            lastForegroundPresenceMs = nowMillis
+        }
 
         _uiState.value = state.copy(
             activeClassRoom = activeClass.copy(
@@ -1810,11 +1829,14 @@ class BirizViewModel(
             return
         }
         val writeKey = "$classId|${linkedIds.sorted().joinToString(",")}|$isOnline"
-        if (lastParentPresenceWriteKey == writeKey && (nowMillis - lastParentPresenceWriteMs) < if (isOnline) 180_000L else 4_000L) {
+        if (lastParentPresenceWriteKey == writeKey && (nowMillis - lastParentPresenceWriteMs) < if (isOnline) PRESENCE_ONLINE_WRITE_COOLDOWN_MS else 4_000L) {
             return
         }
         lastParentPresenceWriteKey = writeKey
         lastParentPresenceWriteMs = nowMillis
+        if (isOnline) {
+            lastForegroundPresenceMs = nowMillis
+        }
 
         if (!isOnline) {
             if (parentPresenceJob?.isActive == true) {
