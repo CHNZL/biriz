@@ -130,7 +130,7 @@ object NotificationLifecycleHelper {
         currentUserEmail: String,
         nowMillis: Long = System.currentTimeMillis()
     ): Boolean {
-        if (msg.isPendingScheduled(nowMillis)) return false
+        if (msg.isTeacherClearedNotice() || msg.isPendingScheduled(nowMillis)) return false
         return when {
             viewerIsTeacher -> !msg.isFromTeacher
             viewerIsParent -> {
@@ -158,7 +158,7 @@ object NotificationLifecycleHelper {
         currentUserEmail: String,
         nowMillis: Long = System.currentTimeMillis()
     ): Boolean {
-        if (msg.isDeletedForEveryone || msg.isPendingScheduled(nowMillis)) return false
+        if (msg.isTeacherClearedNotice() || msg.isDeletedForEveryone || msg.isPendingScheduled(nowMillis)) return false
         if (reactorParticipantKey.isBlank()) return false
 
         val ownParticipantKey = ChatFeatureHelper.reactionParticipantKey(
@@ -343,12 +343,38 @@ object NotificationLifecycleHelper {
         }
     }
 
-    private const val MAX_SYNCED_READ_IDS = 400
-    private const val MAX_SYNCED_SEEN_KEYS = 800
-    private const val MAX_SYNCED_MESSAGE_IDS = 400
+    const val MAX_SYNCED_READ_IDS = 40
+    const val MAX_SYNCED_SEEN_KEYS = 60
+    const val MAX_SYNCED_MESSAGE_IDS = 40
+    private const val MAX_SYNCED_UPDATE_IDS = 10
 
     fun effectiveBaselineMs(state: NotificationReadSyncState): Long {
         return maxOf(state.baselineMs, state.readAllBeforeMs)
+    }
+
+    /**
+     * Buluta yazılacak okundu durumunu 4 KB/1 KB Firestore Enterprise faturalandırma eşiğinin
+     * çok altında (<1.5 KB) tutar; uygulama güncelleme bildirimlerinin kapatılma bilgisini korur.
+     */
+    fun compactForCloudStorage(state: NotificationReadSyncState): NotificationReadSyncState {
+        val updateIds = state.readNotificationIds
+            .filter { it.startsWith("app_update_") }
+            .takeLast(MAX_SYNCED_UPDATE_IDS)
+        val regularBudget = (MAX_SYNCED_READ_IDS - updateIds.size).coerceAtLeast(0)
+        val regularIds = state.readNotificationIds
+            .filter { it.isNotBlank() && !it.startsWith("app_update_") }
+            .takeLast(regularBudget)
+        val compactReadIds = LinkedHashSet<String>(updateIds.size + regularIds.size).apply {
+            addAll(updateIds)
+            addAll(regularIds)
+        }
+        return NotificationReadSyncState(
+            readAllBeforeMs = state.readAllBeforeMs,
+            baselineMs = state.baselineMs,
+            readNotificationIds = compactReadIds,
+            seenEventKeys = capPreservingOrder(state.seenEventKeys, emptyList(), MAX_SYNCED_SEEN_KEYS),
+            dismissedMessageIds = capPreservingOrder(state.dismissedMessageIds, emptyList(), MAX_SYNCED_MESSAGE_IDS)
+        )
     }
 
     /**
@@ -358,13 +384,15 @@ object NotificationLifecycleHelper {
         local: NotificationReadSyncState,
         remote: NotificationReadSyncState
     ): NotificationReadSyncState {
-        return NotificationReadSyncState(
+        val mergedReadIds = capPreservingOrder(local.readNotificationIds, remote.readNotificationIds, MAX_SYNCED_READ_IDS * 2)
+        val merged = NotificationReadSyncState(
             readAllBeforeMs = maxOf(local.readAllBeforeMs, remote.readAllBeforeMs),
             baselineMs = maxOf(local.baselineMs, remote.baselineMs),
-            readNotificationIds = capPreservingOrder(local.readNotificationIds, remote.readNotificationIds, MAX_SYNCED_READ_IDS),
+            readNotificationIds = mergedReadIds,
             seenEventKeys = capPreservingOrder(local.seenEventKeys, remote.seenEventKeys, MAX_SYNCED_SEEN_KEYS),
             dismissedMessageIds = capPreservingOrder(local.dismissedMessageIds, remote.dismissedMessageIds, MAX_SYNCED_MESSAGE_IDS)
         )
+        return compactForCloudStorage(merged)
     }
 
     private fun capPreservingOrder(
@@ -423,12 +451,14 @@ object NotificationLifecycleHelper {
         } else {
             emptyList()
         }
-        return NotificationReadSyncState(
-            readAllBeforeMs = state.readAllBeforeMs,
-            baselineMs = state.baselineMs,
-            readNotificationIds = capPreservingOrder(state.readNotificationIds, listOf(notificationId), MAX_SYNCED_READ_IDS),
-            seenEventKeys = capPreservingOrder(state.seenEventKeys, extraSeen, MAX_SYNCED_SEEN_KEYS),
-            dismissedMessageIds = capPreservingOrder(state.dismissedMessageIds, extraDismissedMessageIds, MAX_SYNCED_MESSAGE_IDS)
+        return compactForCloudStorage(
+            NotificationReadSyncState(
+                readAllBeforeMs = state.readAllBeforeMs,
+                baselineMs = state.baselineMs,
+                readNotificationIds = capPreservingOrder(state.readNotificationIds, listOf(notificationId), MAX_SYNCED_READ_IDS * 2),
+                seenEventKeys = capPreservingOrder(state.seenEventKeys, extraSeen, MAX_SYNCED_SEEN_KEYS),
+                dismissedMessageIds = capPreservingOrder(state.dismissedMessageIds, extraDismissedMessageIds, MAX_SYNCED_MESSAGE_IDS)
+            )
         )
     }
 
@@ -441,16 +471,41 @@ object NotificationLifecycleHelper {
     ): NotificationReadSyncState {
         val maxNotifTs = currentNotifications.maxOfOrNull { it.timestamp } ?: 0L
         val cutoffMs = maxOf(nowMillis, state.readAllBeforeMs, maxNotifTs)
-        val notifIds = currentNotifications.map { it.id }
-        val notifEventKeys = currentNotifications.mapNotNull { notif ->
-            if (notif.id.startsWith("notif_")) notif.id.removePrefix("notif_").takeIf { it.isNotBlank() } else null
+        // readAllBeforeMs (cutoffMs) zaman damgalı tüm normal bildirimleri zaten bastırır;
+        // yalnızca güncelleme bildirimleri ve zaman damgasız/özel kimlikler listede tutulur.
+        val retainedReadIds = LinkedHashSet<String>().apply {
+            state.readNotificationIds.forEach { id ->
+                if (id.startsWith("app_update_")) add(id)
+            }
+            currentNotifications.forEach { notif ->
+                if (isUpdateNotification(notif) || notif.timestamp <= 0L || notif.timestamp > cutoffMs) {
+                    if (notif.id.isNotBlank()) add(notif.id)
+                }
+            }
         }
-        return NotificationReadSyncState(
-            readAllBeforeMs = cutoffMs,
-            baselineMs = maxOf(state.baselineMs, cutoffMs),
-            readNotificationIds = capPreservingOrder(state.readNotificationIds, notifIds, MAX_SYNCED_READ_IDS),
-            seenEventKeys = capPreservingOrder(state.seenEventKeys, notifEventKeys + currentSeenEventKeys, MAX_SYNCED_SEEN_KEYS),
-            dismissedMessageIds = capPreservingOrder(state.dismissedMessageIds, currentUnreadMessageIds, MAX_SYNCED_MESSAGE_IDS)
+        val nonTimestampedEventKeys = currentNotifications.mapNotNull { notif ->
+            if (notif.id.startsWith("notif_") && (notif.timestamp <= 0L || notif.timestamp > cutoffMs)) {
+                notif.id.removePrefix("notif_").takeIf { it.isNotBlank() }
+            } else {
+                null
+            }
+        }
+        return compactForCloudStorage(
+            NotificationReadSyncState(
+                readAllBeforeMs = cutoffMs,
+                baselineMs = maxOf(state.baselineMs, cutoffMs),
+                readNotificationIds = retainedReadIds,
+                seenEventKeys = capPreservingOrder(
+                    state.seenEventKeys,
+                    nonTimestampedEventKeys + currentSeenEventKeys,
+                    MAX_SYNCED_SEEN_KEYS
+                ),
+                dismissedMessageIds = capPreservingOrder(
+                    emptyList(),
+                    currentUnreadMessageIds.toList().takeLast(15),
+                    MAX_SYNCED_MESSAGE_IDS
+                )
+            )
         )
     }
 
@@ -459,8 +514,10 @@ object NotificationLifecycleHelper {
         messageIds: Collection<String>
     ): NotificationReadSyncState {
         if (messageIds.isEmpty()) return state
-        return state.copy(
-            dismissedMessageIds = capPreservingOrder(state.dismissedMessageIds, messageIds, MAX_SYNCED_MESSAGE_IDS)
+        return compactForCloudStorage(
+            state.copy(
+                dismissedMessageIds = capPreservingOrder(state.dismissedMessageIds, messageIds, MAX_SYNCED_MESSAGE_IDS)
+            )
         )
     }
 }

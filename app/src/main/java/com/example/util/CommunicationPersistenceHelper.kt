@@ -14,6 +14,7 @@ import com.example.data.model.NotificationType
 import com.example.data.model.PollOption
 import com.example.data.model.Student
 import com.google.firebase.FirebaseApp
+import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
@@ -53,8 +54,12 @@ object CommunicationPersistenceHelper {
         java.util.Collections.synchronizedSet(mutableSetOf())
     private val notificationReadSyncDebounceJobs = ConcurrentHashMap<String, Job>()
     private val lastSyncedNotificationReadState = ConcurrentHashMap<String, NotificationReadSyncState>()
-    private const val NOTIFICATION_READ_SYNC_DEBOUNCE_MS = 1_200L
+    private const val NOTIFICATION_READ_SYNC_DEBOUNCE_MS = 2_500L
     private const val LIVE_CHAT_WINDOW_LIMIT = 120L
+    const val LIVE_PARENT_CHAT_WINDOW_LIMIT = 40L
+    const val EXPIRED_CHAT_CLEANUP_INTERVAL_MS = 6L * 60L * 60_000L
+    private const val KEY_EXPIRED_CHAT_CLEANUP_AT_PREFIX = "expired_chat_cleanup_at_"
+    private const val PARENT_CHAT_ORDER_INDEX_SCOPE = "messages_student_ts_idx"
 
     private fun getFirestore(context: Context): FirebaseFirestore? {
         return try {
@@ -600,7 +605,10 @@ object CommunicationPersistenceHelper {
                         .addSnapshotListener { snapshot, error ->
                             if (error != null || snapshot == null) {
                                 if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
-                                    FirestoreQuotaGuard.recordQuotaExceeded("announcements:$classId")
+                                    FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "announcements:$classId")
+                                }
+                                if (error != null) {
+                                    FirestoreListenerHub.reportUpstreamError("announcements:$classId", error)
                                 }
                                 return@addSnapshotListener
                             }
@@ -765,6 +773,7 @@ object CommunicationPersistenceHelper {
                     "deliveredAt" to deliveredMessage.deliveredAt,
                     "readAt" to deliveredMessage.readAt,
                     "scheduledFor" to deliveredMessage.scheduledFor,
+                    "expireAt" to Timestamp(Date(deliveredMessage.expiresAtMillis())),
                     "json" to json,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -840,6 +849,7 @@ object CommunicationPersistenceHelper {
                             "deliveredAt" to deliveredMessage.deliveredAt,
                             "readAt" to deliveredMessage.readAt,
                             "scheduledFor" to deliveredMessage.scheduledFor,
+                            "expireAt" to Timestamp(Date(deliveredMessage.expiresAtMillis())),
                             "json" to json,
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
@@ -891,6 +901,7 @@ object CommunicationPersistenceHelper {
                             "status" to MessageStatus.READ.name,
                             "deliveredAt" to readMsg.deliveredAt,
                             "readAt" to readMsg.readAt,
+                            "expireAt" to Timestamp(Date(readMsg.expiresAtMillis())),
                             "json" to serializeChatMessageJson(readMsg).toString(),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
@@ -1047,9 +1058,12 @@ object CommunicationPersistenceHelper {
                         .addSnapshotListener { snapshot, error ->
                             if (error != null || snapshot == null) {
                                 if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
-                                    FirestoreQuotaGuard.recordQuotaExceeded("messages:$classId")
+                                    FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "messages:$classId")
                                 }
-                                if (error != null) Log.e(TAG, "Chat messages snapshot error", error)
+                                if (error != null) {
+                                    Log.e(TAG, "Chat messages snapshot error", error)
+                                    FirestoreListenerHub.reportUpstreamError("messages:$classId", error)
+                                }
                                 return@addSnapshotListener
                             }
                             try {
@@ -1079,11 +1093,16 @@ object CommunicationPersistenceHelper {
                                         return@addSnapshotListener
                                     }
                                 }
-                                list.sortBy { it.timestamp }
-                                if (!isFromCache || list.isNotEmpty()) {
-                                    saveChatMessagesLocal(appCtx, classId, list)
+                                val activeList = filterNonExpiredChatMessages(list)
+                                activeList.sortedBy { it.timestamp }.let { sortedActive ->
+                                    if (!isFromCache || sortedActive.isNotEmpty()) {
+                                        saveChatMessagesLocal(appCtx, classId, sortedActive)
+                                    }
+                                    if (!isFromCache && !isLocalParentRole) {
+                                        purgeExpiredChatMessagesForTeacher(appCtx, classId, list)
+                                    }
+                                    dispatch(sortedActive)
                                 }
-                                dispatch(list)
                             } catch (e: Exception) {
                                 Log.e(TAG, "Failed parsing chat messages snapshot", e)
                             }
@@ -1097,15 +1116,246 @@ object CommunicationPersistenceHelper {
         )
     }
 
+    fun filterNonExpiredChatMessages(
+        messages: List<ChatMessage>,
+        nowMillis: Long = System.currentTimeMillis()
+    ): List<ChatMessage> {
+        return messages.filterNot { it.isExpired24h(nowMillis) }
+    }
+
+    fun shouldRunExpiredChatCleanup(
+        lastRunAtMs: Long,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (lastRunAtMs <= 0L) return true
+        return (nowMs - lastRunAtMs) >= EXPIRED_CHAT_CLEANUP_INTERVAL_MS
+    }
+
+    fun buildTeacherClearedSystemMessage(
+        classId: String,
+        student: Student,
+        teacherName: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): ChatMessage {
+        val resolvedParentName = student.parentName?.takeIf { it.isNotBlank() }
+            ?: student.allLinkedParents.firstOrNull()?.name?.takeIf { it.isNotBlank() }
+            ?: "Veli"
+        return ChatMessage(
+            id = ChatMessage.buildTeacherClearedNoticeId(student.id),
+            classId = classId,
+            studentId = student.id,
+            studentNumber = student.studentNumber,
+            studentName = student.fullName,
+            parentName = resolvedParentName,
+            parentEmail = "",
+            isFromTeacher = true,
+            senderName = teacherName.ifBlank { "Sınıf Öğretmeni" },
+            text = ChatMessage.TEACHER_CLEARED_NOTICE_TEXT,
+            timestamp = nowMs,
+            status = MessageStatus.READ,
+            deliveredAt = nowMs,
+            readAt = nowMs
+        )
+    }
+
     /**
-     * Veli rolü için yalnızca kendi bağlı öğrencilerine ait sohbet mesajlarını gerçek zamanlı dinler.
-     * Tek alanlı yerleşik studentId indeksiyle tüm sınıfın 250 mesajını okumak ve diğer velilerin
-     * mesajlarında gereksiz fan-out okuma tüketmek yerine yalnızca kendi çocuğunun mesajlarını dinler.
+     * 24 saati dolmuş mesajları öğretmen cihazından 6 saatte en fazla 1 kez Firestore'dan kalıcı olarak siler.
+     * Ek okuma maliyeti üretmeden halihazırda öğretmen akışına düşen süresi dolmuş belgeleri temizler.
+     */
+    fun purgeExpiredChatMessagesForTeacher(
+        context: Context,
+        classId: String,
+        observedMessages: List<ChatMessage>
+    ) {
+        if (classId.isBlank() || classId == "default") return
+        val appCtx = context.applicationContext ?: context
+        val isLocalParentRole = appCtx
+            .getSharedPreferences("biriz_app_settings", Context.MODE_PRIVATE)
+            .getString("key_saved_role", "")
+            ?.equals(com.example.data.model.UserRole.PARENT.code, ignoreCase = true) == true
+        if (isLocalParentRole) return
+
+        val now = System.currentTimeMillis()
+        val expiredIds = observedMessages
+            .filter { it.id.isNotBlank() && it.isExpired24h(now) }
+            .map { it.id }
+            .distinct()
+        if (expiredIds.isEmpty()) return
+
+        val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val lastRunAt = prefs.getLong("$KEY_EXPIRED_CHAT_CLEANUP_AT_PREFIX$classId", 0L)
+        if (!shouldRunExpiredChatCleanup(lastRunAt, now)) return
+
+        val db = getFirestore(appCtx) ?: return
+        prefs.edit().putLong("$KEY_EXPIRED_CHAT_CLEANUP_AT_PREFIX$classId", now).apply()
+
+        syncScope.launch {
+            try {
+                val colRef = db.collection("classrooms").document(classId).collection("messages")
+                expiredIds.chunked(400).forEach { chunk ->
+                    val batch = db.batch()
+                    chunk.forEach { msgId -> batch.delete(colRef.document(msgId)) }
+                    batch.commit().await()
+                }
+            } catch (e: Exception) {
+                if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                    FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "messages_expire_cleanup:$classId")
+                }
+                Log.w(TAG, "Expired chat cleanup skipped/failed: ${e.message}")
+            }
+        }
+    }
+
+    /**
+     * Öğretmenin seçtiği velilerin veya tüm sınıfın mesajlarını Firestore'dan KALICI olarak siler.
+     * Silinen her sohbet için velinin görebileceği tek bir 24 saatlik sistem bilgi notu yazar:
+     * "Bu sohbetin mesaj geçmişi öğretmeniniz tarafından temizlendi."
+     */
+    fun permanentlyClearChatsByTeacher(
+        context: Context,
+        classId: String,
+        targetStudentIds: Set<String>,
+        clearAll: Boolean,
+        currentMessages: List<ChatMessage>,
+        students: List<Student>,
+        teacherName: String,
+        onComplete: (deletedCount: Int, affectedStudents: Int) -> Unit = { _, _ -> },
+        onFailure: (Exception) -> Unit = {}
+    ) {
+        if (classId.isBlank() || classId == "default") {
+            onFailure(IllegalStateException("Aktif sınıf bulunamadı"))
+            return
+        }
+        val appCtx = context.applicationContext ?: context
+        val db = getFirestore(appCtx)
+        if (db == null) {
+            onFailure(IllegalStateException("Firestore bağlantısı kurulamadı"))
+            return
+        }
+
+        val cleanTargetIds = targetStudentIds.map { it.trim() }.filter { it.isNotBlank() }.toSet()
+        if (!clearAll && cleanTargetIds.isEmpty()) {
+            onComplete(0, 0)
+            return
+        }
+
+        syncScope.launch {
+            try {
+                val colRef = db.collection("classrooms").document(classId).collection("messages")
+                val docIdsToDelete = linkedSetOf<String>()
+                val affectedStudentIds = linkedSetOf<String>()
+
+                // 1. Bellekteki bilinen mesajları topla
+                currentMessages.forEach { msg ->
+                    val matches = clearAll || msg.studentId in cleanTargetIds
+                    if (matches && msg.id.isNotBlank()) {
+                        docIdsToDelete.add(msg.id)
+                        if (!msg.isTeacherClearedNotice() && msg.studentId.isNotBlank()) {
+                            affectedStudentIds.add(msg.studentId)
+                        }
+                    }
+                }
+
+                // 2. Buluttaki (pencere dışında kalmış eski) belgeleri de yakala
+                try {
+                    if (clearAll) {
+                        val snap = colRef.limit(500).get().await()
+                        snap.documents.forEach { doc ->
+                            docIdsToDelete.add(doc.id)
+                            val sid = doc.getString("studentId")?.trim().orEmpty()
+                            if (sid.isNotBlank() && !doc.id.startsWith(ChatMessage.SYSTEM_CLEARED_ID_PREFIX)) {
+                                affectedStudentIds.add(sid)
+                            }
+                        }
+                    } else {
+                        cleanTargetIds.toList().chunked(10).forEach { idChunk ->
+                            val snap = colRef.whereIn("studentId", idChunk).get().await()
+                            snap.documents.forEach { doc ->
+                                docIdsToDelete.add(doc.id)
+                                val sid = doc.getString("studentId")?.trim().orEmpty()
+                                if (sid.isNotBlank() && !doc.id.startsWith(ChatMessage.SYSTEM_CLEARED_ID_PREFIX)) {
+                                    affectedStudentIds.add(sid)
+                                }
+                            }
+                        }
+                    }
+                } catch (e: Exception) {
+                    if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                        FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "messages_bulk_clear:$classId")
+                    }
+                    Log.w(TAG, "Cloud scan during bulk clear partial/fallback: ${e.message}")
+                }
+
+                // Hedeflenen öğrencilerde hiç mesaj yoksa bile kullanıcı açıkça seçtiyse bilgi notunu bırakma (sadece silinenlere yaz)
+                val now = System.currentTimeMillis()
+                val studentsById = students.associateBy { it.id }
+                val noticeDocs = affectedStudentIds.mapNotNull { sid ->
+                    val student = studentsById[sid] ?: return@mapNotNull null
+                    buildTeacherClearedSystemMessage(
+                        classId = classId,
+                        student = student,
+                        teacherName = teacherName,
+                        nowMs = now
+                    )
+                }
+                val noticeIds = noticeDocs.map { it.id }.toSet()
+                val actualDeleteIds = docIdsToDelete.filterNot { it in noticeIds }
+
+                // 3. Eski mesajları 400'lü batch halinde Firestore'dan kalıcı sil
+                actualDeleteIds.chunked(400).forEach { chunk ->
+                    val batch = db.batch()
+                    chunk.forEach { docId -> batch.delete(colRef.document(docId)) }
+                    batch.commit().await()
+                }
+
+                // 4. Etkilenen her öğrenci için tek 1 sistem bilgi notu yaz (24 saat TTL'li)
+                noticeDocs.chunked(400).forEach { chunk ->
+                    val batch = db.batch()
+                    chunk.forEach { notice ->
+                        val data = hashMapOf<String, Any?>(
+                            "id" to notice.id,
+                            "classId" to classId,
+                            "studentId" to notice.studentId,
+                            "parentEmail" to "",
+                            "isFromTeacher" to true,
+                            "timestamp" to notice.timestamp,
+                            "status" to MessageStatus.READ.name,
+                            "deliveredAt" to notice.timestamp,
+                            "readAt" to notice.timestamp,
+                            "scheduledFor" to null,
+                            "expireAt" to Timestamp(Date(notice.expiresAtMillis())),
+                            "isSystemClearedNotice" to true,
+                            "json" to serializeChatMessageJson(notice).toString(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                        batch.set(colRef.document(notice.id), data)
+                    }
+                    batch.commit().await()
+                }
+
+                ClassActivityPulseHelper.markActivity(appCtx, classId, ActivityPulseDomain.MESSAGES)
+                onComplete(actualDeleteIds.size, affectedStudentIds.size)
+            } catch (e: Exception) {
+                if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                    FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "messages_bulk_clear:$classId")
+                }
+                Log.e(TAG, "Failed to permanently clear chats by teacher", e)
+                onFailure(e)
+            }
+        }
+    }
+
+    /**
+     * Veli rolü için yalnızca kendi bağlı öğrencilerine ait SON 40 sohbet mesajını gerçek zamanlı dinler.
+     * - Bileşik indeks (studentId + timestamp DESC) mevcutsa sunucu tarafında doğrudan `.limit(40)` uygular.
+     * - Firestore Enterprise ortamında indeks henüz tanımlanmamışsa hata vermez; otomatik 12 saatlik backoff ile
+     *   indekssiz `whereIn("studentId")` sorgusuna geçerek son 40 (ve 24 saat içindeki) mesajı kesintisiz sunar.
      */
     fun observeFirestoreChatMessagesForStudents(
         context: Context,
         classId: String,
         studentIds: Collection<String>,
+        limitCount: Long = LIVE_PARENT_CHAT_WINDOW_LIMIT,
         onUpdate: (List<ChatMessage>) -> Unit
     ): ListenerRegistration? {
         if (classId.isBlank() || classId == "default") return null
@@ -1116,46 +1366,213 @@ object CommunicationPersistenceHelper {
         }
         val db = getFirestore(context) ?: return null
         val appCtx = context.applicationContext ?: context
-        val scopedKey = "messages_students:$classId:${cleanIds.joinToString(",")}"
+        val safeLimit = limitCount.coerceIn(10L, LIVE_CHAT_WINDOW_LIMIT)
+        val scopedKey = "messages_students:$classId:${cleanIds.joinToString(",")}:$safeLimit"
         val scopedSet = cleanIds.toSet()
+
         return FirestoreListenerHub.subscribe(
             key = scopedKey,
             keepAliveMs = FirestoreListenerHub.DEFAULT_SCREEN_KEEP_ALIVE_MS,
             createUpstream = { dispatch ->
-                try {
-                    db.collection("classrooms").document(classId)
-                        .collection("messages")
-                        .whereIn("studentId", cleanIds)
-                        .addSnapshotListener { snapshot, error ->
-                            if (error != null || snapshot == null) {
-                                if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
-                                    FirestoreQuotaGuard.recordQuotaExceeded(scopedKey)
-                                }
-                                if (error != null) Log.e(TAG, "Scoped chat messages snapshot error", error)
-                                return@addSnapshotListener
-                            }
-                            try {
-                                val scopedList = snapshot.documents
-                                    .mapNotNull { parseChatMessageDocument(it) }
-                                    .distinctBy { it.id }
-                                    .sortedBy { it.timestamp }
-                                val mergedLocal = (
-                                    loadChatMessages(appCtx, classId, emptyList(), allowDefaultFallback = false)
-                                        .filterNot { it.studentId in scopedSet } + scopedList
-                                    ).distinctBy { it.id }.sortedBy { it.timestamp }
-                                saveChatMessagesLocal(appCtx, classId, mergedLocal)
-                                dispatch(scopedList)
-                            } catch (e: Exception) {
-                                Log.e(TAG, "Failed parsing scoped chat messages snapshot", e)
+                var activeReg: ListenerRegistration? = null
+                var disposed = false
+
+                fun handleSnapshot(snapshot: com.google.firebase.firestore.QuerySnapshot) {
+                    try {
+                        val allParsed = snapshot.documents
+                            .mapNotNull { parseChatMessageDocument(it) }
+                            .distinctBy { it.id }
+                        val activeScoped = filterNonExpiredChatMessages(allParsed)
+                            .sortedByDescending { it.timestamp }
+                            .take(safeLimit.toInt())
+                            .sortedBy { it.timestamp }
+                        val isFromCache = snapshot.metadata.isFromCache
+                        if (isFromCache && activeScoped.isEmpty()) {
+                            val cachedScoped = filterNonExpiredChatMessages(
+                                loadChatMessages(appCtx, classId, emptyList(), allowDefaultFallback = false)
+                                    .filter { it.studentId in scopedSet }
+                            ).sortedByDescending { it.timestamp }
+                                .take(safeLimit.toInt())
+                                .sortedBy { it.timestamp }
+                            if (cachedScoped.isNotEmpty()) {
+                                dispatch(cachedScoped)
+                                return
                             }
                         }
-                } catch (e: Exception) {
-                    Log.e(TAG, "Failed to register scoped chat messages snapshot listener", e)
-                    null
+                        val mergedLocal = filterNonExpiredChatMessages(
+                            (loadChatMessages(appCtx, classId, emptyList(), allowDefaultFallback = false)
+                                .filterNot { it.studentId in scopedSet } + activeScoped)
+                                .distinctBy { it.id }
+                        ).sortedBy { it.timestamp }
+                        if (!isFromCache || activeScoped.isNotEmpty()) {
+                            saveChatMessagesLocal(appCtx, classId, mergedLocal)
+                        }
+                        dispatch(activeScoped)
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Failed parsing scoped chat messages snapshot", e)
+                    }
+                }
+
+                fun attachUnorderedFallback() {
+                    if (disposed) return
+                    activeReg?.remove()
+                    activeReg = try {
+                        db.collection("classrooms").document(classId)
+                            .collection("messages")
+                            .whereIn("studentId", cleanIds)
+                            .addSnapshotListener { snapshot, error ->
+                                if (error != null || snapshot == null) {
+                                    if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
+                                        FirestoreQuotaGuard.recordQuotaExceeded(appCtx, scopedKey)
+                                    }
+                                    if (error != null) {
+                                        Log.e(TAG, "Fallback scoped chat messages snapshot error", error)
+                                        FirestoreListenerHub.reportUpstreamError(scopedKey, error)
+                                    }
+                                    return@addSnapshotListener
+                                }
+                                handleSnapshot(snapshot)
+                            }
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Failed to register fallback scoped chat listener", e)
+                        null
+                    }
+                }
+
+                val skipOrderedIndex = FirestoreQuotaGuard.shouldSkipCollectionGroupQuery(
+                    appCtx,
+                    PARENT_CHAT_ORDER_INDEX_SCOPE
+                )
+                if (skipOrderedIndex) {
+                    attachUnorderedFallback()
+                } else {
+                    activeReg = try {
+                        db.collection("classrooms").document(classId)
+                            .collection("messages")
+                            .whereIn("studentId", cleanIds)
+                            .orderBy("timestamp", Query.Direction.DESCENDING)
+                            .limit(safeLimit)
+                            .addSnapshotListener { snapshot, error ->
+                                if (error != null || snapshot == null) {
+                                    if (FirestoreQuotaGuard.isMissingIndexError(error)) {
+                                        FirestoreQuotaGuard.recordMissingCollectionGroupIndex(
+                                            appCtx,
+                                            PARENT_CHAT_ORDER_INDEX_SCOPE
+                                        )
+                                        Log.i(TAG, "messages(studentId, timestamp) composite index not yet present; switching seamlessly to fallback listener")
+                                        attachUnorderedFallback()
+                                        return@addSnapshotListener
+                                    }
+                                    if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
+                                        FirestoreQuotaGuard.recordQuotaExceeded(appCtx, scopedKey)
+                                    }
+                                    if (error != null) {
+                                        Log.e(TAG, "Scoped chat messages snapshot error", error)
+                                        FirestoreListenerHub.reportUpstreamError(scopedKey, error)
+                                    }
+                                    return@addSnapshotListener
+                                }
+                                handleSnapshot(snapshot)
+                            }
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Failed to register ordered scoped chat listener", e)
+                        attachUnorderedFallback()
+                        activeReg
+                    }
+                }
+
+                ListenerRegistration {
+                    disposed = true
+                    activeReg?.remove()
+                    activeReg = null
                 }
             },
             onUpdate = onUpdate
         )
+    }
+
+    /**
+     * Veli "Eski mesajları yükle" butonuna bastığında yalnızca isteğe bağlı tek seferlik sorguyla
+     * 24 saat penceresi içindeki daha eski mesajları getirir (sayfa boyutu: 40).
+     */
+    fun loadOlderChatMessagesForStudents(
+        context: Context,
+        classId: String,
+        studentIds: Collection<String>,
+        beforeTimestamp: Long,
+        pageSize: Long = LIVE_PARENT_CHAT_WINDOW_LIMIT,
+        onResult: (olderMessages: List<ChatMessage>, hasMore: Boolean) -> Unit
+    ) {
+        if (classId.isBlank() || classId == "default" || beforeTimestamp <= 0L) {
+            onResult(emptyList(), false)
+            return
+        }
+        val cleanIds = studentIds.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(10)
+        if (cleanIds.isEmpty()) {
+            onResult(emptyList(), false)
+            return
+        }
+        val appCtx = context.applicationContext ?: context
+        val db = getFirestore(appCtx)
+        if (db == null) {
+            onResult(emptyList(), false)
+            return
+        }
+        val safePageSize = pageSize.coerceIn(10L, 60L)
+        syncScope.launch {
+            try {
+                val colRef = db.collection("classrooms").document(classId).collection("messages")
+                val skipOrderedIndex = FirestoreQuotaGuard.shouldSkipCollectionGroupQuery(
+                    appCtx,
+                    PARENT_CHAT_ORDER_INDEX_SCOPE
+                )
+                val fetched: List<ChatMessage> = if (!skipOrderedIndex) {
+                    try {
+                        val snap = colRef
+                            .whereIn("studentId", cleanIds)
+                            .orderBy("timestamp", Query.Direction.DESCENDING)
+                            .startAfter(beforeTimestamp)
+                            .limit(safePageSize + 1)
+                            .get()
+                            .await()
+                        snap.documents.mapNotNull { parseChatMessageDocument(it) }
+                    } catch (e: Exception) {
+                        if (FirestoreQuotaGuard.isMissingIndexError(e)) {
+                            FirestoreQuotaGuard.recordMissingCollectionGroupIndex(
+                                appCtx,
+                                PARENT_CHAT_ORDER_INDEX_SCOPE
+                            )
+                            val snap = colRef.whereIn("studentId", cleanIds).get().await()
+                            snap.documents
+                                .mapNotNull { parseChatMessageDocument(it) }
+                                .filter { it.timestamp < beforeTimestamp }
+                                .sortedByDescending { it.timestamp }
+                        } else {
+                            throw e
+                        }
+                    }
+                } else {
+                    val snap = colRef.whereIn("studentId", cleanIds).get().await()
+                    snap.documents
+                        .mapNotNull { parseChatMessageDocument(it) }
+                        .filter { it.timestamp < beforeTimestamp }
+                        .sortedByDescending { it.timestamp }
+                }
+
+                val nonExpired = filterNonExpiredChatMessages(fetched)
+                    .distinctBy { it.id }
+                    .sortedByDescending { it.timestamp }
+                val hasMore = nonExpired.size > safePageSize
+                val page = nonExpired.take(safePageSize.toInt()).sortedBy { it.timestamp }
+                onResult(page, hasMore)
+            } catch (e: Exception) {
+                if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                    FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "messages_load_older:$classId")
+                }
+                Log.w(TAG, "loadOlderChatMessagesForStudents failed: ${e.message}")
+                onResult(emptyList(), false)
+            }
+        }
     }
 
     /**
@@ -1426,12 +1843,13 @@ object CommunicationPersistenceHelper {
     }
 
     private fun buildNotificationReadSyncPayload(state: NotificationReadSyncState): Map<String, Any> {
+        val compact = NotificationLifecycleHelper.compactForCloudStorage(state)
         return mapOf(
-            "readAllBeforeMs" to state.readAllBeforeMs,
-            "baselineMs" to state.baselineMs,
-            "readNotificationIds" to state.readNotificationIds.toList(),
-            "seenEventKeys" to state.seenEventKeys.toList(),
-            "dismissedMessageIds" to state.dismissedMessageIds.toList(),
+            "readAllBeforeMs" to compact.readAllBeforeMs,
+            "baselineMs" to compact.baselineMs,
+            "readNotificationIds" to compact.readNotificationIds.toList(),
+            "seenEventKeys" to compact.seenEventKeys.toList(),
+            "dismissedMessageIds" to compact.dismissedMessageIds.toList(),
             "updatedAt" to FieldValue.serverTimestamp()
         )
     }
@@ -1443,47 +1861,61 @@ object CommunicationPersistenceHelper {
         state: NotificationReadSyncState
     ) {
         val safeViewer = viewerDocKey.ifBlank { "default" }
-        saveNotificationReadSyncStateLocal(context, classId, safeViewer, state)
+        val compactState = NotificationLifecycleHelper.compactForCloudStorage(state)
+        saveNotificationReadSyncStateLocal(context, classId, safeViewer, compactState)
         if (classId.isBlank() || classId == "default") return
         val syncKey = "$classId|$safeViewer"
-        if (lastSyncedNotificationReadState[syncKey] == state) return
+        if (lastSyncedNotificationReadState[syncKey] == compactState) return
         val db = getFirestore(context) ?: return
         val appCtx = context.applicationContext ?: context
 
-        // Ardışık hızlı bildirim tıklamalarında çakışan Firestore transaction fırtınasını önle
+        // Ardışık hızlı bildirim tıklamalarında çakışan Firestore yazma fırtınasını önle
         notificationReadSyncDebounceJobs[syncKey]?.cancel()
         notificationReadSyncDebounceJobs[syncKey] = syncScope.launch {
             delay(NOTIFICATION_READ_SYNC_DEBOUNCE_MS)
             if (FirestoreQuotaGuard.isForegroundCoolingDown()) return@launch
-            if (lastSyncedNotificationReadState[syncKey] == state) return@launch
+            val knownRemote = lastSyncedNotificationReadState[syncKey]
+            if (knownRemote == compactState) return@launch
             val docRef = db.collection("classrooms").document(classId)
                 .collection("notification_read_state").document(safeViewer)
             try {
-                val finalMerged = db.runTransaction { tx ->
-                    val existingSnap = tx.get(docRef)
-                    val remote = if (existingSnap.exists()) {
-                        parseNotificationReadSyncDoc(existingSnap.data)
-                    } else {
-                        NotificationReadSyncState()
+                val finalMerged = if (knownRemote != null) {
+                    val merged = NotificationLifecycleHelper.mergeReadSyncState(compactState, knownRemote)
+                    val knownWasCompact = knownRemote == NotificationLifecycleHelper.compactForCloudStorage(knownRemote)
+                    if (merged == knownRemote && knownWasCompact) {
+                        return@launch
                     }
-                    val merged = NotificationLifecycleHelper.mergeReadSyncState(state, remote)
-                    if (existingSnap.exists() && merged == remote) {
-                        return@runTransaction merged
-                    }
-                    tx.set(docRef, buildNotificationReadSyncPayload(merged), SetOptions.merge())
+                    // Canlı dinleyici güncel uzak durumu zaten sağladığı için ek transaction okuması yapma
+                    docRef.set(buildNotificationReadSyncPayload(merged), SetOptions.merge()).await()
                     merged
-                }.await()
+                } else {
+                    db.runTransaction { tx ->
+                        val existingSnap = tx.get(docRef)
+                        val remote = if (existingSnap.exists()) {
+                            parseNotificationReadSyncDoc(existingSnap.data)
+                        } else {
+                            NotificationReadSyncState()
+                        }
+                        val merged = NotificationLifecycleHelper.mergeReadSyncState(compactState, remote)
+                        val remoteWasCompact = remote == NotificationLifecycleHelper.compactForCloudStorage(remote)
+                        if (existingSnap.exists() && merged == remote && remoteWasCompact) {
+                            return@runTransaction merged
+                        }
+                        tx.set(docRef, buildNotificationReadSyncPayload(merged), SetOptions.merge())
+                        merged
+                    }.await()
+                }
                 lastSyncedNotificationReadState[syncKey] = finalMerged
                 saveNotificationReadSyncStateLocal(appCtx, classId, safeViewer, finalMerged)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
-                    FirestoreQuotaGuard.recordQuotaExceeded("Communication.updateNotificationReadSyncState")
+                    FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "Communication.updateNotificationReadSyncState")
                     return@launch
                 }
                 // Çevrimdışıysa Firestore yerel kuyruğuna yazarak yeniden bağlantıda eşitlenmesini sağla
                 try {
-                    docRef.set(buildNotificationReadSyncPayload(state), SetOptions.merge())
+                    docRef.set(buildNotificationReadSyncPayload(compactState), SetOptions.merge())
                 } catch (fallbackErr: Exception) {
                     Log.w(TAG, "Failed to update notification read sync state in Firestore", fallbackErr)
                 }
@@ -1541,8 +1973,9 @@ object CommunicationPersistenceHelper {
                         .addSnapshotListener { snapshot, error ->
                             if (error != null) {
                                 if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
-                                    FirestoreQuotaGuard.recordQuotaExceeded(hubKey)
+                                    FirestoreQuotaGuard.recordQuotaExceeded(appCtx, hubKey)
                                 }
+                                FirestoreListenerHub.reportUpstreamError(hubKey, error)
                                 return@addSnapshotListener
                             }
                             if (snapshot == null) return@addSnapshotListener

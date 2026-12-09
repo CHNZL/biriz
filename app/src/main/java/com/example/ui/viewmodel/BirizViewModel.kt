@@ -209,6 +209,8 @@ data class BirizUiState(
     // İletişim, Duyurular ve Mesajlaşma Durumu
     val announcements: List<Announcement> = emptyList(),
     val chatMessages: List<ChatMessage> = emptyList(),
+    val isLoadingOlderChatMessages: Boolean = false,
+    val hasMoreOlderChatMessages: Boolean = false,
     val notifications: List<BirizNotification> = emptyList(),
     val activeChatStudentId: String? = null,
     val isNotificationCenterOpen: Boolean = false,
@@ -670,7 +672,8 @@ class BirizViewModel(
                             token = token,
                             role = roleStr,
                             email = emailStr,
-                            studentIds = linkedIds
+                            studentIds = linkedIds,
+                            context = ctx
                         )
                     }
                 }
@@ -1180,6 +1183,9 @@ class BirizViewModel(
         }
     }
 
+    private var parentLoadedOlderMessages: List<ChatMessage> = emptyList()
+    private var parentOlderMessagesExhausted: Boolean = false
+
     private fun filterMessagesForCurrentViewer(
         messages: List<ChatMessage>,
         state: BirizUiState = _uiState.value,
@@ -1194,7 +1200,8 @@ class BirizViewModel(
             viewerIsParent = viewerIsParent,
             currentParentEmail = state.currentUser.email,
             clearTimestamps = clearMap,
-            linkedParentStudentIds = if (viewerIsParent) state.linkedParentStudentIds else null
+            linkedParentStudentIds = if (viewerIsParent) state.linkedParentStudentIds else null,
+            enforceRetention24h = true
         )
     }
 
@@ -1600,6 +1607,7 @@ class BirizViewModel(
             if (fgClassId.isNotBlank() && fgClassId != "default") {
                 viewModelScope.launch {
                     LibraryRequestPersistenceHelper.syncPendingAndRecoverIfNeeded(ctx, fgClassId, force = false)
+                    StarRewardPersistenceHelper.flushPendingSyncToFirestore(ctx, fgClassId, force = false)
                 }
             }
         }
@@ -2525,13 +2533,16 @@ class BirizViewModel(
             // ve diğer velilerin mesajlarındaki fan-out okumalarını tüketmez).
             communicationMessagesListener?.remove()
             communicationMessagesListener = null
+            parentLoadedOlderMessages = emptyList()
+            parentOlderMessagesExhausted = false
             observedChatListenerScopeKey = desiredScopedKey
             communicationMessagesListener = when {
                 currentRoleForSync == UserRole.PARENT && parentScopedIds.isNotEmpty() -> {
                     CommunicationPersistenceHelper.observeFirestoreChatMessagesForStudents(
                         context = ctx,
                         classId = classId,
-                        studentIds = parentScopedIds
+                        studentIds = parentScopedIds,
+                        limitCount = CommunicationPersistenceHelper.LIVE_PARENT_CHAT_WINDOW_LIMIT
                     ) { cloudMessages ->
                         handleIncomingChatMessagesSnapshot(classId, cloudMessages)
                     }
@@ -2554,10 +2565,14 @@ class BirizViewModel(
             starsNotificationListener?.remove()
             observedStarsListenerScopeKey = desiredScopedKey
             starsNotificationListener = if (currentRoleForSync == UserRole.PARENT && parentScopedIds.isNotEmpty()) {
-                // Veli rolü: açılışta yalnızca kendi çocuğunun yıldızlarını dinle (~10-20 belge)
-                StarRewardPersistenceHelper.observeFirestoreStarsForStudents(ctx, classId, parentScopedIds) { scopedStars ->
+                // Veli rolü: açılışta tüm stars koleksiyonu yerine öğrenci başına TEK BELGELİK özeti dinler (1 okuma)
+                StarRewardPersistenceHelper.observeStudentStarSummariesForParent(ctx, classId, parentScopedIds) { summaryMap ->
                     val scopedSet = parentScopedIds.toSet()
-                    latestStars = (latestStars.filterNot { it.studentId in scopedSet } + scopedStars)
+                    val recentScopedStars = summaryMap.values
+                        .flatMap { it.recentStars }
+                        .distinctBy { it.id }
+                        .sortedByDescending { it.timestamp }
+                    latestStars = (latestStars.filterNot { it.studentId in scopedSet } + recentScopedStars)
                         .distinctBy { it.id }
                         .sortedByDescending { it.timestamp }
                     hasCloudStars = true
@@ -2584,6 +2599,16 @@ class BirizViewModel(
         // - Tüm okuma kayıtları yalnızca Akıllı Tahta bağlıyken veya Kitaplık sayfası açıldığında dinlenir.
         // - Veli istekleri rozeti ve aktif turnuva kanalı hafif limitli olarak açık kalır.
         if (currentRoleForSync != UserRole.PARENT) {
+            if (classChanged) {
+                viewModelScope.launch(Dispatchers.IO) {
+                    com.example.util.ClassActivityPulseHelper.ensureInitializedForTeacher(ctx, classId)
+                    StarRewardPersistenceHelper.ensureClassStarsSummaryBootstrappedForTeacher(
+                        context = ctx,
+                        classId = classId,
+                        knownStudentIds = repository.students.value.map { it.id }
+                    )
+                }
+            }
             if (classChanged || libraryBooksNotificationListener == null) {
                 libraryBooksNotificationListener?.remove()
                 libraryBooksNotificationListener = LibraryPersistenceHelper.observeFirestoreBooksSummaryForParent(ctx, classId) { cloudBooks ->
@@ -3460,15 +3485,30 @@ class BirizViewModel(
                 local.status == MessageStatus.SENT &&
                 (now - local.timestamp) in -5_000L..12_000L
         }
-        val mergedMessages = (cloudMessages + pendingLocalMessages)
-            .distinctBy { it.id }
-            .sortedBy { it.timestamp }
+        val activeLoadedOlder = CommunicationPersistenceHelper.filterNonExpiredChatMessages(
+            parentLoadedOlderMessages,
+            now
+        )
+        parentLoadedOlderMessages = activeLoadedOlder
+        val mergedMessages = CommunicationPersistenceHelper.filterNonExpiredChatMessages(
+            (cloudMessages + activeLoadedOlder + pendingLocalMessages)
+                .distinctBy { it.id }
+                .sortedBy { it.timestamp },
+            now
+        )
 
         rawChatMessages = mergedMessages
         knownMessageIds.addAll(mergedMessages.map { it.id })
 
         val viewerIsTeacher = state.currentRole == UserRole.TEACHER
         val viewerIsParent = state.currentRole == UserRole.PARENT
+        if (viewerIsParent) {
+            val mayHaveMore = !parentOlderMessagesExhausted &&
+                cloudMessages.size >= CommunicationPersistenceHelper.LIVE_PARENT_CHAT_WINDOW_LIMIT.toInt()
+            if (_uiState.value.hasMoreOlderChatMessages != mayHaveMore) {
+                _uiState.value = _uiState.value.copy(hasMoreOlderChatMessages = mayHaveMore)
+            }
+        }
         if (!viewerIsTeacher && !viewerIsParent) {
             _uiState.value = state.copy(chatMessages = emptyList())
             return
@@ -4067,6 +4107,174 @@ class BirizViewModel(
                 CommunicationPersistenceHelper.saveNotifications(ctx, classId, updatedNotifs, currentViewerKey(state))
             }
             ChatNotificationHelper.cancelMessageNotification(ctx, studentId)
+        }
+    }
+
+    /**
+     * Veli sohbet ekranında "Eski mesajları yükle" butonuna basıldığında yalnızca isteğe bağlı olarak
+     * 24 saat penceresindeki bir önceki 40 mesajı tek seferlik sorguyla getirir.
+     */
+    fun loadOlderParentChatMessages() {
+        val state = _uiState.value
+        if (state.currentRole != UserRole.PARENT || state.isLoadingOlderChatMessages) return
+        val ctx = appContext ?: return
+        val classId = resolveActiveClassId()
+        val scopedIds = state.linkedParentStudentIds.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (classId.isBlank() || classId == "default" || scopedIds.isEmpty()) return
+
+        val oldestTs = rawChatMessages
+            .filter { it.studentId in scopedIds && !it.isTeacherClearedNotice() }
+            .minOfOrNull { it.timestamp } ?: 0L
+        if (oldestTs <= 0L) {
+            parentOlderMessagesExhausted = true
+            _uiState.value = state.copy(hasMoreOlderChatMessages = false, isLoadingOlderChatMessages = false)
+            return
+        }
+
+        _uiState.value = state.copy(isLoadingOlderChatMessages = true)
+        CommunicationPersistenceHelper.loadOlderChatMessagesForStudents(
+            context = ctx,
+            classId = classId,
+            studentIds = scopedIds,
+            beforeTimestamp = oldestTs,
+            pageSize = CommunicationPersistenceHelper.LIVE_PARENT_CHAT_WINDOW_LIMIT
+        ) { olderPage, hasMore ->
+            viewModelScope.launch {
+                val now = System.currentTimeMillis()
+                if (olderPage.isNotEmpty()) {
+                    parentLoadedOlderMessages = CommunicationPersistenceHelper.filterNonExpiredChatMessages(
+                        (parentLoadedOlderMessages + olderPage).distinctBy { it.id },
+                        now
+                    )
+                    rawChatMessages = CommunicationPersistenceHelper.filterNonExpiredChatMessages(
+                        (rawChatMessages + olderPage).distinctBy { it.id }.sortedBy { it.timestamp },
+                        now
+                    )
+                    CommunicationPersistenceHelper.saveChatMessagesLocal(ctx, classId, rawChatMessages)
+                }
+                parentOlderMessagesExhausted = !hasMore || olderPage.isEmpty()
+                val cur = _uiState.value
+                _uiState.value = cur.copy(
+                    chatMessages = filterMessagesForCurrentViewer(rawChatMessages, cur),
+                    isLoadingOlderChatMessages = false,
+                    hasMoreOlderChatMessages = !parentOlderMessagesExhausted,
+                    snackbarMessage = if (olderPage.isEmpty()) {
+                        "24 saat içinde gösterilecek daha eski mesaj bulunmuyor"
+                    } else {
+                        "${olderPage.size} eski mesaj yüklendi"
+                    }
+                )
+            }
+        }
+    }
+
+    /**
+     * Öğretmenin seçtiği velilerin veya tüm sınıfın mesajlarını Firestore'dan KALICI olarak siler.
+     * Silinen sohbetlerde velilere "Bu sohbetin mesaj geçmişi öğretmeniniz tarafından temizlendi."
+     * bilgisi anında gösterilir (24 saat sonra otomatik kaybolur).
+     */
+    fun permanentlyClearChatsByTeacher(
+        targetStudentIds: Set<String> = emptySet(),
+        clearAll: Boolean = false
+    ) {
+        val state = _uiState.value
+        if (state.currentRole != UserRole.TEACHER) return
+        val classId = resolveActiveClassId()
+        if (classId.isBlank() || classId == "default") return
+
+        val cleanTargets = targetStudentIds.map { it.trim() }.filter { it.isNotBlank() }.toSet()
+        if (!clearAll && cleanTargets.isEmpty()) return
+
+        val students = repository.students.value
+        val studentsById = students.associateBy { it.id }
+        val now = System.currentTimeMillis()
+        val teacherName = state.currentUser.fullName.ifBlank {
+            state.activeClassRoom?.teacherName?.ifBlank { "Sınıf Öğretmeni" } ?: "Sınıf Öğretmeni"
+        }
+
+        val snapshotBeforeClear = rawChatMessages
+        val affectedStudentIds = linkedSetOf<String>()
+        var localDeletedCount = 0
+        val remainingRaw = mutableListOf<ChatMessage>()
+        snapshotBeforeClear.forEach { msg ->
+            val matches = clearAll || msg.studentId in cleanTargets
+            if (matches) {
+                if (!msg.isTeacherClearedNotice()) {
+                    localDeletedCount++
+                    if (msg.studentId.isNotBlank()) affectedStudentIds.add(msg.studentId)
+                }
+            } else {
+                remainingRaw.add(msg)
+            }
+        }
+
+        val noticeMessages = affectedStudentIds.mapNotNull { sid ->
+            val student = studentsById[sid] ?: return@mapNotNull null
+            CommunicationPersistenceHelper.buildTeacherClearedSystemMessage(
+                classId = classId,
+                student = student,
+                teacherName = teacherName,
+                nowMs = now
+            )
+        }
+
+        val updatedRaw = (remainingRaw + noticeMessages)
+            .distinctBy { it.id }
+            .sortedBy { it.timestamp }
+        rawChatMessages = updatedRaw
+
+        // Öğretmenin kendi eski clearTimestamps'ı yeni sistem notunu gizlemesin
+        val updatedNotifs = affectedStudentIds.fold(state.notifications) { acc, sid ->
+            NotificationLifecycleHelper.removeMessageNotificationsForStudent(acc, sid)
+        }
+        val notifsChanged = updatedNotifs.size != state.notifications.size
+        val visibleAfter = filterMessagesForCurrentViewer(updatedRaw, state)
+
+        _uiState.value = state.copy(
+            chatMessages = visibleAfter,
+            notifications = updatedNotifs,
+            snackbarMessage = when {
+                clearAll && affectedStudentIds.isNotEmpty() ->
+                    "Tüm sınıf mesajları kalıcı olarak temizlendi (${affectedStudentIds.size} sohbet) 🧹"
+                affectedStudentIds.isNotEmpty() ->
+                    "${affectedStudentIds.size} veli sohbeti kalıcı olarak temizlendi ($localDeletedCount mesaj) 🧹"
+                else ->
+                    "Seçilen sohbetlerde silinecek mesaj bulunmadı"
+            }
+        )
+
+        appContext?.let { ctx ->
+            CommunicationPersistenceHelper.saveChatMessagesLocal(ctx, classId, updatedRaw)
+            if (notifsChanged) {
+                CommunicationPersistenceHelper.saveNotifications(ctx, classId, updatedNotifs, currentViewerKey(state))
+            }
+            affectedStudentIds.forEach { sid -> ChatNotificationHelper.cancelMessageNotification(ctx, sid) }
+
+            CommunicationPersistenceHelper.permanentlyClearChatsByTeacher(
+                context = ctx,
+                classId = classId,
+                targetStudentIds = cleanTargets,
+                clearAll = clearAll,
+                currentMessages = snapshotBeforeClear,
+                students = students,
+                teacherName = teacherName,
+                onComplete = { cloudDeletedCount, cloudAffectedCount ->
+                    if (cloudDeletedCount > localDeletedCount && cloudAffectedCount > 0) {
+                        viewModelScope.launch {
+                            _uiState.value = _uiState.value.copy(
+                                snackbarMessage = "Buluttan toplam $cloudDeletedCount mesaj kalıcı olarak temizlendi 🧹"
+                            )
+                        }
+                    }
+                },
+                onFailure = { err ->
+                    viewModelScope.launch {
+                        _uiState.value = _uiState.value.copy(
+                            snackbarMessage = "Bulut temizleme tamamlanamadı: ${err.localizedMessage ?: "Bağlantı hatası"}"
+                        )
+                    }
+                }
+            )
         }
     }
 

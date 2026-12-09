@@ -408,11 +408,15 @@ object DailyQuizPersistenceHelper {
             }
             is FirestoreAuthRestHelper.RestFetchResult.Error -> {
                 Log.w(TAG, "REST quiz fetch error (${restRes.httpCode}): ${restRes.detail}")
-                if (FirestoreQuotaGuard.isQuotaHttpCode(restRes.httpCode)) {
-                    FirestoreQuotaGuard.recordQuotaExceeded("DailyQuiz.refreshQuizzesREST")
+                if (FirestoreQuotaGuard.isQuotaRestError(restRes.httpCode, restRes.detail)) {
+                    FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "DailyQuiz.refreshQuizzesREST")
                     return@withContext Result.failure(IllegalStateException(FirestoreQuotaGuard.QUOTA_USER_MESSAGE))
                 }
             }
+        }
+
+        if (FirestoreQuotaGuard.isForegroundCoolingDown()) {
+            return@withContext Result.failure(IllegalStateException(FirestoreQuotaGuard.QUOTA_USER_MESSAGE))
         }
 
         // 2) Yedek: Firestore SDK Source.SERVER (sınırlı son pencere)
@@ -434,7 +438,7 @@ object DailyQuizPersistenceHelper {
             }
         } catch (e: Exception) {
             if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
-                FirestoreQuotaGuard.recordQuotaExceeded("DailyQuiz.refreshQuizzesSDK")
+                FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "DailyQuiz.refreshQuizzesSDK")
                 return@withContext Result.failure(IllegalStateException(FirestoreQuotaGuard.QUOTA_USER_MESSAGE))
             }
             Log.w(TAG, "SDK server quiz fetch error: ${e.message}")
@@ -475,9 +479,14 @@ object DailyQuizPersistenceHelper {
                     .limit(LIVE_QUIZZES_WINDOW_LIMIT)
                     .addSnapshotListener { snapshot, error ->
                         if (error != null || snapshot == null) {
-                            if (error != null && FirestoreQuotaGuard.isQuotaExceededError(error)) {
-                                FirestoreQuotaGuard.recordQuotaExceeded("DailyQuiz.observeQuizzes")
-                                return@addSnapshotListener
+                            if (error != null) {
+                                if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
+                                    FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "DailyQuiz.observeQuizzes")
+                                }
+                                FirestoreListenerHub.reportUpstreamError("daily_quizzes:$classId", error)
+                                if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
+                                    return@addSnapshotListener
+                                }
                             }
                             Log.w(TAG, "Quiz snapshot hatası ($classId): ${error?.message}")
                             if (FirestoreListenerHub.isInForeground() && !FirestoreQuotaGuard.isForegroundCoolingDown()) {
@@ -548,8 +557,11 @@ object DailyQuizPersistenceHelper {
                     .limit(LIVE_HOME_QUIZZES_WINDOW_LIMIT)
                     .addSnapshotListener { snapshot, error ->
                         if (error != null || snapshot == null) {
-                            if (error != null && FirestoreQuotaGuard.isQuotaExceededError(error)) {
-                                FirestoreQuotaGuard.recordQuotaExceeded("DailyQuiz.observeHomeQuizzes")
+                            if (error != null) {
+                                if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
+                                    FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "DailyQuiz.observeHomeQuizzes")
+                                }
+                                FirestoreListenerHub.reportUpstreamError("daily_quizzes_home:$classId", error)
                             }
                             return@addSnapshotListener
                         }
@@ -804,11 +816,15 @@ object DailyQuizPersistenceHelper {
             }
             is FirestoreAuthRestHelper.RestFetchResult.Error -> {
                 Log.w(TAG, "REST submissions fetch error (${restRes.httpCode}): ${restRes.detail}")
-                if (FirestoreQuotaGuard.isQuotaHttpCode(restRes.httpCode)) {
-                    FirestoreQuotaGuard.recordQuotaExceeded("DailyQuiz.refreshSubmissionsREST")
+                if (FirestoreQuotaGuard.isQuotaRestError(restRes.httpCode, restRes.detail)) {
+                    FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "DailyQuiz.refreshSubmissionsREST")
                     return@withContext Result.failure(IllegalStateException(FirestoreQuotaGuard.QUOTA_USER_MESSAGE))
                 }
             }
+        }
+
+        if (FirestoreQuotaGuard.isForegroundCoolingDown()) {
+            return@withContext Result.failure(IllegalStateException(FirestoreQuotaGuard.QUOTA_USER_MESSAGE))
         }
 
         try {
@@ -831,7 +847,7 @@ object DailyQuizPersistenceHelper {
             }
         } catch (e: Exception) {
             if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
-                FirestoreQuotaGuard.recordQuotaExceeded("DailyQuiz.refreshSubmissionsSDK")
+                FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "DailyQuiz.refreshSubmissionsSDK")
                 return@withContext Result.failure(IllegalStateException(FirestoreQuotaGuard.QUOTA_USER_MESSAGE))
             }
             Log.w(TAG, "SDK server submissions fetch error: ${e.message}")
@@ -872,9 +888,14 @@ object DailyQuizPersistenceHelper {
                     .limit(LIVE_SUBMISSIONS_WINDOW_LIMIT)
                     .addSnapshotListener { snapshot, error ->
                         if (error != null || snapshot == null) {
-                            if (error != null && FirestoreQuotaGuard.isQuotaExceededError(error)) {
-                                FirestoreQuotaGuard.recordQuotaExceeded("DailyQuiz.observeSubmissions")
-                                return@addSnapshotListener
+                            if (error != null) {
+                                if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
+                                    FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "DailyQuiz.observeSubmissions")
+                                }
+                                FirestoreListenerHub.reportUpstreamError("daily_quiz_submissions:$classId", error)
+                                if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
+                                    return@addSnapshotListener
+                                }
                             }
                             Log.w(TAG, "Quiz çözümleri snapshot hatası ($classId): ${error?.message}")
                             if (FirestoreListenerHub.isInForeground() && !FirestoreQuotaGuard.isForegroundCoolingDown()) {
@@ -945,8 +966,11 @@ object DailyQuizPersistenceHelper {
                     .limit(LIVE_HOME_SUBMISSIONS_WINDOW_LIMIT)
                     .addSnapshotListener { snapshot, error ->
                         if (error != null || snapshot == null) {
-                            if (error != null && FirestoreQuotaGuard.isQuotaExceededError(error)) {
-                                FirestoreQuotaGuard.recordQuotaExceeded("DailyQuiz.observeHomeSubmissions")
+                            if (error != null) {
+                                if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
+                                    FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "DailyQuiz.observeHomeSubmissions")
+                                }
+                                FirestoreListenerHub.reportUpstreamError(homeKey, error)
                             }
                             return@addSnapshotListener
                         }
@@ -1033,7 +1057,7 @@ object DailyQuizPersistenceHelper {
             }
         } catch (e: Exception) {
             if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
-                FirestoreQuotaGuard.recordQuotaExceeded("DailyQuiz.refreshScopedSubmissionsSDK")
+                FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "DailyQuiz.refreshScopedSubmissionsSDK")
                 return@withContext Result.failure(IllegalStateException(FirestoreQuotaGuard.QUOTA_USER_MESSAGE))
             }
             Log.w(TAG, "SDK scoped submissions fetch error: ${e.message}")
@@ -1082,9 +1106,11 @@ object DailyQuizPersistenceHelper {
                     .whereIn("studentId", cleanIds)
                     .addSnapshotListener { snapshot, error ->
                         if (error != null || snapshot == null) {
-                            if (error != null && FirestoreQuotaGuard.isQuotaExceededError(error)) {
-                                FirestoreQuotaGuard.recordQuotaExceeded("DailyQuiz.observeScopedSubmissions")
-                                return@addSnapshotListener
+                            if (error != null) {
+                                if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
+                                    FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "DailyQuiz.observeScopedSubmissions")
+                                }
+                                FirestoreListenerHub.reportUpstreamError(scopedKey, error)
                             }
                             Log.w(TAG, "Scoped quiz çözümleri snapshot hatası ($classId): ${error?.message}")
                             return@addSnapshotListener

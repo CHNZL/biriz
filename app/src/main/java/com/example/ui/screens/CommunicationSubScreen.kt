@@ -215,7 +215,8 @@ fun CommunicationSubScreen(
     onActiveChatStudentChange: (String?) -> Unit = {},
     onDeleteMessagesForMe: (Set<String>) -> Unit = {},
     onDeleteMessagesForEveryone: (Set<String>) -> Unit = {},
-    onClearChatHistoryForMe: (String, String) -> Unit = { _, _ -> }
+    onClearChatHistoryForMe: (String, String) -> Unit = { _, _ -> },
+    onPermanentlyClearChats: (Set<String>, Boolean) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
 
@@ -270,6 +271,7 @@ fun CommunicationSubScreen(
     // Modal Durumları
     var isCreateOrEditDialogOpen by remember { mutableStateOf(false) }
     var isBulkMessageDialogOpen by remember { mutableStateOf(false) }
+    var isBulkClearChatsDialogOpen by remember { mutableStateOf(false) }
     var editingAnnouncement by remember { mutableStateOf<Announcement?>(null) }
     var reportAnnouncement by remember { mutableStateOf<Announcement?>(null) }
     var announcementToDelete by remember { mutableStateOf<Announcement?>(null) }
@@ -365,6 +367,9 @@ fun CommunicationSubScreen(
                     onDeleteMessagesForEveryone = onDeleteMessagesForEveryone,
                     onClearChatHistoryForMe = {
                         onClearChatHistoryForMe(chatStudent.id, chatParent.email)
+                    },
+                    onPermanentlyClearThisChat = {
+                        onPermanentlyClearChats(setOf(chatStudent.id), false)
                     }
                 )
             } else if (activeTab == 0) {
@@ -408,6 +413,7 @@ fun CommunicationSubScreen(
                     isDarkTheme = isDarkTheme,
                     fontOffset = fontOffset,
                     onOpenBulkMessage = { isBulkMessageDialogOpen = true },
+                    onOpenBulkClearChats = { isBulkClearChatsDialogOpen = true },
                     onSelectParentChat = { student, parentAccount ->
                         selectedChatTarget = Pair(student, parentAccount)
                         onActiveChatStudentChange(student.id)
@@ -479,6 +485,24 @@ fun CommunicationSubScreen(
             students = students,
             isDarkTheme = isDarkTheme,
             onDismiss = { reportAnnouncement = null }
+        )
+    }
+
+    // 2.5 Öğretmen Çoklu / Toplu Kalıcı Mesaj Temizleme Modalı
+    if (isBulkClearChatsDialogOpen) {
+        TeacherBulkClearChatsDialog(
+            students = students,
+            chatMessages = chatMessages,
+            isDarkTheme = isDarkTheme,
+            onDismiss = { isBulkClearChatsDialogOpen = false },
+            onConfirmClearSelected = { selectedIds ->
+                isBulkClearChatsDialogOpen = false
+                onPermanentlyClearChats(selectedIds, false)
+            },
+            onConfirmClearAll = {
+                isBulkClearChatsDialogOpen = false
+                onPermanentlyClearChats(emptySet(), true)
+            }
         )
     }
 
@@ -2204,6 +2228,7 @@ private fun ParentMessagesListView(
     isDarkTheme: Boolean,
     fontOffset: Int,
     onOpenBulkMessage: () -> Unit = {},
+    onOpenBulkClearChats: () -> Unit = {},
     onSelectParentChat: (Student, LinkedParentAccount) -> Unit
 ) {
     var searchQuery by remember { mutableStateOf("") }
@@ -2397,9 +2422,63 @@ private fun ParentMessagesListView(
                         }
                     }
                 }
+
+                // Çoklu / Toplu Kalıcı Mesaj Temizleme Butonu
+                Surface(
+                    onClick = onOpenBulkClearChats,
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (isDarkTheme) Color(0x33EF4444) else Color(0xFFFEF2F2),
+                    border = BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .heightIn(min = 52.dp)
+                        .testTag("btn_open_bulk_clear_chats")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.DeleteSweep,
+                            contentDescription = "Mesajları Temizle",
+                            tint = Color(0xFFEF4444),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Temizle",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFEF4444),
+                            maxLines = 1
+                        )
+                    }
+                }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // 24 Saat Otomatik Silinme Bilgilendirme Şeridi
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = if (isDarkTheme) Color(0x2838BDF8) else Color(0xFFEFF6FF),
+                border = BorderStroke(
+                    0.8.dp,
+                    if (isDarkTheme) Color(0x5538BDF8) else Color(0xFFBFDBFE)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("banner_teacher_chat_24h_policy")
+            ) {
+                Text(
+                    text = "⏱️ Gizlilik ve hız için tüm veli mesajları 24 saat sonra otomatik olarak silinir. İsterseniz 'Temizle' ile seçili veya tüm sohbetleri anında kalıcı olarak temizleyebilirsiniz.",
+                    fontSize = 10.5.sp,
+                    lineHeight = 14.5.sp,
+                    color = if (isDarkTheme) Color(0xFFBAE6FD) else Color(0xFF1E3A8A),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
 
             // Filtre Sekmeleri (Tümü / Okunmamış / Bağlı Veliler / Bağlı Olmayan)
             Row(
@@ -3661,7 +3740,8 @@ private fun OneOnOneChatView(
     onSimulateParentReply: (String) -> Unit,
     onDeleteMessagesForMe: (Set<String>) -> Unit = {},
     onDeleteMessagesForEveryone: (Set<String>) -> Unit = {},
-    onClearChatHistoryForMe: () -> Unit = {}
+    onClearChatHistoryForMe: () -> Unit = {},
+    onPermanentlyClearThisChat: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -4114,19 +4194,21 @@ private fun OneOnOneChatView(
             contentPadding = PaddingValues(vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Şifreleme ve Güvenlik Bilgi Kartı
+            // Şifreleme ve 24 Saat Otomatik Silinme Bilgi Kartı
             item {
                 Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
                         color = if (isDarkTheme) Color(0x401E293B) else Color(0x90FFFBEB),
-                        modifier = Modifier.padding(vertical = 4.dp)
+                        modifier = Modifier
+                            .padding(vertical = 4.dp)
+                            .testTag("banner_teacher_thread_24h_policy")
                     ) {
                         Text(
-                            text = "🔒 Bu görüşme yalnızca sınıf öğretmeni ve veli (${parentAccount.email}) arasında senkronize edilir. Yanıtlamak için sağa kaydırın; tepki ve bilgi için basılı tutun.",
+                            text = "⏱️ Bu görüşme yalnızca sınıf öğretmeni ve veli (${parentAccount.email}) arasındadır. Mesajlar 24 saat sonra otomatik olarak silinir. Yanıtlamak için sağa kaydırın; tepki ve bilgi için basılı tutun.",
                             fontSize = 10.sp,
                             color = if (isDarkTheme) BirizDarkTextMuted else Color(0xFF92400E),
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                             textAlign = TextAlign.Center
                         )
                     }
@@ -4189,36 +4271,61 @@ private fun OneOnOneChatView(
                         Spacer(modifier = Modifier.height(6.dp))
                     }
 
-                    WhatsAppChatBubble(
-                        message = msg,
-                        isMe = msg.isFromTeacher,
-                        isDarkTheme = isDarkTheme,
-                        fontOffset = fontOffset,
-                        isSelected = msg.id in selectedMessageIds,
-                        isHighlighted = highlightedMessageId == msg.id,
-                        isSelectionMode = isSelectionMode,
-                        showEmailInHeader = true,
-                        fallbackIncomingSenderName = parentAccount.name,
-                        onClick = {
-                            if (isSelectionMode) {
-                                toggleSelection(msg.id)
+                    if (msg.isTeacherClearedNotice()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isDarkTheme) Color(0x33F59E0B) else Color(0xFFFEF3C7),
+                                border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.45f)),
+                                modifier = Modifier.testTag("teacher_cleared_notice_pill")
+                            ) {
+                                Text(
+                                    text = "🧹 Bu sohbetin mesaj geçmişi tarafınızdan kalıcı olarak temizlendi • ${CommunicationPersistenceHelper.formatTime(msg.timestamp)}",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFF92400E),
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
                             }
-                        },
-                        onLongClick = {
-                            if (isSelectionMode) {
-                                toggleSelection(msg.id)
-                            } else {
-                                actionMenuMessage = msg
-                            }
-                        },
-                        onSwipeReply = {
-                            replyingToMessage = msg
-                        },
-                        onQuotedMessageClick = scrollToQuotedMessage,
-                        onReactionBadgeClick = {
-                            reactionDetailsMessage = msg
                         }
-                    )
+                    } else {
+                        WhatsAppChatBubble(
+                            message = msg,
+                            isMe = msg.isFromTeacher,
+                            isDarkTheme = isDarkTheme,
+                            fontOffset = fontOffset,
+                            isSelected = msg.id in selectedMessageIds,
+                            isHighlighted = highlightedMessageId == msg.id,
+                            isSelectionMode = isSelectionMode,
+                            showEmailInHeader = true,
+                            fallbackIncomingSenderName = parentAccount.name,
+                            onClick = {
+                                if (isSelectionMode) {
+                                    toggleSelection(msg.id)
+                                }
+                            },
+                            onLongClick = {
+                                if (isSelectionMode) {
+                                    toggleSelection(msg.id)
+                                } else {
+                                    actionMenuMessage = msg
+                                }
+                            },
+                            onSwipeReply = {
+                                replyingToMessage = msg
+                            },
+                            onQuotedMessageClick = scrollToQuotedMessage,
+                            onReactionBadgeClick = {
+                                reactionDetailsMessage = msg
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -4423,33 +4530,335 @@ private fun OneOnOneChatView(
     if (showClearHistoryDialog) {
         AlertDialog(
             onDismissRequest = { showClearHistoryDialog = false },
+            containerColor = if (isDarkTheme) BirizDarkSurfaceGlass else Color.White,
             title = { Text("Sohbet Geçmişini Temizle", fontWeight = FontWeight.Bold) },
             text = {
-                Text(
-                    text = "Bu veliyle olan sohbet geçmişiniz yalnızca sizin öğretmen hesabınızdan temizlenecektir. Velinin sohbet geçmişi silinmez ve yeni gelecek mesajlar görünmeye devam eder.",
-                    fontSize = 13.sp,
-                    lineHeight = 18.sp
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showClearHistoryDialog = false
-                        selectedMessageIds = emptySet()
-                        isSelectionMode = false
-                        onClearChatHistoryForMe()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444)),
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Text("Benden Temizle", color = Color.White, fontWeight = FontWeight.Bold)
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Bu sohbeti nasıl temizlemek istersiniz?",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Button(
+                        onClick = {
+                            showClearHistoryDialog = false
+                            selectedMessageIds = emptySet()
+                            isSelectionMode = false
+                            onPermanentlyClearThisChat()
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444)),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("btn_permanently_clear_single_chat")
+                    ) {
+                        Text("Kalıcı Temizle (Veliye Bildir)", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                    Text(
+                        text = "Mesajlar veritabanından kalıcı olarak silinir ve veliye 'Bu sohbetin mesaj geçmişi öğretmeniniz tarafından temizlendi.' bilgisi gösterilir.",
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp,
+                        color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            showClearHistoryDialog = false
+                            selectedMessageIds = emptySet()
+                            isSelectionMode = false
+                            onClearChatHistoryForMe()
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Yalnızca Benden Gizle", fontWeight = FontWeight.SemiBold)
+                    }
                 }
             },
+            confirmButton = {},
             dismissButton = {
                 TextButton(onClick = { showClearHistoryDialog = false }) { Text("Vazgeç") }
             }
         )
     }
+}
+
+/**
+ * Öğretmenin seçtiği velilerin veya tüm sınıfın mesaj içeriklerini tek tuşla kalıcı olarak temizlemesini sağlar.
+ */
+@Composable
+private fun TeacherBulkClearChatsDialog(
+    students: List<Student>,
+    chatMessages: List<ChatMessage>,
+    isDarkTheme: Boolean,
+    onDismiss: () -> Unit,
+    onConfirmClearSelected: (Set<String>) -> Unit,
+    onConfirmClearAll: () -> Unit
+) {
+    val realMessagesByStudent = remember(chatMessages) {
+        chatMessages
+            .filterNot { it.isTeacherClearedNotice() }
+            .groupBy { it.studentId }
+    }
+    val totalRealMessages = remember(realMessagesByStudent) {
+        realMessagesByStudent.values.sumOf { it.size }
+    }
+    val sortedStudents = remember(students, realMessagesByStudent) {
+        students.sortedWith(
+            compareByDescending<Student> { realMessagesByStudent[it.id]?.size ?: 0 }
+                .thenBy { it.studentNumber.toIntOrNull() ?: Int.MAX_VALUE }
+                .thenBy { it.fullName }
+        )
+    }
+    val studentsWithMessages = remember(sortedStudents, realMessagesByStudent) {
+        sortedStudents.filter { (realMessagesByStudent[it.id]?.size ?: 0) > 0 }
+    }
+
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var confirmClearAllStep by remember { mutableStateOf(false) }
+
+    val selectedMessageCount = remember(selectedIds, realMessagesByStudent) {
+        selectedIds.sumOf { sid -> realMessagesByStudent[sid]?.size ?: 0 }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = if (isDarkTheme) BirizDarkSurfaceGlass else Color.White,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.DeleteSweep,
+                    contentDescription = null,
+                    tint = Color(0xFFEF4444)
+                )
+                Text(
+                    text = if (confirmClearAllStep) "Tüm Mesajları Temizle?" else "Mesajları Kalıcı Temizle",
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 16.sp
+                )
+            }
+        },
+        text = {
+            if (confirmClearAllStep) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Sınıftaki tüm veli sohbet içerikleri ($totalRealMessages aktif mesaj ve varsa eski kayıtlar) veritabanından kalıcı olarak silinecektir.",
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isDarkTheme) Color(0x33F59E0B) else Color(0xFFFEF3C7)
+                    ) {
+                        Text(
+                            text = "ℹ️ Mesajı silinen her velinin sohbet ekranında 'Bu sohbetin mesaj geçmişi öğretmeniniz tarafından temizlendi.' bilgisi görünecektir.",
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp,
+                            color = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFF92400E),
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isDarkTheme) Color(0x25EF4444) else Color(0xFFFEF2F2),
+                        border = BorderStroke(0.8.dp, Color(0xFFEF4444).copy(alpha = 0.35f))
+                    ) {
+                        Text(
+                            text = "Seçilen sohbetler veritabanından kalıcı olarak silinir ve ilgili velilere mesajların öğretmenleri tarafından temizlendiği bilgisi gösterilir.",
+                            fontSize = 11.sp,
+                            lineHeight = 15.5.sp,
+                            color = if (isDarkTheme) Color(0xFFFECACA) else Color(0xFF991B1B),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                        )
+                    }
+
+                    // Hızlı İşlem Satırı: Tümünü Seç / Tüm Sınıfı Temizle
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                val targetPool = studentsWithMessages.ifEmpty { sortedStudents }
+                                selectedIds = if (selectedIds.size == targetPool.size && targetPool.isNotEmpty()) {
+                                    emptySet()
+                                } else {
+                                    targetPool.map { it.id }.toSet()
+                                }
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("btn_bulk_clear_select_all")
+                        ) {
+                            Text(
+                                text = if (selectedIds.isNotEmpty() && selectedIds.size >= studentsWithMessages.size && studentsWithMessages.isNotEmpty()) {
+                                    "Seçimi Kaldır"
+                                } else {
+                                    "Mesajlıları Seç (${studentsWithMessages.size})"
+                                },
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Button(
+                            onClick = { confirmClearAllStep = true },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("btn_bulk_clear_all_class")
+                        ) {
+                            Text(
+                                text = "Tüm Sınıfı Temizle",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    if (sortedStudents.isEmpty()) {
+                        Text(
+                            text = "Sınıfta kayıtlı öğrenci bulunmuyor.",
+                            fontSize = 12.sp,
+                            color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary,
+                            modifier = Modifier.padding(vertical = 12.dp)
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 260.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            items(sortedStudents, key = { it.id }) { student ->
+                                val msgCount = realMessagesByStudent[student.id]?.size ?: 0
+                                val isChecked = student.id in selectedIds
+                                Surface(
+                                    onClick = {
+                                        selectedIds = if (isChecked) selectedIds - student.id else selectedIds + student.id
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (isChecked) {
+                                        if (isDarkTheme) Color(0x30EF4444) else Color(0xFFFEF2F2)
+                                    } else {
+                                        if (isDarkTheme) Color(0x201E293B) else Color(0xFFF8FAFC)
+                                    },
+                                    border = BorderStroke(
+                                        0.8.dp,
+                                        if (isChecked) Color(0xFFEF4444).copy(alpha = 0.55f)
+                                        else if (isDarkTheme) BirizDarkCardBorder else BirizBorder
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Checkbox(
+                                            checked = isChecked,
+                                            onCheckedChange = { checked ->
+                                                selectedIds = if (checked) selectedIds + student.id else selectedIds - student.id
+                                            },
+                                            colors = CheckboxDefaults.colors(checkedColor = Color(0xFFEF4444))
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "${student.studentNumber}. ${student.fullName}",
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isDarkTheme) BirizDarkTextPrimary else BirizTextPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            val parentLabel = student.parentName?.takeIf { it.isNotBlank() }
+                                                ?: student.allLinkedParents.firstOrNull()?.name?.takeIf { it.isNotBlank() }
+                                                ?: "Veli"
+                                            Text(
+                                                text = parentLabel,
+                                                fontSize = 10.5.sp,
+                                                color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = if (msgCount > 0) Color(0x22EF4444) else if (isDarkTheme) Color(0x331E293B) else Color(0xFFE2E8F0)
+                                        ) {
+                                            Text(
+                                                text = if (msgCount > 0) "$msgCount mesaj" else "Boş",
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (msgCount > 0) Color(0xFFEF4444) else if (isDarkTheme) BirizDarkTextMuted else BirizTextMuted,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (confirmClearAllStep) {
+                Button(
+                    onClick = onConfirmClearAll,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.testTag("btn_confirm_clear_all_chats")
+                ) {
+                    Text("Evet, Tümünü Sil", color = Color.White, fontWeight = FontWeight.ExtraBold)
+                }
+            } else {
+                Button(
+                    onClick = { onConfirmClearSelected(selectedIds) },
+                    enabled = selectedIds.isNotEmpty(),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444)),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.testTag("btn_confirm_clear_selected_chats")
+                ) {
+                    Text(
+                        text = if (selectedIds.isEmpty()) {
+                            "Seçilenleri Temizle"
+                        } else {
+                            "Temizle (${selectedIds.size} kişi / $selectedMessageCount)"
+                        },
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = {
+                    if (confirmClearAllStep) confirmClearAllStep = false else onDismiss()
+                }
+            ) {
+                Text(if (confirmClearAllStep) "Geri" else "Vazgeç")
+            }
+        }
+    )
 }
 
 /**

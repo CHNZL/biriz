@@ -69,7 +69,8 @@ class BirizFirebaseMessagingService : FirebaseMessagingService() {
                         token = token,
                         role = if (role == UserRole.TEACHER) "teacher" else "parent",
                         email = email,
-                        studentIds = linkedIds
+                        studentIds = linkedIds,
+                        context = applicationContext
                     )
                 }
             } catch (_: Exception) {
@@ -83,6 +84,9 @@ class BirizFirebaseMessagingService : FirebaseMessagingService() {
         val appPrefs = applicationContext.getSharedPreferences("biriz_app_settings", MODE_PRIVATE)
         val role = UserRole.fromCode(appPrefs.getString("key_saved_role", "") ?: "")
         val classId = appPrefs.getString("key_linked_classroom_id", "")?.trim().orEmpty()
+        if (classId.isNotBlank() && classId != "default") {
+            CloudflarePushRelayHelper.markPushRelayActive(applicationContext, classId)
+        }
         val email = appPrefs.getString("key_user_email", "").orEmpty()
 
         val isTeacher = role == UserRole.TEACHER

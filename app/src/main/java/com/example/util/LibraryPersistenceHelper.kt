@@ -168,6 +168,9 @@ object LibraryPersistenceHelper {
                     lastSyncedCatalogSignatureByClass[classId] = signature
                 }
                 .addOnFailureListener { e ->
+                    if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                        FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "library_catalog_summary:$classId", classId, "library_books")
+                    }
                     Log.w(TAG, "Kitaplık katalog özeti yazılamadı ($classId): ${e.message}")
                 }
         }
@@ -233,6 +236,9 @@ object LibraryPersistenceHelper {
                     lastSyncedReadingSummarySignatureByClass[classId] = signature
                 }
                 .addOnFailureListener { e ->
+                    if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                        FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "reading_summary:$classId", classId, "reading_records")
+                    }
                     Log.w(TAG, "Okuma özet belgesi yazılamadı ($classId): ${e.message}")
                 }
         }

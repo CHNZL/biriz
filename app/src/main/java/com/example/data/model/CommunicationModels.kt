@@ -96,8 +96,30 @@ data class ChatMessage(
     fun isPendingScheduled(nowMillis: Long = System.currentTimeMillis()): Boolean =
         scheduledFor != null && nowMillis < scheduledFor && !isDeletedForEveryone
 
+    fun isTeacherClearedNotice(): Boolean =
+        id.startsWith(SYSTEM_CLEARED_ID_PREFIX)
+
+    fun effectiveExpiryAnchorMillis(): Long =
+        maxOf(timestamp, scheduledFor ?: 0L)
+
+    fun expiresAtMillis(): Long =
+        effectiveExpiryAnchorMillis() + CHAT_RETENTION_MS
+
+    fun isExpired24h(nowMillis: Long = System.currentTimeMillis()): Boolean =
+        !isPendingScheduled(nowMillis) && nowMillis >= expiresAtMillis()
+
     fun activeReactions(): Map<String, String> =
         reactions.filterValues { it.isNotBlank() }
+
+    companion object {
+        const val CHAT_RETENTION_MS: Long = 24L * 60L * 60_000L
+        const val SYSTEM_CLEARED_ID_PREFIX: String = "sys_cleared_"
+        const val TEACHER_CLEARED_NOTICE_TEXT: String =
+            "Bu sohbetin mesaj geçmişi öğretmeniniz tarafından temizlendi."
+
+        fun buildTeacherClearedNoticeId(studentId: String): String =
+            "$SYSTEM_CLEARED_ID_PREFIX${studentId.trim()}"
+    }
 }
 
 /**

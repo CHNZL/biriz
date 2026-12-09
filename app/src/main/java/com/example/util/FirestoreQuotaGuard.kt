@@ -23,19 +23,30 @@ object FirestoreQuotaGuard {
     private const val KEY_LAST_QUOTA_HIT_MS = "last_quota_hit_ms"
     private const val KEY_NEEDS_RECOVERY_PREFIX = "needs_recovery_"
     private const val KEY_LAST_RECOVERY_ATTEMPT_PREFIX = "last_recovery_attempt_"
+    private const val KEY_MISSING_INDEX_PREFIX = "missing_index_"
 
     const val FOREGROUND_COOLDOWN_MS = 2 * 60_000L
     const val BACKGROUND_COOLDOWN_MS = 60 * 60_000L
     const val AUTO_RECOVERY_RETRY_COOLDOWN_MS = 3 * 60_000L
+    const val MISSING_INDEX_BACKOFF_MS = 12L * 60L * 60_000L
 
     const val QUOTA_USER_MESSAGE =
         "Sunucu günlük kullanım kotası geçici olarak doldu. İşlemleriniz cihazınızda güvenle saklanıyor; kota yenilenince otomatik eşitleme yapılacaktır."
 
     private val lastQuotaHitAtMs = AtomicLong(0L)
     private val hydratedFromPrefs = AtomicBoolean(false)
+    private val missingIndexHitAtMsByScope = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val prefsLock = Any()
 
     fun isQuotaHttpCode(httpCode: Int): Boolean = httpCode == 429
+
+    fun isQuotaRestError(httpCode: Int, detail: String? = null): Boolean {
+        if (httpCode == 429) return true
+        val msg = detail?.lowercase().orEmpty()
+        return msg.contains("resource_exhausted") ||
+            msg.contains("quota exceeded") ||
+            msg.contains("daily usage limits")
+    }
 
     fun isQuotaExceededError(error: Throwable?): Boolean {
         if (error == null) return false
@@ -59,6 +70,98 @@ object FirestoreQuotaGuard {
             depth++
         }
         return false
+    }
+
+    /**
+     * Firestore Enterprise veya standart veritabanında eksik Collection Group / bileşik indeks
+     * nedeniyle başarısız olan sorguları (`FAILED_PRECONDITION`) algılar.
+     */
+    fun isMissingIndexError(error: Throwable?): Boolean {
+        if (error == null) return false
+        var cursor: Throwable? = error
+        var depth = 0
+        while (cursor != null && depth < 6) {
+            if (cursor is FirebaseFirestoreException &&
+                cursor.code == FirebaseFirestoreException.Code.FAILED_PRECONDITION
+            ) {
+                return true
+            }
+            val msg = cursor.message?.lowercase().orEmpty()
+            if (msg.contains("requires an index") ||
+                msg.contains("missing an index") ||
+                msg.contains("no matching index") ||
+                msg.contains("create_index") ||
+                (msg.contains("failed_precondition") && msg.contains("index"))
+            ) {
+                return true
+            }
+            cursor = cursor.cause
+            depth++
+        }
+        return false
+    }
+
+    fun isMissingIndexRestError(httpCode: Int, detail: String? = null): Boolean {
+        if (httpCode != 400 && httpCode != 409) return false
+        val msg = detail?.lowercase().orEmpty()
+        return msg.contains("failed_precondition") ||
+            msg.contains("requires an index") ||
+            msg.contains("missing an index") ||
+            msg.contains("no matching index") ||
+            msg.contains("create_index") ||
+            msg.contains("index")
+    }
+
+    fun recordMissingCollectionGroupIndex(
+        context: Context?,
+        scope: String,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        val cleanScope = scope.trim()
+        if (cleanScope.isBlank()) return
+        val prev = missingIndexHitAtMsByScope.put(cleanScope, nowMs) ?: 0L
+        if (nowMs - prev > 60_000L) {
+            try {
+                Log.w(TAG, "Missing Firestore index detected for [$cleanScope]; skipping repeated retries for 12h.")
+            } catch (_: Throwable) {
+            }
+        }
+        val appCtx = context?.applicationContext ?: context ?: return
+        try {
+            synchronized(prefsLock) {
+                appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putLong("$KEY_MISSING_INDEX_PREFIX$cleanScope", nowMs)
+                    .apply()
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun shouldSkipCollectionGroupQuery(
+        context: Context?,
+        scope: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        val cleanScope = scope.trim()
+        if (cleanScope.isBlank()) return false
+        var lastHit = missingIndexHitAtMsByScope[cleanScope] ?: 0L
+        if (lastHit <= 0L && context != null) {
+            val appCtx = context.applicationContext ?: context
+            lastHit = try {
+                synchronized(prefsLock) {
+                    appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                        .getLong("$KEY_MISSING_INDEX_PREFIX$cleanScope", 0L)
+                }
+            } catch (_: Throwable) {
+                0L
+            }
+            if (lastHit > 0L) {
+                missingIndexHitAtMsByScope[cleanScope] = lastHit
+            }
+        }
+        if (lastHit <= 0L || nowMs < lastHit) return false
+        return (nowMs - lastHit) < MISSING_INDEX_BACKOFF_MS
     }
 
     /**
@@ -246,6 +349,7 @@ object FirestoreQuotaGuard {
     fun reset() {
         lastQuotaHitAtMs.set(0L)
         hydratedFromPrefs.set(false)
+        missingIndexHitAtMsByScope.clear()
     }
 }
 

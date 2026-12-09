@@ -74,12 +74,43 @@ object BackgroundNotificationSyncHelper {
      */
     val DAILY_SYNC_SLOT_HOURS: List<Int> = listOf(12, 16, 20)
 
+    private const val DELTA_CLOCK_SKEW_TOLERANCE_MS = 2L * 60_000L
+
     internal fun shouldSkipQuietPulseForRecovery(
         hasAnyNewActivity: Boolean,
         needsDailyOverdueBookCheck: Boolean,
-        needsLibraryRecovery: Boolean
+        needsLibraryRecovery: Boolean,
+        needsStarsRecovery: Boolean = false
     ): Boolean {
-        return !hasAnyNewActivity && !needsDailyOverdueBookCheck && !needsLibraryRecovery
+        return !hasAnyNewActivity && !needsDailyOverdueBookCheck && !needsLibraryRecovery && !needsStarsRecovery
+    }
+
+    /**
+     * Önceki eşitleme imlecinden (pulseCursorMs) itibaren tek alanlı delta sorgusu alt sınırını hesaplar.
+     * Cihazlar arası küçük saat kaymalarını kaçırmamak için [skewToleranceMs] kadar geriye pay bırakır.
+     */
+    fun computeDeltaQueryCutoffMs(
+        pulseCursorMs: Long,
+        nowMs: Long = System.currentTimeMillis(),
+        skewToleranceMs: Long = DELTA_CLOCK_SKEW_TOLERANCE_MS
+    ): Long {
+        if (pulseCursorMs <= 0L) return 0L
+        return (pulseCursorMs - skewToleranceMs).coerceAtLeast(1L).coerceAtMost(nowMs.coerceAtLeast(1L))
+    }
+
+    /**
+     * Anlık Cloudflare FCM push kaydı aktif olan cihazlarda gün içi 12:00 ve 16:00 taramalarını atlayıp
+     * yalnızca akşam 20:00 emniyet taramasını çalıştırır. Kota geri kazanımı gerekiyorsa veya push aktif
+     * değilse tüm pencereler normal şekilde çalışır.
+     */
+    fun shouldRunSlotWithActivePush(
+        activeSlotKey: String,
+        isPushActive: Boolean,
+        needsAnyRecovery: Boolean
+    ): Boolean {
+        if (needsAnyRecovery) return true
+        if (!isPushActive) return true
+        return activeSlotKey.endsWith("_20")
     }
 
     fun markAppForegroundActive(context: Context, nowMillis: Long = System.currentTimeMillis()) {
@@ -352,6 +383,12 @@ object BackgroundNotificationSyncHelper {
             classId,
             LibraryRequestPersistenceHelper.DOMAIN_LIBRARY_REQUESTS
         ) || LibraryRequestPersistenceHelper.getPendingOutboxCount(appCtx, classId) > 0
+        val needsStarsRecovery = FirestoreQuotaGuard.hasDomainNeedsRecovery(
+            appCtx,
+            classId,
+            com.example.data.repository.StarRewardPersistenceHelper.DOMAIN_STARS
+        ) || com.example.data.repository.StarRewardPersistenceHelper.getPendingOutboxCount(appCtx, classId) > 0
+        val needsAnyRecovery = needsLibraryRecovery || needsStarsRecovery
         var activeSlotToCommit: String? = null
 
         if (!allowWhenForeground) {
@@ -367,14 +404,29 @@ object BackgroundNotificationSyncHelper {
                 return
             }
             val completedSlot = guardPrefs.getString("$KEY_COMPLETED_SLOT_PREFIX$classId", "")
-            if (completedSlot == activeSlotKey && !needsLibraryRecovery) {
+            if (completedSlot == activeSlotKey && !needsAnyRecovery) {
+                flushQuietHoursDigestIfDue(appCtx, viewerKey, nowMillis = nowMs)
+                return
+            }
+            // Anlık FCM push kaydı aktifse ve bekleyen kota geri kazanımı yoksa gün içi 12/16 taramalarını
+            // atla (yalnızca 20:00 akşam emniyet taramasını çalıştır -> arka plan okumalarında %67 tasarruf).
+            val isPushActive = CloudflarePushRelayHelper.isPushRelayRecentlyRegistered(appCtx, classId, nowMs)
+            if (!shouldRunSlotWithActivePush(
+                    activeSlotKey = activeSlotKey,
+                    isPushActive = isPushActive,
+                    needsAnyRecovery = needsAnyRecovery
+                )
+            ) {
+                guardPrefs.edit()
+                    .putString("$KEY_COMPLETED_SLOT_PREFIX$classId", activeSlotKey)
+                    .apply()
                 flushQuietHoursDigestIfDue(appCtx, viewerKey, nowMillis = nowMs)
                 return
             }
             // Kullanıcı son 2 saat içinde uygulamayı zaten açtıysa canlı veriyi gördü — arka plan okuması yapma!
             // Ancak kota kesintisi nedeniyle geri kazanım bekliyorsa taramayı atlama.
             val lastFgMs = guardPrefs.getLong(KEY_LAST_FOREGROUND_MS, 0L)
-            if (lastFgMs > 0L && (nowMs - lastFgMs) < FOREGROUND_FRESHNESS_SKIP_MS && !needsLibraryRecovery) {
+            if (lastFgMs > 0L && (nowMs - lastFgMs) < FOREGROUND_FRESHNESS_SKIP_MS && !needsAnyRecovery) {
                 guardPrefs.edit()
                     .putString("$KEY_COMPLETED_SLOT_PREFIX$classId", activeSlotKey)
                     .apply()
@@ -382,7 +434,7 @@ object BackgroundNotificationSyncHelper {
                 return
             }
             val lastSyncMs = guardPrefs.getLong("$KEY_LAST_BG_SYNC_PREFIX$classId", 0L)
-            if (lastSyncMs > 0L && (nowMs - lastSyncMs) < MIN_BG_SYNC_INTERVAL_MS && !needsLibraryRecovery) {
+            if (lastSyncMs > 0L && (nowMs - lastSyncMs) < MIN_BG_SYNC_INTERVAL_MS && !needsAnyRecovery) {
                 flushQuietHoursDigestIfDue(appCtx, viewerKey, nowMillis = nowMs)
                 return
             }
@@ -445,6 +497,14 @@ object BackgroundNotificationSyncHelper {
             return
         }
 
+        if (needsStarsRecovery && !FirestoreQuotaGuard.isBackgroundCoolingDown()) {
+            com.example.data.repository.StarRewardPersistenceHelper.flushPendingSyncToFirestore(
+                context = appCtx,
+                classId = classId,
+                force = false
+            )
+        }
+
         val pulseHasNew = ClassActivityPulseHelper.hasAnyNewActivity(activityPulse, pulseCursorMs)
         if (activityPulse != null &&
             activityPulse.initialized &&
@@ -452,7 +512,8 @@ object BackgroundNotificationSyncHelper {
             shouldSkipQuietPulseForRecovery(
                 hasAnyNewActivity = pulseHasNew,
                 needsDailyOverdueBookCheck = needsDailyOverdueBookCheck,
-                needsLibraryRecovery = needsLibraryRecovery
+                needsLibraryRecovery = needsLibraryRecovery,
+                needsStarsRecovery = needsStarsRecovery
             )
         ) {
             val cachedDeferral = if (role == UserRole.PARENT) {
@@ -564,17 +625,18 @@ object BackgroundNotificationSyncHelper {
                 fetchStudents(db, classId)
             else -> emptyList()
         }
+        val deltaSinceMs = computeDeltaQueryCutoffMs(pulseCursorMs, nowMs)
         val announcements = if (fetchAnnouncementsNeeded && !FirestoreQuotaGuard.isBackgroundCoolingDown()) {
-            fetchAnnouncements(db, classId)
+            fetchAnnouncements(db, appCtx, classId, deltaSinceMs)
         } else {
             emptyList()
         }
         val clearMap = CommunicationPersistenceHelper.loadChatClearTimestamps(appCtx, classId, clearDocKey)
         val chatMessages = if (fetchMessagesNeeded && !FirestoreQuotaGuard.isBackgroundCoolingDown()) {
             if (role == UserRole.PARENT && linkedIds.isNotEmpty()) {
-                fetchChatMessagesForStudents(db, classId, linkedIds)
+                fetchChatMessagesForStudents(db, appCtx, classId, linkedIds, deltaSinceMs)
             } else {
-                fetchChatMessages(db, classId)
+                fetchChatMessages(db, appCtx, classId, deltaSinceMs)
             }
         } else {
             emptyList()
@@ -644,12 +706,12 @@ object BackgroundNotificationSyncHelper {
                 emptyList()
             }
             val stars = if (fetchStarsNeeded && !FirestoreQuotaGuard.isBackgroundCoolingDown()) {
-                fetchStarsForStudents(db, classId, linkedIds)
+                fetchStarsForStudents(db, appCtx, classId, linkedIds, deltaSinceMs)
             } else {
                 emptyList()
             }
             val readingRecords = if (fetchReadingNeeded && !FirestoreQuotaGuard.isBackgroundCoolingDown()) {
-                fetchReadingRecordsForStudents(db, classId, linkedIds)
+                fetchReadingRecordsForStudents(db, appCtx, classId, linkedIds, deltaSinceMs)
             } else {
                 emptyList()
             }
@@ -1008,13 +1070,23 @@ object BackgroundNotificationSyncHelper {
         }
     }
 
-    private suspend fun fetchAnnouncements(db: FirebaseFirestore, classId: String): List<Announcement> {
+    private suspend fun fetchAnnouncements(
+        db: FirebaseFirestore,
+        context: Context,
+        classId: String,
+        sinceMs: Long = 0L
+    ): List<Announcement> {
         return try {
-            val snap = db.collection("classrooms").document(classId).collection("announcements")
-                .orderBy("createdAt", Query.Direction.DESCENDING)
-                .limit(5L)
-                .get()
-                .await()
+            val baseCol = db.collection("classrooms").document(classId).collection("announcements")
+            val query = if (sinceMs > 0L) {
+                baseCol.whereGreaterThan("createdAt", sinceMs)
+                    .orderBy("createdAt", Query.Direction.DESCENDING)
+                    .limit(5L)
+            } else {
+                baseCol.orderBy("createdAt", Query.Direction.DESCENDING)
+                    .limit(5L)
+            }
+            val snap = query.get().await()
             snap.documents.mapNotNull { doc ->
                 val raw = doc.getString("json") ?: return@mapNotNull null
                 try {
@@ -1026,19 +1098,29 @@ object BackgroundNotificationSyncHelper {
             }.sortedByDescending { it.createdAt }
         } catch (e: Exception) {
             if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
-                FirestoreQuotaGuard.recordQuotaExceeded("BgSync.announcements")
+                FirestoreQuotaGuard.recordQuotaExceeded(context, "BgSync.announcements")
             }
             emptyList()
         }
     }
 
-    private suspend fun fetchChatMessages(db: FirebaseFirestore, classId: String): List<ChatMessage> {
+    private suspend fun fetchChatMessages(
+        db: FirebaseFirestore,
+        context: Context,
+        classId: String,
+        sinceMs: Long = 0L
+    ): List<ChatMessage> {
         return try {
-            val snap = db.collection("classrooms").document(classId).collection("messages")
-                .orderBy("timestamp", Query.Direction.DESCENDING)
-                .limit(12L)
-                .get()
-                .await()
+            val baseCol = db.collection("classrooms").document(classId).collection("messages")
+            val query = if (sinceMs > 0L) {
+                baseCol.whereGreaterThan("timestamp", sinceMs)
+                    .orderBy("timestamp", Query.Direction.DESCENDING)
+                    .limit(12L)
+            } else {
+                baseCol.orderBy("timestamp", Query.Direction.DESCENDING)
+                    .limit(12L)
+            }
+            val snap = query.get().await()
             snap.documents.mapNotNull { doc ->
                 val raw = doc.getString("json") ?: return@mapNotNull null
                 try {
@@ -1065,7 +1147,7 @@ object BackgroundNotificationSyncHelper {
                 .sortedBy { it.timestamp }
         } catch (e: Exception) {
             if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
-                FirestoreQuotaGuard.recordQuotaExceeded("BgSync.messages")
+                FirestoreQuotaGuard.recordQuotaExceeded(context, "BgSync.messages")
             }
             emptyList()
         }
@@ -1073,21 +1155,27 @@ object BackgroundNotificationSyncHelper {
 
     private suspend fun fetchChatMessagesForStudents(
         db: FirebaseFirestore,
+        context: Context,
         classId: String,
-        linkedIds: Set<String>
+        linkedIds: Set<String>,
+        sinceMs: Long = 0L
     ): List<ChatMessage> {
         val cleanIds = linkedIds.map { it.trim() }.filter { it.isNotBlank() }.toSet()
         if (cleanIds.isEmpty()) {
-            return fetchChatMessages(db, classId)
+            return fetchChatMessages(db, context, classId, sinceMs)
         }
         return try {
-            // Tek alanlı timestamp indeksiyle son 20 mesajı sınırlı oku, bellekte öğrenciye göre süz
-            // (whereIn sınırsız olduğu için yıl boyunca 200+ mesaj okumasını engeller, composite index gerekmez)
-            val snap = db.collection("classrooms").document(classId).collection("messages")
-                .orderBy("timestamp", Query.Direction.DESCENDING)
-                .limit(20L)
-                .get()
-                .await()
+            // Tek alanlı timestamp indeksiyle yalnızca delta penceresindeki son mesajları oku, bellekte öğrenciye göre süz
+            val baseCol = db.collection("classrooms").document(classId).collection("messages")
+            val query = if (sinceMs > 0L) {
+                baseCol.whereGreaterThan("timestamp", sinceMs)
+                    .orderBy("timestamp", Query.Direction.DESCENDING)
+                    .limit(20L)
+            } else {
+                baseCol.orderBy("timestamp", Query.Direction.DESCENDING)
+                    .limit(20L)
+            }
+            val snap = query.get().await()
             snap.documents.mapNotNull { doc ->
                 val docStudentId = doc.getString("studentId")?.trim()
                 if (!docStudentId.isNullOrBlank() && docStudentId !in cleanIds) return@mapNotNull null
@@ -1117,7 +1205,7 @@ object BackgroundNotificationSyncHelper {
                 .sortedBy { it.timestamp }
         } catch (e: Exception) {
             if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
-                FirestoreQuotaGuard.recordQuotaExceeded("BgSync.scopedMessages")
+                FirestoreQuotaGuard.recordQuotaExceeded(context, "BgSync.scopedMessages")
             }
             emptyList()
         }
@@ -1169,17 +1257,23 @@ object BackgroundNotificationSyncHelper {
 
     private suspend fun fetchStarsForStudents(
         db: FirebaseFirestore,
+        context: Context,
         classId: String,
-        linkedIds: Set<String>
+        linkedIds: Set<String>,
+        sinceMs: Long = 0L
     ): List<StarRewardRecord> {
         val col = db.collection("classrooms").document(classId).collection("stars")
         return try {
-            // Tek alanlı yerleşik timestamp indeksiyle son 12 yıldızı oku, bellekte öğrenciye göre süz
-            val docs = col.orderBy("timestamp", Query.Direction.DESCENDING)
-                .limit(12L)
-                .get()
-                .await()
-                .documents
+            // Tek alanlı yerleşik timestamp indeksiyle yalnızca delta penceresindeki son yıldızları oku
+            val query = if (sinceMs > 0L) {
+                col.whereGreaterThan("timestamp", sinceMs)
+                    .orderBy("timestamp", Query.Direction.DESCENDING)
+                    .limit(12L)
+            } else {
+                col.orderBy("timestamp", Query.Direction.DESCENDING)
+                    .limit(12L)
+            }
+            val docs = query.get().await().documents
             docs.mapNotNull { doc ->
                 val sId = doc.getString("studentId")?.trim() ?: return@mapNotNull null
                 if (linkedIds.isNotEmpty() && sId !in linkedIds) return@mapNotNull null
@@ -1201,7 +1295,7 @@ object BackgroundNotificationSyncHelper {
             }.sortedByDescending { it.timestamp }
         } catch (e: Exception) {
             if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
-                FirestoreQuotaGuard.recordQuotaExceeded("BgSync.stars")
+                FirestoreQuotaGuard.recordQuotaExceeded(context, "BgSync.stars", classId, "stars")
             }
             emptyList()
         }
@@ -1209,17 +1303,23 @@ object BackgroundNotificationSyncHelper {
 
     private suspend fun fetchReadingRecordsForStudents(
         db: FirebaseFirestore,
+        context: Context,
         classId: String,
-        linkedIds: Set<String>
+        linkedIds: Set<String>,
+        sinceMs: Long = 0L
     ): List<ReadingRecord> {
         val col = db.collection("classrooms").document(classId).collection("reading_records")
         return try {
-            // Tek alanlı yerleşik endDate indeksiyle son 10 okuma kaydını oku, bellekte öğrenciye göre süz
-            val docs = col.orderBy("endDate", Query.Direction.DESCENDING)
-                .limit(10L)
-                .get()
-                .await()
-                .documents
+            // Tek alanlı yerleşik endDate indeksiyle yalnızca delta penceresindeki son okuma kayıtlarını oku
+            val query = if (sinceMs > 0L) {
+                col.whereGreaterThan("endDate", sinceMs)
+                    .orderBy("endDate", Query.Direction.DESCENDING)
+                    .limit(10L)
+            } else {
+                col.orderBy("endDate", Query.Direction.DESCENDING)
+                    .limit(10L)
+            }
+            val docs = query.get().await().documents
             docs.mapNotNull { doc ->
                 val raw = doc.getString("json") ?: return@mapNotNull null
                 try {
@@ -1231,7 +1331,7 @@ object BackgroundNotificationSyncHelper {
             }
         } catch (e: Exception) {
             if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
-                FirestoreQuotaGuard.recordQuotaExceeded("BgSync.readingRecords")
+                FirestoreQuotaGuard.recordQuotaExceeded(context, "BgSync.readingRecords")
             }
             emptyList()
         }

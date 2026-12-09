@@ -666,28 +666,33 @@ class ClassRegistryRepository(
                 return Pair(student, classRoom)
             }
 
-            try {
-                val cgMatch = withTimeoutOrNull(3500L) {
-                    db.collectionGroup("students")
-                        .whereEqualTo("parentCode", normTarget)
-                        .limit(1)
-                        .get()
-                        .await()
-                }?.documents?.firstOrNull()
-                    ?: withTimeoutOrNull(3500L) {
+            if (!com.example.util.FirestoreQuotaGuard.shouldSkipCollectionGroupQuery(appContext, "students_parentCode")) {
+                try {
+                    val cgMatch = withTimeoutOrNull(3500L) {
                         db.collectionGroup("students")
-                            .whereEqualTo("parentInviteCode", normTarget)
+                            .whereEqualTo("parentCode", normTarget)
                             .limit(1)
                             .get()
                             .await()
                     }?.documents?.firstOrNull()
+                        ?: withTimeoutOrNull(3500L) {
+                            db.collectionGroup("students")
+                                .whereEqualTo("parentInviteCode", normTarget)
+                                .limit(1)
+                                .get()
+                                .await()
+                        }?.documents?.firstOrNull()
 
-                if (cgMatch != null) {
-                    val fastResult = linkMatchedStudentDoc(cgMatch)
-                    if (fastResult != null) return fastResult
+                    if (cgMatch != null) {
+                        val fastResult = linkMatchedStudentDoc(cgMatch)
+                        if (fastResult != null) return fastResult
+                    }
+                } catch (e: Exception) {
+                    if (com.example.util.FirestoreQuotaGuard.isMissingIndexError(e)) {
+                        com.example.util.FirestoreQuotaGuard.recordMissingCollectionGroupIndex(appContext, "students_parentCode")
+                    }
+                    // Collection group index yoksa yedek sınıf taramasına düş
                 }
-            } catch (_: Exception) {
-                // Collection group index yoksa yedek sınıf taramasına düş
             }
 
             // 3. Yedek: Eski/indekssiz öğrenci kayıtları için sınıfları tara
@@ -2100,6 +2105,7 @@ class ClassRegistryRepository(
         force: Boolean = false
     ) {
         if (isAccountDeleting || isGlobalAccountDeleting || !isFirebaseAuthAvailable) return
+        if (com.example.util.FirestoreQuotaGuard.isForegroundCoolingDown()) return
         val rawEmail = activeEmail.trim()
         val cleanActiveEmail = rawEmail.lowercase(java.util.Locale.ROOT)
         if (activeUid.isBlank() && cleanActiveEmail.isBlank()) return
@@ -2354,18 +2360,25 @@ class ClassRegistryRepository(
                 if (!activeClassId.isNullOrBlank() && activeClassId != "default" && activeClassId !in ownedClassIds) {
                     otherClassIds.add(activeClassId)
                 }
-                for (emailVar in emailVariants) {
-                    try {
-                        val cgSnap = withTimeoutOrNull(3500L) {
-                            db.collectionGroup("students").whereEqualTo("parentEmail", emailVar).limit(20).get().await()
-                        }
-                        cgSnap?.documents?.forEach { sDoc ->
-                            val cid = sDoc.reference.parent.parent?.id
-                            if (!cid.isNullOrBlank() && cid !in ownedClassIds) {
-                                otherClassIds.add(cid)
+                if (!com.example.util.FirestoreQuotaGuard.shouldSkipCollectionGroupQuery(appContext, "students_parentEmail")) {
+                    for (emailVar in emailVariants) {
+                        try {
+                            val cgSnap = withTimeoutOrNull(3500L) {
+                                db.collectionGroup("students").whereEqualTo("parentEmail", emailVar).limit(20).get().await()
+                            }
+                            cgSnap?.documents?.forEach { sDoc ->
+                                val cid = sDoc.reference.parent.parent?.id
+                                if (!cid.isNullOrBlank() && cid !in ownedClassIds) {
+                                    otherClassIds.add(cid)
+                                }
+                            }
+                        } catch (e: Exception) {
+                            if (com.example.util.FirestoreQuotaGuard.isMissingIndexError(e)) {
+                                com.example.util.FirestoreQuotaGuard.recordMissingCollectionGroupIndex(appContext, "students_parentEmail")
+                                break
                             }
                         }
-                    } catch (_: Exception) {}
+                    }
                 }
 
                 // 6. KÖK (users + classrooms) belgelerini İLK ADIMDA (kota harcamadan doğrudan) hem SDK hem REST ile sil!
@@ -2595,18 +2608,25 @@ class ClassRegistryRepository(
 
         // 3. Diğer sınıflardaki eski veli bağlantılarını collectionGroup + known class ile temizle
         if (cleanEmail.isNotBlank()) {
-            for (emailVar in emailVariants) {
-                try {
-                    val cgSnap = withTimeoutOrNull(3500L) {
-                        db.collectionGroup("students").whereEqualTo("parentEmail", emailVar).limit(20).get().await()
-                    }
-                    cgSnap?.documents?.forEach { sDoc ->
-                        val cid = sDoc.reference.parent.parent?.id
-                        if (!cid.isNullOrBlank() && cid !in orphanOwnedClassIds) {
-                            linkedParentClassIds.add(cid)
+            if (!com.example.util.FirestoreQuotaGuard.shouldSkipCollectionGroupQuery(appContext, "students_parentEmail")) {
+                for (emailVar in emailVariants) {
+                    try {
+                        val cgSnap = withTimeoutOrNull(3500L) {
+                            db.collectionGroup("students").whereEqualTo("parentEmail", emailVar).limit(20).get().await()
+                        }
+                        cgSnap?.documents?.forEach { sDoc ->
+                            val cid = sDoc.reference.parent.parent?.id
+                            if (!cid.isNullOrBlank() && cid !in orphanOwnedClassIds) {
+                                linkedParentClassIds.add(cid)
+                            }
+                        }
+                    } catch (e: Exception) {
+                        if (com.example.util.FirestoreQuotaGuard.isMissingIndexError(e)) {
+                            com.example.util.FirestoreQuotaGuard.recordMissingCollectionGroupIndex(appContext, "students_parentEmail")
+                            break
                         }
                     }
-                } catch (_: Exception) {}
+                }
             }
             val otherClassIds = linkedParentClassIds.filterNot { it in orphanOwnedClassIds }
             if (otherClassIds.isNotEmpty()) {
@@ -2753,9 +2773,13 @@ class ClassRegistryRepository(
         val ctx = appContext
         val bearerToken = getQuickBearerToken()
 
-        val (userProbe, tombstoneProbe) = coroutineScope {
-            val userDeferred = async {
-                val networkProbe = raceFirstMatch<ProfileProbeResult>(
+        val isQuotaCoolingDown = com.example.util.FirestoreQuotaGuard.isForegroundCoolingDown()
+        var userConfirmedOnServer = false
+        val userProbe: ProfileProbeResult? = run {
+            val networkProbe = if (isQuotaCoolingDown) {
+                null
+            } else {
+                raceFirstMatch<ProfileProbeResult>(
                     {
                         if (ctx == null) null
                         else when (
@@ -2771,14 +2795,22 @@ class ClassRegistryRepository(
                                 ProfileProbeResult.Existing(res.data)
                             is com.example.util.FirestoreAuthRestHelper.RestFetchResult.NotFound ->
                                 ProfileProbeResult.Missing
-                            is com.example.util.FirestoreAuthRestHelper.RestFetchResult.Error ->
+                            is com.example.util.FirestoreAuthRestHelper.RestFetchResult.Error -> {
+                                if (com.example.util.FirestoreQuotaGuard.isQuotaRestError(res.httpCode, res.detail)) {
+                                    com.example.util.FirestoreQuotaGuard.recordQuotaExceeded(ctx, "ClassRegistry.fetchUserProfileREST")
+                                }
                                 null
+                            }
                         }
                     },
                     {
+                        if (com.example.util.FirestoreQuotaGuard.isForegroundCoolingDown()) return@raceFirstMatch null
                         val snap = try {
                             withTimeoutOrNull(6500L) { userRef.get(Source.SERVER).await() }
-                        } catch (_: Exception) {
+                        } catch (e: Exception) {
+                            if (com.example.util.FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                                com.example.util.FirestoreQuotaGuard.recordQuotaExceeded(ctx, "ClassRegistry.fetchUserProfileSDK")
+                            }
                             null
                         }
                         when {
@@ -2790,58 +2822,73 @@ class ClassRegistryRepository(
                         }
                     }
                 )
-                if (networkProbe != null) {
-                    networkProbe
+            }
+            if (networkProbe != null) {
+                if (networkProbe is ProfileProbeResult.Existing) {
+                    userConfirmedOnServer = true
+                }
+                networkProbe
+            } else {
+                // Hem REST hem SDK sunucu çağrısı başarısız/kota soğumasındaysa yerel Firestore disk önbelleğini dene
+                val cachedSnap = try {
+                    withTimeoutOrNull(1200L) { userRef.get(Source.CACHE).await() }
+                } catch (_: Exception) {
+                    null
+                }
+                if (cachedSnap != null && cachedSnap.exists()) {
+                    ProfileProbeResult.Existing(snapshotToUserProfile(cachedSnap, uid, fullName, email))
                 } else {
-                    // Hem REST hem SDK sunucu çağrısı başarısız/zaman aşımıysa yerel Firestore disk önbelleğini dene
-                    val cachedSnap = try {
-                        withTimeoutOrNull(1200L) { userRef.get(Source.CACHE).await() }
-                    } catch (_: Exception) {
-                        null
-                    }
-                    if (cachedSnap != null && cachedSnap.exists()) {
-                        ProfileProbeResult.Existing(snapshotToUserProfile(cachedSnap, uid, fullName, email))
-                    } else {
-                        null
-                    }
+                    null
                 }
             }
+        }
 
-            val tombstoneDeferred = async {
-                raceFirstMatch<TombstoneProbeResult>(
-                    {
-                        if (ctx == null) null
-                        else when (
-                            com.example.util.FirestoreAuthRestHelper.checkDeletedAccountTombstone(
-                                context = ctx,
-                                tombstoneId = tombstoneId,
-                                bearerToken = bearerToken
-                            )
-                        ) {
-                            is com.example.util.FirestoreAuthRestHelper.RestFetchResult.Found ->
-                                TombstoneProbeResult.Deleted(null)
-                            is com.example.util.FirestoreAuthRestHelper.RestFetchResult.NotFound ->
-                                TombstoneProbeResult.NotDeleted
-                            is com.example.util.FirestoreAuthRestHelper.RestFetchResult.Error ->
-                                null
-                        }
-                    },
-                    {
-                        val snap = try {
-                            withTimeoutOrNull(3500L) { tombstoneRef.get(Source.SERVER).await() }
-                        } catch (_: Exception) {
+        // Aktif kullanıcının users/{uid} belgesi sunucuda doğrulandıysa her açılışta /deleted_accounts
+        // okuması yaparak kota harcama (hesap silinirken users/{uid} silinir ve yeni girişte Missing döner).
+        val tombstoneProbe: TombstoneProbeResult = if (
+            userConfirmedOnServer || com.example.util.FirestoreQuotaGuard.isForegroundCoolingDown()
+        ) {
+            TombstoneProbeResult.NotDeleted
+        } else {
+            raceFirstMatch<TombstoneProbeResult>(
+                {
+                    if (ctx == null) null
+                    else when (
+                        val res = com.example.util.FirestoreAuthRestHelper.checkDeletedAccountTombstone(
+                            context = ctx,
+                            tombstoneId = tombstoneId,
+                            bearerToken = bearerToken
+                        )
+                    ) {
+                        is com.example.util.FirestoreAuthRestHelper.RestFetchResult.Found ->
+                            TombstoneProbeResult.Deleted(null)
+                        is com.example.util.FirestoreAuthRestHelper.RestFetchResult.NotFound ->
+                            TombstoneProbeResult.NotDeleted
+                        is com.example.util.FirestoreAuthRestHelper.RestFetchResult.Error -> {
+                            if (com.example.util.FirestoreQuotaGuard.isQuotaRestError(res.httpCode, res.detail)) {
+                                com.example.util.FirestoreQuotaGuard.recordQuotaExceeded(ctx, "ClassRegistry.tombstoneREST")
+                            }
                             null
                         }
-                        when {
-                            snap != null && snap.exists() -> TombstoneProbeResult.Deleted(snap)
-                            snap != null && !snap.exists() -> TombstoneProbeResult.NotDeleted
-                            else -> null
-                        }
                     }
-                ) ?: TombstoneProbeResult.NotDeleted
-            }
-
-            Pair(userDeferred.await(), tombstoneDeferred.await())
+                },
+                {
+                    if (com.example.util.FirestoreQuotaGuard.isForegroundCoolingDown()) return@raceFirstMatch null
+                    val snap = try {
+                        withTimeoutOrNull(3500L) { tombstoneRef.get(Source.SERVER).await() }
+                    } catch (e: Exception) {
+                        if (com.example.util.FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                            com.example.util.FirestoreQuotaGuard.recordQuotaExceeded(ctx, "ClassRegistry.tombstoneSDK")
+                        }
+                        null
+                    }
+                    when {
+                        snap != null && snap.exists() -> TombstoneProbeResult.Deleted(snap)
+                        snap != null && !snap.exists() -> TombstoneProbeResult.NotDeleted
+                        else -> null
+                    }
+                }
+            ) ?: TombstoneProbeResult.NotDeleted
         }
 
         if (isAccountDeleting || isGlobalAccountDeleting || Firebase.auth.currentUser?.uid != uid) {
@@ -3047,69 +3094,65 @@ class ClassRegistryRepository(
         val ctx = appContext
         val bearerToken = getQuickBearerToken()
 
-        // 1. Yüksek hızlı paralel yarış: Direct HTTPS REST (:runQuery) + Firestore SDK (teacherId & teacherEmail)
-        val producers = mutableListOf<suspend () -> ClassRoom?>()
-        if (ctx != null && uid.isNotBlank()) {
-            producers.add {
+        suspend fun queryClassroomSingleField(fieldPath: String, fieldValue: String): ClassRoom? {
+            if (fieldValue.isBlank() || com.example.util.FirestoreQuotaGuard.isForegroundCoolingDown()) return null
+            if (ctx != null) {
                 when (
                     val res = com.example.util.FirestoreAuthRestHelper.findTeacherClassroomByField(
                         context = ctx,
-                        fieldPath = "teacherId",
-                        fieldValue = uid,
+                        fieldPath = fieldPath,
+                        fieldValue = fieldValue,
                         fallbackUid = uid,
                         fallbackEmail = cleanEmail,
                         bearerToken = bearerToken
                     )
                 ) {
-                    is com.example.util.FirestoreAuthRestHelper.RestFetchResult.Found -> res.data
-                    else -> null
-                }
-            }
-        }
-        if (ctx != null && allowEmailFallbackForDifferentUid && cleanEmail.isNotBlank()) {
-            val emailVariants = listOfNotNull(cleanEmail, lowerEmail.takeIf { it != cleanEmail }).distinct()
-            for (emailVar in emailVariants) {
-                producers.add {
-                    when (
-                        val res = com.example.util.FirestoreAuthRestHelper.findTeacherClassroomByField(
-                            context = ctx,
-                            fieldPath = "teacherEmail",
-                            fieldValue = emailVar,
-                            fallbackUid = uid,
-                            fallbackEmail = cleanEmail,
-                            bearerToken = bearerToken
-                        )
-                    ) {
-                        is com.example.util.FirestoreAuthRestHelper.RestFetchResult.Found -> res.data
-                        else -> null
+                    is com.example.util.FirestoreAuthRestHelper.RestFetchResult.Found -> return res.data
+                    is com.example.util.FirestoreAuthRestHelper.RestFetchResult.NotFound -> return null
+                    is com.example.util.FirestoreAuthRestHelper.RestFetchResult.Error -> {
+                        if (com.example.util.FirestoreQuotaGuard.isQuotaRestError(res.httpCode, res.detail)) {
+                            com.example.util.FirestoreQuotaGuard.recordQuotaExceeded(ctx, "ClassRegistry.findTeacherClassroomREST_$fieldPath")
+                            return null
+                        }
                     }
                 }
             }
-        }
-        if (uid.isNotBlank()) {
-            producers.add {
+            if (com.example.util.FirestoreQuotaGuard.isForegroundCoolingDown()) return null
+            return try {
                 val doc = withTimeoutOrNull(4000L) {
-                    db.collection("classrooms").whereEqualTo("teacherId", uid).limit(1).get(Source.SERVER).await()
+                    db.collection("classrooms").whereEqualTo(fieldPath, fieldValue).limit(1).get(Source.SERVER).await()
                 }?.documents?.firstOrNull()
                 if (doc != null && doc.exists()) docToClassRoom(doc, uid, cleanEmail) else null
-            }
-        }
-        if (allowEmailFallbackForDifferentUid && cleanEmail.isNotBlank()) {
-            producers.add {
-                val doc = withTimeoutOrNull(4000L) {
-                    db.collection("classrooms").whereEqualTo("teacherEmail", cleanEmail).limit(1).get(Source.SERVER).await()
-                }?.documents?.firstOrNull()
-                if (doc != null && doc.exists()) docToClassRoom(doc, uid, cleanEmail) else null
+            } catch (e: Exception) {
+                if (com.example.util.FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                    com.example.util.FirestoreQuotaGuard.recordQuotaExceeded(ctx, "ClassRegistry.findTeacherClassroomSDK_$fieldPath")
+                }
+                null
             }
         }
 
-        val racedRoom = raceFirstMatch(*producers.toTypedArray())
-        if (racedRoom != null) {
-            if (_registeredClasses.value.none { it.id == racedRoom.id }) {
-                _registeredClasses.value = _registeredClasses.value + racedRoom
+        // 1A. Önce yalnızca teacherId ile sorgula (aynı anda teacherEmail + SDK çift sorgusu çalıştırma)
+        var resolvedRoom: ClassRoom? = if (uid.isNotBlank()) {
+            queryClassroomSingleField("teacherId", uid)
+        } else null
+
+        // 1B. Yalnızca teacherId sonuç vermezse ve e-posta yedeğine izin verilmişse teacherEmail sorgula
+        if (resolvedRoom == null && allowEmailFallbackForDifferentUid && cleanEmail.isNotBlank() &&
+            !com.example.util.FirestoreQuotaGuard.isForegroundCoolingDown()
+        ) {
+            val emailVariants = listOfNotNull(cleanEmail, lowerEmail.takeIf { it != cleanEmail }).distinct()
+            for (emailVar in emailVariants) {
+                resolvedRoom = queryClassroomSingleField("teacherEmail", emailVar)
+                if (resolvedRoom != null || com.example.util.FirestoreQuotaGuard.isForegroundCoolingDown()) break
             }
-            healTeacherUserAssignment(uid, racedRoom.id)
-            return racedRoom
+        }
+
+        if (resolvedRoom != null) {
+            if (_registeredClasses.value.none { it.id == resolvedRoom.id }) {
+                _registeredClasses.value = _registeredClasses.value + resolvedRoom
+            }
+            healTeacherUserAssignment(uid, resolvedRoom.id)
+            return resolvedRoom
         }
 
         // 2. Yerel Firestore disk önbelleği (Source.CACHE) kontrolü (~10ms)
@@ -3536,50 +3579,62 @@ class ClassRegistryRepository(
             }
 
             // 3B. Hızlı Yol 2: Direct HTTPS REST (:runQuery allDescendants) + Firestore SDK collectionGroup("students") yarışı
-            val cgPairs = raceFirstMatch<List<Pair<Student, ClassRoom>>>(
-                {
-                    if (ctx == null) null
-                    else when (
-                        val res = com.example.util.FirestoreAuthRestHelper.findStudentsLinkedToParentByEmail(
-                            context = ctx,
-                            userEmail = cleanEmail,
-                            bearerToken = bearerToken
-                        )
-                    ) {
-                        is com.example.util.FirestoreAuthRestHelper.RestFetchResult.Found ->
-                            res.data.takeIf { it.isNotEmpty() }
-                        else -> null
-                    }
-                },
-                {
-                    try {
-                        val emailVariants = listOfNotNull(cleanEmail, lowerEmail.takeIf { it != cleanEmail }).distinct()
-                        val matchedStudentDocs = mutableListOf<com.google.firebase.firestore.DocumentSnapshot>()
-                        for (emailVar in emailVariants) {
-                            val cgSnap = withTimeoutOrNull(3000L) {
-                                db.collectionGroup("students").whereEqualTo("parentEmail", emailVar).limit(10).get().await()
-                            }
-                            cgSnap?.documents?.forEach { doc ->
-                                if (matchedStudentDocs.none { it.reference.path == doc.reference.path }) {
-                                    matchedStudentDocs.add(doc)
+            // Koleksiyon grubu indeksi yoksa (Enterprise Edition) tekrarlayan 100% hatalı çağrıları 12 saat atlayarak doğrudan 3C'ye geçer.
+            val cgPairs = if (com.example.util.FirestoreQuotaGuard.shouldSkipCollectionGroupQuery(ctx, "students_parentEmail")) {
+                null
+            } else {
+                raceFirstMatch<List<Pair<Student, ClassRoom>>>(
+                    {
+                        if (ctx == null) null
+                        else when (
+                            val res = com.example.util.FirestoreAuthRestHelper.findStudentsLinkedToParentByEmail(
+                                context = ctx,
+                                userEmail = cleanEmail,
+                                bearerToken = bearerToken
+                            )
+                        ) {
+                            is com.example.util.FirestoreAuthRestHelper.RestFetchResult.Found ->
+                                res.data.takeIf { it.isNotEmpty() }
+                            else -> null
+                        }
+                    },
+                    {
+                        try {
+                            val emailVariants = listOfNotNull(cleanEmail, lowerEmail.takeIf { it != cleanEmail }).distinct()
+                            val matchedStudentDocs = mutableListOf<com.google.firebase.firestore.DocumentSnapshot>()
+                            for (emailVar in emailVariants) {
+                                val cgSnap = withTimeoutOrNull(3000L) {
+                                    db.collectionGroup("students").whereEqualTo("parentEmail", emailVar).limit(10).get().await()
+                                }
+                                cgSnap?.documents?.forEach { doc ->
+                                    if (matchedStudentDocs.none { it.reference.path == doc.reference.path }) {
+                                        matchedStudentDocs.add(doc)
+                                    }
                                 }
                             }
-                        }
-                        if (matchedStudentDocs.isNotEmpty()) {
-                            val classCache = mutableMapOf<String, com.google.firebase.firestore.DocumentSnapshot?>()
-                            val built = mutableListOf<Pair<Student, ClassRoom>>()
-                            for (sDoc in matchedStudentDocs) {
-                                val cRef = sDoc.reference.parent.parent ?: continue
-                                val cDoc = classCache.getOrPut(cRef.id) {
-                                    withTimeoutOrNull(2500L) { cRef.get().await() }
-                                } ?: continue
-                                parseStudentAndRoomPair(sDoc, cDoc, cleanEmail)?.let { built.add(it) }
+                            if (matchedStudentDocs.isNotEmpty()) {
+                                val classCache = mutableMapOf<String, com.google.firebase.firestore.DocumentSnapshot?>()
+                                val built = mutableListOf<Pair<Student, ClassRoom>>()
+                                for (sDoc in matchedStudentDocs) {
+                                    val cRef = sDoc.reference.parent.parent ?: continue
+                                    val cDoc = classCache.getOrPut(cRef.id) {
+                                        withTimeoutOrNull(2500L) { cRef.get().await() }
+                                    } ?: continue
+                                    parseStudentAndRoomPair(sDoc, cDoc, cleanEmail)?.let { built.add(it) }
+                                }
+                                built.takeIf { it.isNotEmpty() }
+                            } else null
+                        } catch (e: Exception) {
+                            if (com.example.util.FirestoreQuotaGuard.isMissingIndexError(e)) {
+                                com.example.util.FirestoreQuotaGuard.recordMissingCollectionGroupIndex(ctx, "students_parentEmail")
+                            } else if (com.example.util.FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                                com.example.util.FirestoreQuotaGuard.recordQuotaExceeded(ctx, "ClassRegistry.cgParentEmail")
                             }
-                            built.takeIf { it.isNotEmpty() }
-                        } else null
-                    } catch (_: Exception) { null }
-                }
-            )
+                            null
+                        }
+                    }
+                )
+            }
             if (!cgPairs.isNullOrEmpty()) {
                 cgPairs.forEach { pair ->
                     if (results.none { it.first.id == pair.first.id }) {

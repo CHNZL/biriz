@@ -7619,5 +7619,449 @@ class ExampleUnitTest {
         needsLibraryRecovery = true
       )
     )
+    assertFalse(
+      helper.shouldSkipQuietPulseForRecovery(
+        hasAnyNewActivity = false,
+        needsDailyOverdueBookCheck = false,
+        needsLibraryRecovery = false,
+        needsStarsRecovery = true
+      )
+    )
+  }
+
+  @Test
+  fun testNotificationReadStateCompactionPreservesSuppressionUnderSmallCaps() {
+    val t1 = 1_700_000_000_000L
+    val t2 = t1 + 120_000L
+    val manyReadIds = (1..250).map { "notif_item_$it" }.toSet() + setOf("app_update_450")
+    val manySeenKeys = (1..300).map { "seen_key_$it" }.toSet()
+    val manyMsgIds = (1..250).map { "msg_id_$it" }.toSet()
+
+    val bloated = com.example.util.NotificationReadSyncState(
+      readAllBeforeMs = t1,
+      baselineMs = t1,
+      readNotificationIds = manyReadIds,
+      seenEventKeys = manySeenKeys,
+      dismissedMessageIds = manyMsgIds
+    )
+    val compacted = com.example.util.NotificationLifecycleHelper.compactForCloudStorage(bloated)
+    assertTrue(compacted.readNotificationIds.size <= com.example.util.NotificationLifecycleHelper.MAX_SYNCED_READ_IDS)
+    assertTrue(compacted.seenEventKeys.size <= com.example.util.NotificationLifecycleHelper.MAX_SYNCED_SEEN_KEYS)
+    assertTrue(compacted.dismissedMessageIds.size <= com.example.util.NotificationLifecycleHelper.MAX_SYNCED_MESSAGE_IDS)
+    // App update dismissal IDs must never be evicted by compaction
+    assertTrue("app_update_450" in compacted.readNotificationIds)
+
+    val oldNotif = com.example.data.model.BirizNotification(
+      id = "notif_old_55",
+      title = "Duyuru",
+      message = "Eski duyuru",
+      timestamp = t1 + 10_000L,
+      type = com.example.data.model.NotificationType.ANNOUNCEMENT,
+      targetSubPageName = "ANNOUNCEMENTS"
+    )
+    val updateNotif = com.example.data.model.BirizNotification(
+      id = "app_update_500",
+      title = "Yeni Sürüm",
+      message = "v5",
+      timestamp = t1,
+      type = com.example.data.model.NotificationType.APP_UPDATE,
+      targetSubPageName = "APP_UPDATE"
+    )
+    val afterAllRead = com.example.util.NotificationLifecycleHelper.recordAllNotificationsRead(
+      state = compacted,
+      currentNotifications = listOf(oldNotif, updateNotif),
+      currentUnreadMessageIds = listOf("m1", "m2"),
+      currentSeenEventKeys = setOf("custom_event_1"),
+      nowMillis = t2
+    )
+    // Timestamp-covered regular notification IDs are pruned because readAllBeforeMs covers them
+    assertFalse(oldNotif.id in afterAllRead.readNotificationIds)
+    assertTrue(updateNotif.id in afterAllRead.readNotificationIds)
+    assertTrue("app_update_450" in afterAllRead.readNotificationIds)
+    assertTrue(com.example.util.NotificationLifecycleHelper.isNotificationDismissed(oldNotif, afterAllRead))
+    assertTrue(com.example.util.NotificationLifecycleHelper.isNotificationDismissed(updateNotif, afterAllRead))
+  }
+
+  @Test
+  fun testBackgroundSyncDeltaCutoffAndPushAwareSlotPolicy() {
+    val helper = com.example.util.BackgroundNotificationSyncHelper
+    val nowMs = 1_760_000_000_000L
+    // First-time sync (no cursor) must return 0L so initial bounded query runs
+    assertEquals(0L, helper.computeDeltaQueryCutoffMs(pulseCursorMs = 0L, nowMs = nowMs))
+    // Active cursor subtracts 2-minute clock skew tolerance
+    val cursor = nowMs - 30L * 60_000L
+    assertEquals(cursor - 2L * 60_000L, helper.computeDeltaQueryCutoffMs(pulseCursorMs = cursor, nowMs = nowMs))
+
+    // Push active: skip 12 and 16, keep 20 evening safety sweep
+    assertFalse(helper.shouldRunSlotWithActivePush("2026-12-09_12", isPushActive = true, needsAnyRecovery = false))
+    assertFalse(helper.shouldRunSlotWithActivePush("2026-12-09_16", isPushActive = true, needsAnyRecovery = false))
+    assertTrue(helper.shouldRunSlotWithActivePush("2026-12-09_20", isPushActive = true, needsAnyRecovery = false))
+
+    // Recovery pending: ALWAYS run even when push is active
+    assertTrue(helper.shouldRunSlotWithActivePush("2026-12-09_12", isPushActive = true, needsAnyRecovery = true))
+
+    // Push inactive: run all 3 slots normally
+    assertTrue(helper.shouldRunSlotWithActivePush("2026-12-09_12", isPushActive = false, needsAnyRecovery = false))
+    assertTrue(helper.shouldRunSlotWithActivePush("2026-12-09_16", isPushActive = false, needsAnyRecovery = false))
+  }
+
+  @Test
+  fun testFirestoreQuotaGuardRestErrorDetection() {
+    val guard = com.example.util.FirestoreQuotaGuard
+    assertTrue(guard.isQuotaRestError(429, null))
+    assertTrue(guard.isQuotaRestError(403, """{"error":{"status":"RESOURCE_EXHAUSTED","message":"Quota exceeded."}}"""))
+    assertTrue(guard.isQuotaRestError(400, "Daily usage limits reached"))
+    assertFalse(guard.isQuotaRestError(403, "PERMISSION_DENIED"))
+    assertFalse(guard.isQuotaRestError(404, "NOT_FOUND"))
+  }
+
+  @Test
+  fun testStarRewardOutboxMergeProtectsOfflineAndQuotaAwards() {
+    val helper = com.example.data.repository.StarRewardPersistenceHelper
+    val existingServer = com.example.data.model.StarRewardRecord(
+      id = "star_1",
+      classId = "c1",
+      studentId = "s1",
+      studentName = "Ali",
+      studentNumber = "1",
+      categoryId = "cat_1",
+      categoryName = "Ödev",
+      starCount = 2,
+      note = "",
+      timestamp = 1_000L
+    )
+    val pendingOffline = existingServer.copy(id = "star_2", starCount = 3, timestamp = 2_000L)
+
+    // 1. Stale server snapshot without star_2 must NOT erase pending outbox record star_2
+    val (mergedBeforeConfirm, confirmedBefore) = helper.mergeCloudStarsWithOutbox(
+      localRecords = listOf(pendingOffline, existingServer),
+      outboxRecords = listOf(pendingOffline),
+      cloudRecords = listOf(existingServer),
+      isFromCache = false,
+      scopedStudentIds = setOf("s1")
+    )
+    assertEquals(listOf("star_2", "star_1"), mergedBeforeConfirm.map { it.id })
+    assertEquals(5, helper.getStudentTotalStars(mergedBeforeConfirm, "s1"))
+    assertTrue(confirmedBefore.isEmpty())
+
+    // 2. Empty cache snapshot during offline reconnect must preserve local + outbox records
+    val (mergedEmptyCache, confirmedEmptyCache) = helper.mergeCloudStarsWithOutbox(
+      localRecords = listOf(pendingOffline, existingServer),
+      outboxRecords = listOf(pendingOffline),
+      cloudRecords = emptyList(),
+      isFromCache = true,
+      scopedStudentIds = setOf("s1")
+    )
+    assertEquals(5, helper.getStudentTotalStars(mergedEmptyCache, "s1"))
+    assertTrue(confirmedEmptyCache.isEmpty())
+
+    // 3. Once server confirms star_2, outbox confirmation returns star_2 for cleanup
+    val (mergedAfterConfirm, confirmedAfter) = helper.mergeCloudStarsWithOutbox(
+      localRecords = listOf(pendingOffline, existingServer),
+      outboxRecords = listOf(pendingOffline),
+      cloudRecords = listOf(pendingOffline, existingServer),
+      isFromCache = false,
+      scopedStudentIds = setOf("s1")
+    )
+    assertEquals(5, helper.getStudentTotalStars(mergedAfterConfirm, "s1"))
+    assertEquals(setOf("star_2"), confirmedAfter)
+  }
+
+  @Test
+  fun testFirestoreListenerHubBackgroundIdleDelayIs15Minutes() {
+    assertEquals(15L * 60_000L, com.example.util.FirestoreListenerHub.BACKGROUND_IDLE_CLOSE_MS)
+  }
+
+  @Test
+  fun testMissingCollectionGroupIndexGuardDetectionAndBackoff() {
+    val guard = com.example.util.FirestoreQuotaGuard
+    guard.reset()
+
+    // Error detection (SDK message + REST 400 FAILED_PRECONDITION)
+    assertTrue(guard.isMissingIndexError(IllegalStateException("FAILED_PRECONDITION: The query requires an index.")))
+    assertTrue(guard.isMissingIndexError(RuntimeException("No matching index found for collection group students")))
+    assertFalse(guard.isMissingIndexError(IllegalStateException("PERMISSION_DENIED")))
+
+    assertTrue(guard.isMissingIndexRestError(400, """{"error":{"status":"FAILED_PRECONDITION","message":"The query requires an index."}}"""))
+    assertFalse(guard.isMissingIndexRestError(429, "RESOURCE_EXHAUSTED"))
+    assertFalse(guard.isMissingIndexRestError(404, "NOT_FOUND"))
+
+    // 12h backoff per scope
+    val t0 = 1_700_000_000_000L
+    assertFalse(guard.shouldSkipCollectionGroupQuery(null, "students_parentEmail", nowMs = t0))
+    guard.recordMissingCollectionGroupIndex(null, "students_parentEmail", nowMs = t0)
+
+    assertTrue(guard.shouldSkipCollectionGroupQuery(null, "students_parentEmail", nowMs = t0 + 60_000L))
+    assertFalse("Different scope must remain unaffected", guard.shouldSkipCollectionGroupQuery(null, "students_parentCode", nowMs = t0 + 60_000L))
+    assertFalse(
+      "Backoff must expire after 12 hours so newly created indexes take effect",
+      guard.shouldSkipCollectionGroupQuery(null, "students_parentEmail", nowMs = t0 + guard.MISSING_INDEX_BACKOFF_MS + 1L)
+    )
+    guard.reset()
+  }
+
+  @Test
+  fun testTeacherMetaBootstrap24HourThrottle() {
+    val t0 = 1_700_000_000_000L
+    val pulse = com.example.util.ClassActivityPulseHelper
+    assertTrue(pulse.shouldRunTeacherBootstrap(0L, nowMs = t0))
+    assertFalse(pulse.shouldRunTeacherBootstrap(t0, nowMs = t0 + 60_000L))
+    assertTrue(pulse.shouldRunTeacherBootstrap(t0, nowMs = t0 + pulse.TEACHER_BOOTSTRAP_TTL_MS))
+
+    val stars = com.example.data.repository.StarRewardPersistenceHelper
+    assertTrue(stars.shouldRunStarsSummaryBootstrap(0L, nowMs = t0))
+    assertFalse(stars.shouldRunStarsSummaryBootstrap(t0, nowMs = t0 + 60_000L))
+    assertTrue(stars.shouldRunStarsSummaryBootstrap(t0, nowMs = t0 + stars.SUMMARY_BOOTSTRAP_TTL_MS))
+  }
+
+  @Test
+  fun testStudentStarSummaryBuildCategoriesTop5AndWeekMonthRollover() {
+    val helper = com.example.data.repository.StarRewardPersistenceHelper
+    // Fixed anchor: Wednesday 2026-04-15 12:00 UTC
+    val cal = java.util.Calendar.getInstance(java.util.Locale("tr", "TR")).apply {
+      set(2026, java.util.Calendar.APRIL, 15, 12, 0, 0)
+      set(java.util.Calendar.MILLISECOND, 0)
+    }
+    val nowMs = cal.timeInMillis
+    val dayMs = 24L * 60L * 60_000L
+
+    val records = listOf(
+      com.example.data.model.StarRewardRecord(
+        id = "r1", classId = "c1", studentId = "s1", studentName = "Ali", studentNumber = "1",
+        categoryId = "mat", categoryName = "Matematik",
+        starCount = 2, note = "Çarpma işlemi", timestamp = nowMs - 1_000L
+      ),
+      com.example.data.model.StarRewardRecord(
+        id = "r2", classId = "c1", studentId = "s1", studentName = "Ali", studentNumber = "1",
+        categoryId = "kitap", categoryName = "Kitap Kurdu",
+        starCount = 3, note = "Haftalık kitap", timestamp = nowMs - dayMs
+      ),
+      com.example.data.model.StarRewardRecord(
+        id = "r3", classId = "c1", studentId = "s1", studentName = "Ali", studentNumber = "1",
+        categoryId = "mat", categoryName = "Matematik",
+        starCount = 4, note = "Problem çözme", timestamp = nowMs - 8 * dayMs // same month, prev week
+      ),
+      com.example.data.model.StarRewardRecord(
+        id = "r4", classId = "c1", studentId = "s1", studentName = "Ali", studentNumber = "1",
+        categoryId = "davranis", categoryName = "Örnek Davranış",
+        starCount = 1, note = "Arkadaşına yardım", timestamp = nowMs - 10 * dayMs // same month, prev week
+      ),
+      com.example.data.model.StarRewardRecord(
+        id = "r5", classId = "c1", studentId = "s1", studentName = "Ali", studentNumber = "1",
+        categoryId = "kitap", categoryName = "Kitap Kurdu",
+        starCount = 2, note = "Mart okuması", timestamp = nowMs - 25 * dayMs // March (prev month)
+      ),
+      com.example.data.model.StarRewardRecord(
+        id = "r6", classId = "c1", studentId = "s1", studentName = "Ali", studentNumber = "1",
+        categoryId = "turkce", categoryName = "Türkçe",
+        starCount = 1, note = "Şubat ödevi", timestamp = nowMs - 50 * dayMs // Feb (6th oldest)
+      ),
+      // Duplicate id must be ignored
+      com.example.data.model.StarRewardRecord(
+        id = "r1", classId = "c1", studentId = "s1", studentName = "Ali", studentNumber = "1",
+        categoryId = "mat", categoryName = "Matematik",
+        starCount = 99, note = "Duplicate", timestamp = nowMs
+      ),
+      // Another student's record must be excluded
+      com.example.data.model.StarRewardRecord(
+        id = "other", classId = "c1", studentId = "s2", studentName = "Ayşe", studentNumber = "2",
+        categoryId = "mat", categoryName = "Matematik",
+        starCount = 10, note = "Diğer öğrenci", timestamp = nowMs
+      )
+    )
+
+    val summary = helper.buildStudentStarSummary(
+      classId = "c1",
+      studentId = "s1",
+      recordsForStudent = records,
+      nowMs = nowMs
+    )
+
+    assertEquals("s1", summary.studentId)
+    assertEquals(13, summary.totalStars)
+    assertEquals(6, summary.totalRecords)
+    assertEquals(5, summary.recentStars.size)
+    assertEquals(listOf("r1", "r2", "r3", "r4", "r5"), summary.recentStars.map { it.id })
+    // Category totals sorted descending by star count: Matematik(6), Kitap Kurdu(5), Türkçe(1), Örnek Davranış(1)
+    assertEquals(6, summary.categoryTotals["Matematik"])
+    assertEquals(5, summary.categoryTotals["Kitap Kurdu"])
+    assertEquals(1, summary.categoryTotals["Örnek Davranış"])
+    assertEquals(1, summary.categoryTotals["Türkçe"])
+    assertEquals("Matematik", summary.categoryTotals.keys.first())
+
+    // Same week: r1 (2) + r2 (3) = 5; Same month (April): r1(2) + r2(3) + r3(4) + r4(1) = 10
+    assertEquals(5, helper.effectiveThisWeekStars(summary, nowMs))
+    assertEquals(10, helper.effectiveThisMonthStars(summary, nowMs))
+
+    // Next week (still April): this week resets to 0, this month stays 10
+    val nextWeekMs = nowMs + 7 * dayMs
+    assertEquals(0, helper.effectiveThisWeekStars(summary, nextWeekMs))
+    assertEquals(10, helper.effectiveThisMonthStars(summary, nextWeekMs))
+
+    // Next month (May): both week and month reset to 0
+    val nextMonthMs = nowMs + 25 * dayMs
+    assertEquals(0, helper.effectiveThisWeekStars(summary, nextMonthMs))
+    assertEquals(0, helper.effectiveThisMonthStars(summary, nextMonthMs))
+  }
+
+  @Test
+  fun testStudentStarSummaryIdempotentDeltaAndSignature() {
+    val helper = com.example.data.repository.StarRewardPersistenceHelper
+    val cal = java.util.Calendar.getInstance(java.util.Locale("tr", "TR")).apply {
+      set(2026, java.util.Calendar.APRIL, 15, 12, 0, 0)
+      set(java.util.Calendar.MILLISECOND, 0)
+    }
+    val nowMs = cal.timeInMillis
+
+    val initialRecords = (1..5).map { idx ->
+      com.example.data.model.StarRewardRecord(
+        id = "base_$idx",
+        classId = "c1",
+        studentId = "s1",
+        studentName = "Ali",
+        studentNumber = "1",
+        categoryId = "mat",
+        categoryName = "Matematik",
+        starCount = 1,
+        note = "Görev $idx",
+        timestamp = nowMs - idx * 60_000L
+      )
+    }
+    val baseSummary = helper.buildStudentStarSummary("c1", "s1", initialRecords, nowMs)
+    val baseSig = helper.computeStudentSummarySignature(baseSummary)
+
+    val quizReward = com.example.data.model.StarRewardRecord(
+      id = "quiz_2026_04_15",
+      classId = "c1",
+      studentId = "s1",
+      studentName = "Ali",
+      studentNumber = "1",
+      categoryId = "daily_quiz",
+      categoryName = "Günün Soruları",
+      starCount = 3,
+      note = "Günün Soruları ödülü",
+      timestamp = nowMs + 10_000L
+    )
+
+    val updated = helper.applyIdempotentStarDeltaToSummary(baseSummary, listOf(quizReward), nowMs + 10_000L)
+    assertEquals(8, updated.totalStars)
+    assertEquals(6, updated.totalRecords)
+    assertEquals(3, updated.categoryTotals["Günün Soruları"])
+    assertEquals(5, updated.categoryTotals["Matematik"])
+    assertEquals(5, updated.recentStars.size)
+    assertEquals("quiz_2026_04_15", updated.recentStars.first().id)
+    assertEquals(8, updated.thisWeekStars)
+    assertEquals(8, updated.thisMonthStars)
+    assertFalse(baseSig == helper.computeStudentSummarySignature(updated))
+
+    // Applying the exact same quiz reward again must be a no-op (idempotent)
+    val retried = helper.applyIdempotentStarDeltaToSummary(updated, listOf(quizReward), nowMs + 20_000L)
+    assertEquals(8, retried.totalStars)
+    assertEquals(6, retried.totalRecords)
+    assertEquals(3, retried.categoryTotals["Günün Soruları"])
+  }
+
+  @Test
+  fun testChatMessage24HourAutoExpiryAndScheduledProtection() {
+    val now = 1_750_000_000_000L
+    val hourMs = 60L * 60_000L
+    val freshMsg = com.example.data.model.ChatMessage(
+      id = "m_fresh", classId = "c1", studentId = "s1", studentNumber = "1",
+      studentName = "Ali", parentName = "Veli", parentEmail = "veli@example.com",
+      isFromTeacher = true, senderName = "Öğretmen", text = "Merhaba",
+      timestamp = now - 23 * hourMs
+    )
+    val expiredMsg = freshMsg.copy(
+      id = "m_expired",
+      timestamp = now - 25 * hourMs
+    )
+    val scheduledFutureMsg = freshMsg.copy(
+      id = "m_sched_future",
+      timestamp = now - 30 * hourMs, // created 30h ago
+      scheduledFor = now + 2 * hourMs // scheduled for 2h in the future -> must NOT expire yet!
+    )
+    val scheduledDeliveredRecently = freshMsg.copy(
+      id = "m_sched_recent",
+      timestamp = now - 30 * hourMs,
+      scheduledFor = now - 2 * hourMs // delivered 2h ago -> 24h clock starts from scheduledFor
+    )
+
+    assertFalse(freshMsg.isExpired24h(now))
+    assertTrue(expiredMsg.isExpired24h(now))
+    assertFalse(scheduledFutureMsg.isExpired24h(now))
+    assertFalse(scheduledDeliveredRecently.isExpired24h(now))
+
+    val filtered = com.example.util.ChatVisibilityHelper.filterVisibleMessages(
+      messages = listOf(freshMsg, expiredMsg, scheduledFutureMsg, scheduledDeliveredRecently),
+      viewerIsTeacher = true,
+      viewerIsParent = false,
+      currentParentEmail = "ogretmen@example.com",
+      clearTimestamps = emptyMap(),
+      nowMillis = now,
+      enforceRetention24h = true
+    )
+    assertEquals(listOf("m_fresh", "m_sched_future", "m_sched_recent"), filtered.map { it.id })
+
+    // Parent window limit & 6h teacher expired-cleanup throttle
+    assertEquals(40L, com.example.util.CommunicationPersistenceHelper.LIVE_PARENT_CHAT_WINDOW_LIMIT)
+    assertTrue(com.example.util.CommunicationPersistenceHelper.shouldRunExpiredChatCleanup(0L, now))
+    assertFalse(com.example.util.CommunicationPersistenceHelper.shouldRunExpiredChatCleanup(now - hourMs, now))
+    assertTrue(
+      com.example.util.CommunicationPersistenceHelper.shouldRunExpiredChatCleanup(
+        now - com.example.util.CommunicationPersistenceHelper.EXPIRED_CHAT_CLEANUP_INTERVAL_MS,
+        now
+      )
+    )
+  }
+
+  @Test
+  fun testTeacherClearedSystemNoticeVisibilityAndNoUnreadNotification() {
+    val now = 1_750_000_000_000L
+    val student = com.example.data.model.Student(
+      id = "s1",
+      studentNumber = "1",
+      fullName = "ALİ YILMAZ",
+      gender = "ERKEK",
+      parentName = "Ayşe Yılmaz",
+      parentEmail = "ayse@example.com"
+    )
+    val notice = com.example.util.CommunicationPersistenceHelper.buildTeacherClearedSystemMessage(
+      classId = "c1",
+      student = student,
+      teacherName = "Cihan Öğretmen",
+      nowMs = now
+    )
+
+    assertTrue(notice.isTeacherClearedNotice())
+    assertEquals("sys_cleared_s1", notice.id)
+    assertEquals(com.example.data.model.MessageStatus.READ, notice.status)
+    assertFalse(notice.isExpired24h(now + 60_000L))
+    assertTrue(notice.isExpired24h(now + com.example.data.model.ChatMessage.CHAT_RETENTION_MS + 1L))
+
+    // Must be visible to parent inside the chat thread
+    assertTrue(
+      com.example.util.ChatVisibilityHelper.isMessageVisibleToViewer(
+        msg = notice,
+        viewerIsTeacher = false,
+        viewerIsParent = true,
+        currentParentEmail = "ayse@example.com",
+        clearTimestamps = emptyMap(),
+        nowMillis = now + 1_000L,
+        linkedParentStudentIds = listOf("s1"),
+        enforceRetention24h = true
+      )
+    )
+
+    // Must NEVER trigger an incoming unread badge or push notification for the parent
+    assertFalse(
+      com.example.util.NotificationLifecycleHelper.isIncomingMessageForViewer(
+        msg = notice,
+        viewerIsTeacher = false,
+        viewerIsParent = true,
+        linkedParentStudentIds = listOf("s1"),
+        currentUserEmail = "ayse@example.com",
+        nowMillis = now + 1_000L
+      )
+    )
   }
 }

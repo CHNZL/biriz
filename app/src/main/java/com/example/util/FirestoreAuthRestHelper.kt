@@ -110,17 +110,25 @@ object FirestoreAuthRestHelper {
             try { Thread.sleep(350L) } catch (_: InterruptedException) {}
             doRequest(bearerToken)
         }
-        if (FirestoreQuotaGuard.isQuotaHttpCode(first.first)) {
-            FirestoreQuotaGuard.recordQuotaExceeded("REST-GET-429")
+        if (FirestoreQuotaGuard.isQuotaRestError(first.first, first.second)) {
+            FirestoreQuotaGuard.recordQuotaExceeded("REST-GET-${first.first}")
             return first
         }
         // Süresi dolmuş ID token yüzünden 401 alınırsa yalnızca API key ile bir kez tekrar dene
         if (first.first == 401 && !bearerToken.isNullOrBlank()) {
-            return doRequest(null)
+            val retry = doRequest(null)
+            if (FirestoreQuotaGuard.isQuotaRestError(retry.first, retry.second)) {
+                FirestoreQuotaGuard.recordQuotaExceeded("REST-GET-401-${retry.first}")
+            }
+            return retry
         }
         if (first.first >= 500) {
             try { Thread.sleep(350L) } catch (_: InterruptedException) {}
-            return doRequest(bearerToken)
+            val retry = doRequest(bearerToken)
+            if (FirestoreQuotaGuard.isQuotaRestError(retry.first, retry.second)) {
+                FirestoreQuotaGuard.recordQuotaExceeded("REST-GET-5xx-${retry.first}")
+            }
+            return retry
         }
         return first
     }
@@ -146,16 +154,24 @@ object FirestoreAuthRestHelper {
             try { Thread.sleep(350L) } catch (_: InterruptedException) {}
             doRequest(bearerToken)
         }
-        if (FirestoreQuotaGuard.isQuotaHttpCode(first.first)) {
-            FirestoreQuotaGuard.recordQuotaExceeded("REST-POST-429")
+        if (FirestoreQuotaGuard.isQuotaRestError(first.first, first.second)) {
+            FirestoreQuotaGuard.recordQuotaExceeded("REST-POST-${first.first}")
             return first
         }
         if (first.first == 401 && !bearerToken.isNullOrBlank()) {
-            return doRequest(null)
+            val retry = doRequest(null)
+            if (FirestoreQuotaGuard.isQuotaRestError(retry.first, retry.second)) {
+                FirestoreQuotaGuard.recordQuotaExceeded("REST-POST-401-${retry.first}")
+            }
+            return retry
         }
         if (first.first >= 500) {
             try { Thread.sleep(350L) } catch (_: InterruptedException) {}
-            return doRequest(bearerToken)
+            val retry = doRequest(bearerToken)
+            if (FirestoreQuotaGuard.isQuotaRestError(retry.first, retry.second)) {
+                FirestoreQuotaGuard.recordQuotaExceeded("REST-POST-5xx-${retry.first}")
+            }
+            return retry
         }
         return first
     }
@@ -181,16 +197,24 @@ object FirestoreAuthRestHelper {
             try { Thread.sleep(350L) } catch (_: InterruptedException) {}
             doRequest(bearerToken)
         }
-        if (FirestoreQuotaGuard.isQuotaHttpCode(first.first)) {
-            FirestoreQuotaGuard.recordQuotaExceeded("REST-PATCH-429")
+        if (FirestoreQuotaGuard.isQuotaRestError(first.first, first.second)) {
+            FirestoreQuotaGuard.recordQuotaExceeded("REST-PATCH-${first.first}")
             return first
         }
         if (first.first == 401 && !bearerToken.isNullOrBlank()) {
-            return doRequest(null)
+            val retry = doRequest(null)
+            if (FirestoreQuotaGuard.isQuotaRestError(retry.first, retry.second)) {
+                FirestoreQuotaGuard.recordQuotaExceeded("REST-PATCH-401-${retry.first}")
+            }
+            return retry
         }
         if (first.first >= 500) {
             try { Thread.sleep(350L) } catch (_: InterruptedException) {}
-            return doRequest(bearerToken)
+            val retry = doRequest(bearerToken)
+            if (FirestoreQuotaGuard.isQuotaRestError(retry.first, retry.second)) {
+                FirestoreQuotaGuard.recordQuotaExceeded("REST-PATCH-5xx-${retry.first}")
+            }
+            return retry
         }
         return first
     }
@@ -584,6 +608,9 @@ object FirestoreAuthRestHelper {
         val cleanEmail = userEmail.trim()
         val lowerEmail = cleanEmail.lowercase(Locale.ROOT)
         if (cleanEmail.isBlank()) return@withContext RestFetchResult.NotFound
+        if (FirestoreQuotaGuard.shouldSkipCollectionGroupQuery(context, "students_parentEmail")) {
+            return@withContext RestFetchResult.NotFound
+        }
         val cfg = resolveConfig(context) ?: return@withContext RestFetchResult.Error(0, "config_missing")
         val url = buildRunQueryUrl(cfg)
         val emailVariants = listOfNotNull(cleanEmail, lowerEmail.takeIf { it != cleanEmail }).distinct()
@@ -613,6 +640,14 @@ object FirestoreAuthRestHelper {
                     hadHttpError = true
                     lastErrCode = code
                     lastErrDetail = body.take(160)
+                    if (FirestoreQuotaGuard.isMissingIndexRestError(code, body)) {
+                        FirestoreQuotaGuard.recordMissingCollectionGroupIndex(context, "students_parentEmail")
+                        break
+                    }
+                    if (FirestoreQuotaGuard.isQuotaRestError(code, body)) {
+                        FirestoreQuotaGuard.recordQuotaExceeded(context, "REST-CG-students-$code")
+                        break
+                    }
                 }
             } catch (e: Exception) {
                 hadHttpError = true

@@ -99,8 +99,12 @@ object ChatVisibilityHelper {
         currentParentEmail: String,
         clearTimestamps: Map<String, Long>,
         nowMillis: Long = System.currentTimeMillis(),
-        linkedParentStudentIds: Collection<String>? = null
+        linkedParentStudentIds: Collection<String>? = null,
+        enforceRetention24h: Boolean = false
     ): Boolean {
+        if (enforceRetention24h && msg.isExpired24h(nowMillis)) {
+            return false
+        }
         return when {
             viewerIsTeacher -> {
                 if (msg.hiddenForTeacher) return false
@@ -142,7 +146,8 @@ object ChatVisibilityHelper {
         currentParentEmail: String,
         clearTimestamps: Map<String, Long>,
         nowMillis: Long = System.currentTimeMillis(),
-        linkedParentStudentIds: Collection<String>? = null
+        linkedParentStudentIds: Collection<String>? = null,
+        enforceRetention24h: Boolean = false
     ): List<ChatMessage> {
         return messages.filter { msg ->
             isMessageVisibleToViewer(
@@ -152,7 +157,8 @@ object ChatVisibilityHelper {
                 currentParentEmail = currentParentEmail,
                 clearTimestamps = clearTimestamps,
                 nowMillis = nowMillis,
-                linkedParentStudentIds = linkedParentStudentIds
+                linkedParentStudentIds = linkedParentStudentIds,
+                enforceRetention24h = enforceRetention24h
             )
         }
     }

@@ -50,12 +50,74 @@ object ClassActivityPulseHelper {
     private const val TAG = "ClassActivityPulse"
     private const val META_COLLECTION = "meta"
     private const val PULSE_DOC_ID = "activity_pulse"
+    private const val PREFS_NAME = "biriz_activity_pulse_prefs"
+    private const val KEY_VERIFIED_AT_PREFIX = "pulse_verified_at_"
     private const val WRITE_DEBOUNCE_MS = 1_500L
+    const val TEACHER_BOOTSTRAP_TTL_MS = 24L * 60L * 60_000L
     const val DEFAULT_CLOCK_SKEW_TOLERANCE_MS = 10_000L
 
     private val syncScope = CoroutineScope(Dispatchers.IO)
     private val pendingDomainsByClass = ConcurrentHashMap<String, MutableSet<ActivityPulseDomain>>()
     private val debounceJobs = ConcurrentHashMap<String, Job>()
+
+    fun shouldRunTeacherBootstrap(
+        lastVerifiedAtMs: Long,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (lastVerifiedAtMs <= 0L) return true
+        if (nowMs < lastVerifiedAtMs) return true
+        return (nowMs - lastVerifiedAtMs) >= TEACHER_BOOTSTRAP_TTL_MS
+    }
+
+    /**
+     * Öğretmen uygulamayı açtığında (24 saatte en fazla 1 kez, kota soğuması yoksa)
+     * `classrooms/{classId}/meta/activity_pulse` belgesinin sunucuda başlatılmış olduğunu doğrular.
+     * Belge yoksa mevcut alan damgalarını bozmadan yalnızca `initialized = true` kaydını oluşturur;
+     * böylece tüm velilerin arka plan bildirim taramaları 10+ koleksiyon yerine 1 belge okuyarak
+     * sessiz günlerde kota tasarrufu yapabilir.
+     */
+    suspend fun ensureInitializedForTeacher(
+        context: Context,
+        classId: String
+    ): Boolean {
+        if (classId.isBlank() || classId == "default") return false
+        if (FirestoreQuotaGuard.isForegroundCoolingDown()) return false
+        val appCtx = context.applicationContext ?: context
+        val prefs = try {
+            appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        } catch (_: Exception) {
+            null
+        }
+        val nowMs = System.currentTimeMillis()
+        val verifiedKey = "$KEY_VERIFIED_AT_PREFIX$classId"
+        val lastVerifiedAt = prefs?.getLong(verifiedKey, 0L) ?: 0L
+        if (!shouldRunTeacherBootstrap(lastVerifiedAt, nowMs)) return true
+
+        return try {
+            val db = FirestoreProvider.get(appCtx)
+            val docRef = db.collection("classrooms").document(classId)
+                .collection(META_COLLECTION).document(PULSE_DOC_ID)
+            val snap = docRef.get().await()
+            if (snap.exists() && snap.getBoolean("initialized") == true) {
+                prefs?.edit()?.putLong(verifiedKey, nowMs)?.apply()
+                return true
+            }
+            val payload = mapOf(
+                "initialized" to true,
+                "updatedAt" to nowMs
+            )
+            docRef.set(payload, SetOptions.merge()).await()
+            prefs?.edit()?.putLong(verifiedKey, nowMs)?.apply()
+            true
+        } catch (e: Exception) {
+            if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "ActivityPulse.ensureInit", classId)
+            } else {
+                Log.w(TAG, "Failed ensuring activity pulse for $classId: ${e.message}")
+            }
+            false
+        }
+    }
 
     /**
      * Bir veya daha fazla modüldeki yazma işlemini 1.5 saniyelik debounce ile birleştirerek

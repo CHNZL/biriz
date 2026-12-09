@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -261,6 +262,9 @@ fun ParentPortalSubScreen(
     onDeleteChatMessagesForMe: (Set<String>) -> Unit = {},
     onDeleteChatMessagesForEveryone: (Set<String>) -> Unit = {},
     onClearChatHistoryForMe: (String) -> Unit = {},
+    hasMoreOlderChatMessages: Boolean = false,
+    isLoadingOlderChatMessages: Boolean = false,
+    onLoadOlderChatMessages: () -> Unit = {},
     notificationPreferences: Map<String, Boolean> = NotificationPreferencesHelper.defaultPreferences(),
     onToggleNotificationCategory: (NotificationCategory, Boolean) -> Unit = { _, _ -> },
     onSetAllNotificationCategories: (Boolean) -> Unit = {},
@@ -357,25 +361,39 @@ fun ParentPortalSubScreen(
     }
 
     // Yıldız kayıtları: Ana Sayfa'da yerel önbellek + yalnızca velinin kendi öğrencilerinin yıldızları canlı dinlenir;
-    // Tüm sınıf sıralaması (STARS sekmesi) yalnızca veli Yıldızlar sekmesini açtığında tembel (lazy) yüklenir.
+    // Veli yıldız verileri öğrenci başına TEK BELGELİK özet (`student_star_summaries/{studentId}`)
+    // üzerinden okunur (BirizViewModel ile aynı FirestoreListenerHub kanalını paylaşır -> 1 okuma).
     var allClassStars by remember(classRoomId) {
         mutableStateOf(
             if (classRoom != null) StarRewardPersistenceHelper.loadStarRecords(context, classRoom.id) else emptyList()
+        )
+    }
+    var studentStarSummaries by remember(classRoomId, linkedStudentIdsKey) {
+        mutableStateOf<Map<String, com.example.data.repository.StudentStarSummary>>(
+            if (classRoom != null) {
+                linkedStudentIds.mapNotNull { sid ->
+                    StarRewardPersistenceHelper.loadStudentStarSummary(context, classRoom.id, sid)?.let { sid to it }
+                }.toMap()
+            } else emptyMap()
         )
     }
 
     DisposableEffect(classRoomId, linkedStudentIdsKey) {
         val cid = classRoom?.id
         if (!cid.isNullOrBlank() && linkedStudentIds.isNotEmpty()) {
-            val reg = StarRewardPersistenceHelper.observeFirestoreStarsForStudents(
+            val reg = StarRewardPersistenceHelper.observeStudentStarSummariesForParent(
                 context = context,
                 classId = cid,
                 studentIds = linkedStudentIds
-            ) { scopedUpdated ->
-                val scopedSet = linkedStudentIds.toSet()
-                allClassStars = (
-                    allClassStars.filterNot { it.studentId in scopedSet } + scopedUpdated
-                    ).distinctBy { it.id }.sortedByDescending { it.timestamp }
+            ) { summaryMap ->
+                studentStarSummaries = summaryMap
+                val recentMerged = summaryMap.values
+                    .flatMap { it.recentStars }
+                    .distinctBy { it.id }
+                    .sortedByDescending { it.timestamp }
+                if (recentMerged.isNotEmpty()) {
+                    allClassStars = recentMerged
+                }
             }
             onDispose { reg?.remove() }
         } else {
@@ -405,13 +423,31 @@ fun ParentPortalSubScreen(
         }
     }
 
-    // Aktif öğrencinin öğretmeninden aldığı yıldız kayıtları ve puanları
-    val activeStudentStars = remember(allClassStars, activeStudent) {
-        if (activeStudent != null) {
+    // Aktif öğrencinin 1 belgelik yıldız özeti ve son 5 yıldız kaydı
+    val activeStudentStarSummary = remember(studentStarSummaries, activeStudent, allClassStars, classRoomId) {
+        val sid = activeStudent?.id ?: return@remember null
+        studentStarSummaries[sid] ?: run {
+            val fallbackRecords = allClassStars.filter { it.studentId == sid }
+            if (fallbackRecords.isNotEmpty()) {
+                StarRewardPersistenceHelper.buildStudentStarSummary(
+                    classId = classRoomId,
+                    studentId = sid,
+                    recordsForStudent = fallbackRecords,
+                    initializedByTeacher = false
+                )
+            } else null
+        }
+    }
+    val activeStudentStars = remember(activeStudentStarSummary, allClassStars, activeStudent) {
+        activeStudentStarSummary?.recentStars ?: if (activeStudent != null) {
             allClassStars.filter { it.studentId == activeStudent.id }
+                .sortedByDescending { it.timestamp }
+                .take(StarRewardPersistenceHelper.MAX_RECENT_PARENT_STARS)
         } else emptyList()
     }
-    val totalStars = remember(activeStudentStars) { activeStudentStars.sumOf { it.starCount } }
+    val totalStars = remember(activeStudentStarSummary, activeStudentStars) {
+        activeStudentStarSummary?.totalStars ?: activeStudentStars.sumOf { it.starCount }
+    }
 
     // Kitaplık, turnuva ve Günün Soruları durumları (açılışta anında yerel önbellekten yüklenir; ağır dinleyiciler tembel açılır)
     var classBooks by remember { mutableStateOf(emptyList<Book>()) }
@@ -889,6 +925,12 @@ fun ParentPortalSubScreen(
                                     classDailyQuizSubmissions = listOf(newSub) + classDailyQuizSubmissions.filterNot { it.id == newSub.id }
                                     if (classRoomId.isNotBlank()) {
                                         allClassStars = StarRewardPersistenceHelper.loadStarRecords(context, classRoomId)
+                                        val refreshedSummaries = linkedStudentIds.mapNotNull { sid ->
+                                            StarRewardPersistenceHelper.loadStudentStarSummary(context, classRoomId, sid)?.let { sid to it }
+                                        }.toMap()
+                                        if (refreshedSummaries.isNotEmpty()) {
+                                            studentStarSummaries = studentStarSummaries + refreshedSummaries
+                                        }
                                     }
                                 },
                                 onBack = { activeTab = ParentPortalTab.HOME }
@@ -898,6 +940,7 @@ fun ParentPortalSubScreen(
                         ParentPortalTab.STARS -> {
                             ParentStarsDetailView(
                                 student = activeStudent,
+                                studentStarSummary = activeStudentStarSummary,
                                 stars = activeStudentStars,
                                 allClassStars = allClassStars,
                                 classStarTotalsSummary = classStarTotalsSummary,
@@ -990,7 +1033,10 @@ fun ParentPortalSubScreen(
                                 onToggleReaction = onToggleChatReaction,
                                 onDeleteMessagesForMe = onDeleteChatMessagesForMe,
                                 onDeleteMessagesForEveryone = onDeleteChatMessagesForEveryone,
-                                onClearChatHistoryForMe = { onClearChatHistoryForMe(activeStudent.id) }
+                                onClearChatHistoryForMe = { onClearChatHistoryForMe(activeStudent.id) },
+                                hasMoreOlderChatMessages = hasMoreOlderChatMessages,
+                                isLoadingOlderChatMessages = isLoadingOlderChatMessages,
+                                onLoadOlderChatMessages = onLoadOlderChatMessages
                             )
                         }
                     }
@@ -1381,6 +1427,7 @@ private fun ParentEmptyStateView(
 @Composable
 private fun ParentStarsDetailView(
     student: Student,
+    studentStarSummary: com.example.data.repository.StudentStarSummary?,
     stars: List<StarRewardRecord>,
     allClassStars: List<StarRewardRecord>,
     classStarTotalsSummary: Map<String, Int>?,
@@ -1391,7 +1438,7 @@ private fun ParentStarsDetailView(
 ) {
     val primaryText = if (isDarkTheme) BirizDarkTextPrimary else BirizTextPrimary
     val secondaryText = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
-    var selectedSubTab by remember { mutableIntStateOf(0) } // 0 = Yıldız Geçmişi, 1 = Sınıf Sıralaması
+    var selectedSubTab by remember { mutableIntStateOf(0) } // 0 = Yıldız Özeti, 1 = Sınıf Sıralaması
 
     // Sınıf sıralamasında yalnızca İLK 10 öğrenci gösterilir (Kendi çocuğu ilk 10'daysa ismiyle, diğerleri 'Öğrenci' olarak maskelenir)
     val rankedStudents = remember(allStudents, allClassStars, classStarTotalsSummary, linkedStudentIds, student.id) {
@@ -1404,8 +1451,39 @@ private fun ParentStarsDetailView(
             studentTotalsOverride = classStarTotalsSummary
         )
     }
-    val sortedStarHistory = remember(stars) {
-        stars.sortedByDescending { it.timestamp }
+
+    val totalStarsCount = remember(studentStarSummary, stars) {
+        studentStarSummary?.totalStars ?: stars.sumOf { it.starCount }
+    }
+    val thisWeekStars = remember(studentStarSummary) {
+        StarRewardPersistenceHelper.effectiveThisWeekStars(studentStarSummary)
+    }
+    val thisMonthStars = remember(studentStarSummary) {
+        StarRewardPersistenceHelper.effectiveThisMonthStars(studentStarSummary)
+    }
+    val categoryBreakdown = remember(studentStarSummary, stars) {
+        val rawMap = studentStarSummary?.categoryTotals?.takeIf { it.isNotEmpty() } ?: run {
+            val computed = LinkedHashMap<String, Int>()
+            stars.forEach { rec ->
+                if (rec.starCount > 0) {
+                    val label = rec.categoryName.trim().ifBlank { "Genel" }
+                    computed[label] = (computed[label] ?: 0) + rec.starCount
+                }
+            }
+            computed
+        }
+        rawMap.entries
+            .filter { it.value > 0 }
+            .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+    }
+    val maxCategoryStars = remember(categoryBreakdown) {
+        (categoryBreakdown.maxOfOrNull { it.value } ?: 1).coerceAtLeast(1)
+    }
+    val recentFiveStars = remember(studentStarSummary, stars) {
+        (studentStarSummary?.recentStars ?: stars)
+            .distinctBy { it.id }
+            .sortedByDescending { it.timestamp }
+            .take(StarRewardPersistenceHelper.MAX_RECENT_PARENT_STARS)
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -1422,30 +1500,91 @@ private fun ParentStarsDetailView(
                 border = BorderStroke(1.5.dp, BirizAmber),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
+                Column(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "⭐ Toplam Yıldız",
-                            fontSize = 12.5.sp,
-                            color = BirizAmber,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "${stars.sumOf { it.starCount }} Yıldız",
-                            fontSize = 25.sp,
-                            fontWeight = FontWeight.Black,
-                            color = primaryText
-                        )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "⭐ Toplam Yıldız",
+                                fontSize = 12.5.sp,
+                                color = BirizAmber,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "$totalStarsCount Yıldız",
+                                fontSize = 25.sp,
+                                fontWeight = FontWeight.Black,
+                                color = primaryText
+                            )
+                        }
+                        Text(text = "🌟", fontSize = 36.sp)
                     }
-                    Text(text = "🌟", fontSize = 36.sp)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isDarkTheme) Color(0x331E293B) else Color.White.copy(alpha = 0.85f),
+                            border = BorderStroke(1.dp, BirizAmber.copy(alpha = 0.35f)),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Bu Hafta",
+                                    fontSize = 11.5.sp,
+                                    color = secondaryText,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = "+$thisWeekStars ⭐",
+                                    fontSize = 12.5.sp,
+                                    color = BirizAmber,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isDarkTheme) Color(0x331E293B) else Color.White.copy(alpha = 0.85f),
+                            border = BorderStroke(1.dp, BirizAmber.copy(alpha = 0.35f)),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Bu Ay",
+                                    fontSize = 11.5.sp,
+                                    color = secondaryText,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = "+$thisMonthStars ⭐",
+                                    fontSize = 12.5.sp,
+                                    color = BirizAmber,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
-            // İki Sekmeli Geçiş Çubuğu: 1. Yıldız Geçmişi | 2. Sınıf Sıralaması (İlk 10)
+            // İki Sekmeli Geçiş Çubuğu: 1. Yıldız Özeti | 2. Sınıf Sıralaması (İlk 10)
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = if (isDarkTheme) Color(0x301E293B) else Color(0xFFF1F5F9),
@@ -1459,7 +1598,7 @@ private fun ParentStarsDetailView(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     val tabs = listOf(
-                        "📜 Yıldız Geçmişi (${sortedStarHistory.size})" to "tab_star_history",
+                        "⭐ Yıldız Özeti" to "tab_star_history",
                         "🏆 İlk 10 Sıralaması" to "tab_class_ranking"
                     )
                     tabs.forEachIndexed { index, (label, tag) ->
@@ -1502,7 +1641,7 @@ private fun ParentStarsDetailView(
 
         // Seçili Sekme İçeriği
         if (selectedSubTab == 0) {
-            // SEKME 1: YILDIZ KAZANIM GEÇMİŞİ & NOTLAR
+            // SEKME 1: KATEGORİ DAĞILIMI + SON 5 YILDIZ VE AÇIKLAMALARI
             LazyColumn(
                 modifier = Modifier
                     .weight(1f)
@@ -1510,7 +1649,7 @@ private fun ParentStarsDetailView(
                 contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (sortedStarHistory.isEmpty()) {
+                if (totalStarsCount <= 0 && categoryBreakdown.isEmpty() && recentFiveStars.isEmpty()) {
                     item {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
@@ -1530,45 +1669,154 @@ private fun ParentStarsDetailView(
                         }
                     }
                 } else {
-                    items(sortedStarHistory, key = { it.id }) { rec ->
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (isDarkTheme) BirizDarkCardGlass else Color.White,
-                            border = BorderStroke(1.dp, if (isDarkTheme) BirizDarkCardBorder else BirizBorder),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
+                    // 1. Kategoriye Göre Yıldız Toplamları
+                    if (categoryBreakdown.isNotEmpty()) {
+                        item(key = "section_category_breakdown") {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (isDarkTheme) BirizDarkCardGlass else Color.White,
+                                border = BorderStroke(1.dp, if (isDarkTheme) BirizDarkCardBorder else BirizBorder),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("card_star_category_breakdown")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        text = "Kategoriye Göre Yıldızlar",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = primaryText
+                                    )
+                                    val barPalette = listOf(
+                                        BirizAmber,
+                                        BirizTurquoise,
+                                        Color(0xFF10B981),
+                                        Color(0xFF6366F1),
+                                        Color(0xFFF43F5E)
+                                    )
+                                    categoryBreakdown.forEachIndexed { idx, (catName, catStars) ->
+                                        val barColor = barPalette[idx % barPalette.size]
+                                        val ratio = (catStars.toFloat() / maxCategoryStars.toFloat()).coerceIn(0.08f, 1f)
+                                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text(
+                                                    text = catName,
+                                                    fontSize = 13.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = primaryText,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Surface(
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = barColor.copy(alpha = 0.16f)
+                                                ) {
+                                                    Text(
+                                                        text = "$catStars ⭐",
+                                                        fontSize = 12.5.sp,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        color = if (isDarkTheme) barColor else BirizNavyPrimary,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                    )
+                                                }
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(7.dp)
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .background(
+                                                        if (isDarkTheme) Color(0x33FFFFFF) else Color(0xFFE2E8F0)
+                                                    )
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth(ratio)
+                                                        .fillMaxHeight()
+                                                        .clip(RoundedCornerShape(999.dp))
+                                                        .background(barColor)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 2. Son 5 Yıldız ve Açıklamaları
+                    if (recentFiveStars.isNotEmpty()) {
+                        item(key = "header_recent_stars") {
                             Row(
-                                modifier = Modifier.padding(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp, start = 2.dp, end = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = rec.note.ifBlank { rec.categoryName },
-                                        fontSize = 14.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = primaryText
-                                    )
-                                    Spacer(modifier = Modifier.height(3.dp))
-                                    val dateStr = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date(rec.timestamp))
-                                    Text(
-                                        text = "$dateStr • ${rec.categoryName}",
-                                        fontSize = 12.sp,
-                                        color = secondaryText
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = BirizAmber.copy(alpha = 0.2f)
+                                Text(
+                                    text = "Son ${recentFiveStars.size} Yıldız",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = primaryText
+                                )
+                                Text(
+                                    text = "En güncel ödüller",
+                                    fontSize = 11.5.sp,
+                                    color = secondaryText
+                                )
+                            }
+                        }
+
+                        items(recentFiveStars, key = { it.id }) { rec ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isDarkTheme) BirizDarkCardGlass else Color.White,
+                                border = BorderStroke(1.dp, if (isDarkTheme) BirizDarkCardBorder else BirizBorder),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Text(
-                                        text = "+${rec.starCount} ⭐",
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Black,
-                                        color = BirizAmber,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = rec.note.ifBlank { rec.categoryName },
+                                            fontSize = 14.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = primaryText
+                                        )
+                                        Spacer(modifier = Modifier.height(3.dp))
+                                        val dateStr = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date(rec.timestamp))
+                                        Text(
+                                            text = "$dateStr • ${rec.categoryName}",
+                                            fontSize = 12.sp,
+                                            color = secondaryText
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = BirizAmber.copy(alpha = 0.2f)
+                                    ) {
+                                        Text(
+                                            text = "+${rec.starCount} ⭐",
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Black,
+                                            color = BirizAmber,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -2632,7 +2880,10 @@ private fun ParentCommunicationDetailView(
     onToggleReaction: (String, String) -> Unit = { _, _ -> },
     onDeleteMessagesForMe: (Set<String>) -> Unit = {},
     onDeleteMessagesForEveryone: (Set<String>) -> Unit = {},
-    onClearChatHistoryForMe: () -> Unit = {}
+    onClearChatHistoryForMe: () -> Unit = {},
+    hasMoreOlderChatMessages: Boolean = false,
+    isLoadingOlderChatMessages: Boolean = false,
+    onLoadOlderChatMessages: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -3166,16 +3417,47 @@ private fun ParentCommunicationDetailView(
                     item {
                         Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                             Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (isDarkTheme) Color(0x401E293B) else Color(0x90FFFBEB)
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (isDarkTheme) Color(0x401E293B) else Color(0xD8FFFBEB),
+                                border = BorderStroke(
+                                    0.8.dp,
+                                    if (isDarkTheme) Color(0x55F59E0B) else Color(0xFFFDE68A)
+                                ),
+                                modifier = Modifier.testTag("banner_parent_chat_24h_policy")
                             ) {
                                 Text(
-                                    text = "🔒 Bu sohbet yalnızca sizin (${currentUser.email.ifBlank { "Doğrulanmış Veli" }}) ve sınıf öğretmeniniz arasındadır. Yanıtlamak için sağa kaydırın; tepki ve bilgi için basılı tutun.",
-                                    fontSize = 10.sp,
-                                    color = if (isDarkTheme) BirizDarkTextMuted else Color(0xFF92400E),
+                                    text = "⏱️ Bu sohbet yalnızca sizin (${currentUser.email.ifBlank { "Doğrulanmış Veli" }}) ve sınıf öğretmeniniz arasındadır. Gizlilik ve hız için mesajlar 24 saat sonra otomatik olarak silinir.",
+                                    fontSize = 10.5.sp,
+                                    lineHeight = 14.5.sp,
+                                    color = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFF92400E),
                                     textAlign = TextAlign.Center,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                                 )
+                            }
+                        }
+                    }
+
+                    if (hasMoreOlderChatMessages || isLoadingOlderChatMessages) {
+                        item {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                OutlinedButton(
+                                    onClick = onLoadOlderChatMessages,
+                                    enabled = !isLoadingOlderChatMessages,
+                                    shape = RoundedCornerShape(20.dp),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                    modifier = Modifier.testTag("btn_load_older_parent_messages")
+                                ) {
+                                    Text(
+                                        text = if (isLoadingOlderChatMessages) "Eski mesajlar yükleniyor..." else "⬆️ Eski mesajları yükle",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
                     }
@@ -3236,36 +3518,61 @@ private fun ParentCommunicationDetailView(
                                 Spacer(modifier = Modifier.height(6.dp))
                             }
 
-                            WhatsAppChatBubble(
-                                message = msg,
-                                isMe = !msg.isFromTeacher,
-                                isDarkTheme = isDarkTheme,
-                                fontOffset = fontOffset,
-                                isSelected = msg.id in selectedMessageIds,
-                                isHighlighted = highlightedMessageId == msg.id,
-                                isSelectionMode = isSelectionMode,
-                                showEmailInHeader = false,
-                                fallbackIncomingSenderName = classRoom?.teacherName?.ifBlank { "Sınıf Öğretmeni" } ?: "Sınıf Öğretmeni",
-                                onClick = {
-                                    if (isSelectionMode) {
-                                        toggleMessageSelection(msg.id)
+                            if (msg.isTeacherClearedNotice()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (isDarkTheme) Color(0x35F59E0B) else Color(0xFFFEF3C7),
+                                        border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.5f)),
+                                        modifier = Modifier.testTag("parent_teacher_cleared_notice_pill")
+                                    ) {
+                                        Text(
+                                            text = "🧹 ${msg.text.ifBlank { ChatMessage.TEACHER_CLEARED_NOTICE_TEXT }} • ${CommunicationPersistenceHelper.formatTime(msg.timestamp)}",
+                                            fontSize = (11 + (fontOffset / 2).coerceAtLeast(0)).sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFF92400E),
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                        )
                                     }
-                                },
-                                onLongClick = {
-                                    if (isSelectionMode) {
-                                        toggleMessageSelection(msg.id)
-                                    } else {
-                                        actionMenuMessage = msg
-                                    }
-                                },
-                                onSwipeReply = {
-                                    replyingToMessage = msg
-                                },
-                                onQuotedMessageClick = scrollToQuotedMessage,
-                                onReactionBadgeClick = {
-                                    reactionDetailsMessage = msg
                                 }
-                            )
+                            } else {
+                                WhatsAppChatBubble(
+                                    message = msg,
+                                    isMe = !msg.isFromTeacher,
+                                    isDarkTheme = isDarkTheme,
+                                    fontOffset = fontOffset,
+                                    isSelected = msg.id in selectedMessageIds,
+                                    isHighlighted = highlightedMessageId == msg.id,
+                                    isSelectionMode = isSelectionMode,
+                                    showEmailInHeader = false,
+                                    fallbackIncomingSenderName = classRoom?.teacherName?.ifBlank { "Sınıf Öğretmeni" } ?: "Sınıf Öğretmeni",
+                                    onClick = {
+                                        if (isSelectionMode) {
+                                            toggleMessageSelection(msg.id)
+                                        }
+                                    },
+                                    onLongClick = {
+                                        if (isSelectionMode) {
+                                            toggleMessageSelection(msg.id)
+                                        } else {
+                                            actionMenuMessage = msg
+                                        }
+                                    },
+                                    onSwipeReply = {
+                                        replyingToMessage = msg
+                                    },
+                                    onQuotedMessageClick = scrollToQuotedMessage,
+                                    onReactionBadgeClick = {
+                                        reactionDetailsMessage = msg
+                                    }
+                                )
+                            }
                         }
                     }
                 }

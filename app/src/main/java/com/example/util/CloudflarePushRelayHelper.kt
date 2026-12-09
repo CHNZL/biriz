@@ -1,5 +1,6 @@
 package com.example.util
 
+import android.content.Context
 import android.util.Log
 import com.example.data.model.NotificationType
 import kotlinx.coroutines.CoroutineScope
@@ -170,12 +171,53 @@ object CloudflarePushRelayHelper {
         }
     }
 
+    private const val PUSH_PREFS_NAME = "biriz_push_relay_prefs"
+    private const val KEY_PUSH_ACTIVE_PREFIX = "push_active_ms_"
+    const val DEFAULT_PUSH_ACTIVE_TTL_MS = 7L * 24L * 60L * 60L * 1000L
+
+    fun markPushRelayActive(
+        context: Context?,
+        classId: String,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        val cleanId = cleanClassId(classId)
+        if (context == null || cleanId.length < 2 || cleanId == "default") return
+        try {
+            val appCtx = context.applicationContext ?: context
+            appCtx.getSharedPreferences(PUSH_PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putLong("$KEY_PUSH_ACTIVE_PREFIX$cleanId", nowMs)
+                .apply()
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun isPushRelayRecentlyRegistered(
+        context: Context?,
+        classId: String,
+        nowMs: Long = System.currentTimeMillis(),
+        maxAgeMs: Long = DEFAULT_PUSH_ACTIVE_TTL_MS
+    ): Boolean {
+        val cleanId = cleanClassId(classId)
+        if (context == null || cleanId.length < 2 || cleanId == "default") return false
+        if (nowMs < endpointUnsupportedUntilMs) return false
+        return try {
+            val appCtx = context.applicationContext ?: context
+            val lastOk = appCtx.getSharedPreferences(PUSH_PREFS_NAME, Context.MODE_PRIVATE)
+                .getLong("$KEY_PUSH_ACTIVE_PREFIX$cleanId", 0L)
+            lastOk > 0L && (nowMs - lastOk) in 0L..maxAgeMs
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     fun registerDeviceToken(
         classId: String,
         token: String,
         role: String,
         email: String,
-        studentIds: Collection<String> = emptyList()
+        studentIds: Collection<String> = emptyList(),
+        context: Context? = null
     ) {
         val cleanId = cleanClassId(classId)
         val cleanToken = token.trim()
@@ -183,7 +225,10 @@ object CloudflarePushRelayHelper {
         if (System.currentTimeMillis() < endpointUnsupportedUntilMs) return
 
         val payload = buildRegisterPayload(cleanId, cleanToken, role, email, studentIds)
-        postAsync("$BASE_PUSH_URL/register?classId=$cleanId", payload)
+        val appCtx = context?.applicationContext ?: context
+        postAsync("$BASE_PUSH_URL/register?classId=$cleanId", payload) {
+            markPushRelayActive(appCtx, cleanId)
+        }
     }
 
     fun unregisterDeviceToken(classId: String, token: String) {
@@ -230,7 +275,11 @@ object CloudflarePushRelayHelper {
         postAsync("$BASE_PUSH_URL/notify?classId=$cleanId", payload)
     }
 
-    private fun postAsync(url: String, payload: JSONObject) {
+    private fun postAsync(
+        url: String,
+        payload: JSONObject,
+        onSuccess: (() -> Unit)? = null
+    ) {
         scope.launch {
             try {
                 val req = Request.Builder()
@@ -239,7 +288,9 @@ object CloudflarePushRelayHelper {
                     .header("Accept", "application/json")
                     .build()
                 client.newCall(req).execute().use { resp ->
-                    if (resp.code == 404 || resp.code == 405 || resp.code == 501) {
+                    if (resp.isSuccessful) {
+                        onSuccess?.invoke()
+                    } else if (resp.code == 404 || resp.code == 405 || resp.code == 501) {
                         endpointUnsupportedUntilMs = System.currentTimeMillis() + UNSUPPORTED_BACKOFF_MS
                     }
                 }
