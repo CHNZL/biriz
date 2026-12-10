@@ -172,48 +172,40 @@ fun ParentDailyQuizSubScreen(
         studentSubmissions.associateBy { it.quizId }
     }
     val todayKey = DailyQuizAnalyticsHelper.todayDateKey()
-    val todayQuizzes = remember(quizzes, todayKey, subByQuizId) {
-        val rawToday = DailyQuizAnalyticsHelper.findActiveTodayQuizzes(quizzes, todayKey)
-        DailyQuizAnalyticsHelper.sortTodayQuizzesForParent(rawToday, subByQuizId.keys)
+    val statusPartitions = remember(quizzes, todayKey, subByQuizId) {
+        DailyQuizAnalyticsHelper.partitionParentQuizzesByStatus(
+            quizzes = quizzes,
+            solvedQuizIds = subByQuizId.keys,
+            todayKey = todayKey
+        )
     }
-    val pendingTodayCount = remember(todayQuizzes, subByQuizId) {
-        todayQuizzes.count { it.id !in subByQuizId }
-    }
-    val pastQuizzes = remember(quizzes, todayKey) {
-        DailyQuizAnalyticsHelper.findPastPublishedQuizzes(quizzes, todayKey)
-    }
-    val missedPastQuizzes = remember(quizzes, todayKey, subByQuizId) {
-        DailyQuizAnalyticsHelper.findMissedPastQuizzes(quizzes, subByQuizId.keys, todayKey)
-    }
-    val solvedPastQuizzes = remember(pastQuizzes, subByQuizId) {
-        pastQuizzes.mapNotNull { q -> subByQuizId[q.id]?.let { q to it } }
-    }
-    val parentPublishedQuizzes = remember(todayQuizzes, pastQuizzes) {
-        (todayQuizzes + pastQuizzes).distinctBy { it.id }
-    }
+    val parentPublishedQuizzes = statusPartitions.allPublished
     val parentStartDateOptions = remember(parentPublishedQuizzes, todayKey) {
         DailyQuizAnalyticsHelper.collectStartDateOptions(parentPublishedQuizzes, todayKey)
     }
     var selectedStartDateKey by remember(student.id) { mutableStateOf<String?>(null) }
+    var quizStatusTab by remember(student.id) { mutableIntStateOf(0) } // 0: Bekleyen, 1: Çözülmüş
     LaunchedEffect(parentStartDateOptions) {
         if (selectedStartDateKey != null && parentStartDateOptions.none { it.dateKey == selectedStartDateKey }) {
             selectedStartDateKey = null
         }
     }
-    val filteredTodayQuizzes = remember(todayQuizzes, selectedStartDateKey) {
-        if (selectedStartDateKey == null) todayQuizzes
-        else todayQuizzes.filter { it.publishDateKey.trim() == selectedStartDateKey }
+    val filteredPendingTodayQuizzes = remember(statusPartitions.pendingToday, selectedStartDateKey) {
+        if (selectedStartDateKey == null) statusPartitions.pendingToday
+        else statusPartitions.pendingToday.filter { it.publishDateKey.trim() == selectedStartDateKey }
     }
-    val filteredPendingTodayCount = remember(filteredTodayQuizzes, subByQuizId) {
-        filteredTodayQuizzes.count { it.id !in subByQuizId }
+    val filteredPendingMissedQuizzes = remember(statusPartitions.pendingMissed, selectedStartDateKey) {
+        if (selectedStartDateKey == null) statusPartitions.pendingMissed
+        else statusPartitions.pendingMissed.filter { it.publishDateKey.trim() == selectedStartDateKey }
     }
-    val filteredMissedPastQuizzes = remember(missedPastQuizzes, selectedStartDateKey) {
-        if (selectedStartDateKey == null) missedPastQuizzes
-        else missedPastQuizzes.filter { it.publishDateKey.trim() == selectedStartDateKey }
-    }
-    val filteredSolvedPastQuizzes = remember(solvedPastQuizzes, selectedStartDateKey) {
-        if (selectedStartDateKey == null) solvedPastQuizzes
-        else solvedPastQuizzes.filter { it.first.publishDateKey.trim() == selectedStartDateKey }
+    val filteredPendingTotalCount = filteredPendingTodayQuizzes.size + filteredPendingMissedQuizzes.size
+    val filteredSolvedQuizzes = remember(statusPartitions.solved, selectedStartDateKey) {
+        val raw = if (selectedStartDateKey == null) {
+            statusPartitions.solved
+        } else {
+            statusPartitions.solved.filter { it.publishDateKey.trim() == selectedStartDateKey }
+        }
+        raw.mapNotNull { q -> subByQuizId[q.id]?.let { q to it } }
     }
     val draftsByQuizId = remember(classId, student.id, quizzes, subByQuizId, draftRefreshTick) {
         val pendingQuizIds = quizzes.map { it.id }.filter { it !in subByQuizId }
@@ -331,94 +323,250 @@ fun ParentDailyQuizSubScreen(
         }
 
         if (selectedTab == 0) {
-            // SEKME 1: GÜNÜN SORULARI & GEÇMİŞ ARŞİV
+            // SEKME 1: GÜNÜN SORULARI (Filtre + Bekleyen / Çözülmüş Alt Sekmeleri)
             val isFilteredToSingleDate = selectedStartDateKey != null
+
+            // Başlangıç Günü Filtresi (2+ farklı başlangıç günü olduğunda görünür)
+            if (parentStartDateOptions.size > 1) {
+                DailyQuizStartDateFilterBar(
+                    options = parentStartDateOptions,
+                    totalQuizCount = parentPublishedQuizzes.size,
+                    selectedDateKey = selectedStartDateKey,
+                    onSelectDateKey = { selectedStartDateKey = it },
+                    isDarkTheme = isDarkTheme,
+                    testTagPrefix = "parent_daily_quiz_date_filter"
+                )
+            }
+
+            // Filtrenin Altında 2 Alt Sekme: Bekleyen | Çözülmüş
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = if (isDarkTheme) Color(0xFF0F172A) else Color(0xFFF1F5F9),
+                border = BorderStroke(1.dp, borderCol),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val statusTabs = listOf(
+                        Triple(0, "Bekleyen ($filteredPendingTotalCount)", Icons.Default.Schedule),
+                        Triple(1, "Çözülmüş (${filteredSolvedQuizzes.size})", Icons.Default.CheckCircle)
+                    )
+                    statusTabs.forEach { (idx, title, icon) ->
+                        val active = quizStatusTab == idx
+                        val activeBg = when {
+                            !active -> Color.Transparent
+                            idx == 0 -> Color(0xFFF59E0B)
+                            else -> Color(0xFF10B981)
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(11.dp),
+                            color = activeBg,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 44.dp)
+                                .clip(RoundedCornerShape(11.dp))
+                                .testTag(if (idx == 0) "parent_quiz_subtab_pending" else "parent_quiz_subtab_solved")
+                                .clickable { quizStatusTab = idx }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = null,
+                                    tint = if (active) Color.White else textSecondary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = title,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = if (active) FontWeight.ExtraBold else FontWeight.Bold,
+                                    color = if (active) Color.White else textPrimary,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 contentPadding = PaddingValues(bottom = 84.dp)
             ) {
-                // Başlangıç Günü Filtresi (2+ farklı başlangıç günü olduğunda görünür)
-                if (parentStartDateOptions.size > 1) {
-                    item(key = "parent_start_date_filter_bar") {
-                        DailyQuizStartDateFilterBar(
-                            options = parentStartDateOptions,
-                            totalQuizCount = parentPublishedQuizzes.size,
-                            selectedDateKey = selectedStartDateKey,
-                            onSelectDateKey = { selectedStartDateKey = it },
-                            isDarkTheme = isDarkTheme,
-                            testTagPrefix = "parent_daily_quiz_date_filter"
-                        )
-                    }
-                }
-
-                // 1. BÖLÜM (EN ÜST): BUGÜNÜN YILDIZLI GÖREVLERİ
-                if (!isFilteredToSingleDate || filteredTodayQuizzes.isNotEmpty()) {
-                    item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
+                if (quizStatusTab == 0) {
+                    // ALT SEKME 1: BEKLEYEN GÖREVLER (Görev tarihine göre en yeniden en eskiye)
+                    if (filteredPendingTodayQuizzes.isNotEmpty()) {
+                        item {
                             Row(
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.weight(1f)
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(30.dp)
+                                            .clip(RoundedCornerShape(9.dp))
+                                            .background(Color(0xFFF59E0B).copy(alpha = 0.16f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Star,
+                                            contentDescription = "Aktif yıldızlı görevler",
+                                            tint = Color(0xFFF59E0B),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Column {
+                                        Text(
+                                            text = "Aktif Yıldızlı Görevler",
+                                            fontSize = 14.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = textPrimary
+                                        )
+                                        Text(
+                                            text = DailyQuizAnalyticsHelper.formatDateKeyWithDayName(todayKey),
+                                            fontSize = 11.5.sp,
+                                            color = textSecondary
+                                        )
+                                    }
+                                }
+
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = Color(0xFFD97706).copy(alpha = 0.14f),
+                                    border = BorderStroke(1.dp, Color(0xFFD97706).copy(alpha = 0.35f)),
+                                    modifier = Modifier.testTag("today_quiz_counter_pill")
+                                ) {
+                                    Text(
+                                        text = "⭐ ${filteredPendingTodayQuizzes.size} Bekliyor",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color(0xFFD97706),
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        items(filteredPendingTodayQuizzes, key = { "pending_today_${it.id}" }) { quiz ->
+                            ParentDailyQuizCard(
+                                quiz = quiz,
+                                submission = null,
+                                draftProgress = draftsByQuizId[quiz.id],
+                                isToday = true,
+                                todayKey = todayKey,
+                                isDarkTheme = isDarkTheme,
+                                onStart = { activeQuizToRun = quiz },
+                                onReview = {}
+                            )
+                        }
+                    }
+
+                    if (filteredPendingMissedQuizzes.isNotEmpty()) {
+                        val visibleMissed = if (isFilteredToSingleDate || showAllMissedQuizzes) {
+                            filteredPendingMissedQuizzes
+                        } else {
+                            filteredPendingMissedQuizzes.take(5)
+                        }
+                        item {
+                            if (filteredPendingTodayQuizzes.isNotEmpty()) {
+                                Spacer(Modifier.height(4.dp))
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Box(
                                     modifier = Modifier
                                         .size(30.dp)
                                         .clip(RoundedCornerShape(9.dp))
-                                        .background(Color(0xFFF59E0B).copy(alpha = 0.16f)),
+                                        .background(Color(0xFF64748B).copy(alpha = 0.14f)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.Star,
-                                        contentDescription = "Yıldızlı görevler",
-                                        tint = Color(0xFFF59E0B),
+                                        imageVector = Icons.Default.Schedule,
+                                        contentDescription = "Süresi geçen bekleyen görevler",
+                                        tint = Color(0xFF64748B),
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
-                                Column {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Aktif Yıldızlı Görevler",
-                                        fontSize = 14.5.sp,
+                                        text = "Süresi Geçen Görevler (${filteredPendingMissedQuizzes.size})",
+                                        fontSize = 14.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = textPrimary
                                     )
                                     Text(
-                                        text = DailyQuizAnalyticsHelper.formatDateKeyWithDayName(todayKey),
-                                        fontSize = 11.5.sp,
+                                        text = "Telafi olarak çözülebilir • Yıldız kazandırmaz, başarı grafiğine işlenir",
+                                        fontSize = 11.sp,
                                         color = textSecondary
                                     )
                                 }
                             }
-
-                            if (filteredTodayQuizzes.isNotEmpty()) {
-                                val badgeColor = if (filteredPendingTodayCount > 0) Color(0xFFD97706) else Color(0xFF10B981)
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = badgeColor.copy(alpha = 0.14f),
-                                    border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.35f)),
-                                    modifier = Modifier.testTag("today_quiz_counter_pill")
+                        }
+                        items(visibleMissed, key = { "missed_${it.id}" }) { quiz ->
+                            ParentDailyQuizCard(
+                                quiz = quiz,
+                                submission = null,
+                                draftProgress = draftsByQuizId[quiz.id],
+                                isToday = false,
+                                todayKey = todayKey,
+                                isDarkTheme = isDarkTheme,
+                                onStart = { activeQuizToRun = quiz },
+                                onReview = {}
+                            )
+                        }
+                        if (!isFilteredToSingleDate && filteredPendingMissedQuizzes.size > 5) {
+                            item {
+                                OutlinedButton(
+                                    onClick = { showAllMissedQuizzes = !showAllMissedQuizzes },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("toggle_all_missed_quizzes_button")
                                 ) {
+                                    Icon(
+                                        imageVector = if (showAllMissedQuizzes) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
                                     Text(
-                                        text = if (filteredPendingTodayCount > 0) {
-                                            "⭐ $filteredPendingTodayCount/${filteredTodayQuizzes.size} Bekliyor"
+                                        text = if (showAllMissedQuizzes) {
+                                            "Daha Az Göster"
                                         } else {
-                                            "Tümü Tamam ✅"
+                                            "Tüm Süresi Geçen Görevleri Göster (+${filteredPendingMissedQuizzes.size - 5})"
                                         },
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = badgeColor,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold
                                     )
                                 }
                             }
                         }
                     }
 
-                    if (filteredTodayQuizzes.isEmpty()) {
+                    if (filteredPendingTodayQuizzes.isEmpty() && filteredPendingMissedQuizzes.isEmpty()) {
                         item {
                             Card(
                                 shape = RoundedCornerShape(18.dp),
@@ -451,6 +599,40 @@ fun ParentDailyQuizSubScreen(
                                             color = textSecondary,
                                             textAlign = TextAlign.Center
                                         )
+                                    } else if (filteredSolvedQuizzes.isNotEmpty()) {
+                                        Icon(
+                                            imageVector = Icons.Default.CheckCircle,
+                                            contentDescription = null,
+                                            tint = Color(0xFF10B981),
+                                            modifier = Modifier.size(38.dp)
+                                        )
+                                        Text(
+                                            text = "Harika! Bekleyen görev kalmadı 🎉",
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = textPrimary,
+                                            textAlign = TextAlign.Center
+                                        )
+                                        Text(
+                                            text = "Bu alandaki tüm görevleri çözdün. Cevaplarını incelemek için Çözülmüş sekmesine geçebilirsin.",
+                                            fontSize = 12.sp,
+                                            color = textSecondary,
+                                            textAlign = TextAlign.Center
+                                        )
+                                        Button(
+                                            onClick = { quizStatusTab = 1 },
+                                            shape = RoundedCornerShape(12.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("go_to_solved_tab_button")
+                                        ) {
+                                            Text(
+                                                text = "Çözülmüş Görevleri Gör (${filteredSolvedQuizzes.size})",
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
                                     } else {
                                         Icon(
                                             imageVector = Icons.Default.AutoAwesome,
@@ -459,7 +641,7 @@ fun ParentDailyQuizSubScreen(
                                             modifier = Modifier.size(36.dp)
                                         )
                                         Text(
-                                            text = "Aktif yıldızlı görev bulunmuyor",
+                                            text = "Bekleyen görev bulunmuyor",
                                             fontSize = 15.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = textPrimary,
@@ -476,7 +658,7 @@ fun ParentDailyQuizSubScreen(
                                                 onClick = onRefreshFromCloud,
                                                 shape = RoundedCornerShape(12.dp),
                                                 modifier = Modifier
-                                                    .heightIn(min = 44.dp)
+                                                    .heightIn(min = 48.dp)
                                                     .testTag("empty_daily_quiz_refresh_button")
                                             ) {
                                                 Icon(
@@ -492,142 +674,107 @@ fun ParentDailyQuizSubScreen(
                                 }
                             }
                         }
+                    }
+                } else {
+                    // ALT SEKME 2: ÇÖZÜLMÜŞ GÖREVLER (Görev tarihine göre en yeniden en eskiye)
+                    if (filteredSolvedQuizzes.isEmpty()) {
+                        item {
+                            Card(
+                                shape = RoundedCornerShape(18.dp),
+                                colors = CardDefaults.cardColors(containerColor = cardBg),
+                                border = BorderStroke(1.dp, borderCol)
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(22.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.History,
+                                        contentDescription = null,
+                                        tint = textSecondary,
+                                        modifier = Modifier.size(36.dp)
+                                    )
+                                    Text(
+                                        text = "Henüz çözülmüş görev yok",
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = textPrimary,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Text(
+                                        text = "Bekleyen görevleri tamamladığında tüm çözümlerin ve kazandığın yıldızlar burada görev tarihine göre sıralanır.",
+                                        fontSize = 12.sp,
+                                        color = textSecondary,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    if (filteredPendingTotalCount > 0) {
+                                        Button(
+                                            onClick = { quizStatusTab = 0 },
+                                            shape = RoundedCornerShape(12.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF59E0B)),
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("go_to_pending_tab_button")
+                                        ) {
+                                            Text(
+                                                text = "Bekleyen Görevlere Dön ($filteredPendingTotalCount)",
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     } else {
-                        items(filteredTodayQuizzes, key = { it.id }) { quiz ->
-                            val existingSub = subByQuizId[quiz.id]
+                        item {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .background(Color(0xFF10B981).copy(alpha = 0.14f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.CheckCircle,
+                                        contentDescription = "Çözülmüş görevler",
+                                        tint = Color(0xFF10B981),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Column {
+                                    Text(
+                                        text = "Çözülen Görevler (${filteredSolvedQuizzes.size})",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = textPrimary
+                                    )
+                                    Text(
+                                        text = "Görev tarihine göre en yeniden en eskiye sıralı",
+                                        fontSize = 11.sp,
+                                        color = textSecondary
+                                    )
+                                }
+                            }
+                        }
+                        items(filteredSolvedQuizzes, key = { "solved_${it.first.id}" }) { (quiz, sub) ->
                             ParentDailyQuizCard(
                                 quiz = quiz,
-                                submission = existingSub,
-                                draftProgress = if (existingSub == null) draftsByQuizId[quiz.id] else null,
-                                isToday = true,
+                                submission = sub,
+                                isToday = false,
                                 todayKey = todayKey,
                                 isDarkTheme = isDarkTheme,
-                                onStart = { activeQuizToRun = quiz },
-                                onReview = {
-                                    if (existingSub != null) reviewPair = quiz to existingSub
-                                }
+                                onStart = {},
+                                onReview = { reviewPair = quiz to sub }
                             )
                         }
-                    }
-                }
-
-                // 2. BÖLÜM: SÜRESİ GEÇEN GÖREVLER (TELAFİ — YILDIZSIZ, İSTATİSTİĞE YANSIR)
-                if (filteredMissedPastQuizzes.isNotEmpty()) {
-                    val visibleMissed = if (isFilteredToSingleDate || showAllMissedQuizzes) {
-                        filteredMissedPastQuizzes
-                    } else {
-                        filteredMissedPastQuizzes.take(5)
-                    }
-                    item {
-                        Spacer(Modifier.height(6.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(30.dp)
-                                    .clip(RoundedCornerShape(9.dp))
-                                    .background(Color(0xFF64748B).copy(alpha = 0.14f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Schedule,
-                                    contentDescription = "Süresi geçen görevler",
-                                    tint = Color(0xFF64748B),
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Süresi Geçen Görevler (${filteredMissedPastQuizzes.size})",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = textPrimary
-                                )
-                                Text(
-                                    text = "Telafi olarak çözülebilir • Yıldız kazandırmaz, başarı grafiğine işlenir",
-                                    fontSize = 11.sp,
-                                    color = textSecondary
-                                )
-                            }
-                        }
-                    }
-                    items(visibleMissed, key = { "missed_${it.id}" }) { quiz ->
-                        ParentDailyQuizCard(
-                            quiz = quiz,
-                            submission = null,
-                            draftProgress = draftsByQuizId[quiz.id],
-                            isToday = false,
-                            todayKey = todayKey,
-                            isDarkTheme = isDarkTheme,
-                            onStart = { activeQuizToRun = quiz },
-                            onReview = {}
-                        )
-                    }
-                    if (!isFilteredToSingleDate && filteredMissedPastQuizzes.size > 5) {
-                        item {
-                            OutlinedButton(
-                                onClick = { showAllMissedQuizzes = !showAllMissedQuizzes },
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .testTag("toggle_all_missed_quizzes_button")
-                            ) {
-                                Icon(
-                                    imageVector = if (showAllMissedQuizzes) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = if (showAllMissedQuizzes) {
-                                        "Daha Az Göster"
-                                    } else {
-                                        "Tüm Süresi Geçen Görevleri Göster (+${filteredMissedPastQuizzes.size - 5})"
-                                    },
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // 3. BÖLÜM: ÖNCEKİ ÇÖZÜLEN GÖREVLER ARŞİVİ
-                if (filteredSolvedPastQuizzes.isNotEmpty()) {
-                    item {
-                        Spacer(Modifier.height(6.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.History,
-                                contentDescription = "Önceki çözülenler",
-                                tint = textSecondary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = "Önceki Çözülen Görevler (${filteredSolvedPastQuizzes.size})",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = textPrimary
-                            )
-                        }
-                    }
-                    items(filteredSolvedPastQuizzes, key = { "solved_${it.first.id}" }) { (quiz, sub) ->
-                        ParentDailyQuizCard(
-                            quiz = quiz,
-                            submission = sub,
-                            isToday = false,
-                            todayKey = todayKey,
-                            isDarkTheme = isDarkTheme,
-                            onStart = {},
-                            onReview = { reviewPair = quiz to sub }
-                        )
                     }
                 }
             }
@@ -693,8 +840,8 @@ private fun ParentDailyQuizCard(
                     tint = Color(0xFFF59E0B).copy(alpha = if (isDarkTheme) 0.10f else 0.12f),
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(top = 28.dp, end = 10.dp)
-                        .size(72.dp)
+                        .padding(top = 42.dp, end = 12.dp)
+                        .size(68.dp)
                 )
             }
 
@@ -706,31 +853,39 @@ private fun ParentDailyQuizCard(
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (isStarEarningToday) Color(0xFFF59E0B).copy(alpha = 0.22f) else accent.copy(alpha = 0.14f)
+                    Box(
+                        modifier = Modifier.weight(1f),
+                        contentAlignment = Alignment.CenterStart
                     ) {
-                        Text(
-                            text = when {
-                                isSolved && submission!!.isLateSubmission ->
-                                    "✅ Telafi Tamamlandı • $dateRangeLabel"
-                                isSolved ->
-                                    "✅ Tamamlandı • $dateRangeLabel"
-                                isStarEarningToday ->
-                                    "⭐ Yıldızlı Görev • $countdownLabel"
-                                else ->
-                                    "🕒 Süresi Doldu • Son Gün: ${DailyQuizAnalyticsHelper.formatDateKeyForDisplay(quiz.effectiveEndDateKey)}"
-                            },
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = if (isStarEarningToday) {
-                                if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFFB45309)
-                            } else accent,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (isStarEarningToday) Color(0xFFF59E0B).copy(alpha = 0.22f) else accent.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = when {
+                                    isSolved && submission!!.isLateSubmission ->
+                                        "✅ Telafi Tamamlandı • $dateRangeLabel"
+                                    isSolved ->
+                                        "✅ Tamamlandı • $dateRangeLabel"
+                                    isStarEarningToday ->
+                                        "⭐ Yıldızlı Görev • $countdownLabel"
+                                    else ->
+                                        "🕒 Süresi Doldu • Son Gün: ${DailyQuizAnalyticsHelper.formatDateKeyForDisplay(quiz.effectiveEndDateKey)}"
+                                },
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                color = if (isStarEarningToday) {
+                                    if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFFB45309)
+                                } else accent,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
                     }
 
                     when {
@@ -744,6 +899,8 @@ private fun ParentDailyQuizCard(
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = Color.White,
+                                    maxLines = 1,
+                                    softWrap = false,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                 )
                             }
@@ -758,6 +915,8 @@ private fun ParentDailyQuizCard(
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = textSecondary,
+                                    maxLines = 1,
+                                    softWrap = false,
                                     modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                                 )
                             }
@@ -767,6 +926,8 @@ private fun ParentDailyQuizCard(
                                 text = "+${submission!!.totalStarsEarned} ⭐",
                                 fontSize = 13.5.sp,
                                 fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                softWrap = false,
                                 color = Color(0xFFD97706)
                             )
                         }
@@ -780,6 +941,8 @@ private fun ParentDailyQuizCard(
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = textSecondary,
+                                    maxLines = 1,
+                                    softWrap = false,
                                     modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                                 )
                             }

@@ -333,6 +333,58 @@ object DailyQuizAnalyticsHelper {
     }
 
     /**
+     * Görevleri görev tarihine (publishDateKey, ardından bitiş tarihi ve oluşturulma zamanı)
+     * göre en yeniden en eskiye sıralar.
+     */
+    fun sortQuizzesNewestFirst(quizzes: List<DailyQuiz>): List<DailyQuiz> {
+        return quizzes
+            .distinctBy { it.id }
+            .sortedWith(
+                compareByDescending<DailyQuiz> { it.publishDateKey }
+                    .thenByDescending { it.effectiveEndDateKey }
+                    .thenByDescending { it.createdAt }
+                    .thenByDescending { it.updatedAt }
+            )
+    }
+
+    data class ParentQuizStatusPartitions(
+        val pendingToday: List<DailyQuiz> = emptyList(),
+        val pendingMissed: List<DailyQuiz> = emptyList(),
+        val solved: List<DailyQuiz> = emptyList()
+    ) {
+        val totalPendingCount: Int get() = pendingToday.size + pendingMissed.size
+        val allPublished: List<DailyQuiz> get() = pendingToday + pendingMissed + solved
+    }
+
+    /**
+     * Veli ekranı için yayınlanmış (publishDateKey <= todayKey) görevleri
+     * "Bekleyen" (aktif yıldızlı + süresi geçen telafi) ve "Çözülmüş" sekmelerine ayırır;
+     * her iki sekmede de görev tarihine göre en yeniden en eskiye sıralama uygular.
+     */
+    fun partitionParentQuizzesByStatus(
+        quizzes: List<DailyQuiz>,
+        solvedQuizIds: Set<String>,
+        todayKey: String = todayDateKey()
+    ): ParentQuizStatusPartitions {
+        val published = quizzes
+            .filter { it.questions.isNotEmpty() && it.publishDateKey <= todayKey }
+            .distinctBy { it.id }
+        val (solvedRaw, pendingRaw) = published.partition { it.id in solvedQuizIds }
+        val pendingToday = sortQuizzesNewestFirst(
+            pendingRaw.filter { todayKey <= it.effectiveEndDateKey }
+        )
+        val pendingMissed = sortQuizzesNewestFirst(
+            pendingRaw.filter { it.effectiveEndDateKey < todayKey }
+        )
+        val solved = sortQuizzesNewestFirst(solvedRaw)
+        return ParentQuizStatusPartitions(
+            pendingToday = pendingToday,
+            pendingMissed = pendingMissed,
+            solved = solved
+        )
+    }
+
+    /**
      * Metin tabanlı kısa cevabı Türkçe duyarlı biçimde normalize eder.
      */
     fun normalizeShortAnswer(raw: String): String {

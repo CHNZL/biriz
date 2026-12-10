@@ -8417,4 +8417,143 @@ class ExampleUnitTest {
     assertEquals(listOf("q2"), restoredEdited.answers.map { it.questionId })
     assertEquals("o2a", restoredEdited.selectedOptionId)
   }
+
+  @Test
+  fun testParentQuizPartitioningBekleyenCozulmusAndTaskDateOrder() {
+    val sampleQ = listOf(
+      com.example.data.model.DailyQuizQuestion(
+        id = "q1",
+        prompt = "2 + 2 kaçtır?",
+        type = com.example.data.model.DailyQuestionType.SHORT_ANSWER,
+        correctTextAnswer = "4",
+        starReward = 1
+      )
+    )
+    val futureScheduled = com.example.data.model.DailyQuiz(
+      id = "dq_future",
+      classId = "c1",
+      title = "İleri Tarihli",
+      publishDateKey = "2026-12-12",
+      endDateKey = "2026-12-15",
+      createdAt = 9000L,
+      questions = sampleQ
+    )
+    val emptyDraftQuiz = com.example.data.model.DailyQuiz(
+      id = "dq_empty",
+      classId = "c1",
+      title = "Boş Görev",
+      publishDateKey = "2026-12-10",
+      endDateKey = "2026-12-12",
+      createdAt = 8500L,
+      questions = emptyList()
+    )
+    val pendingActiveOlder = com.example.data.model.DailyQuiz(
+      id = "dq_pending_active_older",
+      classId = "c1",
+      title = "Aktif Eski Tarihli",
+      publishDateKey = "2026-12-08",
+      endDateKey = "2026-12-15",
+      createdAt = 5000L,
+      updatedAt = 9999L, // Edited later, but task date is older than 2026-12-10
+      questions = sampleQ
+    )
+    val pendingActiveNewer = com.example.data.model.DailyQuiz(
+      id = "dq_pending_active_newer",
+      classId = "c1",
+      title = "Aktif Yeni Tarihli",
+      publishDateKey = "2026-12-10",
+      endDateKey = "2026-12-12",
+      createdAt = 4000L,
+      questions = sampleQ
+    )
+    val pendingMissedOlder = com.example.data.model.DailyQuiz(
+      id = "dq_pending_missed_older",
+      classId = "c1",
+      title = "Süresi Geçen Eski",
+      publishDateKey = "2026-12-03",
+      endDateKey = "2026-12-04",
+      createdAt = 7000L,
+      questions = sampleQ
+    )
+    val pendingMissedNewer = com.example.data.model.DailyQuiz(
+      id = "dq_pending_missed_newer",
+      classId = "c1",
+      title = "Süresi Geçen Yeni",
+      publishDateKey = "2026-12-06",
+      endDateKey = "2026-12-07",
+      createdAt = 3000L,
+      questions = sampleQ
+    )
+    val solvedActiveOlderDate = com.example.data.model.DailyQuiz(
+      id = "dq_solved_active_older",
+      classId = "c1",
+      title = "Çözülen Aktif Eski",
+      publishDateKey = "2026-12-09",
+      endDateKey = "2026-12-14",
+      createdAt = 8000L,
+      questions = sampleQ
+    )
+    val solvedActiveNewerDate = com.example.data.model.DailyQuiz(
+      id = "dq_solved_active_newer",
+      classId = "c1",
+      title = "Çözülen Aktif Yeni",
+      publishDateKey = "2026-12-10",
+      endDateKey = "2026-12-11",
+      createdAt = 2000L,
+      questions = sampleQ
+    )
+    val solvedPastOldest = com.example.data.model.DailyQuiz(
+      id = "dq_solved_past_oldest",
+      classId = "c1",
+      title = "Çözülen Geçmiş",
+      publishDateKey = "2026-12-01",
+      endDateKey = "2026-12-02",
+      createdAt = 9500L,
+      questions = sampleQ
+    )
+
+    val partitions = com.example.util.DailyQuizAnalyticsHelper.partitionParentQuizzesByStatus(
+      quizzes = listOf(
+        futureScheduled,
+        emptyDraftQuiz,
+        pendingActiveOlder,
+        pendingActiveNewer,
+        pendingMissedOlder,
+        pendingMissedNewer,
+        solvedActiveOlderDate,
+        solvedActiveNewerDate,
+        solvedPastOldest
+      ),
+      solvedQuizIds = setOf(
+        "dq_solved_active_older",
+        "dq_solved_active_newer",
+        "dq_solved_past_oldest"
+      ),
+      todayKey = "2026-12-10"
+    )
+
+    // Future and empty quizzes are excluded
+    val allIds = partitions.allPublished.map { it.id }.toSet()
+    assertFalse("dq_future" in allIds)
+    assertFalse("dq_empty" in allIds)
+
+    // Pending active sorted newest-to-oldest by publishDateKey DESC (2026-12-10 before 2026-12-08)
+    assertEquals(
+      listOf("dq_pending_active_newer", "dq_pending_active_older"),
+      partitions.pendingToday.map { it.id }
+    )
+
+    // Pending missed sorted newest-to-oldest by publishDateKey DESC (2026-12-06 before 2026-12-03)
+    assertEquals(
+      listOf("dq_pending_missed_newer", "dq_pending_missed_older"),
+      partitions.pendingMissed.map { it.id }
+    )
+    assertEquals(4, partitions.totalPendingCount)
+
+    // Solved includes both active-period solved and past solved, strictly sorted newest-to-oldest by task date
+    assertEquals(
+      listOf("dq_solved_active_newer", "dq_solved_active_older", "dq_solved_past_oldest"),
+      partitions.solved.map { it.id }
+    )
+  }
 }
