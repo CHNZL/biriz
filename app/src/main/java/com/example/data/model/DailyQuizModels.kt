@@ -131,3 +131,22 @@ data class QuizMediaAsset(
     val durationMs: Long = 0L,
     val createdAt: Long = System.currentTimeMillis()
 )
+
+/**
+ * Öğrencinin devam eden Günün Soruları çözümü için yerel taslak ilerleme kaydı.
+ * Kazara çıkışlarda veya arka plana geçişlerde verilen yanıtların kaybolmamasını sağlar.
+ */
+data class DailyQuizDraftProgress(
+    val classId: String,
+    val quizId: String,
+    val studentId: String,
+    val currentIndex: Int = 0,
+    val currentQuestionId: String = "",
+    val selectedOptionId: String? = null,
+    val typedAnswer: String = "",
+    val isAnswerChecked: Boolean = false,
+    val currentIsCorrect: Boolean = false,
+    val answers: List<DailyQuestionAnswerRecord> = emptyList(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+

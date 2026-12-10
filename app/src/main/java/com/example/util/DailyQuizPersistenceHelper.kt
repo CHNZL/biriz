@@ -6,6 +6,7 @@ import android.util.Log
 import com.example.data.model.DailyQuestionAnswerRecord
 import com.example.data.model.DailyQuestionType
 import com.example.data.model.DailyQuiz
+import com.example.data.model.DailyQuizDraftProgress
 import com.example.data.model.DailyQuizOption
 import com.example.data.model.DailyQuizQuestion
 import com.example.data.model.DailyQuizSubmission
@@ -55,6 +56,7 @@ object DailyQuizPersistenceHelper {
     private const val PREFS_NAME = "biriz_daily_quiz_prefs"
     private const val KEY_QUIZZES_PREFIX = "dq_quizzes_"
     private const val KEY_SUBMISSIONS_PREFIX = "dq_submissions_"
+    private const val KEY_DRAFT_PREFIX = "dq_draft_"
 
     private const val COLL_QUIZZES = "daily_quizzes"
     private const val COLL_SUBMISSIONS = "daily_quiz_submissions"
@@ -647,6 +649,7 @@ object DailyQuizPersistenceHelper {
         val submissionId = "${quiz.id}_${student.id}"
         val existing = loadSubmissions(context, classId).firstOrNull { it.id == submissionId }
         if (existing != null) {
+            clearQuizDraft(context, classId, quiz.id, student.id)
             return DailyQuizSubmitResult(
                 success = true,
                 alreadySubmitted = true,
@@ -667,6 +670,7 @@ object DailyQuizPersistenceHelper {
 
         val updatedList = listOf(plan.submission) + loadSubmissions(context, classId).filterNot { it.id == submissionId }
         saveSubmissionsLocalOnly(context, classId, updatedList)
+        clearQuizDraft(context, classId, quiz.id, student.id)
         uploadSubmissionToFirestore(context, classId, plan.submission)
 
         // Kazanılan yıldızları ilgili ders/değer kategorilerine + varsa bonus kategorisine işle
@@ -1728,5 +1732,180 @@ object DailyQuizPersistenceHelper {
             isLateSubmission = doc.getBoolean("isLateSubmission") ?: false,
             completedAt = doc.getLong("completedAt") ?: System.currentTimeMillis()
         )
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. YEREL İLERLEME TASLAĞI (0 Firestore Okuma/Yazma — Kazara Çıkış Koruması)
+    // -------------------------------------------------------------------------
+
+    data class RestoredQuizDraftState(
+        val currentIndex: Int = 0,
+        val selectedOptionId: String? = null,
+        val typedAnswer: String = "",
+        val isAnswerChecked: Boolean = false,
+        val currentIsCorrect: Boolean = false,
+        val answers: List<DailyQuestionAnswerRecord> = emptyList(),
+        val wasRestored: Boolean = false
+    )
+
+    private fun draftKey(classId: String, quizId: String, studentId: String): String =
+        "$KEY_DRAFT_PREFIX${classId.trim()}_${quizId.trim()}_${studentId.trim()}"
+
+    fun resolveRestoredQuizDraftState(
+        quiz: DailyQuiz,
+        draft: DailyQuizDraftProgress?
+    ): RestoredQuizDraftState {
+        val questions = quiz.questions
+        if (questions.isEmpty() || draft == null) return RestoredQuizDraftState()
+
+        val validQIds = questions.map { it.id }.toSet()
+        val validAnswers = draft.answers
+            .filter { it.questionId in validQIds }
+            .distinctBy { it.questionId }
+        val answeredIds = validAnswers.map { it.questionId }.toSet()
+
+        val matchedIndex = if (draft.currentQuestionId.isNotBlank()) {
+            questions.indexOfFirst { it.id == draft.currentQuestionId }
+        } else {
+            -1
+        }
+        val safeIndex = when {
+            matchedIndex in questions.indices -> matchedIndex
+            draft.currentIndex in questions.indices -> draft.currentIndex
+            else -> questions.indexOfFirst { it.id !in answeredIds }.takeIf { it >= 0 } ?: 0
+        }
+        val activeQuestion = questions[safeIndex]
+        val isSameQuestion = draft.currentQuestionId.isBlank() || draft.currentQuestionId == activeQuestion.id
+        val existingAnswerForActive = validAnswers.firstOrNull { it.questionId == activeQuestion.id }
+
+        val validOptionIds = activeQuestion.options.map { it.id }.toSet()
+        val restoredOptionId = when {
+            isSameQuestion && draft.selectedOptionId != null && draft.selectedOptionId in validOptionIds -> draft.selectedOptionId
+            existingAnswerForActive?.selectedOptionId != null && existingAnswerForActive.selectedOptionId in validOptionIds -> existingAnswerForActive.selectedOptionId
+            else -> null
+        }
+        val restoredTyped = when {
+            isSameQuestion && draft.typedAnswer.isNotEmpty() -> draft.typedAnswer
+            existingAnswerForActive != null -> existingAnswerForActive.typedAnswer
+            else -> ""
+        }
+        val restoredChecked = when {
+            isSameQuestion && draft.isAnswerChecked -> true
+            existingAnswerForActive != null -> true
+            else -> false
+        }
+        val restoredCorrect = when {
+            isSameQuestion && draft.isAnswerChecked -> draft.currentIsCorrect
+            existingAnswerForActive != null -> existingAnswerForActive.isCorrect
+            else -> false
+        }
+
+        val hasProgress = validAnswers.isNotEmpty() ||
+            safeIndex > 0 ||
+            !restoredOptionId.isNullOrBlank() ||
+            restoredTyped.isNotBlank() ||
+            restoredChecked
+
+        return RestoredQuizDraftState(
+            currentIndex = safeIndex,
+            selectedOptionId = restoredOptionId,
+            typedAnswer = restoredTyped,
+            isAnswerChecked = restoredChecked,
+            currentIsCorrect = restoredCorrect,
+            answers = validAnswers,
+            wasRestored = hasProgress
+        )
+    }
+
+    fun loadQuizDraft(
+        context: Context,
+        classId: String,
+        quizId: String,
+        studentId: String
+    ): DailyQuizDraftProgress? {
+        if (classId.isBlank() || quizId.isBlank() || studentId.isBlank()) return null
+        val jsonStr = synchronized(prefsLock) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(draftKey(classId, quizId, studentId), null)
+        } ?: return null
+        return try {
+            val obj = JSONObject(jsonStr)
+            DailyQuizDraftProgress(
+                classId = obj.optString("classId", classId).ifBlank { classId },
+                quizId = obj.optString("quizId", quizId).ifBlank { quizId },
+                studentId = obj.optString("studentId", studentId).ifBlank { studentId },
+                currentIndex = obj.optInt("currentIndex", 0).coerceAtLeast(0),
+                currentQuestionId = obj.optString("currentQuestionId", ""),
+                selectedOptionId = obj.optString("selectedOptionId", "").takeIf { it.isNotBlank() && it != "null" },
+                typedAnswer = obj.optString("typedAnswer", ""),
+                isAnswerChecked = obj.optBoolean("isAnswerChecked", false),
+                currentIsCorrect = obj.optBoolean("currentIsCorrect", false),
+                answers = deserializeAnswers(obj.optJSONArray("answers")),
+                updatedAt = obj.optLong("updatedAt", System.currentTimeMillis())
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun saveQuizDraft(context: Context, draft: DailyQuizDraftProgress) {
+        if (draft.classId.isBlank() || draft.quizId.isBlank() || draft.studentId.isBlank()) return
+        val hasProgress = draft.answers.isNotEmpty() ||
+            draft.currentIndex > 0 ||
+            !draft.selectedOptionId.isNullOrBlank() ||
+            draft.typedAnswer.isNotBlank() ||
+            draft.isAnswerChecked
+        if (!hasProgress) {
+            clearQuizDraft(context, draft.classId, draft.quizId, draft.studentId)
+            return
+        }
+        val obj = JSONObject().apply {
+            put("classId", draft.classId)
+            put("quizId", draft.quizId)
+            put("studentId", draft.studentId)
+            put("currentIndex", draft.currentIndex)
+            put("currentQuestionId", draft.currentQuestionId)
+            draft.selectedOptionId?.let { put("selectedOptionId", it) }
+            put("typedAnswer", draft.typedAnswer)
+            put("isAnswerChecked", draft.isAnswerChecked)
+            put("currentIsCorrect", draft.currentIsCorrect)
+            put("answers", serializeAnswers(draft.answers))
+            put("updatedAt", draft.updatedAt)
+        }
+        synchronized(prefsLock) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(draftKey(draft.classId, draft.quizId, draft.studentId), obj.toString())
+                .apply()
+        }
+    }
+
+    fun clearQuizDraft(
+        context: Context,
+        classId: String,
+        quizId: String,
+        studentId: String
+    ) {
+        if (classId.isBlank() || quizId.isBlank() || studentId.isBlank()) return
+        synchronized(prefsLock) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .remove(draftKey(classId, quizId, studentId))
+                .apply()
+        }
+    }
+
+    fun loadQuizDraftsForStudent(
+        context: Context,
+        classId: String,
+        studentId: String,
+        quizIds: Collection<String>
+    ): Map<String, DailyQuizDraftProgress> {
+        if (classId.isBlank() || studentId.isBlank() || quizIds.isEmpty()) return emptyMap()
+        val result = linkedMapOf<String, DailyQuizDraftProgress>()
+        quizIds.distinct().forEach { qId ->
+            loadQuizDraft(context, classId, qId, studentId)?.let { result[qId] = it }
+        }
+        return result
     }
 }

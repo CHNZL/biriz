@@ -257,6 +257,14 @@ fun BirizApp(viewModel: BirizViewModel) {
 
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
+    var isFullscreenQuizFocus by remember { mutableStateOf(false) }
+
+    LaunchedEffect(uiState.currentScreen) {
+        if (uiState.currentScreen != ScreenState.PARENT_PORTAL) {
+            isFullscreenQuizFocus = false
+        }
+    }
+    val effectiveQuizFocus = isFullscreenQuizFocus && uiState.currentScreen == ScreenState.PARENT_PORTAL
 
     LaunchedEffect(uiState.availableUpdateInfo) {
         AppUpdateDownloadController.restoreCachedUpdateIfReady(context, uiState.availableUpdateInfo)
@@ -702,6 +710,9 @@ fun BirizApp(viewModel: BirizViewModel) {
                         onToggleQuietHours = { viewModel.toggleQuietHours(it) },
                         onUpdateQuietHoursWindow = { sH, sM, eH, eM ->
                             viewModel.updateQuietHoursWindow(sH, sM, eH, eM)
+                        },
+                        onFullscreenFocusModeChanged = { isFullscreen ->
+                            isFullscreenQuizFocus = isFullscreen
                         }
                     )
                 }
@@ -711,8 +722,10 @@ fun BirizApp(viewModel: BirizViewModel) {
             val isBgDownloading = bgUpdateState is BackgroundUpdateState.Downloading && !uiState.isGlobalUpdateDialogOpen
             val isBgInstalling = bgUpdateState is BackgroundUpdateState.Installing && !uiState.isGlobalUpdateDialogOpen
             val isBgReady = bgUpdateState is BackgroundUpdateState.ReadyToInstall && !uiState.isGlobalUpdateDialogOpen
-            val showBanner = isBgDownloading || isBgInstalling || isBgReady ||
-                (!uiState.isGlobalUpdateDialogOpen && uiState.availableUpdateInfo?.isUpdateAvailable == true && !uiState.isUpdateBannerDismissed)
+            val showBanner = !effectiveQuizFocus && (
+                isBgDownloading || isBgInstalling || isBgReady ||
+                    (!uiState.isGlobalUpdateDialogOpen && uiState.availableUpdateInfo?.isUpdateAvailable == true && !uiState.isUpdateBannerDismissed)
+                )
 
             AnimatedVisibility(
                 visible = showBanner,
@@ -973,8 +986,8 @@ fun BirizApp(viewModel: BirizViewModel) {
                 }
             }
 
-            // Global Güncelleme Yükleme Penceresi (Bildirimden tıklandığında veya butonla açılır)
-            if (uiState.isGlobalUpdateDialogOpen) {
+            // Global Güncelleme Yükleme Penceresi (Tam ekran soru çözümünü bölmemek için odak modunda ertelenir)
+            if (uiState.isGlobalUpdateDialogOpen && !effectiveQuizFocus) {
                 AppUpdateDialog(
                     isDarkTheme = uiState.isDarkTheme,
                     initialInfo = uiState.availableUpdateInfo,

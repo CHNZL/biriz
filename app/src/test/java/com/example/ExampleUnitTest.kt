@@ -8315,4 +8315,106 @@ class ExampleUnitTest {
       )
     )
   }
+
+  @Test
+  fun testDailyQuizDraftProgressRestoreAndQuestionChangeSafety() {
+    val q1 = com.example.data.model.DailyQuizQuestion(
+      id = "q1",
+      type = com.example.data.model.DailyQuestionType.MULTIPLE_CHOICE,
+      prompt = "2 + 2 = ?",
+      options = listOf(
+        com.example.data.model.DailyQuizOption("o1a", "3"),
+        com.example.data.model.DailyQuizOption("o1b", "4")
+      ),
+      correctOptionId = "o1b"
+    )
+    val q2 = com.example.data.model.DailyQuizQuestion(
+      id = "q2",
+      type = com.example.data.model.DailyQuestionType.MULTIPLE_CHOICE,
+      prompt = "3 + 5 = ?",
+      options = listOf(
+        com.example.data.model.DailyQuizOption("o2a", "8"),
+        com.example.data.model.DailyQuizOption("o2b", "9")
+      ),
+      correctOptionId = "o2a"
+    )
+    val q3 = com.example.data.model.DailyQuizQuestion(
+      id = "q3",
+      type = com.example.data.model.DailyQuestionType.SHORT_ANSWER,
+      prompt = "Başkentimiz?",
+      correctTextAnswer = "Ankara"
+    )
+    val quiz = com.example.data.model.DailyQuiz(
+      id = "dq_1",
+      classId = "c1",
+      title = "Matematik ve Genel Kültür",
+      publishDateKey = "2026-12-10",
+      questions = listOf(q1, q2, q3)
+    )
+
+    val helper = com.example.util.DailyQuizPersistenceHelper
+
+    // 1. Null draft returns fresh state with wasRestored = false
+    val fresh = helper.resolveRestoredQuizDraftState(quiz, null)
+    assertFalse(fresh.wasRestored)
+    assertEquals(0, fresh.currentIndex)
+    assertTrue(fresh.answers.isEmpty())
+
+    // 2. Checked answer on Q2 with Q1 already answered restores exact feedback + index + answers
+    val draftAtQ2Checked = com.example.data.model.DailyQuizDraftProgress(
+      classId = "c1",
+      quizId = "dq_1",
+      studentId = "s1",
+      currentIndex = 1,
+      currentQuestionId = "q2",
+      selectedOptionId = "o2a",
+      isAnswerChecked = true,
+      currentIsCorrect = true,
+      answers = listOf(
+        com.example.data.model.DailyQuestionAnswerRecord("q1", "matematik", "o1b", isCorrect = true, earnedStars = 1),
+        com.example.data.model.DailyQuestionAnswerRecord("q2", "matematik", "o2a", isCorrect = true, earnedStars = 1)
+      )
+    )
+    val restoredQ2 = helper.resolveRestoredQuizDraftState(quiz, draftAtQ2Checked)
+    assertTrue(restoredQ2.wasRestored)
+    assertEquals(1, restoredQ2.currentIndex)
+    assertEquals("o2a", restoredQ2.selectedOptionId)
+    assertTrue(restoredQ2.isAnswerChecked)
+    assertTrue(restoredQ2.currentIsCorrect)
+    assertEquals(2, restoredQ2.answers.size)
+
+    // 3. Unchecked typed answer in Q3 preserves typed text safely
+    val draftAtQ3Typed = com.example.data.model.DailyQuizDraftProgress(
+      classId = "c1",
+      quizId = "dq_1",
+      studentId = "s1",
+      currentIndex = 2,
+      currentQuestionId = "q3",
+      typedAnswer = "Anka",
+      isAnswerChecked = false,
+      answers = listOf(
+        com.example.data.model.DailyQuestionAnswerRecord("q1", "matematik", "o1b", isCorrect = true, earnedStars = 1),
+        com.example.data.model.DailyQuestionAnswerRecord("q2", "matematik", "o2a", isCorrect = true, earnedStars = 1)
+      )
+    )
+    val restoredQ3 = helper.resolveRestoredQuizDraftState(quiz, draftAtQ3Typed)
+    assertTrue(restoredQ3.wasRestored)
+    assertEquals(2, restoredQ3.currentIndex)
+    assertEquals("Anka", restoredQ3.typedAnswer)
+    assertFalse(restoredQ3.isAnswerChecked)
+
+    // 4. Teacher deleted Q1 & added a removed-question answer in draft -> resolves q2 at new index 0 and drops stale Q_removed
+    val editedQuiz = quiz.copy(questions = listOf(q2, q3))
+    val draftWithRemovedQuestion = draftAtQ2Checked.copy(
+      answers = listOf(
+        com.example.data.model.DailyQuestionAnswerRecord("q_removed", "matematik", "ox", isCorrect = true, earnedStars = 1),
+        com.example.data.model.DailyQuestionAnswerRecord("q2", "matematik", "o2a", isCorrect = true, earnedStars = 1)
+      )
+    )
+    val restoredEdited = helper.resolveRestoredQuizDraftState(editedQuiz, draftWithRemovedQuestion)
+    assertTrue(restoredEdited.wasRestored)
+    assertEquals(0, restoredEdited.currentIndex)
+    assertEquals(listOf("q2"), restoredEdited.answers.map { it.questionId })
+    assertEquals("o2a", restoredEdited.selectedOptionId)
+  }
 }

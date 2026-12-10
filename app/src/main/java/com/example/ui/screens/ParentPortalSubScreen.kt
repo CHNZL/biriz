@@ -274,10 +274,12 @@ fun ParentPortalSubScreen(
     quietHoursConfig: com.example.util.QuietHoursConfig = com.example.util.QuietHoursConfig(),
     deferredQuietCount: Int = 0,
     onToggleQuietHours: (Boolean) -> Unit = {},
-    onUpdateQuietHoursWindow: (Int, Int, Int, Int) -> Unit = { _, _, _, _ -> }
+    onUpdateQuietHoursWindow: (Int, Int, Int, Int) -> Unit = { _, _, _, _ -> },
+    onFullscreenFocusModeChanged: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     var activeTab by remember { mutableStateOf(ParentPortalTab.HOME) }
+    var isQuizFullscreenActive by remember { mutableStateOf(false) }
     var dailyQuizInitialTab by remember { mutableIntStateOf(0) }
     var isCommChatSubTabActive by remember { mutableStateOf(true) }
     var showLinkCodeDialog by remember { mutableStateOf(false) }
@@ -352,8 +354,22 @@ fun ParentPortalSubScreen(
         )
     }
 
-    // Geri Tuşu: Detay ekranlarındayken ana sayfaya dön
-    BackHandler(enabled = activeTab != ParentPortalTab.HOME) {
+    LaunchedEffect(activeTab, activeStudent) {
+        if (activeTab != ParentPortalTab.DAILY_QUIZ || activeStudent == null) {
+            isQuizFullscreenActive = false
+        }
+    }
+    LaunchedEffect(isQuizFullscreenActive) {
+        onFullscreenFocusModeChanged(isQuizFullscreenActive)
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            onFullscreenFocusModeChanged(false)
+        }
+    }
+
+    // Geri Tuşu: Detay ekranlarındayken ana sayfaya dön (tam ekran soru çözümünde kendi onaylı koruyucusu devrededir)
+    BackHandler(enabled = activeTab != ParentPortalTab.HOME && !isQuizFullscreenActive) {
         activeTab = ParentPortalTab.HOME
     }
 
@@ -714,7 +730,8 @@ fun ParentPortalSubScreen(
         showLinkCodeDialog ||
         showProfileMenuDialog ||
         studentToUnlink != null ||
-        requestedTab != null
+        requestedTab != null ||
+        isQuizFullscreenActive
     val showUnreadAnnouncementEnvelope = UnreadAnnouncementSpotlightHelper.shouldShowSpotlight(
         state = unreadAnnouncementSpotlight,
         dismissedKeysForStudent = activeStudentDismissedAnnouncementKeys,
@@ -765,8 +782,9 @@ fun ParentPortalSubScreen(
         Column(modifier = Modifier.fillMaxSize()) {
 
             // =========================================================================
-            // 1. ÜST HEADER: BENTO GLASS & KULLANICI / BİLDİRİM / PROFİL
+            // 1. ÜST HEADER: BENTO GLASS (Tam Ekran Soru Çözümünde Gizlenir)
             // =========================================================================
+            if (!isQuizFullscreenActive) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 color = if (isDarkTheme) BirizDarkSurfaceGlass else BirizNavyPrimary,
@@ -911,6 +929,7 @@ fun ParentPortalSubScreen(
                     }
                 }
             }
+            } // !isQuizFullscreenActive (Üst Header Sonu)
 
             // =========================================================================
             // 2. ANA İÇERİK ALANI (SEÇİLİ SEKME VEYA BENTO DASHBOARD)
@@ -974,6 +993,9 @@ fun ParentPortalSubScreen(
                                 initialTab = dailyQuizInitialTab,
                                 isSyncing = isDailyQuizSyncing,
                                 onRefreshFromCloud = { refreshDailyQuizzesNow(classRoomId, force = true) },
+                                onActiveQuizFullscreenChanged = { isFullscreen ->
+                                    isQuizFullscreenActive = isFullscreen
+                                },
                                 onSubmissionSaved = { newSub ->
                                     classDailyQuizSubmissions = listOf(newSub) + classDailyQuizSubmissions.filterNot { it.id == newSub.id }
                                     if (classRoomId.isNotBlank()) {
@@ -986,7 +1008,10 @@ fun ParentPortalSubScreen(
                                         }
                                     }
                                 },
-                                onBack = { activeTab = ParentPortalTab.HOME }
+                                onBack = {
+                                    isQuizFullscreenActive = false
+                                    activeTab = ParentPortalTab.HOME
+                                }
                             )
                         }
 
@@ -1127,12 +1152,12 @@ fun ParentPortalSubScreen(
             }
 
             // =========================================================================
-            // 3. ALT NAVİGASYON ÇUBUĞU (Klavye açıkken sohbet alanını daraltmamak için gizlenir)
+            // 3. ALT NAVİGASYON ÇUBUĞU (Klavye veya Tam Ekran Soru Çözümü açıkken gizlenir)
             // =========================================================================
             val isImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
             val activeStudentUnreadChatCount = parentCommBadges.unreadMessages
             val totalUnreadCommunicationCount = parentCommBadges.total
-            if (!isImeVisible) {
+            if (!isImeVisible && !isQuizFullscreenActive) {
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()

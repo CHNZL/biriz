@@ -1,6 +1,11 @@
 package com.example.ui.screens
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -16,14 +21,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BookmarkAdded
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material.icons.filled.Refresh
@@ -39,15 +47,21 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.example.data.model.DailyQuestionAnswerRecord
 import com.example.data.model.DailyQuestionType
 import com.example.data.model.DailyQuiz
+import com.example.data.model.DailyQuizDraftProgress
 import com.example.data.model.DailyQuizSubmission
 import com.example.data.model.StarCategory
 import com.example.data.model.Student
@@ -78,6 +92,7 @@ fun ParentDailyQuizSubScreen(
     initialTab: Int = 0,
     isSyncing: Boolean = false,
     onRefreshFromCloud: (() -> Unit)? = null,
+    onActiveQuizFullscreenChanged: (Boolean) -> Unit = {},
     onSubmissionSaved: (DailyQuizSubmission) -> Unit,
     onBack: () -> Unit
 ) {
@@ -85,22 +100,28 @@ fun ParentDailyQuizSubScreen(
     var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab) }
     var activeQuizToRun by remember { mutableStateOf<DailyQuiz?>(null) }
     var reviewPair by remember { mutableStateOf<Pair<DailyQuiz, DailyQuizSubmission>?>(null) }
+    var draftRefreshTick by remember { mutableIntStateOf(0) }
 
-    BackHandler {
-        when {
-            activeQuizToRun != null -> {
-                QuizMediaHelper.stopAudioPlayback()
-                activeQuizToRun = null
-            }
-            reviewPair != null -> {
-                QuizMediaHelper.stopAudioPlayback()
-                reviewPair = null
-            }
-            else -> onBack()
+    val isQuizFullscreenActive = activeQuizToRun != null
+    LaunchedEffect(isQuizFullscreenActive) {
+        onActiveQuizFullscreenChanged(isQuizFullscreenActive)
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            onActiveQuizFullscreenChanged(false)
         }
     }
 
-    // Aktif Soru Çözme Ekranı
+    BackHandler(enabled = activeQuizToRun == null) {
+        if (reviewPair != null) {
+            QuizMediaHelper.stopAudioPlayback()
+            reviewPair = null
+        } else {
+            onBack()
+        }
+    }
+
+    // Aktif Soru Çözme Ekranı (Tam Ekran Odak Modu + Kazara Çıkış Koruması)
     val runningQuiz = activeQuizToRun
     if (runningQuiz != null) {
         ParentQuizRunnerView(
@@ -111,10 +132,12 @@ fun ParentDailyQuizSubScreen(
             parentName = parentName,
             isDarkTheme = isDarkTheme,
             onCompleted = { result ->
+                draftRefreshTick += 1
                 result.submission?.let { onSubmissionSaved(it) }
             },
             onClose = {
                 QuizMediaHelper.stopAudioPlayback()
+                draftRefreshTick += 1
                 activeQuizToRun = null
             }
         )
@@ -191,6 +214,18 @@ fun ParentDailyQuizSubScreen(
     val filteredSolvedPastQuizzes = remember(solvedPastQuizzes, selectedStartDateKey) {
         if (selectedStartDateKey == null) solvedPastQuizzes
         else solvedPastQuizzes.filter { it.first.publishDateKey.trim() == selectedStartDateKey }
+    }
+    val draftsByQuizId = remember(classId, student.id, quizzes, subByQuizId, draftRefreshTick) {
+        val pendingQuizIds = quizzes.map { it.id }.filter { it !in subByQuizId }
+        subByQuizId.keys.forEach { solvedQuizId ->
+            DailyQuizPersistenceHelper.clearQuizDraft(context, classId, solvedQuizId, student.id)
+        }
+        DailyQuizPersistenceHelper.loadQuizDraftsForStudent(
+            context = context,
+            classId = classId,
+            studentId = student.id,
+            quizIds = pendingQuizIds
+        )
     }
     var showAllMissedQuizzes by remember(student.id) { mutableStateOf(false) }
 
@@ -463,6 +498,7 @@ fun ParentDailyQuizSubScreen(
                             ParentDailyQuizCard(
                                 quiz = quiz,
                                 submission = existingSub,
+                                draftProgress = if (existingSub == null) draftsByQuizId[quiz.id] else null,
                                 isToday = true,
                                 todayKey = todayKey,
                                 isDarkTheme = isDarkTheme,
@@ -522,6 +558,7 @@ fun ParentDailyQuizSubScreen(
                         ParentDailyQuizCard(
                             quiz = quiz,
                             submission = null,
+                            draftProgress = draftsByQuizId[quiz.id],
                             isToday = false,
                             todayKey = todayKey,
                             isDarkTheme = isDarkTheme,
@@ -609,6 +646,7 @@ fun ParentDailyQuizSubScreen(
 private fun ParentDailyQuizCard(
     quiz: DailyQuiz,
     submission: DailyQuizSubmission?,
+    draftProgress: DailyQuizDraftProgress? = null,
     isToday: Boolean,
     todayKey: String = DailyQuizAnalyticsHelper.todayDateKey(),
     isDarkTheme: Boolean,
@@ -800,6 +838,42 @@ private fun ParentDailyQuizCard(
                     }
                 }
 
+                // Yarıda kalmış yerel taslak bilgilendirmesi
+                val validDraft = draftProgress?.takeIf { !isSolved && quiz.questions.isNotEmpty() }
+                val restoredPreview = remember(quiz, validDraft) {
+                    if (validDraft != null) {
+                        DailyQuizPersistenceHelper.resolveRestoredQuizDraftState(quiz, validDraft)
+                    } else null
+                }
+                if (restoredPreview?.wasRestored == true) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xFF0EA5E9).copy(alpha = if (isDarkTheme) 0.22f else 0.12f),
+                        border = BorderStroke(1.dp, Color(0xFF0EA5E9).copy(alpha = 0.4f))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.BookmarkAdded,
+                                contentDescription = null,
+                                tint = Color(0xFF0EA5E9),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Yarıda kalan çözümün kaydedildi (${restoredPreview.answers.size}/${quiz.questions.size} cevap • ${restoredPreview.currentIndex + 1}. soru)",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isDarkTheme) Color(0xFF7DD3FC) else Color(0xFF0369A1)
+                            )
+                        }
+                    }
+                }
+
                 if (isSolved && submission != null) {
                     Text(
                         text = "Sonuç: ${submission.correctCount} Doğru • ${submission.wrongCount} Yanlış (%${submission.accuracyPercent})",
@@ -830,7 +904,15 @@ private fun ParentDailyQuizCard(
                     ) {
                         Icon(Icons.Default.PlayArrow, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
-                        Text("Yıldız Kazanmaya Başla ⭐", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
+                        Text(
+                            text = if (restoredPreview?.wasRestored == true) {
+                                "Kaldığın Yerden Devam Et (${restoredPreview.currentIndex + 1}/${quiz.questions.size}) ⭐"
+                            } else {
+                                "Yıldız Kazanmaya Başla ⭐"
+                            },
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
                     }
                 } else {
                     FilledTonalButton(
@@ -847,7 +929,15 @@ private fun ParentDailyQuizCard(
                     ) {
                         Icon(Icons.Default.School, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Telafi Çözümü Yap", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = if (restoredPreview?.wasRestored == true) {
+                                "Telafiye Kaldığın Yerden Devam Et (${restoredPreview.currentIndex + 1}/${quiz.questions.size})"
+                            } else {
+                                "Telafi Çözümü Yap"
+                            },
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             }
@@ -856,10 +946,11 @@ private fun ParentDailyQuizCard(
 }
 
 /**
- * Pedagojik Adım Adım Soru Çözme Ekranı:
- * - Çocuk şıkkı seçer (kararsızsa değiştirebilir)
- * - "Cevapla" butonuna basar -> Doğruysa YEŞİL, yanlışsa seçtiği KIRMIZI ve gerçek doğru cevap YEŞİL olur
- * - Otomatik geçiş YOKTUR! Yanında "Sonraki Soru →" / "Bitir ve Yıldızları Al ⭐" belirir.
+ * Tam Ekran Odaklı & Kazara Çıkış Korumalı Soru Çözme Ekranı:
+ * - Android sistem durum/navigasyon çubuklarını geçici olarak gizler (Immersive Sticky)
+ * - Telefonun geri tuşu/geri kaydırması ve üst çıkış butonu onay penceresi olmadan çıkış yapmaz
+ * - Her adımda ilerleme cihazda otomatik saklanır (uygulama kapansa bile kaldığı yerden devam)
+ * - Çocuk şıkkı seçer -> "Cevapla"ya basar -> yanında "Sonraki Soru →" belirir
  */
 @Composable
 private fun ParentQuizRunnerView(
@@ -873,20 +964,105 @@ private fun ParentQuizRunnerView(
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     val questions = quiz.questions
     if (questions.isEmpty()) {
         onClose()
         return
     }
 
-    var currentIndex by remember(quiz.id) { mutableIntStateOf(0) }
-    var selectedOptionId by remember(quiz.id, currentIndex) { mutableStateOf<String?>(null) }
-    var typedAnswer by remember(quiz.id, currentIndex) { mutableStateOf("") }
-    var isAnswerChecked by remember(quiz.id, currentIndex) { mutableStateOf(false) }
-    var currentIsCorrect by remember(quiz.id, currentIndex) { mutableStateOf(false) }
+    // Tam Ekran Immersive Mod + Ekranı Açık Tutma (Çıkışta otomatik eski haline döner)
+    DisposableEffect(view) {
+        val window = view.context.findQuizHostActivity()?.window
+        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+        controller?.let {
+            it.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            it.hide(WindowInsetsCompat.Type.systemBars())
+        }
+        window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            controller?.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
 
-    val collectedAnswers = remember(quiz.id) { mutableStateListOf<DailyQuestionAnswerRecord>() }
-    var submitResult by remember(quiz.id) { mutableStateOf<DailyQuizSubmitResult?>(null) }
+    val initialRestored = remember(classId, quiz.id, student.id) {
+        val draft = DailyQuizPersistenceHelper.loadQuizDraft(context, classId, quiz.id, student.id)
+        DailyQuizPersistenceHelper.resolveRestoredQuizDraftState(quiz, draft)
+    }
+
+    var currentIndex by remember(quiz.id, student.id) { mutableIntStateOf(initialRestored.currentIndex) }
+    var selectedOptionId by remember(quiz.id, student.id) { mutableStateOf(initialRestored.selectedOptionId) }
+    var typedAnswer by remember(quiz.id, student.id) { mutableStateOf(initialRestored.typedAnswer) }
+    var isAnswerChecked by remember(quiz.id, student.id) { mutableStateOf(initialRestored.isAnswerChecked) }
+    var currentIsCorrect by remember(quiz.id, student.id) { mutableStateOf(initialRestored.currentIsCorrect) }
+    var showRestoredPill by remember(quiz.id, student.id) { mutableStateOf(initialRestored.wasRestored) }
+    var showExitConfirmDialog by remember(quiz.id, student.id) { mutableStateOf(false) }
+
+    val collectedAnswers = remember(quiz.id, student.id) {
+        mutableStateListOf<DailyQuestionAnswerRecord>().apply {
+            addAll(initialRestored.answers)
+        }
+    }
+    var submitResult by remember(quiz.id, student.id) { mutableStateOf<DailyQuizSubmitResult?>(null) }
+
+    val safeIndex = currentIndex.coerceIn(0, questions.lastIndex)
+    val question = questions[safeIndex]
+
+    fun persistCurrentDraft() {
+        if (submitResult != null) return
+        DailyQuizPersistenceHelper.saveQuizDraft(
+            context = context,
+            draft = DailyQuizDraftProgress(
+                classId = classId,
+                quizId = quiz.id,
+                studentId = student.id,
+                currentIndex = safeIndex,
+                currentQuestionId = question.id,
+                selectedOptionId = selectedOptionId,
+                typedAnswer = typedAnswer,
+                isAnswerChecked = isAnswerChecked,
+                currentIsCorrect = currentIsCorrect,
+                answers = collectedAnswers.toList(),
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    LaunchedEffect(
+        safeIndex,
+        question.id,
+        selectedOptionId,
+        typedAnswer,
+        isAnswerChecked,
+        currentIsCorrect,
+        collectedAnswers.size,
+        submitResult
+    ) {
+        if (submitResult == null) {
+            persistCurrentDraft()
+        }
+    }
+
+    DisposableEffect(quiz.id, student.id) {
+        onDispose {
+            if (submitResult == null) {
+                persistCurrentDraft()
+            }
+        }
+    }
+
+    // Sistem geri tuşu / kenardan geri kaydırma hareketini yakala -> doğrudan çıkış YASAK!
+    BackHandler {
+        if (submitResult != null) {
+            onClose()
+        } else if (showExitConfirmDialog) {
+            // İkinci geri basışında onay penceresi kapanır, öğrenci sınavda kalır (kazara çift basma koruması)
+            showExitConfirmDialog = false
+        } else {
+            showExitConfirmDialog = true
+        }
+    }
 
     // Tamamlama Kutlama Ekranı
     val finished = submitResult
@@ -901,7 +1077,6 @@ private fun ParentQuizRunnerView(
         return
     }
 
-    val question = questions[currentIndex]
     val displayOptions = remember(question.id, quiz.shuffleOptions, student.id) {
         if (quiz.shuffleOptions && question.type == DailyQuestionType.MULTIPLE_CHOICE) {
             val seed = (quiz.id + student.id + question.id).hashCode().toLong()
@@ -917,88 +1092,203 @@ private fun ParentQuizRunnerView(
     val borderCol = if (isDarkTheme) Color(0xFF334155) else Color(0xFFE2E8F0)
     val textPrimary = if (isDarkTheme) Color.White else Color(0xFF0F172A)
     val textSecondary = if (isDarkTheme) Color(0xFF94A3B8) else Color(0xFF64748B)
+    val focusBackdropBrush = if (isDarkTheme) {
+        Brush.verticalGradient(listOf(Color(0xFF070E1B), Color(0xFF0B162B), Color(0xFF070E1B)))
+    } else {
+        Brush.verticalGradient(listOf(Color(0xFFF0F7FF), Color(0xFFF8FAFC), Color(0xFFFFFFFF)))
+    }
 
     val canSubmitAnswer = when (question.type) {
         DailyQuestionType.MULTIPLE_CHOICE, DailyQuestionType.TRUE_FALSE -> !selectedOptionId.isNullOrBlank()
         DailyQuestionType.SHORT_ANSWER -> typedAnswer.isNotBlank()
     }
 
-    val isLastQuestion = currentIndex == questions.lastIndex
+    val isLastQuestion = safeIndex == questions.lastIndex
     val isLateMode = DailyQuizAnalyticsHelper.isQuizLate(quiz)
+    val animatedProgress by animateFloatAsState(
+        targetValue = (safeIndex + 1f) / questions.size.toFloat(),
+        label = "quizProgress"
+    )
+    val questionScrollState = rememberScrollState()
+    LaunchedEffect(safeIndex) {
+        questionScrollState.scrollTo(0)
+    }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .background(focusBackdropBrush)
+            .imePadding()
+            .testTag("fullscreen_quiz_runner")
     ) {
-        // Üst İlerleme Çubuğu
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            IconButton(onClick = onClose) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Çık", tint = textPrimary)
-            }
-            Column(
-                modifier = Modifier.weight(1f),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    text = "Soru ${currentIndex + 1} / ${questions.size}",
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = textPrimary
-                )
-                Spacer(Modifier.height(4.dp))
-                LinearProgressIndicator(
-                    progress = { (currentIndex + 1f) / questions.size.toFloat() },
-                    color = if (isLateMode) Color(0xFF64748B) else Color(0xFF0EA5E9),
-                    trackColor = borderCol,
-                    modifier = Modifier
-                        .fillMaxWidth(0.85f)
-                        .height(7.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                )
-            }
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = if (isLateMode) Color(0xFF64748B).copy(alpha = 0.16f) else Color(0xFFF59E0B).copy(alpha = 0.16f)
-            ) {
-                Text(
-                    text = if (isLateMode) "Telafi • 0 ⭐" else "+${question.starReward} ⭐",
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = if (isLateMode) textSecondary else Color(0xFFD97706),
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                )
-            }
-        }
-
-        if (isLateMode) {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = Color(0xFF64748B).copy(alpha = if (isDarkTheme) 0.22f else 0.11f),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = "🕒 Telafi Çözümü: Süresi geçtiği için yıldız verilmez, ancak cevapların başarı grafiğine işlenir.",
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = textSecondary,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                )
-            }
-        }
-
-        // Kaydırılabilir Soru & Şık Alanı
         Column(
             modifier = Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .fillMaxSize()
+                .padding(top = 8.dp)
         ) {
+            // Tam Ekran Odak Üst Çubuğu (Çıkış Onaylı + İlerleme + Ödül)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = cardBg,
+                    border = BorderStroke(1.dp, borderCol),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { showExitConfirmDialog = true }
+                        .testTag("quiz_runner_exit_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Görevden çık",
+                            tint = textPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Çık",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = textPrimary
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = quiz.title,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Soru ${safeIndex + 1} / ${questions.size}",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = textPrimary
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    LinearProgressIndicator(
+                        progress = { animatedProgress },
+                        color = if (isLateMode) Color(0xFF64748B) else Color(0xFF0EA5E9),
+                        trackColor = borderCol,
+                        modifier = Modifier
+                            .fillMaxWidth(0.9f)
+                            .height(7.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                    )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (isLateMode) Color(0xFF64748B).copy(alpha = 0.16f) else Color(0xFFF59E0B).copy(alpha = 0.18f),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isLateMode) Color(0xFF64748B).copy(alpha = 0.35f) else Color(0xFFF59E0B).copy(alpha = 0.45f)
+                    )
+                ) {
+                    Text(
+                        text = if (isLateMode) "Telafi\n0 ⭐" else "+${question.starReward} ⭐",
+                        fontSize = 12.sp,
+                        lineHeight = 14.sp,
+                        textAlign = TextAlign.Center,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (isLateMode) textSecondary else Color(0xFFD97706),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+            }
+
+            if (showRestoredPill) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFF0EA5E9).copy(alpha = if (isDarkTheme) 0.22f else 0.12f),
+                    border = BorderStroke(1.dp, Color(0xFF0EA5E9).copy(alpha = 0.4f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.BookmarkAdded,
+                                contentDescription = null,
+                                tint = Color(0xFF0EA5E9),
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Kaldığın sorudan devam ediyorsun (${collectedAnswers.size}/${questions.size} cevaplandı)",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isDarkTheme) Color(0xFF7DD3FC) else Color(0xFF0369A1)
+                            )
+                        }
+                        IconButton(
+                            onClick = { showRestoredPill = false },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Bilgiyi kapat",
+                                tint = textSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (isLateMode) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFF64748B).copy(alpha = if (isDarkTheme) 0.22f else 0.11f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = "🕒 Telafi Çözümü: Süresi geçtiği için yıldız verilmez, ancak cevapların başarı grafiğine işlenir.",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = textSecondary,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                    )
+                }
+            }
+
+            // Kaydırılabilir Soru & Şık Alanı
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(questionScrollState)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
             // Soru Kartı
             Card(
                 shape = RoundedCornerShape(20.dp),
@@ -1261,114 +1551,227 @@ private fun ParentQuizRunnerView(
             }
         }
 
-        // Alt Kontrol Çubuğu: "Cevapla" + yanında beliren "Sonraki Soru →" (Otomatik geçiş YOK!)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Button(
-                onClick = {
-                    val isCorrect = DailyQuizAnalyticsHelper.evaluateQuestionAnswer(
-                        question = question,
-                        selectedOptionId = selectedOptionId,
-                        typedAnswer = typedAnswer
-                    )
-                    currentIsCorrect = isCorrect
-                    isAnswerChecked = true
-                    QuizMediaHelper.stopAudioPlayback()
-                    val rec = DailyQuestionAnswerRecord(
-                        questionId = question.id,
-                        categoryId = question.categoryId,
-                        selectedOptionId = selectedOptionId,
-                        typedAnswer = typedAnswer.trim(),
-                        isCorrect = isCorrect,
-                        earnedStars = if (isCorrect && !isLateMode) question.starReward.coerceAtLeast(1) else 0
-                    )
-                    val existingIdx = collectedAnswers.indexOfFirst { it.questionId == question.id }
-                    if (existingIdx >= 0) collectedAnswers[existingIdx] = rec else collectedAnswers.add(rec)
-                },
-                enabled = !isAnswerChecked && canSubmitAnswer,
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isAnswerChecked) {
-                        if (currentIsCorrect) Color(0xFF10B981) else Color(0xFFEF4444)
-                    } else Color(0xFF0EA5E9),
-                    disabledContainerColor = if (isAnswerChecked) {
-                        if (currentIsCorrect) Color(0xFF10B981).copy(alpha = 0.85f) else Color(0xFFEF4444).copy(alpha = 0.85f)
-                    } else Color(0xFF94A3B8).copy(alpha = 0.35f),
-                    disabledContentColor = if (isAnswerChecked) Color.White else textSecondary
-                ),
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 52.dp)
-                    .testTag("quiz_check_answer_button")
+            // Alt Sabit Aksiyon Paneli: Kazara sistem tuşu dokunuşlarını önleyen yükseltilmiş dock
+            Surface(
+                color = cardBg,
+                tonalElevation = 6.dp,
+                shadowElevation = 10.dp,
+                border = BorderStroke(1.dp, borderCol),
+                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Text(
-                    text = when {
-                        !isAnswerChecked -> "Cevapla"
-                        currentIsCorrect -> "✓ Doğru!"
-                        else -> "✗ Yanlış"
-                    },
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.ExtraBold
-                )
-            }
-
-            // Cevapla'ya basıldıktan hemen sonra yanında beliren Sonraki Soru / Bitir butonu
-            if (isAnswerChecked) {
-                Button(
-                    onClick = {
-                        QuizMediaHelper.stopAudioPlayback()
-                        if (!isLastQuestion) {
-                            currentIndex += 1
-                        } else {
-                            val res = DailyQuizPersistenceHelper.submitStudentQuiz(
-                                context = context,
-                                quiz = quiz,
-                                student = student,
-                                answers = collectedAnswers.toList(),
-                                parentEmail = parentEmail,
-                                parentName = parentName
-                            )
-                            submitResult = res
-                            onCompleted(res)
-                        }
-                    },
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = when {
-                            isLastQuestion && isLateMode -> Color(0xFF0D9488)
-                            isLastQuestion -> Color(0xFFF59E0B)
-                            else -> Color(0xFF6366F1)
-                        }
-                    ),
+                Row(
                     modifier = Modifier
-                        .weight(1.25f)
-                        .heightIn(min = 52.dp)
-                        .testTag("quiz_next_or_finish_button")
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                        .navigationBarsPadding(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = when {
-                            isLastQuestion && isLateMode -> "Telafiyi Tamamla ✓"
-                            isLastQuestion -> "Bitir ve Yıldızları Al ⭐"
-                            else -> "Sonraki Soru"
+                    Button(
+                        onClick = {
+                            val isCorrect = DailyQuizAnalyticsHelper.evaluateQuestionAnswer(
+                                question = question,
+                                selectedOptionId = selectedOptionId,
+                                typedAnswer = typedAnswer
+                            )
+                            currentIsCorrect = isCorrect
+                            isAnswerChecked = true
+                            QuizMediaHelper.stopAudioPlayback()
+                            val rec = DailyQuestionAnswerRecord(
+                                questionId = question.id,
+                                categoryId = question.categoryId,
+                                selectedOptionId = selectedOptionId,
+                                typedAnswer = typedAnswer.trim(),
+                                isCorrect = isCorrect,
+                                earnedStars = if (isCorrect && !isLateMode) question.starReward.coerceAtLeast(1) else 0
+                            )
+                            val existingIdx = collectedAnswers.indexOfFirst { it.questionId == question.id }
+                            if (existingIdx >= 0) collectedAnswers[existingIdx] = rec else collectedAnswers.add(rec)
                         },
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (!isLastQuestion) {
-                        Spacer(Modifier.width(4.dp))
-                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
+                        enabled = !isAnswerChecked && canSubmitAnswer,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isAnswerChecked) {
+                                if (currentIsCorrect) Color(0xFF10B981) else Color(0xFFEF4444)
+                            } else Color(0xFF0EA5E9),
+                            disabledContainerColor = if (isAnswerChecked) {
+                                if (currentIsCorrect) Color(0xFF10B981).copy(alpha = 0.85f) else Color(0xFFEF4444).copy(alpha = 0.85f)
+                            } else Color(0xFF94A3B8).copy(alpha = 0.35f),
+                            disabledContentColor = if (isAnswerChecked) Color.White else textSecondary
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 54.dp)
+                            .testTag("quiz_check_answer_button")
+                    ) {
+                        Text(
+                            text = when {
+                                !isAnswerChecked -> "Cevapla"
+                                currentIsCorrect -> "✓ Doğru!"
+                                else -> "✗ Yanlış"
+                            },
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+
+                    // Cevapla'ya basıldıktan hemen sonra yanında beliren Sonraki Soru / Bitir butonu
+                    if (isAnswerChecked) {
+                        Button(
+                            onClick = {
+                                QuizMediaHelper.stopAudioPlayback()
+                                if (!isLastQuestion) {
+                                    selectedOptionId = null
+                                    typedAnswer = ""
+                                    isAnswerChecked = false
+                                    currentIsCorrect = false
+                                    showRestoredPill = false
+                                    currentIndex = safeIndex + 1
+                                } else {
+                                    val res = DailyQuizPersistenceHelper.submitStudentQuiz(
+                                        context = context,
+                                        quiz = quiz,
+                                        student = student,
+                                        answers = collectedAnswers.toList(),
+                                        parentEmail = parentEmail,
+                                        parentName = parentName
+                                    )
+                                    submitResult = res
+                                    onCompleted(res)
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = when {
+                                    isLastQuestion && isLateMode -> Color(0xFF0D9488)
+                                    isLastQuestion -> Color(0xFFF59E0B)
+                                    else -> Color(0xFF6366F1)
+                                }
+                            ),
+                            modifier = Modifier
+                                .weight(1.25f)
+                                .heightIn(min = 54.dp)
+                                .testTag("quiz_next_or_finish_button")
+                        ) {
+                            Text(
+                                text = when {
+                                    isLastQuestion && isLateMode -> "Telafiyi Tamamla ✓"
+                                    isLastQuestion -> "Bitir ve Yıldızları Al ⭐"
+                                    else -> "Sonraki Soru"
+                                },
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (!isLastQuestion) {
+                                Spacer(Modifier.width(4.dp))
+                                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
+                            }
+                        }
                     }
                 }
             }
         }
+
+        // Kazara Çıkışı Önleme Onay Penceresi (Dışarı dokunarak veya geri tuşuyla kapanmaz)
+        if (showExitConfirmDialog) {
+            val answeredCount = collectedAnswers.size
+            AlertDialog(
+                onDismissRequest = { /* Boşluğa dokunarak kapanmaz; açık seçim zorunludur */ },
+                properties = DialogProperties(
+                    dismissOnBackPress = false,
+                    dismissOnClickOutside = false
+                ),
+                icon = {
+                    Box(
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFF59E0B).copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = null,
+                            tint = Color(0xFFD97706),
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                },
+                title = {
+                    Text(
+                        text = "Görevden Çıkmak İstiyor musunuz?",
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        textAlign = TextAlign.Center
+                    )
+                },
+                text = {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color(0xFF0EA5E9).copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = "$answeredCount / ${questions.size} soru cevaplandı • Soru ${safeIndex + 1}",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color(0xFF0284C7),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                            )
+                        }
+                        Text(
+                            text = "Çıksanız bile işaretlediğiniz ve cevapladığınız sorular bu cihazda güvenle saklanır. İstediğiniz zaman kaldığınız sorudan devam edebilirsiniz.",
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp,
+                            color = textSecondary,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = { showExitConfirmDialog = false },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0EA5E9)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("quiz_exit_continue_button")
+                    ) {
+                        Text("Çözüme Devam Et", fontWeight = FontWeight.ExtraBold, color = Color.White)
+                    }
+                },
+                dismissButton = {
+                    OutlinedButton(
+                        onClick = {
+                            persistCurrentDraft()
+                            showExitConfirmDialog = false
+                            onClose()
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("quiz_exit_confirm_save_button")
+                    ) {
+                        Text("İlerlemeyi Kaydet ve Çık", fontWeight = FontWeight.Bold)
+                    }
+                }
+            )
+        }
     }
+}
+
+private tailrec fun Context.findQuizHostActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findQuizHostActivity()
+    else -> null
 }
 
 private data class QuadStyle(
