@@ -440,6 +440,26 @@ object FirestoreAuthRestHelper {
         return JSONObject().put("structuredQuery", structuredQuery).toString()
     }
 
+    internal fun buildCollectionQueryPayload(
+        collectionId: String,
+        limit: Int = 100,
+        orderByField: String? = null,
+        descending: Boolean = true
+    ): String {
+        val fromEntry = JSONObject().put("collectionId", collectionId)
+        val structuredQuery = JSONObject()
+            .put("from", JSONArray().put(fromEntry))
+            .put("limit", limit.coerceIn(1, 300))
+        val cleanOrderField = orderByField?.trim().orEmpty()
+        if (cleanOrderField.isNotBlank()) {
+            val orderEntry = JSONObject()
+                .put("field", JSONObject().put("fieldPath", cleanOrderField))
+                .put("direction", if (descending) "DESCENDING" else "ASCENDING")
+            structuredQuery.put("orderBy", JSONArray().put(orderEntry))
+        }
+        return JSONObject().put("structuredQuery", structuredQuery).toString()
+    }
+
     // ---- Ağ Çağrıları ----
 
     suspend fun fetchUserProfile(
@@ -582,18 +602,23 @@ object FirestoreAuthRestHelper {
         classroomId: String,
         bearerToken: String? = null
     ): RestFetchResult<List<Student>> = withContext(Dispatchers.IO) {
+        if (FirestoreQuotaGuard.isForegroundCoolingDown()) {
+            return@withContext RestFetchResult.Error(429, "quota_cooldown")
+        }
         val cfg = resolveConfig(context) ?: return@withContext RestFetchResult.Error(0, "config_missing")
-        val url = buildDocumentUrl(cfg, listOf("classrooms", classroomId, "students")) + "&pageSize=100"
+        val url = buildRunQueryUrl(cfg, listOf("classrooms", classroomId))
+        val payload = buildCollectionQueryPayload(collectionId = "students", limit = 100)
         try {
-            val (code, body) = executeGet(url, bearerToken)
+            val (code, body) = executePostJson(url, payload, bearerToken)
             if (code == 404) return@withContext RestFetchResult.NotFound
-            if (code !in 200..299) return@withContext RestFetchResult.Error(code, body.take(160))
-            val docsArr = JSONObject(body).optJSONArray("documents") ?: return@withContext RestFetchResult.Found(emptyList())
-            val list = mutableListOf<Student>()
-            for (i in 0 until docsArr.length()) {
-                val doc = docsArr.optJSONObject(i) ?: continue
-                parseStudentFromRestDoc(doc)?.let { list.add(it) }
+            if (code !in 200..299) {
+                if (FirestoreQuotaGuard.isQuotaRestError(code, body)) {
+                    FirestoreQuotaGuard.recordQuotaExceeded(context, "REST-students-$code")
+                }
+                return@withContext RestFetchResult.Error(code, body.take(160))
             }
+            val docs = parseRunQueryDocuments(body)
+            val list = docs.mapNotNull { parseStudentFromRestDoc(it) }
             RestFetchResult.Found(list)
         } catch (e: Exception) {
             RestFetchResult.Error(0, e.message ?: "network_error")
@@ -692,53 +717,43 @@ object FirestoreAuthRestHelper {
         context: Context,
         pathSegments: List<String>,
         pageSize: Int = 100,
-        maxPages: Int = 5,
-        bearerToken: String? = null
+        maxPages: Int = 1,
+        bearerToken: String? = null,
+        orderByField: String? = null,
+        descending: Boolean = true
     ): RestFetchResult<List<JSONObject>> = withContext(Dispatchers.IO) {
+        if (pathSegments.isEmpty()) return@withContext RestFetchResult.NotFound
+        if (FirestoreQuotaGuard.isForegroundCoolingDown()) {
+            return@withContext RestFetchResult.Error(429, "quota_cooldown")
+        }
         val cfg = resolveConfig(context) ?: return@withContext RestFetchResult.Error(0, "config_missing")
-        val baseUrl = buildDocumentUrl(cfg, pathSegments)
-        val collected = mutableListOf<JSONObject>()
-        var pageToken: String? = null
-        var pagesFetched = 0
-
+        val collectionId = pathSegments.last()
+        val parentSegments = pathSegments.dropLast(1)
+        val effectiveLimit = (pageSize.coerceIn(1, 300) * maxPages.coerceIn(1, 3)).coerceIn(1, 300)
+        val url = buildRunQueryUrl(cfg, parentSegments)
+        val payload = buildCollectionQueryPayload(
+            collectionId = collectionId,
+            limit = effectiveLimit,
+            orderByField = orderByField,
+            descending = descending
+        )
         try {
-            while (pagesFetched < maxPages) {
-                val url = buildString {
-                    append(baseUrl)
-                    append("&pageSize=").append(pageSize.coerceIn(1, 300))
-                    if (!pageToken.isNullOrBlank()) {
-                        append("&pageToken=").append(Uri.encode(pageToken))
-                    }
-                }
-                val (code, body) = executeGet(url, bearerToken)
-                if (code == 404) {
-                    return@withContext if (collected.isEmpty()) RestFetchResult.NotFound else RestFetchResult.Found(collected)
-                }
-                if (code !in 200..299) {
-                    Log.w(TAG, "fetchSubcollectionDocuments(${pathSegments.joinToString("/")}) HTTP $code")
-                    return@withContext if (collected.isNotEmpty()) {
-                        RestFetchResult.Found(collected)
-                    } else {
-                        RestFetchResult.Error(code, body.take(180))
-                    }
-                }
-                val root = JSONObject(body)
-                val docsArr = root.optJSONArray("documents")
-                if (docsArr != null) {
-                    for (i in 0 until docsArr.length()) {
-                        docsArr.optJSONObject(i)?.let { collected.add(it) }
-                    }
-                }
-                val nextToken = root.optString("nextPageToken", "").trim()
-                pagesFetched += 1
-                if (nextToken.isBlank()) break
-                pageToken = nextToken
+            val (code, body) = executePostJson(url, payload, bearerToken)
+            if (code == 404) {
+                return@withContext RestFetchResult.NotFound
             }
+            if (code !in 200..299) {
+                Log.w(TAG, "fetchSubcollectionDocuments(${pathSegments.joinToString("/")}) HTTP $code")
+                if (FirestoreQuotaGuard.isQuotaRestError(code, body)) {
+                    FirestoreQuotaGuard.recordQuotaExceeded(context, "REST-subcol-$collectionId-$code")
+                }
+                return@withContext RestFetchResult.Error(code, body.take(180))
+            }
+            val collected = parseRunQueryDocuments(body)
             RestFetchResult.Found(collected)
         } catch (e: Exception) {
             Log.w(TAG, "fetchSubcollectionDocuments network error: ${e.message}")
-            if (collected.isNotEmpty()) RestFetchResult.Found(collected)
-            else RestFetchResult.Error(0, e.message ?: "network_error")
+            RestFetchResult.Error(0, e.message ?: "network_error")
         }
     }
 

@@ -275,6 +275,7 @@ class BirizViewModel(
 
     private var updateCheckJob: Job? = null
     private var scheduleListenerRegistration: ListenerRegistration? = null
+    private var observedScheduleClassId: String? = null
     private var communicationAnnouncementsListener: ListenerRegistration? = null
     private var announcementReceiptsListener: ListenerRegistration? = null
     private var communicationMessagesListener: ListenerRegistration? = null
@@ -291,7 +292,9 @@ class BirizViewModel(
     private var tournamentsNotificationListener: ListenerRegistration? = null
     private val tournamentMatchListeners = mutableMapOf<String, ListenerRegistration>()
     private var seatingPlanListenerRegistration: ListenerRegistration? = null
+    private var observedSeatingClassId: String? = null
     private var groupMakerListenerRegistration: ListenerRegistration? = null
+    private var observedGroupMakerClassId: String? = null
     private var parentPresenceJob: Job? = null
     private var teacherPresenceJob: Job? = null
     private var backgroundListenerPauseJob: Job? = null
@@ -724,10 +727,13 @@ class BirizViewModel(
         listenersHibernatedInBackground = true
         scheduleListenerRegistration?.remove()
         scheduleListenerRegistration = null
+        observedScheduleClassId = null
         seatingPlanListenerRegistration?.remove()
         seatingPlanListenerRegistration = null
+        observedSeatingClassId = null
         groupMakerListenerRegistration?.remove()
         groupMakerListenerRegistration = null
+        observedGroupMakerClassId = null
         clearActivityListeners()
         repository.pauseForegroundObservers()
         com.example.util.FirestoreListenerHub.hibernateAllUpstreamsForBackground()
@@ -760,10 +766,13 @@ class BirizViewModel(
         latestAnnouncementReceipts = emptyMap()
         scheduleListenerRegistration?.remove()
         scheduleListenerRegistration = null
+        observedScheduleClassId = null
         seatingPlanListenerRegistration?.remove()
         seatingPlanListenerRegistration = null
+        observedSeatingClassId = null
         groupMakerListenerRegistration?.remove()
         groupMakerListenerRegistration = null
+        observedGroupMakerClassId = null
         teacherPresenceJob?.cancel()
         teacherPresenceJob = null
         parentPresenceJob?.cancel()
@@ -2212,7 +2221,12 @@ class BirizViewModel(
         }
 
         // Firestore üzerinden anlık canlı ders programı senkronizasyonu (SSOT)
+        // Aynı sınıf için aktif dinleyici zaten varsa gereksiz sök-tak yapma.
+        if (scheduleListenerRegistration != null && observedScheduleClassId == classId) {
+            return
+        }
         scheduleListenerRegistration?.remove()
+        observedScheduleClassId = classId
         scheduleListenerRegistration = SchedulePersistenceHelper.observeFirestoreSchedule(
             context = ctx,
             classId = classId,
@@ -2231,7 +2245,10 @@ class BirizViewModel(
         }
     }
 
-    fun loadSeatingPlanFromStorage(classId: String = resolveActiveClassId()) {
+    fun loadSeatingPlanFromStorage(
+        classId: String = resolveActiveClassId(),
+        attachCloudListener: Boolean = false
+    ) {
         val ctx = appContext ?: return
         val currentStudents = repository.students.value
         val savedPlan = SeatingPlanPersistenceHelper.loadActivePlan(ctx, classId)
@@ -2245,8 +2262,31 @@ class BirizViewModel(
             )
         }
 
+        // Veli ana sayfasında öğrencinin oturma sırası gösterildiği için Veli rolünde her zaman,
+        // Öğretmen rolünde ise yalnızca Oturma Planı ekranı açıldığında veya Akıllı Tahta bağlıyken
+        // canlı Firestore dinleyicisi bağlanır (açılışta gereksiz snapshot listener açılmaz).
+        val stateSnapshot = _uiState.value
+        val isSmartBoardActive = !SmartBoardHelper.getSavedSessionCode(ctx).isNullOrBlank()
+        val shouldAttachCloud = attachCloudListener ||
+            stateSnapshot.currentRole == UserRole.PARENT ||
+            stateSnapshot.currentSubPage == DashboardSubPage.OTURMA_PLANI ||
+            isSmartBoardActive
+
+        if (!shouldAttachCloud) {
+            if (observedSeatingClassId != null && observedSeatingClassId != classId) {
+                seatingPlanListenerRegistration?.remove()
+                seatingPlanListenerRegistration = null
+                observedSeatingClassId = null
+            }
+            return
+        }
+        if (seatingPlanListenerRegistration != null && observedSeatingClassId == classId) {
+            return
+        }
+
         // Firestore üzerinden anlık canlı oturma planı senkronizasyonu (SSOT - yerel config bulutu ezmez)
         seatingPlanListenerRegistration?.remove()
+        observedSeatingClassId = classId
         seatingPlanListenerRegistration = SeatingPlanPersistenceHelper.observeActivePlanFromFirestore(
             context = ctx,
             classId = classId,
@@ -2261,14 +2301,44 @@ class BirizViewModel(
         }
     }
 
-    fun loadGroupMakerFromStorage(classId: String = resolveActiveClassId()) {
+    fun loadGroupMakerFromStorage(
+        classId: String = resolveActiveClassId(),
+        attachCloudListener: Boolean = false
+    ) {
         val ctx = appContext ?: return
         val saved = GroupMakerPersistenceHelper.loadState(ctx, classId)
         if (saved != null) {
             _uiState.value = _uiState.value.copy(groupMakerState = saved)
         }
 
+        // Veli ekranında Grup Oluşturma özelliği bulunmadığından Veli rolünde bulut dinleyici açılmaz.
+        // Öğretmen rolünde yalnızca Grup Oluşturma sayfası açıldığında veya Akıllı Tahta bağlıyken dinlenir.
+        val stateSnapshot = _uiState.value
+        if (stateSnapshot.currentRole == UserRole.PARENT) {
+            groupMakerListenerRegistration?.remove()
+            groupMakerListenerRegistration = null
+            observedGroupMakerClassId = null
+            return
+        }
+        val isSmartBoardActive = !SmartBoardHelper.getSavedSessionCode(ctx).isNullOrBlank()
+        val shouldAttachCloud = attachCloudListener ||
+            stateSnapshot.currentSubPage == DashboardSubPage.GRUP_OLUSTURMA ||
+            isSmartBoardActive
+
+        if (!shouldAttachCloud) {
+            if (observedGroupMakerClassId != null && observedGroupMakerClassId != classId) {
+                groupMakerListenerRegistration?.remove()
+                groupMakerListenerRegistration = null
+                observedGroupMakerClassId = null
+            }
+            return
+        }
+        if (groupMakerListenerRegistration != null && observedGroupMakerClassId == classId) {
+            return
+        }
+
         groupMakerListenerRegistration?.remove()
+        observedGroupMakerClassId = classId
         groupMakerListenerRegistration = GroupMakerPersistenceHelper.observeFirestoreGroups(
             context = ctx,
             classId = classId,
@@ -2743,16 +2813,12 @@ class BirizViewModel(
                 }
             }
 
-            if (classChanged || tournamentsNotificationListener == null) {
-                tournamentsNotificationListener?.remove()
-                tournamentMatchListeners.values.forEach { it.remove() }
-                tournamentMatchListeners.clear()
-                tournamentsNotificationListener = TournamentPersistenceHelper.observeFirestoreTournaments(ctx, classId) { cloudTournaments ->
-                    latestTournaments = cloudTournaments
-                    hasCloudTournaments = true
-                    evaluateActivityNotifications(classId)
-                }
-            }
+            // Turnuva koleksiyonunu öğretmen arka plan bildirim kanalı olarak açılışta ayrıca dinleme:
+            // Öğretmen Ana Sayfa ve Turnuva ekranları ihtiyaç anında ortak hub üzerinden zaten canlı dinler.
+            tournamentsNotificationListener?.remove()
+            tournamentsNotificationListener = null
+            tournamentMatchListeners.values.forEach { it.remove() }
+            tournamentMatchListeners.clear()
         } else {
             libraryBooksNotificationListener?.remove()
             libraryBooksNotificationListener = null
@@ -5796,11 +5862,11 @@ class BirizViewModel(
         if (subPage == DashboardSubPage.ANA_SAYFA || subPage == DashboardSubPage.DERS_PROGRAMI) {
             loadScheduleFromStorage(activeClassId, resetDayToToday = isEnteringSchedule)
         }
-        if (subPage == DashboardSubPage.ANA_SAYFA || subPage == DashboardSubPage.OTURMA_PLANI) {
-            loadSeatingPlanFromStorage(activeClassId)
+        if (subPage == DashboardSubPage.OTURMA_PLANI) {
+            loadSeatingPlanFromStorage(activeClassId, attachCloudListener = true)
         }
-        if (subPage == DashboardSubPage.ANA_SAYFA || subPage == DashboardSubPage.GRUP_OLUSTURMA) {
-            loadGroupMakerFromStorage(activeClassId)
+        if (subPage == DashboardSubPage.GRUP_OLUSTURMA) {
+            loadGroupMakerFromStorage(activeClassId, attachCloudListener = true)
         }
         if (subPage == DashboardSubPage.ANA_SAYFA || subPage == DashboardSubPage.ILETISIM_DUYURULAR || subPage == DashboardSubPage.ILETISIM_MESAJLAR) {
             if (loadedNotifiedClassId != activeClassId || communicationMessagesListener == null) {

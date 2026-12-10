@@ -63,11 +63,11 @@ object DailyQuizPersistenceHelper {
     private const val COLL_MEDIA = "daily_quiz_media"
 
     private const val MIN_CLOUD_REFRESH_COOLDOWN_MS = 60_000L
-    private const val GRPC_FALLBACK_WAIT_MS = 25_000L
+    private const val GRPC_FALLBACK_WAIT_MS = 30_000L
     private const val MISSING_MEDIA_CACHE_MS = 2 * 60_000L
     private const val LIVE_QUIZZES_WINDOW_LIMIT = 30L
     const val LIVE_HOME_QUIZZES_WINDOW_LIMIT = 5L
-    private const val LIVE_SUBMISSIONS_WINDOW_LIMIT = 400L
+    private const val LIVE_SUBMISSIONS_WINDOW_LIMIT = 200L
     const val LIVE_HOME_SUBMISSIONS_WINDOW_LIMIT = 60L
 
     private val syncScope = CoroutineScope(Dispatchers.IO)
@@ -387,14 +387,16 @@ object DailyQuizPersistenceHelper {
         }
         val token = getQuickBearerToken()
 
-        // 1) Hızlı HTTPS REST v1 (gRPC akışından bağımsız, tek sayfa kota korumalı)
+        // 1) Hızlı HTTPS REST v1 (:runQuery, createdAt DESC sıralı, tek sayfa kota korumalı)
         when (
             val restRes = FirestoreAuthRestHelper.fetchSubcollectionDocuments(
                 context = appCtx,
                 pathSegments = listOf("classrooms", classId, COLL_QUIZZES),
                 pageSize = LIVE_QUIZZES_WINDOW_LIMIT.toInt(),
                 maxPages = 1,
-                bearerToken = token
+                bearerToken = token,
+                orderByField = "createdAt",
+                descending = true
             )
         ) {
             is FirestoreAuthRestHelper.RestFetchResult.Found -> {
@@ -800,9 +802,11 @@ object DailyQuizPersistenceHelper {
             val restRes = FirestoreAuthRestHelper.fetchSubcollectionDocuments(
                 context = appCtx,
                 pathSegments = listOf("classrooms", classId, COLL_SUBMISSIONS),
-                pageSize = 200,
-                maxPages = 2,
-                bearerToken = token
+                pageSize = LIVE_SUBMISSIONS_WINDOW_LIMIT.toInt(),
+                maxPages = 1,
+                bearerToken = token,
+                orderByField = "completedAt",
+                descending = true
             )
         ) {
             is FirestoreAuthRestHelper.RestFetchResult.Found -> {

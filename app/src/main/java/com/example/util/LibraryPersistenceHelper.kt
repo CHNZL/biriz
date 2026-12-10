@@ -2944,10 +2944,28 @@ object LibraryPersistenceHelper {
                                     fallbackReg = null
                                 }
                                 val parsed = parseBooksCatalogSummaryJson(safeDocString(snapshot, "booksJson", ""))
-                                if (!isFromCache || parsed.isNotEmpty()) {
-                                    saveBooksToLocalPrefsOnly(appCtx, classId, parsed)
+                                val pendingBookIds = getPendingSyncIds(appCtx, KEY_PENDING_BOOK_SYNC_PREFIX, classId)
+                                val effectiveBooks = if (pendingBookIds.isNotEmpty()) {
+                                    val localPendingById = loadBooks(appCtx, classId)
+                                        .filter { it.id in pendingBookIds }
+                                        .associateBy { it.id }
+                                    val merged = parsed.map { cloudBook ->
+                                        localPendingById[cloudBook.id] ?: cloudBook
+                                    }.toMutableList()
+                                    val existingIds = merged.map { it.id }.toSet()
+                                    localPendingById.values.forEach { pendingBook ->
+                                        if (pendingBook.id !in existingIds) {
+                                            merged.add(pendingBook)
+                                        }
+                                    }
+                                    merged.distinctBy { it.id }.sortedBy { it.registrationNo }
+                                } else {
+                                    parsed
                                 }
-                                dispatch(parsed)
+                                if (!isFromCache || effectiveBooks.isNotEmpty()) {
+                                    saveBooksToLocalPrefsOnly(appCtx, classId, effectiveBooks)
+                                }
+                                dispatch(effectiveBooks)
                             } else if (!isFromCache) {
                                 // Eski sürüm öğretmen henüz özet belge oluşturmadıysa yedek koleksiyon kanalı
                                 synchronized(fallbackLock) {

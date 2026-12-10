@@ -8556,4 +8556,52 @@ class ExampleUnitTest {
       partitions.solved.map { it.id }
     )
   }
+
+  @Test
+  fun testNotificationReadStateTightCapsAndLightweightHomeWindows() {
+    val helper = com.example.util.NotificationLifecycleHelper
+    assertEquals(20, helper.MAX_SYNCED_READ_IDS)
+    assertEquals(25, helper.MAX_SYNCED_SEEN_KEYS)
+    assertEquals(20, helper.MAX_SYNCED_MESSAGE_IDS)
+
+    val bloated = com.example.util.NotificationReadSyncState(
+      readAllBeforeMs = 10_000L,
+      baselineMs = 10_000L,
+      readNotificationIds = (1..40).map { "notif_item_$it" }.toSet() + setOf("app_update_10224"),
+      seenEventKeys = (1..50).map { "evt_key_$it" }.toSet(),
+      dismissedMessageIds = (1..40).map { "msg_id_$it" }.toSet()
+    )
+
+    val compacted = helper.compactForCloudStorage(bloated)
+    assertTrue(compacted.readNotificationIds.size <= helper.MAX_SYNCED_READ_IDS)
+    assertTrue("app_update_10224" in compacted.readNotificationIds)
+    assertTrue(compacted.seenEventKeys.size <= helper.MAX_SYNCED_SEEN_KEYS)
+    assertTrue(compacted.dismissedMessageIds.size <= helper.MAX_SYNCED_MESSAGE_IDS)
+
+    val afterMarkAll = helper.recordAllNotificationsRead(
+      state = compacted,
+      currentNotifications = listOf(
+        com.example.data.model.BirizNotification(
+          id = "notif_recent_1",
+          title = "Test",
+          message = "Test",
+          timestamp = 20_000L,
+          type = com.example.data.model.NotificationType.ANNOUNCEMENT,
+          targetSubPageName = "ILETISIM_DUYURULAR"
+        )
+      ),
+      currentUnreadMessageIds = (1..25).map { "unread_msg_$it" },
+      currentSeenEventKeys = (1..25).map { "new_seen_$it" },
+      nowMillis = 25_000L
+    )
+    assertEquals(25_000L, afterMarkAll.readAllBeforeMs)
+    assertTrue("app_update_10224" in afterMarkAll.readNotificationIds)
+    assertFalse("notif_recent_1" in afterMarkAll.readNotificationIds)
+    assertTrue(afterMarkAll.seenEventKeys.size <= 12)
+    assertTrue(afterMarkAll.dismissedMessageIds.size <= 10)
+
+    // Verify lightweight home quiz & submission window limits
+    assertEquals(5L, com.example.util.DailyQuizPersistenceHelper.LIVE_HOME_QUIZZES_WINDOW_LIMIT)
+    assertEquals(60L, com.example.util.DailyQuizPersistenceHelper.LIVE_HOME_SUBMISSIONS_WINDOW_LIMIT)
+  }
 }

@@ -343,10 +343,10 @@ object NotificationLifecycleHelper {
         }
     }
 
-    const val MAX_SYNCED_READ_IDS = 40
-    const val MAX_SYNCED_SEEN_KEYS = 60
-    const val MAX_SYNCED_MESSAGE_IDS = 40
-    private const val MAX_SYNCED_UPDATE_IDS = 10
+    const val MAX_SYNCED_READ_IDS = 20
+    const val MAX_SYNCED_SEEN_KEYS = 25
+    const val MAX_SYNCED_MESSAGE_IDS = 20
+    private const val MAX_SYNCED_UPDATE_IDS = 6
 
     fun effectiveBaselineMs(state: NotificationReadSyncState): Long {
         return maxOf(state.baselineMs, state.readAllBeforeMs)
@@ -496,14 +496,14 @@ object NotificationLifecycleHelper {
                 baselineMs = maxOf(state.baselineMs, cutoffMs),
                 readNotificationIds = retainedReadIds,
                 seenEventKeys = capPreservingOrder(
-                    state.seenEventKeys,
-                    nonTimestampedEventKeys + currentSeenEventKeys,
-                    MAX_SYNCED_SEEN_KEYS
+                    state.seenEventKeys.toList().takeLast(6),
+                    (nonTimestampedEventKeys + currentSeenEventKeys).takeLast(10),
+                    12
                 ),
                 dismissedMessageIds = capPreservingOrder(
                     emptyList(),
-                    currentUnreadMessageIds.toList().takeLast(15),
-                    MAX_SYNCED_MESSAGE_IDS
+                    currentUnreadMessageIds.toList().takeLast(10),
+                    10
                 )
             )
         )

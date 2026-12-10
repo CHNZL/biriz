@@ -290,7 +290,7 @@ fun LibrarySubScreen(
 
     DisposableEffect(classRoom.id) {
         refreshData()
-        val booksListener = LibraryPersistenceHelper.observeFirestoreBooks(context, classRoom.id) { updatedBooks ->
+        val booksListener = LibraryPersistenceHelper.observeFirestoreBooksSummaryForParent(context, classRoom.id) { updatedBooks ->
             books = updatedBooks
             isLoading = false
         }
