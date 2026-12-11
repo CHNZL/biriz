@@ -151,6 +151,8 @@ object SmartBoardHelper {
     private var sentBoardCastHash: Int = 0
     @Volatile
     private var sentDailyNoteHash: Int = 0
+    @Volatile
+    private var sentDutyRosterHash: Int = 0
 
     fun isQuotaCooldownActive(): Boolean {
         if (activeTransportMode == TransportMode.CLOUDFLARE) return false
@@ -176,6 +178,7 @@ object SmartBoardHelper {
         sentTournamentHash = 0
         sentBoardCastHash = 0
         sentDailyNoteHash = 0
+        sentDutyRosterHash = 0
     }
 
     /**
@@ -1409,6 +1412,7 @@ object SmartBoardHelper {
             val libraryData = prepareLibraryData(context, classId)
             val tournamentData = prepareTournamentData(context, classId)
             val dailyNoteData = prepareDailyNoteData(context, classId)
+            val dutyRosterData = ClassroomDutyRotationHelper.buildSmartBoardDutyPayload(context, classId, students)
 
             val scheduleData = schedule.map { l ->
                 mapOf(
@@ -1468,6 +1472,7 @@ object SmartBoardHelper {
                 "libraryData" to libraryData,
                 "tournamentData" to tournamentData,
                 "dailyNote" to dailyNoteData,
+                "dutyRoster" to dutyRosterData,
                 "updatedAt" to dataNow
             )
             if (seatingData != null) fullPayload["seatingPlan"] = seatingData
@@ -1522,6 +1527,7 @@ object SmartBoardHelper {
                     sentGroupsHash = groupsData?.hashCode() ?: 0
                     sentLuckyHash = luckyData.hashCode()
                     sentDailyNoteHash = dailyNoteData.hashCode()
+                    sentDutyRosterHash = dutyRosterData.hashCode()
                     if (syncedLibraryAndTournament) {
                         sentLibraryHash = libraryData.hashCode()
                         sentTournamentHash = tournamentData.hashCode()
@@ -1531,6 +1537,33 @@ object SmartBoardHelper {
         }
 
         return@withContext Result.success(Unit)
+    }
+
+    /**
+     * Nöbetçi rotasyonu veya sınıf içi yıldız ödülü gibi yerel değişikliklerin
+     * bağlı Akıllı Tahta'ya anında yansıması için son bilinen ekran durumuyla delta senkronizasyon tetikler.
+     */
+    fun triggerDeltaRefresh(
+        context: Context,
+        classId: String,
+        students: List<Student>
+    ) {
+        val code = activeSessionCode ?: getSavedSessionCode(context) ?: return
+        val mirrorActive = isMirrorActive(context)
+        updateLiveBoardState(
+            context = context,
+            classId = classId,
+            sessionCode = code,
+            isLiveMirrorActive = mirrorActive,
+            currentSubPage = lastCurrentSubPage,
+            currentSubPageTitle = lastCurrentSubPageTitle,
+            activeDay = lastActiveDay,
+            students = if (students.isNotEmpty()) students else lastStudents,
+            schedule = lastSchedule,
+            scheduleConfig = lastScheduleConfig,
+            seatingPlanState = lastSeatingPlanState,
+            groupMakerState = lastGroupMakerState
+        )
     }
 
     /**
@@ -1591,6 +1624,7 @@ object SmartBoardHelper {
         val libraryData = prepareLibraryData(context, classId)
         val tournamentData = prepareTournamentData(context, classId)
         val dailyNoteData = prepareDailyNoteData(context, classId)
+        val dutyRosterData = ClassroomDutyRotationHelper.buildSmartBoardDutyPayload(context, classId, effectiveStudents)
 
         val scheduleData = effectiveSchedule.map { l ->
             mapOf(
@@ -1644,6 +1678,7 @@ object SmartBoardHelper {
         val libraryHash = libraryData.hashCode()
         val tournamentHash = tournamentData.hashCode()
         val dailyNoteHash = dailyNoteData.hashCode()
+        val dutyRosterHash = dutyRosterData.hashCode()
 
         val activeCast = lastBoardCast
         val boardCastHash = activeCast?.hashCode() ?: 0
@@ -1703,6 +1738,9 @@ object SmartBoardHelper {
         val includedDailyNote = forceFullSync || dailyNoteHash != sentDailyNoteHash
         if (includedDailyNote) boardSessionUpdate["dailyNote"] = dailyNoteData
 
+        val includedDutyRoster = forceFullSync || dutyRosterHash != sentDutyRosterHash
+        if (includedDutyRoster) boardSessionUpdate["dutyRoster"] = dutyRosterData
+
         if (extraData.isNotEmpty()) {
             boardSessionUpdate.putAll(extraData)
             boardSessionUpdate["extraData"] = extraData
@@ -1737,6 +1775,7 @@ object SmartBoardHelper {
                         if (includedTournament) sentTournamentHash = tournamentHash
                         if (includedBoardCast) sentBoardCastHash = boardCastHash
                         if (includedDailyNote) sentDailyNoteHash = dailyNoteHash
+                        if (includedDutyRoster) sentDutyRosterHash = dutyRosterHash
                     }
                 } catch (e: Exception) {
                     Log.w(TAG, "Error updating live board state: ${e.message}")
@@ -2372,6 +2411,59 @@ object SmartBoardHelper {
             Result.success(deck.quizTitle)
         } catch (e: Exception) {
             Log.e(TAG, "Error casting quiz review to smart board", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Sınıf Sessizlik Barometresi anlık ses düzeyini ve sakin odaklanma süresini Akıllı Tahta'ya yansıtır.
+     */
+    suspend fun castSilenceBarometerToBoard(
+        context: Context,
+        classId: String,
+        sessionCode: String?,
+        levelPercent: Int,
+        decibels: Int,
+        zone: SilenceBarometerEngine.SilenceZone,
+        calmSeconds: Int,
+        targetSeconds: Int,
+        isListening: Boolean,
+        starAwarded: Boolean
+    ): Result<Unit> {
+        return try {
+            val rawCode = sessionCode?.takeIf { it.isNotBlank() } ?: activeSessionCode ?: getSavedSessionCode(context).orEmpty()
+            val cleanCode = normalizeCode(rawCode)
+            if (cleanCode.length < 4 || activeSessionCode != cleanCode) {
+                return Result.failure(IllegalStateException("Önce Akıllı Tahta bağlantısı kurun."))
+            }
+            val now = System.currentTimeMillis()
+            val barometerPayload = hashMapOf<String, Any?>(
+                "levelPercent" to levelPercent.coerceIn(0, 100),
+                "decibels" to decibels,
+                "zoneId" to zone.id,
+                "zoneLabel" to zone.label,
+                "zoneEmoji" to zone.emoji,
+                "boardMessage" to zone.boardMessage,
+                "calmSeconds" to calmSeconds.coerceAtLeast(0),
+                "targetSeconds" to targetSeconds.coerceAtLeast(60),
+                "isListening" to isListening,
+                "starAwarded" to starAwarded
+            )
+            val castMap = hashMapOf<String, Any?>(
+                "active" to true,
+                "castId" to "silence_barometer_live",
+                "type" to "SILENCE_BAROMETER",
+                "title" to "Sınıf Sessizlik Barometresi",
+                "silenceBarometer" to barometerPayload,
+                "updatedAt" to now
+            )
+            val pubRes = publishBoardCastMap(context, classId, cleanCode, castMap)
+            if (pubRes is RestWriteResult.HttpError && pubRes.code == 429) {
+                return Result.failure(IllegalStateException("Firebase günlük yazma kotası doldu."))
+            }
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Log.w(TAG, "Error casting silence barometer: ${e.message}")
             Result.failure(e)
         }
     }

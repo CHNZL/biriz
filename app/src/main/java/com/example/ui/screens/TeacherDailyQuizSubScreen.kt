@@ -326,6 +326,7 @@ fun TeacherDailyQuizSubScreen(
 
             1 -> TeacherDailyReportSection(
                 classId = classId,
+                teacherName = teacherName,
                 quizzes = quizzes,
                 students = students,
                 submissions = submissions,
@@ -337,6 +338,10 @@ fun TeacherDailyQuizSubScreen(
                 },
                 selectedQuizId = selectedReportQuizId,
                 onSelectQuizId = { selectedReportQuizId = it },
+                onCreateReinforcementQuiz = { draftQuiz ->
+                    editorQuiz = draftQuiz
+                    isEditorOpen = true
+                },
                 isDarkTheme = isDarkTheme
             )
 
@@ -797,6 +802,7 @@ private fun TeacherQuizListSection(
 @Composable
 private fun TeacherDailyReportSection(
     classId: String,
+    teacherName: String,
     quizzes: List<DailyQuiz>,
     students: List<Student>,
     submissions: List<DailyQuizSubmission>,
@@ -805,6 +811,7 @@ private fun TeacherDailyReportSection(
     onSelectStartDateKey: (String?) -> Unit,
     selectedQuizId: String?,
     onSelectQuizId: (String) -> Unit,
+    onCreateReinforcementQuiz: (DailyQuiz) -> Unit,
     isDarkTheme: Boolean
 ) {
     val context = LocalContext.current
@@ -836,6 +843,15 @@ private fun TeacherDailyReportSection(
 
     val report = remember(activeQuiz, students, submissions) {
         DailyQuizAnalyticsHelper.computeDailyQuizReport(activeQuiz, students, submissions)
+    }
+    val bankItems = remember(activeQuiz.id) {
+        com.example.util.DailyQuizQuestionBankHelper.loadBank(context)
+    }
+    val weakCategoryInsights = remember(report, bankItems) {
+        com.example.util.ReinforcementQuizBuilder.analyzeWeakCategoriesAndSuggest(
+            report = report,
+            bankItems = bankItems
+        )
     }
 
     var expandedQuestionIds by remember(activeQuiz.id) { mutableStateOf<Set<String>>(emptySet()) }
@@ -1100,6 +1116,105 @@ private fun TeacherDailyReportSection(
                         fontWeight = FontWeight.ExtraBold,
                         color = Color(0xFF0EA5E9)
                     )
+                }
+            }
+        }
+
+        // Zorlanılan Konulardan (<%65) Otomatik Pekiştirme Paketi Önerisi
+        if (weakCategoryInsights.isNotEmpty()) {
+            item(key = "weak_topic_reinforcement_card_${activeQuiz.id}") {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0xFFF59E0B).copy(alpha = if (isDarkTheme) 0.14f else 0.09f),
+                    border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.42f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("reinforcement_suggestions_card")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text("🎯", fontSize = 16.sp)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Pekiştirme Önerisi (Başarı <%65)",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (isDarkTheme) Color(0xFFFCD34D) else Color(0xFFB45309)
+                                )
+                                Text(
+                                    text = "Sınıfın zorlandığı dersler için Soru Bankanızdan tek dokunuşla pekiştirme görevi hazırlayın",
+                                    fontSize = 11.sp,
+                                    color = textSecondary
+                                )
+                            }
+                        }
+
+                        weakCategoryInsights.forEach { insight ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = cardBg,
+                                border = BorderStroke(1.dp, borderCol),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 11.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "${insight.categoryName} • %${insight.accuracyPercent} doğruluk",
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = textPrimary
+                                        )
+                                        val sourceHint = if (insight.bankMatchCount > 0) {
+                                            "Soru Bankanızdan ${insight.bankMatchCount} eşleşen soru (${insight.suggestedQuestions.size} soru seçildi)"
+                                        } else {
+                                            "En çok zorlanılan ${insight.suggestedQuestions.size} soru tekrar pratiğine hazır"
+                                        }
+                                        Text(
+                                            text = sourceHint,
+                                            fontSize = 11.sp,
+                                            color = textSecondary
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Button(
+                                        onClick = {
+                                            val draft = com.example.util.ReinforcementQuizBuilder.buildReinforcementDraftQuiz(
+                                                classId = classId,
+                                                teacherName = teacherName,
+                                                insight = insight
+                                            )
+                                            onCreateReinforcementQuiz(draft)
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier.testTag("create_reinforcement_quiz_${insight.categoryId}")
+                                    ) {
+                                        Text(
+                                            text = "Pekiştirme Oluştur",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Color.White
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

@@ -91,13 +91,21 @@ import com.example.ui.theme.BirizTextPrimary
 import com.example.ui.theme.BirizTextSecondary
 import com.example.ui.theme.BirizTurquoise
 import com.example.ui.viewmodel.DashboardSubPage
+import android.widget.Toast
+import com.example.data.model.StarCategory
+import com.example.data.model.StarRewardRecord
+import com.example.ui.components.ClassroomDutyRotationDialog
+import com.example.ui.components.SilenceBarometerDialog
+import com.example.util.ClassroomDutyRotationHelper
 import com.example.util.DailyQuizAnalyticsHelper
 import com.example.util.DailyQuizPersistenceHelper
 import com.example.util.LibraryPersistenceHelper
 import com.example.util.ScheduleHelper
+import com.example.util.SmartBoardHelper
 import com.example.util.TournamentPersistenceHelper
 import kotlinx.coroutines.delay
 import java.util.Calendar
+import java.util.UUID
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -111,11 +119,24 @@ fun TeacherHomeSubScreen(
     announcements: List<Announcement>,
     chatMessages: List<ChatMessage>,
     isDarkTheme: Boolean,
+    connectedBoardSessionCode: String? = null,
     onSelectSubPage: (DashboardSubPage) -> Unit,
     onOpenAddStudentDialog: () -> Unit
 ) {
     val context = LocalContext.current
     val classId = classRoom.id
+
+    var showDutyRotationDialog by remember { mutableStateOf(false) }
+    var showSilenceBarometerDialog by remember { mutableStateOf(false) }
+    var dutyState by remember(classId, students.size) {
+        mutableStateOf(
+            ClassroomDutyRotationHelper.loadOrAutoRotateForCurrentWeek(
+                context = context,
+                classId = classId,
+                students = students
+            )
+        )
+    }
 
     // Canlı saat (Veli aktiflik durumunu anlık değerlendirmek için)
     val nowMillis by produceState(initialValue = System.currentTimeMillis()) {
@@ -520,6 +541,118 @@ fun TeacherHomeSubScreen(
                                     )
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+
+        // --- 1B. AKILLI SINIF ARAÇLARI: NÖBETÇİ ROTASYONU & SESSİZLİK BAROMETRESİ ---
+        item {
+            val activeDuties = dutyState.assignments.filter { it.studentId.isNotBlank() }
+            val dutySubtitle = if (activeDuties.isNotEmpty()) {
+                activeDuties.take(2).joinToString(" • ") { a ->
+                    val shortName = a.studentName.trim().split(" ").firstOrNull().orEmpty()
+                    "${a.roleEmoji} $shortName"
+                }
+            } else {
+                "Haftalık adil görev rotasyonu"
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                // 1) Sınıf Nöbetçisi & Görevli Rotasyonu
+                val dutyAccent = Color(0xFF7C3AED)
+                DistinctTeacherCard(
+                    accentColor = dutyAccent,
+                    isDark = isDarkTheme,
+                    onClick = { showDutyRotationDialog = true },
+                    testTag = "teacher_home_duty_rotation_card",
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 9.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(9.dp),
+                            color = dutyAccent.copy(alpha = if (isDarkTheme) 0.28f else 0.14f),
+                            border = BorderStroke(1.dp, dutyAccent.copy(alpha = 0.45f)),
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(text = "🏅", fontSize = 15.sp)
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Sınıf Nöbetçileri",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (isDarkTheme) BirizDarkTextPrimary else BirizNavyPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = dutySubtitle,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                // 2) Sınıf Sessizlik Barometresi
+                val silenceAccent = Color(0xFF059669)
+                DistinctTeacherCard(
+                    accentColor = silenceAccent,
+                    isDark = isDarkTheme,
+                    onClick = { showSilenceBarometerDialog = true },
+                    testTag = "teacher_home_silence_barometer_card",
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 9.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(9.dp),
+                            color = silenceAccent.copy(alpha = if (isDarkTheme) 0.28f else 0.14f),
+                            border = BorderStroke(1.dp, silenceAccent.copy(alpha = 0.45f)),
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(text = "🌿", fontSize = 15.sp)
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Sessizlik Barometresi",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (isDarkTheme) BirizDarkTextPrimary else BirizNavyPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (!connectedBoardSessionCode.isNullOrBlank()) {
+                                    "Tahtaya yansıt • +1 ⭐"
+                                } else {
+                                    "Odak ölçer • +1 Yıldız"
+                                },
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
@@ -1109,6 +1242,58 @@ fun TeacherHomeSubScreen(
                 }
             }
         }
+    }
+
+    if (showDutyRotationDialog) {
+        ClassroomDutyRotationDialog(
+            classRoom = classRoom,
+            students = students,
+            isDarkTheme = isDarkTheme,
+            isSmartBoardConnected = !connectedBoardSessionCode.isNullOrBlank(),
+            onDutyStateChanged = { updated ->
+                dutyState = updated
+                SmartBoardHelper.triggerDeltaRefresh(context, classId, students)
+            },
+            onDismiss = { showDutyRotationDialog = false }
+        )
+    }
+
+    if (showSilenceBarometerDialog) {
+        SilenceBarometerDialog(
+            classRoom = classRoom,
+            students = students,
+            isDarkTheme = isDarkTheme,
+            connectedBoardSessionCode = connectedBoardSessionCode,
+            onAwardWholeClassResponsibilityStar = { calmMinutes ->
+                if (students.isNotEmpty()) {
+                    val sorumluluk = StarCategory.findById("sorumluluk")
+                    val now = System.currentTimeMillis()
+                    val records = students.map { student ->
+                        StarRewardRecord(
+                            id = "star_silence_${UUID.randomUUID().toString().take(8)}",
+                            classId = classId,
+                            studentId = student.id,
+                            studentName = student.fullName,
+                            studentNumber = student.studentNumber,
+                            categoryId = sorumluluk.id,
+                            categoryName = sorumluluk.name,
+                            starCount = 1,
+                            note = "Sessizlik Barometresi ($calmMinutes dk odaklanma)",
+                            timestamp = now
+                        )
+                    }
+                    allClassStars = StarRewardPersistenceHelper.addStarRecords(context, classId, records)
+                    starTotalsSummary = StarRewardPersistenceHelper.loadClassStarTotalsSummary(context, classId)
+                    SmartBoardHelper.triggerDeltaRefresh(context, classId, students)
+                    Toast.makeText(
+                        context,
+                        "⭐ Tüm sınıfa (${students.size} öğrenci) +1 Sorumluluk Yıldızı verildi!",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            },
+            onDismiss = { showSilenceBarometerDialog = false }
+        )
     }
 }
 

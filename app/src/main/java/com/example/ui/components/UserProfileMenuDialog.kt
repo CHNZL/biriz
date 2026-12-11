@@ -109,12 +109,15 @@ import com.example.ui.theme.BirizSuccess
 import com.example.ui.theme.BirizTurquoise
 import com.example.ui.viewmodel.AuthenticatedUser
 import com.example.util.AppUpdateManager
+import com.example.util.FullClassArchiveExcelHelper
 import com.example.util.NotificationCategory
 import com.example.util.NotificationPreferencesHelper
 import com.example.util.ParentNotificationDeferralConfig
 import com.example.util.QuietHoursConfig
 import com.example.util.UpdateInfo
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private enum class ProfileMenuScreen {
     DROPDOWN_MENU,
@@ -222,13 +225,54 @@ fun UserProfileMenuDialog(
     activeParentStudentId: String? = null,
     onSelectParentStudent: ((String) -> Unit)? = null,
     onAddParentStudentClick: (() -> Unit)? = null,
-    onUnlinkParentStudentClick: ((Student) -> Unit)? = null
+    onUnlinkParentStudentClick: ((Student) -> Unit)? = null,
+    onOpenAcademicYearWizard: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val menuScope = rememberCoroutineScope()
     var activeScreen by remember { mutableStateOf(ProfileMenuScreen.DROPDOWN_MENU) }
     var showParentQrDialog by remember { mutableStateOf(false) }
     var showUserGuideDialog by remember { mutableStateOf(false) }
     var isExitQuickExpanded by remember { mutableStateOf(false) }
+    var isExportingClassArchive by remember { mutableStateOf(false) }
+
+    val triggerFullClassArchiveExport: () -> Unit = {
+        val targetClass = classRoom
+        if (targetClass != null && !isExportingClassArchive) {
+            isExportingClassArchive = true
+            menuScope.launch {
+                val exportOutcome = withContext(Dispatchers.IO) {
+                    runCatching {
+                        FullClassArchiveExcelHelper.exportFullClassArchive(
+                            context = context,
+                            classRoom = targetClass,
+                            students = linkedStudents
+                        )
+                    }
+                }
+                isExportingClassArchive = false
+                exportOutcome.onSuccess { res ->
+                    val dlNote = if (res.savedToDownloads) "İndirilenler/BIRIZ klasörüne kaydedildi • " else ""
+                    Toast.makeText(
+                        context,
+                        "📦 ${dlNote}${res.studentCount} öğrenci, ${res.bookCount} kitap, ${res.questionBankCount} soru yedeklendi.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    FullClassArchiveExcelHelper.shareArchiveExcel(
+                        context = context,
+                        result = res,
+                        classLabel = "${targetClass.gradeLevel}/${targetClass.section}"
+                    )
+                }.onFailure { err ->
+                    Toast.makeText(
+                        context,
+                        "Excel yedeği oluşturulamadı: ${err.localizedMessage ?: "Bilinmeyen hata"}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+    }
 
     val displayName = remember(currentUser, classRoom, currentRole) {
         if (currentRole == UserRole.TEACHER && !classRoom?.teacherName.isNullOrBlank() &&
@@ -522,6 +566,37 @@ fun UserProfileMenuDialog(
                                     testTag = "profile_menu_item_profile_info",
                                     onClick = { activeScreen = ProfileMenuScreen.PROFILE_INFO }
                                 )
+
+                                // --- 2b. YENİ EĞİTİM YILINA GEÇİŞ SİHİRBAZI (YALNIZCA ÖĞRETMEN) ---
+                                if (currentRole == UserRole.TEACHER && classRoom != null && onOpenAcademicYearWizard != null) {
+                                    val nextSuggestedGrade = com.example.util.AcademicYearTransitionHelper.suggestNextGradeLevel(classRoom.gradeLevel)
+                                    DropdownMenuActionItem(
+                                        icon = Icons.Default.School,
+                                        iconTint = Color(0xFF7C3AED),
+                                        iconBg = Color(0xFF7C3AED).copy(alpha = 0.14f),
+                                        title = "Yeni Eğitim Yılına Geçiş",
+                                        subtitle = "Sınıfı üst kademeye taşı, dönemi arşivle ve sayaçları sıfırla",
+                                        badgeText = "${classRoom.gradeLevel}/${classRoom.section} → $nextSuggestedGrade/${classRoom.section}",
+                                        isDarkTheme = isDarkTheme,
+                                        testTag = "profile_menu_item_academic_year_wizard",
+                                        onClick = { onOpenAcademicYearWizard() }
+                                    )
+                                }
+
+                                // --- 2c. TAM SINIF EXCEL ARŞİV YEDEĞİ (YALNIZCA ÖĞRETMEN) ---
+                                if (currentRole == UserRole.TEACHER && classRoom != null) {
+                                    DropdownMenuActionItem(
+                                        icon = Icons.Default.Download,
+                                        iconTint = Color(0xFF059669),
+                                        iconBg = Color(0xFF059669).copy(alpha = 0.14f),
+                                        title = if (isExportingClassArchive) "Excel Yedeği Hazırlanıyor..." else "Tam Sınıf Excel Yedeği",
+                                        subtitle = "Öğrenci, kitaplık, yıldız ve soru bankasını tek .xlsx olarak indir / Drive'a kaydet",
+                                        badgeText = "5 Sekme",
+                                        isDarkTheme = isDarkTheme,
+                                        testTag = "profile_menu_item_full_class_archive",
+                                        onClick = { triggerFullClassArchiveExport() }
+                                    )
+                                }
 
                                 // --- 3. BİLDİRİM TERCİHLERİ ---
                                 DropdownMenuActionItem(
@@ -925,6 +1000,60 @@ fun UserProfileMenuDialog(
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
+                                    )
+                                }
+
+                                if (onOpenAcademicYearWizard != null) {
+                                    val nextSuggestedGrade = com.example.util.AcademicYearTransitionHelper.suggestNextGradeLevel(classRoom.gradeLevel)
+                                    OutlinedButton(
+                                        onClick = { onOpenAcademicYearWizard() },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("profile_info_academic_year_wizard_button"),
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, Color(0xFF7C3AED).copy(alpha = 0.55f))
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.School,
+                                            contentDescription = null,
+                                            tint = if (isDarkTheme) Color(0xFFA78BFA) else Color(0xFF7C3AED),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "🎓 Yeni Eğitim Yılına Geçiş (${classRoom.gradeLevel}/${classRoom.section} → $nextSuggestedGrade/${classRoom.section})",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isDarkTheme) Color(0xFFC4B5FD) else Color(0xFF6D28D9)
+                                        )
+                                    }
+                                }
+
+                                OutlinedButton(
+                                    onClick = { triggerFullClassArchiveExport() },
+                                    enabled = !isExportingClassArchive,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("profile_info_full_class_archive_button"),
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, Color(0xFF059669).copy(alpha = 0.55f))
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Download,
+                                        contentDescription = null,
+                                        tint = if (isDarkTheme) Color(0xFF34D399) else Color(0xFF059669),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = if (isExportingClassArchive) {
+                                            "⏳ Tam Sınıf Excel Yedeği Hazırlanıyor..."
+                                        } else {
+                                            "📦 Tam Sınıf Excel Yedeği İndir / Drive'a Paylaş"
+                                        },
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isDarkTheme) Color(0xFF6EE7B7) else Color(0xFF047857)
                                     )
                                 }
                             } else {

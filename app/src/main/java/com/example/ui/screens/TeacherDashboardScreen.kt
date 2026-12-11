@@ -1111,6 +1111,7 @@ fun TeacherDashboardScreen(
                             announcements = announcements,
                             chatMessages = chatMessages,
                             isDarkTheme = isDarkTheme,
+                            connectedBoardSessionCode = connectedBoardSessionCode,
                             onSelectSubPage = onSelectSubPage,
                             onOpenAddStudentDialog = onOpenAddStudentDialog
                         )
@@ -1577,6 +1578,8 @@ fun TeacherDashboardScreen(
         }
 
         // 5. Kullanıcı Profil & Hesap Ayarları Açılır Menüsü
+        var showAcademicYearWizardFromProfile by remember { mutableStateOf(false) }
+
         if (showProfileMenuDialog) {
             UserProfileMenuDialog(
                 currentUser = currentUser,
@@ -1599,7 +1602,21 @@ fun TeacherDashboardScreen(
                 onDeleteEntireAccount = onDeleteEntireAccount,
                 onCheckUpdate = onOpenUpdateDialog,
                 onLogout = onLogout,
-                onDismissRequest = { showProfileMenuDialog = false }
+                onDismissRequest = { showProfileMenuDialog = false },
+                onOpenAcademicYearWizard = {
+                    showProfileMenuDialog = false
+                    showAcademicYearWizardFromProfile = true
+                }
+            )
+        }
+
+        if (showAcademicYearWizardFromProfile) {
+            com.example.ui.components.AcademicYearTransitionWizardDialog(
+                classRoom = classRoom,
+                students = students,
+                isDarkTheme = isDarkTheme,
+                onDismiss = { showAcademicYearWizardFromProfile = false },
+                onConfirmTransition = onAcademicYearTransition
             )
         }
 

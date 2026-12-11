@@ -69,6 +69,7 @@ object StudentReportCardPdfHelper {
         val currentlyReadingBooks: List<String>,
         val recentFinishedBooks: List<String>,
         val quizMastery: DailyQuizAnalyticsHelper.StudentMasterySummary,
+        val milestoneBadges: List<StudentMilestoneBadgesHelper.MilestoneBadge> = emptyList(),
         val summaryEvaluationNote: String
     )
 
@@ -138,6 +139,14 @@ object StudentReportCardPdfHelper {
             period = DailyQuizAnalyticsHelper.MasteryPeriod.ALL
         )
 
+        // 3b. Okuma & Başarı Dönüm Noktası Rozetleri (Yerel veriden otomatik)
+        val milestoneSummary = StudentMilestoneBadgesHelper.computeMilestones(
+            completedBooksCount = completedBooksCount,
+            totalStars = effectiveTotalStars,
+            quizSubmissions = quizSubmissions,
+            studentId = student.id
+        )
+
         // 4. Otomatik Pedagojik Özet Değerlendirme
         val evalNote = buildPedagogicalSummaryNote(
             student = student,
@@ -158,6 +167,7 @@ object StudentReportCardPdfHelper {
             currentlyReadingBooks = currentlyReading,
             recentFinishedBooks = recentFinished,
             quizMastery = mastery,
+            milestoneBadges = milestoneSummary.earnedBadges,
             summaryEvaluationNote = evalNote
         )
     }
@@ -417,8 +427,45 @@ object StudentReportCardPdfHelper {
             detail = quizDetail
         )
 
+        // 3b. KAZANILAN OKUMA & BAŞARI DÖNÜM NOKTASI ROZETLERİ
+        y += kpiH + 10f
+        if (data.milestoneBadges.isNotEmpty()) {
+            val badgeStripH = 30f
+            drawCardBox(canvas, MARGIN, y, PAGE_WIDTH - MARGIN, y + badgeStripH, 0xFFFFFBEB.toInt(), 0xFFFDE68A.toInt())
+            val badgeHeadPaint = Paint().apply {
+                color = 0xFF92400E.toInt()
+                textSize = 8.4f
+                typeface = Typeface.DEFAULT_BOLD
+                isAntiAlias = true
+            }
+            canvas.drawText("ROZETLER:", MARGIN + 10f, y + 18.5f, badgeHeadPaint)
+            var bx = MARGIN + 62f
+            val pillTextPaint = Paint().apply {
+                color = Color.WHITE
+                textSize = 7.9f
+                typeface = Typeface.DEFAULT_BOLD
+                isAntiAlias = true
+            }
+            data.milestoneBadges.take(5).forEach { badge ->
+                val pillText = "${badge.title} (${badge.subtitle})"
+                val pillW = pillTextPaint.measureText(pillText) + 14f
+                if (bx + pillW <= PAGE_WIDTH - MARGIN - 8f) {
+                    val pillBg = Paint().apply {
+                        color = badge.accentHex.toInt()
+                        style = Paint.Style.FILL
+                        isAntiAlias = true
+                    }
+                    canvas.drawRoundRect(RectF(bx, y + 7f, bx + pillW, y + 23f), 8f, 8f, pillBg)
+                    canvas.drawText(pillText, bx + 7f, y + 18f, pillTextPaint)
+                    bx += pillW + 6f
+                }
+            }
+            y += badgeStripH + 10f
+        } else {
+            y += 6f
+        }
+
         // 4. BÖLÜM 1: YILDIZ DAĞILIMI
-        y += kpiH + 16f
         y = drawSectionHeader(canvas, MARGIN, y, contentWidth, "1. YILDIZ DAĞILIMI (DAVRANIŞ & DERS KATILIMI)", amberColor)
         if (data.starDistribution.isEmpty()) {
             drawMutedLine(canvas, MARGIN + 8f, y + 14f, "Bu öğrenci için henüz detaylı kategori yıldız kaydı bulunmuyor.")

@@ -9353,4 +9353,298 @@ class ExampleUnitTest {
     assertEquals(4, templateImport.newlyAdded)
     assertTrue(templateImport.mergedList.all { it.topicTag == "Genel Tekrar" })
   }
+
+  @Test
+  fun testClassroomDutyRotation_fairNoConsecutiveRepeat() {
+    val students = (1..8).map { idx ->
+      com.example.data.model.Student(
+        id = "s_$idx",
+        studentNumber = (100 + idx).toString(),
+        fullName = "Öğrenci $idx",
+        gender = if (idx % 2 == 0) "Kız" else "Erkek"
+      )
+    }
+    val initial = com.example.util.ClassroomDutyRotationHelper.DutyRotationState(
+      roles = com.example.util.ClassroomDutyRotationHelper.defaultRoles()
+    )
+    val week1 = com.example.util.ClassroomDutyRotationHelper.rotateFairly(
+      currentState = initial,
+      students = students,
+      weekKey = "2026-W10",
+      weekLabel = "2–6 Mart"
+    )
+    val week1Ids = week1.assignments.map { it.studentId }.toSet()
+    assertEquals(4, week1Ids.size)
+
+    val week2 = com.example.util.ClassroomDutyRotationHelper.rotateFairly(
+      currentState = week1,
+      students = students,
+      weekKey = "2026-W11",
+      weekLabel = "9–13 Mart"
+    )
+    val week2Ids = week2.assignments.map { it.studentId }.toSet()
+    assertEquals(4, week2Ids.size)
+    // 8 öğrenci, 4 görev → 2. haftada önceki haftadan kimse üst üste gelmemeli
+    assertTrue(week1Ids.intersect(week2Ids).isEmpty())
+    // Her öğrencinin 2 hafta sonunda görev sayısı 1 olmalı (tam adil dağılım)
+    assertEquals(8, week2.assignmentCounts.size)
+    assertTrue(week2.assignmentCounts.values.all { it == 1 })
+  }
+
+  @Test
+  fun testSilenceBarometerEngine_levelAndZoneClassification() {
+    val (quietLevel, quietDb) = com.example.util.SilenceBarometerEngine.computeLevelAndDb(150.0)
+    val (loudLevel, loudDb) = com.example.util.SilenceBarometerEngine.computeLevelAndDb(18000.0)
+    assertTrue(quietLevel < loudLevel)
+    assertTrue(quietDb < loudDb)
+    assertEquals(
+      com.example.util.SilenceBarometerEngine.SilenceZone.CALM,
+      com.example.util.SilenceBarometerEngine.classifyZone(levelPercent = 25, calmThreshold = 42)
+    )
+    assertEquals(
+      com.example.util.SilenceBarometerEngine.SilenceZone.WHISPER,
+      com.example.util.SilenceBarometerEngine.classifyZone(levelPercent = 50, calmThreshold = 42)
+    )
+    assertEquals(
+      com.example.util.SilenceBarometerEngine.SilenceZone.LOUD,
+      com.example.util.SilenceBarometerEngine.classifyZone(levelPercent = 85, calmThreshold = 42)
+    )
+  }
+
+  @Test
+  fun testOverdueBookReminderHelper_detects14PlusDaysAndBuildsPoliteText() {
+    val now = 1_750_000_000_000L
+    val dayMs = 86_400_000L
+    val students = listOf(
+      com.example.data.model.Student("st1", "101", "Ali Yılmaz", "Erkek", parentName = "Ayşe Yılmaz", parentEmail = "ayse@example.com"),
+      com.example.data.model.Student("st2", "102", "Zeynep Demir", "Kız", parentName = "Mehmet Demir", parentEmail = "mehmet@example.com")
+    )
+    val books = listOf(
+      com.example.data.model.Book(
+        id = "b1",
+        registrationNo = 1,
+        name = "Küçük Prens",
+        status = "Okunuyor",
+        activeAssignments = listOf(
+          com.example.data.model.ActiveAssignment("st1", "Ali Yılmaz", now - (17 * dayMs))
+        )
+      ),
+      com.example.data.model.Book(
+        id = "b2",
+        registrationNo = 2,
+        name = "Şeker Portakalı",
+        status = "Okunuyor",
+        activeAssignments = listOf(
+          com.example.data.model.ActiveAssignment("st2", "Zeynep Demir", now - (5 * dayMs))
+        )
+      )
+    )
+    val overdue = com.example.util.OverdueBookReminderHelper.findOverdueLoans(
+      books = books,
+      students = students,
+      thresholdDays = 14,
+      nowMs = now
+    )
+    assertEquals(1, overdue.size)
+    assertEquals("st1", overdue.first().studentId)
+    assertEquals(17, overdue.first().daysElapsed)
+
+    val (title, body) = com.example.util.OverdueBookReminderHelper.buildPoliteReminderMessage("Ali Yılmaz", overdue)
+    assertTrue(title.contains("Kitaplık"))
+    assertTrue(body.contains("Ali") && body.contains("Küçük Prens") && body.contains("17"))
+  }
+
+  @Test
+  fun testReinforcementQuizBuilder_flagsWeakCategoryAndCreatesDraft() {
+    val weakQuestion = com.example.data.model.DailyQuizQuestion(
+      id = "q_math_1",
+      type = com.example.data.model.DailyQuestionType.MULTIPLE_CHOICE,
+      prompt = "36 / 4 kaçtır?",
+      options = listOf(
+        com.example.data.model.DailyQuizOption("o1", "8"),
+        com.example.data.model.DailyQuizOption("o2", "9")
+      ),
+      correctOptionId = "o2",
+      categoryId = "matematik",
+      starReward = 2
+    )
+    val strongQuestion = com.example.data.model.DailyQuizQuestion(
+      id = "q_tr_1",
+      type = com.example.data.model.DailyQuestionType.MULTIPLE_CHOICE,
+      prompt = "Ak kelimesinin eş anlamlısı?",
+      options = listOf(
+        com.example.data.model.DailyQuizOption("t1", "Beyaz"),
+        com.example.data.model.DailyQuizOption("t2", "Siyah")
+      ),
+      correctOptionId = "t1",
+      categoryId = "turkce",
+      starReward = 1
+    )
+    val quiz = com.example.data.model.DailyQuiz(
+      id = "dq_orig",
+      classId = "cls_1",
+      publishDateKey = "2026-03-10",
+      title = "Günlük Karma",
+      questions = listOf(weakQuestion, strongQuestion)
+    )
+    val report = com.example.util.DailyQuizAnalyticsHelper.DailyQuizReportSummary(
+      quiz = quiz,
+      solvedSubmissions = emptyList(),
+      unsolvedStudents = emptyList(),
+      totalStudents = 10,
+      participationPercent = 100,
+      averageAccuracyPercent = 65,
+      totalStarsDistributed = 15,
+      fullScoreCount = 3,
+      questionStats = listOf(
+        com.example.util.DailyQuizAnalyticsHelper.QuestionDifficultyStat(
+          questionIndex = 0,
+          question = weakQuestion,
+          totalAnswered = 10,
+          correctCount = 4,
+          wrongCount = 6,
+          accuracyPercent = 40
+        ),
+        com.example.util.DailyQuizAnalyticsHelper.QuestionDifficultyStat(
+          questionIndex = 1,
+          question = strongQuestion,
+          totalAnswered = 10,
+          correctCount = 9,
+          wrongCount = 1,
+          accuracyPercent = 90
+        )
+      )
+    )
+    val bankItem = com.example.util.DailyQuizQuestionBankHelper.QuestionBankItem(
+      id = "bank_1",
+      categoryId = "matematik",
+      topicTag = "Bölme İşlemi",
+      question = weakQuestion.copy(id = "q_bank_math", prompt = "48 / 6 kaçtır?")
+    )
+
+    val insights = com.example.util.ReinforcementQuizBuilder.analyzeWeakCategoriesAndSuggest(
+      report = report,
+      bankItems = listOf(bankItem)
+    )
+    assertEquals(1, insights.size)
+    assertEquals("matematik", insights.first().categoryId)
+    assertEquals(40, insights.first().accuracyPercent)
+    assertEquals(1, insights.first().bankMatchCount)
+    assertTrue(insights.first().suggestedQuestions.any { it.prompt == "48 / 6 kaçtır?" })
+
+    val draft = com.example.util.ReinforcementQuizBuilder.buildReinforcementDraftQuiz(
+      classId = "cls_1",
+      teacherName = "Cihan Özel",
+      insight = insights.first()
+    )
+    assertTrue(draft.id.startsWith("dq_"))
+    assertTrue(draft.title.contains("Matematik"))
+    assertTrue(draft.questions.isNotEmpty())
+  }
+
+  @Test
+  fun testStudentMilestoneBadgesHelper_readingStreakAndStarMilestones() {
+    val summary = com.example.util.StudentMilestoneBadgesHelper.computeMilestonesFromMetrics(
+      completedBooksCount = 12,
+      totalStars = 65,
+      quizStreakDays = 5,
+      perfectQuizCount = 3
+    )
+    val ids = summary.earnedBadges.map { it.id }.toSet()
+    assertTrue("books_5" in ids)
+    assertTrue("books_10" in ids)
+    assertFalse("books_20" in ids)
+    assertTrue("streak_5" in ids)
+    assertTrue("perfect_3" in ids)
+    assertTrue("stars_50" in ids)
+    assertNotNull(summary.nextReadingGoal)
+  }
+
+  @Test
+  fun testFullClassArchiveExcelHelper_generatesValid5SheetXlsx() {
+    val classRoom = com.example.data.model.ClassRoom(
+      id = "cls_4d",
+      schoolName = "Süleyman Sami Kepenek İlkokulu",
+      cityName = "İzmir",
+      districtName = "Bornova",
+      gradeLevel = 4,
+      section = "D",
+      teacherName = "Cihan Özel",
+      teacherEmail = "cihan@example.com"
+    )
+    val student = com.example.data.model.Student(
+      id = "s1",
+      studentNumber = "101",
+      fullName = "Elif Kaya",
+      gender = "Kız",
+      parentName = "Selin Kaya",
+      parentEmail = "selin@example.com"
+    )
+    val book = com.example.data.model.Book(
+      id = "b1",
+      registrationNo = 1,
+      name = "Küçük Prens",
+      author = "Antoine de Saint-Exupéry",
+      pageCount = 112,
+      status = "Rafta"
+    )
+    val snapshot = com.example.util.FullClassArchiveExcelHelper.FullClassArchiveSnapshot(
+      classRoom = classRoom,
+      students = listOf(student),
+      books = listOf(book),
+      readingRecords = emptyList(),
+      readingSummaries = mapOf(
+        "s1" to com.example.data.model.StudentReadingSummary(
+          studentId = "s1",
+          totalBooksRead = 6,
+          totalPagesRead = 640
+        )
+      ),
+      starRecords = listOf(
+        com.example.data.model.StarRewardRecord(
+          id = "sr1",
+          classId = "cls_4d",
+          studentId = "s1",
+          studentName = "Elif Kaya",
+          studentNumber = "101",
+          categoryId = "sorumluluk",
+          categoryName = "Sorumluluk",
+          starCount = 5,
+          note = "Sessizlik barometresi"
+        )
+      ),
+      starTotals = mapOf("s1" to 55),
+      quizzes = emptyList(),
+      submissions = emptyList(),
+      questionBank = emptyList()
+    )
+
+    val xlsxBytes = com.example.util.FullClassArchiveExcelHelper.writeFullClassArchiveXlsxBytes(snapshot)
+    assertTrue(xlsxBytes.size > 500)
+
+    val entryNames = mutableSetOf<String>()
+    var workbookXml = ""
+    var sheet2Xml = ""
+    java.util.zip.ZipInputStream(java.io.ByteArrayInputStream(xlsxBytes)).use { zis ->
+      var entry = zis.nextEntry
+      while (entry != null) {
+        entryNames.add(entry.name)
+        when (entry.name) {
+          "xl/workbook.xml" -> workbookXml = zis.readBytes().toString(Charsets.UTF_8)
+          "xl/worksheets/sheet2.xml" -> sheet2Xml = zis.readBytes().toString(Charsets.UTF_8)
+        }
+        zis.closeEntry()
+        entry = zis.nextEntry
+      }
+    }
+    assertTrue("xl/worksheets/sheet1.xml" in entryNames)
+    assertTrue("xl/worksheets/sheet2.xml" in entryNames)
+    assertTrue("xl/worksheets/sheet3.xml" in entryNames)
+    assertTrue("xl/worksheets/sheet4.xml" in entryNames)
+    assertTrue("xl/worksheets/sheet5.xml" in entryNames)
+    assertTrue(workbookXml.contains("Sınıf Özeti"))
+    assertTrue(workbookXml.contains("Soru Bankası"))
+    assertTrue(sheet2Xml.contains("Elif Kaya"))
+    assertTrue(sheet2Xml.contains("Kitap Kurdu"))
+  }
 }

@@ -67,6 +67,7 @@ import com.example.util.NotificationCategory
 import com.example.util.NotificationPreferencesHelper
 import com.example.util.QuietHoursConfig
 import com.example.util.WebDataMigrationHelper
+import kotlinx.coroutines.launch
 import com.example.ui.theme.BirizAmber
 import com.example.ui.theme.BirizBorder
 import com.example.ui.theme.BirizDarkCardBorder
@@ -266,6 +267,65 @@ fun ProfileSettingsSubScreen(
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
+                )
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            var isExportingArchive by remember { mutableStateOf(false) }
+            val archiveScope = androidx.compose.runtime.rememberCoroutineScope()
+            OutlinedButton(
+                onClick = {
+                    if (!isExportingArchive) {
+                        isExportingArchive = true
+                        archiveScope.launch {
+                            val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                runCatching {
+                                    com.example.util.FullClassArchiveExcelHelper.exportFullClassArchive(
+                                        context = context,
+                                        classRoom = classRoom,
+                                        students = students
+                                    )
+                                }
+                            }
+                            isExportingArchive = false
+                            res.onSuccess { exported ->
+                                android.widget.Toast.makeText(
+                                    context,
+                                    "📦 Tam sınıf yedeği hazırlandı (${exported.studentCount} öğrenci, ${exported.bookCount} kitap).",
+                                    android.widget.Toast.LENGTH_LONG
+                                ).show()
+                                com.example.util.FullClassArchiveExcelHelper.shareArchiveExcel(
+                                    context = context,
+                                    result = exported,
+                                    classLabel = "${classRoom.gradeLevel}/${classRoom.section}"
+                                )
+                            }.onFailure { err ->
+                                android.widget.Toast.makeText(
+                                    context,
+                                    "Yedek oluşturulamadı: ${err.localizedMessage ?: "Hata"}",
+                                    android.widget.Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        }
+                    }
+                },
+                enabled = !isExportingArchive,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, Color(0xFF059669).copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("btn_export_full_class_archive")
+            ) {
+                Text(
+                    text = if (isExportingArchive) {
+                        "⏳ Tam Sınıf Excel Yedeği Hazırlanıyor..."
+                    } else {
+                        "📦 Tam Sınıf Excel Yedeği İndir / Drive'a Paylaş"
+                    },
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = if (isDarkTheme) Color(0xFF6EE7B7) else Color(0xFF047857)
                 )
             }
         }

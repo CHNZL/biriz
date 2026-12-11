@@ -234,6 +234,8 @@ fun LibrarySubScreen(
     var selectedBookIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showBulkDeleteConfirmDialog by remember { mutableStateOf(false) }
     var showClearReadingHistoryDialog by remember { mutableStateOf(false) }
+    var showOverdueReminderDialog by remember { mutableStateOf(false) }
+    var overdueThresholdDays by remember { mutableIntStateOf(com.example.util.OverdueBookReminderHelper.DEFAULT_OVERDUE_DAYS) }
 
     var isSyncingRequests by remember { mutableStateOf(false) }
     var pendingOutboxCount by remember(classRoom.id) {
@@ -378,11 +380,73 @@ fun LibrarySubScreen(
             )
             .testTag("library_screen_root")
     ) {
+        val overdueLoans = remember(books, students, overdueThresholdDays) {
+            com.example.util.OverdueBookReminderHelper.findOverdueLoans(
+                books = books,
+                students = students,
+                thresholdDays = overdueThresholdDays
+            )
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(bottom = 68.dp) // space for floating dock
         ) {
+            if (overdueLoans.isNotEmpty() && selectedTab in listOf(0, 1, 4)) {
+                Surface(
+                    onClick = { showOverdueReminderDialog = true },
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (isDarkTheme) Color(0x35B91C1C) else Color(0xFFFEF2F2),
+                    border = BorderStroke(1.dp, if (isDarkTheme) Color(0xFFF87171) else Color(0xFFFECACA)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                        .testTag("library_overdue_reminder_banner_button")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("⏰", fontSize = 16.sp)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column {
+                                Text(
+                                    text = "${overdueLoans.size} kitap $overdueThresholdDays+ gündür öğrencide",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (isDarkTheme) Color(0xFFFCA5A5) else Color(0xFFB91C1C)
+                                )
+                                Text(
+                                    text = "Velilere tek dokunuşla nazik bildirim gönderin (kotasız)",
+                                    fontSize = 10.5.sp,
+                                    color = if (isDarkTheme) Color(0xFFFECACA) else Color(0xFF991B1B)
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(0xFFDC2626)
+                        ) {
+                            Text(
+                                text = "Hatırlat",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
             // İçerik: currentSubPage'e göre gösterilir (Envanter, Ödünç & İade, Analitik)
             when (selectedTab) {
                 0 -> {
@@ -595,6 +659,143 @@ fun LibrarySubScreen(
         }
 
         // --- DİYALOGLAR ---
+
+        // 0. Geciken Kitaplar İçin Tek Dokunuşla Nazik Hatırlatma Diyaloğu
+        if (showOverdueReminderDialog) {
+            val linkedCount = overdueLoans.map { it.studentId to it.isParentLinked }.distinctBy { it.first }.count { it.second }
+            val uniqueStudents = overdueLoans.map { it.studentId }.distinct().size
+            AlertDialog(
+                onDismissRequest = { showOverdueReminderDialog = false },
+                title = {
+                    Text(
+                        text = "📚 Geciken Kitaplar ($overdueThresholdDays+ Gün)",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                },
+                text = {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Süre eşiği:", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = secondaryText)
+                            listOf(7, 14, 21).forEach { daysOpt ->
+                                val sel = overdueThresholdDays == daysOpt
+                                Surface(
+                                    onClick = { overdueThresholdDays = daysOpt },
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (sel) BirizTurquoise else if (isDarkTheme) Color(0x30334E68) else Color(0xFFF1F5F9)
+                                ) {
+                                    Text(
+                                        text = "$daysOpt gün",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (sel) Color.White else primaryText,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        if (overdueLoans.isEmpty()) {
+                            Text(
+                                text = "$overdueThresholdDays günü aşan aktif kitap ödüncü bulunmuyor.",
+                                fontSize = 12.5.sp,
+                                color = secondaryText
+                            )
+                        } else {
+                            Text(
+                                text = "$uniqueStudents öğrencide toplam ${overdueLoans.size} geciken kitap var ($linkedCount bağlı veli). Tek dokunuşla nazik bildirim gönderilir; Firestore kotası harcamaz.",
+                                fontSize = 12.sp,
+                                color = secondaryText
+                            )
+                            overdueLoans.take(12).forEach { loan ->
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (isDarkTheme) Color(0x28DC2626) else Color(0xFFFEF2F2),
+                                    border = BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.35f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "${loan.studentName} ${if (loan.isParentLinked) "✓ Veli Bağlı" else "• Veli Bağlı Değil"}",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = primaryText
+                                            )
+                                            Text(
+                                                text = "📖 ${loan.bookName}",
+                                                fontSize = 11.sp,
+                                                color = secondaryText,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = Color(0xFFDC2626)
+                                        ) {
+                                            Text(
+                                                text = "${loan.daysElapsed} gün",
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = Color.White,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        enabled = overdueLoans.isNotEmpty() && linkedCount > 0,
+                        onClick = {
+                            val summary = com.example.util.OverdueBookReminderHelper.sendPoliteRemindersToOverdueParents(
+                                context = context,
+                                classId = classRoom.id,
+                                overdueLoans = overdueLoans
+                            )
+                            showOverdueReminderDialog = false
+                            val msg = when {
+                                summary.notifiedStudentCount > 0 ->
+                                    "📚 ${summary.notifiedStudentCount} veliye nazik kitaplık hatırlatması gönderildi."
+                                summary.alreadyRemindedTodayCount > 0 ->
+                                    "Bu velilere bugün zaten hatırlatma gönderildi."
+                                else ->
+                                    "Bağlı veli hesabı bulunamadı."
+                            }
+                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = BirizTurquoise),
+                        modifier = Modifier.testTag("library_send_overdue_reminders_confirm")
+                    ) {
+                        Text("Nazik Hatırlatma Gönder", fontWeight = FontWeight.Bold, color = Color.White)
+                    }
+                },
+                dismissButton = {
+                    OutlinedButton(onClick = { showOverdueReminderDialog = false }) {
+                        Text("Kapat")
+                    }
+                }
+            )
+        }
 
         // 1. Kitap Ekle / Düzenle Diyaloğu
         if (showAddEditDialog) {
@@ -2679,13 +2880,21 @@ private fun ReadingMovementsView(
 
                     items(activeAssignmentsList) { (book, assignment) ->
                         val days = calculateDaysAgo(assignment.assignmentDate)
+                        val isOverdue = days >= com.example.util.OverdueBookReminderHelper.DEFAULT_OVERDUE_DAYS
                         Card(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(10.dp),
                             colors = CardDefaults.cardColors(
-                                containerColor = if (isDarkTheme) Color(0x4078350F) else Color(0xFFFEF3C7)
+                                containerColor = if (isOverdue) {
+                                    if (isDarkTheme) Color(0x457F1D1D) else Color(0xFFFEF2F2)
+                                } else {
+                                    if (isDarkTheme) Color(0x4078350F) else Color(0xFFFEF3C7)
+                                }
                             ),
-                            border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.5f))
+                            border = BorderStroke(
+                                1.dp,
+                                if (isOverdue) Color(0xFFEF4444).copy(alpha = 0.65f) else Color(0xFFF59E0B).copy(alpha = 0.5f)
+                            )
                         ) {
                             Row(
                                 modifier = Modifier
@@ -2705,14 +2914,14 @@ private fun ReadingMovementsView(
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Surface(
                                             shape = RoundedCornerShape(4.dp),
-                                            color = Color(0xFFD97706)
+                                            color = if (isOverdue) Color(0xFFDC2626) else Color(0xFFD97706)
                                         ) {
                                             Text(
-                                                text = "$days. gün",
+                                                text = if (isOverdue) "⚠️ $days gün • Gecikti" else "$days. gün",
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = Color.White,
-                                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                             )
                                         }
                                     }

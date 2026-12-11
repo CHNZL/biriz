@@ -580,6 +580,131 @@ fun ParentDashboardHomeView(
         }
 
         // =========================================================================
+        // 1b. OKUMA & BAŞARI DÖNÜM NOKTASI ROZETLERİ (OTOMATİK YEREL HESAPLAMA)
+        // =========================================================================
+        item(key = "parent_milestone_badges_${student.id}") {
+            val milestoneSummary = remember(totalBooksReadCount, totalStars, studentSubs, student.id) {
+                com.example.util.StudentMilestoneBadgesHelper.computeMilestones(
+                    completedBooksCount = totalBooksReadCount,
+                    totalStars = totalStars,
+                    quizSubmissions = studentSubs,
+                    studentId = student.id
+                )
+            }
+            if (milestoneSummary.earnedBadges.isNotEmpty() || milestoneSummary.nextReadingGoal != null) {
+                val badgeCardBg = if (isDarkTheme) Color(0xFF12213D) else Color.White
+                val badgeBorder = if (isDarkTheme) Color(0x45F59E0B) else Color(0xFFFDE68A)
+                Surface(
+                    shape = RoundedCornerShape(15.dp),
+                    color = badgeCardBg,
+                    shadowElevation = if (isDarkTheme) 0.dp else 2.dp,
+                    border = BorderStroke(1.dp, badgeBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("parent_milestone_badges_card")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "🏅 Okuma & Başarı Rozetleri",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (isDarkTheme) Color(0xFFFDE68A) else BirizNavyPrimary
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = Color(0xFFF59E0B).copy(alpha = 0.16f)
+                            ) {
+                                Text(
+                                    text = "${milestoneSummary.earnedBadges.size} Rozet",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (isDarkTheme) Color(0xFFFBBF24) else Color(0xFFB45309),
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+
+                        if (milestoneSummary.earnedBadges.isNotEmpty()) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                milestoneSummary.earnedBadges.forEach { badge ->
+                                    val accent = Color(badge.accentHex)
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = accent.copy(alpha = if (isDarkTheme) 0.22f else 0.12f),
+                                        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f))
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text(badge.emoji, fontSize = 13.sp)
+                                            Text(
+                                                text = badge.title,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = if (isDarkTheme) Color.White else accent
+                                            )
+                                            Text(
+                                                text = "• ${badge.subtitle}",
+                                                fontSize = 10.sp,
+                                                color = if (isDarkTheme) Color(0xFFCBD5E1) else Color(0xFF475569)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        val nextGoal = milestoneSummary.nextReadingGoal ?: milestoneSummary.nextStreakGoal
+                        if (nextGoal != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "${nextGoal.emoji} Sıradaki hedef: ${nextGoal.title}",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isDarkTheme) Color(0xFF94A3B8) else Color(0xFF475569)
+                                )
+                                Text(
+                                    text = "${nextGoal.current}/${nextGoal.target}",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = BirizTurquoise
+                                )
+                            }
+                            LinearProgressIndicator(
+                                progress = { nextGoal.fraction },
+                                color = BirizTurquoise,
+                                trackColor = if (isDarkTheme) Color(0xFF1E293B) else Color(0xFFE2E8F0),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // =========================================================================
         // 2. GÜNÜN YILDIZLI SORULARI & BİRİKİMLİ GELİŞİM KARTI
         // =========================================================================
         item {
