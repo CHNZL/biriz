@@ -549,6 +549,7 @@ fun DailyQuizDatePickerCard(
     onDateSelected: (String) -> Unit,
     endDateKey: String = publishDateKey,
     onEndDateSelected: ((String) -> Unit)? = null,
+    compact: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -567,8 +568,8 @@ fun DailyQuizDatePickerCard(
     }
     val textPrimary = if (isDarkTheme) Color.White else Color(0xFF0F172A)
     val textSecondary = if (isDarkTheme) Color(0xFF94A3B8) else Color(0xFF64748B)
-    val cardBg = if (isDarkTheme) Color(0xFF1E293B) else Color(0xFFF8FAFC)
-    val innerBg = if (isDarkTheme) Color(0xFF0F172A) else Color.White
+    val cardBg = if (isDarkTheme) Color(0xFF0F172A).copy(alpha = 0.72f) else Color(0xFFF8FAFC)
+    val innerBg = if (isDarkTheme) Color(0xFF1E293B) else Color.White
     val borderCol = if (isDarkTheme) Color(0xFF334155) else Color(0xFFE2E8F0)
 
     fun openPicker(initialKey: String, minDateKey: String? = null, onPicked: (String) -> Unit) {
@@ -597,14 +598,14 @@ fun DailyQuizDatePickerCard(
     }
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(if (compact) 14.dp else 16.dp),
         color = cardBg,
-        border = BorderStroke(1.2.dp, badgeColor.copy(alpha = 0.45f)),
+        border = BorderStroke(1.dp, badgeColor.copy(alpha = if (compact) 0.35f else 0.45f)),
         modifier = modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier.padding(horizontal = if (compact) 10.dp else 12.dp, vertical = if (compact) 9.dp else 12.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 7.dp else 10.dp)
         ) {
             // Başlık + Durum Rozeti
             Row(
@@ -614,31 +615,31 @@ fun DailyQuizDatePickerCard(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.CalendarMonth,
                         contentDescription = null,
                         tint = badgeColor,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(if (compact) 15.dp else 18.dp)
                     )
                     Text(
-                        text = "Yıldızlı Etkinlik Tarih Aralığı",
-                        fontSize = 12.5.sp,
+                        text = if (compact) "Tarih & Süre" else "Yıldızlı Etkinlik Tarih Aralığı",
+                        fontSize = if (compact) 12.sp else 12.5.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = textPrimary
                     )
                 }
                 Surface(
                     shape = RoundedCornerShape(999.dp),
-                    color = badgeColor.copy(alpha = 0.15f)
+                    color = badgeColor.copy(alpha = 0.16f)
                 ) {
                     Text(
-                        text = if (isUnlimited) "${status.label} (Süresiz)" else "${status.label} ($durationDays gün)",
-                        fontSize = 10.5.sp,
+                        text = if (isUnlimited) "${status.label} • Süresiz" else "${status.label} • $durationDays gün",
+                        fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         color = badgeColor,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                     )
                 }
             }
@@ -649,7 +650,7 @@ fun DailyQuizDatePickerCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(10.dp),
                     color = innerBg,
                     border = BorderStroke(1.dp, borderCol),
                     modifier = Modifier
@@ -665,36 +666,40 @@ fun DailyQuizDatePickerCard(
                         }
                 ) {
                     Column(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = if (compact) 6.dp else 9.dp),
+                        verticalArrangement = Arrangement.spacedBy(1.dp)
                     ) {
                         Text(
-                            text = "Başlangıç Tarihi",
-                            fontSize = 10.5.sp,
+                            text = if (compact) "Başlangıç" else "Başlangıç Tarihi",
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = textSecondary
                         )
                         Text(
                             text = startShort,
-                            fontSize = 13.5.sp,
+                            fontSize = if (compact) 12.5.sp else 13.5.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            color = textPrimary
-                        )
-                        Text(
-                            text = DailyQuizAnalyticsHelper.formatDateKeyWithDayName(publishDateKey),
-                            fontSize = 10.5.sp,
-                            color = textSecondary,
+                            color = textPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        if (!compact) {
+                            Text(
+                                text = DailyQuizAnalyticsHelper.formatDateKeyWithDayName(publishDateKey),
+                                fontSize = 10.5.sp,
+                                color = textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
 
                 if (onEndDateSelected != null) {
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(10.dp),
                         color = innerBg,
-                        border = BorderStroke(1.2.dp, Color(0xFFF59E0B).copy(alpha = 0.65f)),
+                        border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.55f)),
                         modifier = Modifier
                             .weight(1f)
                             .testTag("daily_quiz_end_date_picker_button")
@@ -708,43 +713,47 @@ fun DailyQuizDatePickerCard(
                             }
                     ) {
                         Column(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = if (compact) 6.dp else 9.dp),
+                            verticalArrangement = Arrangement.spacedBy(1.dp)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.EventAvailable,
                                     contentDescription = null,
                                     tint = Color(0xFFD97706),
-                                    modifier = Modifier.size(13.dp)
+                                    modifier = Modifier.size(12.dp)
                                 )
                                 Text(
-                                    text = "Bitiş (Son Yıldız)",
-                                    fontSize = 10.5.sp,
+                                    text = if (compact) "Bitiş (Yıldız)" else "Bitiş (Son Yıldız)",
+                                    fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFFB45309)
                                 )
                             }
                             Text(
                                 text = endShort,
-                                fontSize = 13.5.sp,
+                                fontSize = if (compact) 12.5.sp else 13.5.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = textPrimary
-                            )
-                            Text(
-                                text = if (isUnlimited) {
-                                    "Tarih seçmek için dokun"
-                                } else {
-                                    DailyQuizAnalyticsHelper.formatDateKeyWithDayName(effectiveEnd)
-                                },
-                                fontSize = 10.5.sp,
-                                color = textSecondary,
+                                color = textPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            if (!compact) {
+                                Text(
+                                    text = if (isUnlimited) {
+                                        "Tarih seçmek için dokun"
+                                    } else {
+                                        DailyQuizAnalyticsHelper.formatDateKeyWithDayName(effectiveEnd)
+                                    },
+                                    fontSize = 10.5.sp,
+                                    color = textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }
@@ -752,18 +761,28 @@ fun DailyQuizDatePickerCard(
 
             // Hızlı Süre Seçenekleri (Süresiz / 1 Gün / 2 Gün / 3 Gün / 1 Hafta)
             if (onEndDateSelected != null) {
-                val presets = listOf(
-                    null to "∞ Süresiz",
-                    0 to "Sadece 1 Gün",
-                    1 to "2 Günlük",
-                    2 to "3 Günlük",
-                    6 to "1 Hafta"
-                )
+                val presets = if (compact) {
+                    listOf(
+                        null to "∞ Süresiz",
+                        0 to "1 Gün",
+                        1 to "2 Gün",
+                        2 to "3 Gün",
+                        6 to "1 Hafta"
+                    )
+                } else {
+                    listOf(
+                        null to "∞ Süresiz",
+                        0 to "Sadece 1 Gün",
+                        1 to "2 Günlük",
+                        2 to "3 Günlük",
+                        6 to "1 Hafta"
+                    )
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     presets.forEach { (extraDays, label) ->
                         val targetEnd = if (extraDays == null) {
@@ -772,26 +791,50 @@ fun DailyQuizDatePickerCard(
                             DailyQuizAnalyticsHelper.addDaysToDateKey(publishDateKey, extraDays)
                         }
                         val isSelected = effectiveEnd == targetEnd
-                        FilterChip(
-                            selected = isSelected,
-                            onClick = { onEndDateSelected(targetEnd) },
-                            label = { Text(label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
-                            modifier = if (extraDays == null) Modifier.testTag("daily_quiz_preset_unlimited") else Modifier
-                        )
+                        if (compact) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (isSelected) badgeColor else innerBg,
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = if (isSelected) badgeColor else borderCol
+                                ),
+                                modifier = Modifier
+                                    .then(if (extraDays == null) Modifier.testTag("daily_quiz_preset_unlimited") else Modifier)
+                                    .clickable { onEndDateSelected(targetEnd) }
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                    color = if (isSelected) Color.White else textSecondary,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        } else {
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { onEndDateSelected(targetEnd) },
+                                label = { Text(label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
+                                modifier = if (extraDays == null) Modifier.testTag("daily_quiz_preset_unlimited") else Modifier
+                            )
+                        }
                     }
                 }
             }
 
-            Text(
-                text = if (isUnlimited) {
-                    "⭐ Bu görev süresizdir. Öğrenciler $startShort tarihinden itibaren ne zaman çözerlerse çözsünler yıldız kazanır."
-                } else {
-                    "⭐ Öğrenciler $startShort – $endShort (dahil) arasında çözdüklerinde yıldız kazanır. Bitiş tarihinden sonra çözebilirler ancak yıldız alamazlar."
-                },
-                fontSize = 11.sp,
-                lineHeight = 15.sp,
-                color = textSecondary
-            )
+            if (!compact) {
+                Text(
+                    text = if (isUnlimited) {
+                        "⭐ Bu görev süresizdir. Öğrenciler $startShort tarihinden itibaren ne zaman çözerlerse çözsünler yıldız kazanır."
+                    } else {
+                        "⭐ Öğrenciler $startShort – $endShort (dahil) arasında çözdüklerinde yıldız kazanır. Bitiş tarihinden sonra çözebilirler ancak yıldız alamazlar."
+                    },
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                    color = textSecondary
+                )
+            }
         }
     }
 }

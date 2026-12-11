@@ -9,6 +9,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material3.*
@@ -1351,7 +1353,8 @@ private fun DeckStepPill(
 }
 
 /**
- * KART 0: Ayarlar Kartı (Ferah ve sade genel yapılandırma + Fotoğraftan Soru Tarama kısayolu)
+ * KART 0: Modernize Edilmiş Tek Ekran Genel Ayarlar Kokpiti
+ * (Kaydırma gerektirmeden tüm ayarları tek bakışta görerek güvenle yönetme + yan yana Fotoğraf Tara / Excel tuşları)
  */
 @Composable
 private fun SettingsDeckCard(
@@ -1383,6 +1386,7 @@ private fun SettingsDeckCard(
     onContinueToQuestions: () -> Unit
 ) {
     val cardBg = if (isDarkTheme) Color(0xFF1E293B) else Color.White
+    val sectionBg = if (isDarkTheme) Color(0xFF0F172A).copy(alpha = 0.72f) else Color(0xFFF8FAFC)
     val borderCol = if (isDarkTheme) Color(0xFF334155) else Color(0xFFE2E8F0)
     val textPrimary = if (isDarkTheme) Color.White else Color(0xFF0F172A)
     val textSecondary = if (isDarkTheme) Color(0xFF94A3B8) else Color(0xFF64748B)
@@ -1398,280 +1402,464 @@ private fun SettingsDeckCard(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp)
         ) {
-            // Kart Başlığı
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFF6366F1).copy(alpha = 0.14f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Default.Settings, contentDescription = null, tint = Color(0xFF6366F1), modifier = Modifier.size(20.dp))
-                }
-                Column {
-                    Text("Genel Ayarlar", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = textPrimary)
-                    Text("Ayarları yapın, sonra yana kaydırarak soruları doldurun", fontSize = 11.5.sp, color = textSecondary)
-                }
-            }
-
-            // Hızlı Fotoğraftan Soru Tarama Bannerı
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = Color.Transparent,
+            // İçerik alanı (standart ekranlarda kaydırmasız tek bakışta sığar; küçük ekranlarda güvenli kaydırma)
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(
-                        Brush.horizontalGradient(listOf(Color(0xFF4F46E5), Color(0xFF0EA5E9)))
-                    )
-                    .clickable(onClick = onOpenAiScanner)
-                    .testTag("settings_ai_scan_banner")
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(9.dp)
             ) {
+                // 1) Kompakt Başlık + Canlı Özet Rozeti
                 Row(
-                    modifier = Modifier.padding(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.2f)),
-                        contentAlignment = Alignment.Center
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Default.DocumentScanner, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0xFF6366F1).copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Settings,
+                                contentDescription = null,
+                                tint = Color(0xFF6366F1),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                         Text(
-                            text = "Fotoğraftan Soru Tara",
-                            fontSize = 13.5.sp,
+                            text = "Genel Ayarlar",
+                            fontSize = 15.5.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            color = Color.White
-                        )
-                        Text(
-                            text = "Sayfa fotoğrafı çekin; soru ve şıklar kartlara otomatik dolsun!",
-                            fontSize = 11.5.sp,
-                            color = Color.White.copy(alpha = 0.9f)
+                            color = textPrimary
                         )
                     }
-                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = Color.White)
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color(defaultCat.colorHex).copy(alpha = if (isDarkTheme) 0.22f else 0.12f),
+                        border = BorderStroke(1.dp, Color(defaultCat.colorHex).copy(alpha = 0.35f))
+                    ) {
+                        Text(
+                            text = "${defaultCat.name} • +$defaultStarReward ⭐",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isDarkTheme) Color.White else Color(defaultCat.colorHex),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                        )
+                    }
                 }
-            }
 
-            // Excel'den Toplu Soru Yükleme & Şablon İndirme Bannerı
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = Color.Transparent,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(
-                        Brush.horizontalGradient(listOf(Color(0xFF047857), Color(0xFF10B981)))
-                    )
-                    .clickable(onClick = onOpenExcelImport)
-                    .testTag("settings_excel_import_banner")
-            ) {
+                // 2) Tek Satırda Yan Yana İki Hızlı Soru Ekleme Tuşu (Fotoğraftan Tara | Excel / Şablon)
                 Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Box(
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color.Transparent,
                         modifier = Modifier
-                            .size(42.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.2f)),
-                        contentAlignment = Alignment.Center
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(
+                                Brush.horizontalGradient(listOf(Color(0xFF4F46E5), Color(0xFF0EA5E9)))
+                            )
+                            .clickable(onClick = onOpenAiScanner)
+                            .testTag("settings_ai_scan_banner")
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.TableChart,
-                            contentDescription = "Excel ile soru yükle",
-                            tint = Color.White,
-                            modifier = Modifier.size(22.dp)
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.DocumentScanner,
+                                contentDescription = "Fotoğraftan Soru Tara",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Fotoğraftan Tara",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Excel'den Soru Yükle / Şablon",
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color.White
-                        )
-                        Text(
-                            text = "Çoktan Seçmeli, Doğru/Yanlış ve Kısa Cevap şablonunu indirip yükleyin",
-                            fontSize = 11.5.sp,
-                            color = Color.White.copy(alpha = 0.92f)
-                        )
+
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color.Transparent,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(
+                                Brush.horizontalGradient(listOf(Color(0xFF047857), Color(0xFF10B981)))
+                            )
+                            .clickable(onClick = onOpenExcelImport)
+                            .testTag("settings_excel_import_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.TableChart,
+                                contentDescription = "Excel ile soru yükle",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Excel / Şablon",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
-                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = Color.White)
                 }
-            }
 
-            OutlinedTextField(
-                value = title,
-                onValueChange = onTitleChange,
-                label = { Text("Görev Başlığı") },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("quiz_title_input")
-            )
-
-            if (existingSubmissionCount > 0) {
-                Surface(
+                // 3) Görev Başlığı
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = onTitleChange,
+                    label = { Text("Görev Başlığı", fontSize = 12.sp) },
+                    singleLine = true,
                     shape = RoundedCornerShape(12.dp),
-                    color = Color(0xFF0EA5E9).copy(alpha = if (isDarkTheme) 0.18f else 0.10f),
-                    border = BorderStroke(1.dp, Color(0xFF0EA5E9).copy(alpha = 0.45f))
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("quiz_title_input")
+                )
+
+                if (existingSubmissionCount > 0) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xFF0EA5E9).copy(alpha = if (isDarkTheme) 0.18f else 0.10f),
+                        border = BorderStroke(1.dp, Color(0xFF0EA5E9).copy(alpha = 0.4f))
+                    ) {
+                        Text(
+                            text = "ℹ️ $existingSubmissionCount öğrenci çözdü; mevcut yanıtlar ve yıldızlar korunur.",
+                            fontSize = 11.sp,
+                            color = if (isDarkTheme) Color(0xFFBAE6FD) else Color(0xFF0369A1),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+
+                // 4) Kompakt Tarih & Süre Kartı
+                DailyQuizDatePickerCard(
+                    publishDateKey = publishDateKey,
+                    endDateKey = endDateKey,
+                    isDarkTheme = isDarkTheme,
+                    onDateSelected = onDateSelected,
+                    onEndDateSelected = onEndDateSelected,
+                    compact = true
+                )
+
+                // 5) Gruplu Varsayılan Ders & Yıldız + Satır İçi "Tümüne Uygula" Tuşu
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = sectionBg,
+                    border = BorderStroke(1.dp, borderCol),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        text = "ℹ️ Bu paketi şu ana kadar $existingSubmissionCount öğrenci cevapladı. Bitiş tarihini güvenle uzatabilirsiniz; mevcut öğrenci yanıtları ve kazanılan yıldızlar korunur.",
-                        fontSize = 11.5.sp,
-                        lineHeight = 16.sp,
-                        color = if (isDarkTheme) Color(0xFFBAE6FD) else Color(0xFF0369A1),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 9.dp)
-                    )
+                    Column(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Varsayılan Ders & Yıldız",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = textPrimary
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color(0xFF0EA5E9).copy(alpha = if (isDarkTheme) 0.22f else 0.12f),
+                                border = BorderStroke(1.dp, Color(0xFF0EA5E9).copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .clickable(onClick = onApplyBulkToAll)
+                                    .testTag("apply_bulk_category_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.DoneAll,
+                                        contentDescription = "Tüm sorulara uygula",
+                                        tint = Color(0xFF0284C7),
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = "Tümüne Uygula",
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (isDarkTheme) Color(0xFF38BDF8) else Color(0xFF0284C7)
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CategorySelectorChip(
+                                category = defaultCat,
+                                isDarkTheme = isDarkTheme,
+                                onClick = onPickDefaultCategory,
+                                modifier = Modifier.weight(1f)
+                            )
+                            StarStepperControl(
+                                value = defaultStarReward,
+                                minValue = 1,
+                                maxValue = 10,
+                                isDarkTheme = isDarkTheme,
+                                onValueChange = onDefaultStarsChange
+                            )
+                        }
+                    }
+                }
+
+                // 6) Yan Yana Modern Görsel Seçenek Kartları (Tam Puan Bonusu | Şıkları Karıştır)
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = sectionBg,
+                    border = BorderStroke(1.dp, borderCol),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            // Tam Puan Bonusu Kartı
+                            val bonusAccent = Color(0xFFF59E0B)
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (bonusEnabled) {
+                                    bonusAccent.copy(alpha = if (isDarkTheme) 0.22f else 0.12f)
+                                } else {
+                                    if (isDarkTheme) Color(0xFF1E293B) else Color.White
+                                },
+                                border = BorderStroke(
+                                    width = if (bonusEnabled) 1.4.dp else 1.dp,
+                                    color = if (bonusEnabled) bonusAccent else borderCol
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clickable { onBonusEnabledChange(!bonusEnabled) }
+                                    .testTag("bonus_stars_switch")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Star,
+                                        contentDescription = "Tam Puan Bonusu",
+                                        tint = if (bonusEnabled) bonusAccent else textSecondary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Tam Puan Bonusu",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = textPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = if (bonusEnabled) "Açık • +$bonusStars ⭐" else "Kapalı",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (bonusEnabled) {
+                                                if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFFB45309)
+                                            } else textSecondary
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = if (bonusEnabled) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                                        contentDescription = null,
+                                        tint = if (bonusEnabled) bonusAccent else textSecondary.copy(alpha = 0.6f),
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                            }
+
+                            // Şıkları Karıştır Kartı
+                            val shuffleAccent = Color(0xFF6366F1)
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (shuffleOptions) {
+                                    shuffleAccent.copy(alpha = if (isDarkTheme) 0.22f else 0.12f)
+                                } else {
+                                    if (isDarkTheme) Color(0xFF1E293B) else Color.White
+                                },
+                                border = BorderStroke(
+                                    width = if (shuffleOptions) 1.4.dp else 1.dp,
+                                    color = if (shuffleOptions) shuffleAccent else borderCol
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clickable { onShuffleChange(!shuffleOptions) }
+                                    .testTag("shuffle_options_switch")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Shuffle,
+                                        contentDescription = "Şıkları Karıştır",
+                                        tint = if (shuffleOptions) shuffleAccent else textSecondary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Şıkları Karıştır",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = textPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = if (shuffleOptions) "Açık" else "Kapalı",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (shuffleOptions) {
+                                                if (isDarkTheme) Color(0xFFC7D2FE) else Color(0xFF4338CA)
+                                            } else textSecondary
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = if (shuffleOptions) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                                        contentDescription = null,
+                                        tint = if (shuffleOptions) shuffleAccent else textSecondary.copy(alpha = 0.6f),
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        AnimatedVisibility(visible = bonusEnabled) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CategorySelectorChip(
+                                    category = bonusCat,
+                                    isDarkTheme = isDarkTheme,
+                                    onClick = onPickBonusCategory,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                StarStepperControl(
+                                    value = bonusStars,
+                                    minValue = 1,
+                                    maxValue = 15,
+                                    isDarkTheme = isDarkTheme,
+                                    onValueChange = onBonusStarsChange
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
-            DailyQuizDatePickerCard(
-                publishDateKey = publishDateKey,
-                endDateKey = endDateKey,
-                isDarkTheme = isDarkTheme,
-                onDateSelected = onDateSelected,
-                onEndDateSelected = onEndDateSelected
-            )
-
-            HorizontalDivider(color = borderCol)
-
-            // Toplu Varsayılan Kategori & Yıldız
-            Text("Varsayılan Kategori & Yıldız Ödülü", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = textPrimary)
+            // 7) Her Zaman Sabit Alt Aksiyon Satırı (Soru Bankam | Sorulara Geç)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                CategorySelectorChip(
-                    category = defaultCat,
-                    isDarkTheme = isDarkTheme,
-                    onClick = onPickDefaultCategory,
-                    modifier = Modifier.weight(1f)
-                )
-                StarStepperControl(
-                    value = defaultStarReward,
-                    minValue = 1,
-                    maxValue = 10,
-                    isDarkTheme = isDarkTheme,
-                    onValueChange = onDefaultStarsChange
-                )
-            }
-            OutlinedButton(
-                onClick = onApplyBulkToAll,
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("apply_bulk_category_button")
-            ) {
-                Icon(Icons.Default.DoneAll, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Tüm Sorulara Uygula", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-            }
-
-            HorizontalDivider(color = borderCol)
-
-            // Tam Puan Bonusu
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Hepsini Doğru Bilene Bonus Yıldız", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = textPrimary)
-                    Text("Tüm soruları doğru yapanlara ek ödül", fontSize = 11.sp, color = textSecondary)
-                }
-                Switch(
-                    checked = bonusEnabled,
-                    onCheckedChange = onBonusEnabledChange,
-                    modifier = Modifier.testTag("bonus_stars_switch")
-                )
-            }
-
-            if (bonusEnabled) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                OutlinedButton(
+                    onClick = onOpenQuestionBank,
+                    shape = RoundedCornerShape(13.dp),
+                    border = BorderStroke(1.2.dp, Color(0xFF0EA5E9).copy(alpha = 0.65f)),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("settings_open_question_bank_button")
                 ) {
-                    CategorySelectorChip(
-                        category = bonusCat,
-                        isDarkTheme = isDarkTheme,
-                        onClick = onPickBonusCategory,
-                        modifier = Modifier.weight(1f)
+                    Icon(
+                        imageVector = Icons.Default.LibraryBooks,
+                        contentDescription = "Kişisel Soru Bankam",
+                        tint = Color(0xFF0EA5E9),
+                        modifier = Modifier.size(17.dp)
                     )
-                    StarStepperControl(
-                        value = bonusStars,
-                        minValue = 1,
-                        maxValue = 15,
-                        isDarkTheme = isDarkTheme,
-                        onValueChange = onBonusStarsChange
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = if (questionBankCount > 0) "Bankam ($questionBankCount)" else "Soru Bankam",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color(0xFF0EA5E9),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-            }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("Şıkları her öğrencide karıştır", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = textPrimary)
-                Switch(checked = shuffleOptions, onCheckedChange = onShuffleChange)
-            }
-
-            OutlinedButton(
-                onClick = onOpenQuestionBank,
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.2.dp, Color(0xFF0EA5E9).copy(alpha = 0.6f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 46.dp)
-                    .testTag("settings_open_question_bank_button")
-            ) {
-                Icon(Icons.Default.LibraryBooks, contentDescription = null, tint = Color(0xFF0EA5E9), modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = if (questionBankCount > 0) {
-                        "Kişisel Soru Bankamdan Ekle ($questionBankCount)"
-                    } else {
-                        "Kişisel Soru Bankam"
-                    },
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color(0xFF0EA5E9)
-                )
-            }
-
-            Spacer(Modifier.height(4.dp))
-            Button(
-                onClick = onContinueToQuestions,
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0EA5E9)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-            ) {
-                Text("Sorulara Geç", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
-                Spacer(Modifier.width(6.dp))
-                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
+                Button(
+                    onClick = onContinueToQuestions,
+                    shape = RoundedCornerShape(13.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0EA5E9)),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                    modifier = Modifier
+                        .weight(1.35f)
+                        .heightIn(min = 48.dp)
+                ) {
+                    Text(
+                        text = "Sorulara Geç",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = null,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
             }
         }
     }
