@@ -9257,4 +9257,100 @@ class ExampleUnitTest {
     assertEquals(4, plan.preservedSummaryItems().size)
     assertEquals(3, plan.resetSummaryItems().size)
   }
+
+  @Test
+  fun testQuestionBankExcelTwoWayCompatibilityWithDailyQuizTemplate() {
+    val mcItem = com.example.util.DailyQuizQuestionBankHelper.QuestionBankItem(
+      id = "qb_mc",
+      categoryId = "matematik",
+      topicTag = "Çarpma İşlemi",
+      question = com.example.data.model.DailyQuizQuestion(
+        id = "q_mc",
+        type = com.example.data.model.DailyQuestionType.MULTIPLE_CHOICE,
+        prompt = "6 x 7 işleminin sonucu kaçtır?",
+        options = listOf(
+          com.example.data.model.DailyQuizOption("o1", "36"),
+          com.example.data.model.DailyQuizOption("o2", "42"),
+          com.example.data.model.DailyQuizOption("o3", "48")
+        ),
+        correctOptionId = "o2",
+        explanation = "6 tane 7 toplamı 42 eder.",
+        categoryId = "matematik",
+        starReward = 3
+      ),
+      createdAt = 100L
+    )
+    val tfItem = com.example.util.DailyQuizQuestionBankHelper.QuestionBankItem(
+      id = "qb_tf",
+      categoryId = "fen_bilimleri",
+      topicTag = "Güneş Sistemi",
+      question = com.example.data.model.DailyQuizQuestion(
+        id = "q_tf",
+        type = com.example.data.model.DailyQuestionType.TRUE_FALSE,
+        prompt = "Ay kendi ışığını üreten bir yıldızdır.",
+        options = listOf(
+          com.example.data.model.DailyQuizOption("t1", "Doğru"),
+          com.example.data.model.DailyQuizOption("t2", "Yanlış")
+        ),
+        correctOptionId = "t2",
+        explanation = "Ay güneşten aldığı ışığı yansıtır.",
+        categoryId = "fen_bilimleri",
+        starReward = 2
+      ),
+      createdAt = 200L
+    )
+    val saItem = com.example.util.DailyQuizQuestionBankHelper.QuestionBankItem(
+      id = "qb_sa",
+      categoryId = "turkce",
+      topicTag = "Eş Anlam",
+      question = com.example.data.model.DailyQuizQuestion(
+        id = "q_sa",
+        type = com.example.data.model.DailyQuestionType.SHORT_ANSWER,
+        prompt = "Konuk kelimesinin eş anlamlısı nedir?",
+        correctTextAnswer = "Misafir",
+        explanation = "Konuk ve misafir eş anlamlıdır.",
+        categoryId = "turkce",
+        starReward = 1
+      ),
+      createdAt = 300L
+    )
+
+    // 1) Question Bank -> XLSX -> Daily Quiz parser (must be 100% compatible with Günün Soruları)
+    val bankXlsxBytes = com.example.util.DailyQuizExcelHelper.writeQuestionBankXlsxBytes(listOf(mcItem, tfItem, saItem))
+    val rowsFromBank = com.example.util.DailyQuizExcelHelper.parseXlsxBytes(bankXlsxBytes)
+    val dailyQuizParsed = com.example.util.DailyQuizExcelHelper.parseSpreadsheetRows(
+      rows = rowsFromBank,
+      defaultCategoryId = "matematik",
+      defaultStarReward = 1
+    )
+    assertEquals(3, dailyQuizParsed.items.size)
+    assertEquals(com.example.data.model.DailyQuestionType.MULTIPLE_CHOICE, dailyQuizParsed.items[0].question.type)
+    assertEquals("42", dailyQuizParsed.items[0].question.options.first { it.id == dailyQuizParsed.items[0].question.correctOptionId }.text)
+    assertEquals("Çarpma İşlemi", dailyQuizParsed.items[0].topicTag)
+    assertEquals(com.example.data.model.DailyQuestionType.TRUE_FALSE, dailyQuizParsed.items[1].question.type)
+    assertEquals("Yanlış", dailyQuizParsed.items[1].question.options.first { it.id == dailyQuizParsed.items[1].question.correctOptionId }.text)
+    assertEquals(com.example.data.model.DailyQuestionType.SHORT_ANSWER, dailyQuizParsed.items[2].question.type)
+    assertEquals("Misafir", dailyQuizParsed.items[2].question.correctTextAnswer)
+
+    // 2) Question Bank -> XLSX -> Question Bank importer (preserves topics & all 3 types)
+    val bankReimport = com.example.util.DailyQuizQuestionBankHelper.importFromExcelOrCsvBytes(
+      existing = emptyList(),
+      bytes = bankXlsxBytes
+    )
+    assertTrue(bankReimport.isSuccess)
+    assertEquals(3, bankReimport.newlyAdded)
+    assertTrue(bankReimport.mergedList.any { it.topicTag == "Çarpma İşlemi" && it.question.starReward == 3 })
+    assertTrue(bankReimport.mergedList.any { it.topicTag == "Güneş Sistemi" && it.question.type == com.example.data.model.DailyQuestionType.TRUE_FALSE })
+    assertTrue(bankReimport.mergedList.any { it.topicTag == "Eş Anlam" && it.question.correctTextAnswer == "Misafir" })
+
+    // 3) Unmodified 10-column Günün Soruları Excel template -> Question Bank importer
+    val templateBytes = com.example.util.DailyQuizExcelHelper.writeTemplateXlsxBytes()
+    val templateImport = com.example.util.DailyQuizQuestionBankHelper.importFromExcelOrCsvBytes(
+      existing = emptyList(),
+      bytes = templateBytes
+    )
+    assertTrue(templateImport.isSuccess)
+    assertEquals(4, templateImport.newlyAdded)
+    assertTrue(templateImport.mergedList.all { it.topicTag == "Genel Tekrar" })
+  }
 }

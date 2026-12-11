@@ -1,7 +1,11 @@
 package com.example.util
 
+import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import com.example.data.model.DailyQuestionType
 import com.example.data.model.DailyQuizOption
@@ -516,6 +520,141 @@ object DailyQuizQuestionBankHelper {
         return mergeImportedItems(existing, parsed)
     }
 
+    data class ExcelBankExportResult(
+        val shareUri: Uri,
+        val fileName: String,
+        val savedToDownloads: Boolean,
+        val questionCount: Int
+    )
+
+    /**
+     * Kişisel Soru Bankasını Günün Soruları Excel şablonuyla birebir uyumlu .xlsx dosyasına aktarır.
+     * Android 10+ cihazlarda İndirilenler/BIRIZ klasörüne de kaydeder ve paylaşılabilir FileProvider URI döndürür.
+     */
+    fun exportBankToExcel(
+        context: Context,
+        items: List<QuestionBankItem>
+    ): Result<ExcelBankExportResult> {
+        if (items.isEmpty()) {
+            return Result.failure(IllegalStateException("Dışa aktarılacak kayıtlı soru bulunmuyor."))
+        }
+        return try {
+            val bytes = DailyQuizExcelHelper.writeQuestionBankXlsxBytes(items)
+            val dateStamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.ROOT).format(Date())
+            val fileName = "Biriz_Soru_Bankasi_$dateStamp.xlsx"
+
+            var savedToDownloads = false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                runCatching {
+                    val values = ContentValues().apply {
+                        put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                        put(MediaStore.MediaColumns.MIME_TYPE, DailyQuizExcelHelper.XLSX_MIME)
+                        put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/BIRIZ")
+                        put(MediaStore.MediaColumns.IS_PENDING, 1)
+                    }
+                    val resolver = context.contentResolver
+                    val downloadUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    if (downloadUri != null) {
+                        resolver.openOutputStream(downloadUri)?.use { out ->
+                            out.write(bytes)
+                            out.flush()
+                        }
+                        values.clear()
+                        values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                        resolver.update(downloadUri, values, null, null)
+                        savedToDownloads = true
+                    }
+                }
+            }
+
+            val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+            val outFile = File(exportDir, fileName)
+            outFile.writeBytes(bytes)
+            val shareUri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                outFile
+            )
+            Result.success(
+                ExcelBankExportResult(
+                    shareUri = shareUri,
+                    fileName = fileName,
+                    savedToDownloads = savedToDownloads,
+                    questionCount = items.size
+                )
+            )
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Saf Kotlin Excel (.xlsx) veya CSV baytlarını ayrıştırıp mevcut soru bankasıyla birleştirir.
+     * Günün Soruları 10 sütunlu şablonu ve Soru Bankası 11 sütunlu şablonu ile birebir uyumludur.
+     */
+    fun importFromExcelOrCsvBytes(
+        existing: List<QuestionBankItem>,
+        bytes: ByteArray,
+        defaultCategoryId: String = "matematik",
+        defaultStarReward: Int = 1,
+        nowMs: Long = System.currentTimeMillis()
+    ): QuestionBankImportResult {
+        if (bytes.isEmpty()) {
+            return QuestionBankImportResult(0, 0, 0, existing, "Seçilen dosya boş görünüyor.")
+        }
+        if (bytes.size > MAX_IMPORT_BYTES * 2) {
+            return QuestionBankImportResult(0, 0, 0, existing, "Dosya boyutu 4 MB sınırını aşıyor.")
+        }
+        // Eski ikili .xls (OLE2) uyarısı
+        if (bytes.size >= 4 &&
+            bytes[0] == 0xD0.toByte() &&
+            bytes[1] == 0xCF.toByte() &&
+            bytes[2] == 0x11.toByte() &&
+            bytes[3] == 0xE0.toByte()
+        ) {
+            return QuestionBankImportResult(
+                0, 0, 0, existing,
+                "Eski .xls biçimi desteklenmiyor. Lütfen dosyayı Excel'de '.xlsx' olarak kaydedip yükleyin."
+            )
+        }
+
+        val isZip = bytes.size >= 2 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte()
+        val rawRows = try {
+            if (isZip) DailyQuizExcelHelper.parseXlsxBytes(bytes)
+            else DailyQuizExcelHelper.parseCsvBytes(bytes)
+        } catch (_: Exception) {
+            return QuestionBankImportResult(0, 0, 0, existing, "Excel / CSV dosyası okunamadı veya bozuk.")
+        }
+
+        val parsed = DailyQuizExcelHelper.parseSpreadsheetRows(
+            rows = rawRows,
+            defaultCategoryId = defaultCategoryId,
+            defaultStarReward = defaultStarReward
+        )
+        if (parsed.items.isEmpty()) {
+            val detail = parsed.skippedRows.take(2).joinToString(" ")
+            val err = if (detail.isNotBlank()) {
+                "Geçerli soru bulunamadı. $detail"
+            } else {
+                "Dosyada içe aktarılacak soru satırı bulunamadı. Lütfen Günün Soruları Excel şablonunu kullandığınızdan emin olun."
+            }
+            return QuestionBankImportResult(0, 0, 0, existing, err)
+        }
+
+        val importedItems = parsed.items.mapIndexed { idx, item ->
+            val q = item.question
+            QuestionBankItem(
+                id = "qb_${UUID.randomUUID().toString().replace("-", "").take(12)}",
+                categoryId = StarCategory.findById(q.categoryId).id,
+                topicTag = normalizeTopicTag(item.topicTag),
+                question = q,
+                createdAt = nowMs + idx,
+                usageCount = 0
+            )
+        }
+        return mergeImportedItems(existing, importedItems)
+    }
+
     /**
      * Kişisel Soru Bankasını depolama izni gerektirmeden FileProvider üzerinden paylaşılabilir JSON dosyasına yazar.
      */
@@ -546,11 +685,13 @@ object DailyQuizQuestionBankHelper {
     }
 
     /**
-     * Android belge seçicisinden (SAF - sıfır depolama izni) gelen JSON yedeğini doğrular ve bankayla birleştirir.
+     * Android belge seçicisinden (SAF - sıfır depolama izni) gelen Excel (.xlsx), CSV veya eski JSON yedeğini
+     * otomatik tanır, doğrular ve mevcut soru bankasını silmeden birleştirir.
      */
     fun importBankFromUri(context: Context, uri: Uri): QuestionBankImportResult {
         val existing = loadBank(context)
-        val rawJson = try {
+        val maxBytes = MAX_IMPORT_BYTES * 2 // 4 MB
+        val bytes = try {
             context.contentResolver.openInputStream(uri)?.use { input ->
                 val out = ByteArrayOutputStream()
                 val buf = ByteArray(8192)
@@ -559,18 +700,29 @@ object DailyQuizQuestionBankHelper {
                     val read = input.read(buf)
                     if (read <= 0) break
                     total += read
-                    if (total > MAX_IMPORT_BYTES) {
-                        return QuestionBankImportResult(0, 0, 0, existing, "Dosya boyutu 2 MB sınırını aşıyor.")
+                    if (total > maxBytes) {
+                        return QuestionBankImportResult(0, 0, 0, existing, "Dosya boyutu 4 MB sınırını aşıyor.")
                     }
                     out.write(buf, 0, read)
                 }
-                out.toString(Charsets.UTF_8.name())
+                out.toByteArray()
             } ?: return QuestionBankImportResult(0, 0, 0, existing, "Seçilen dosya açılamadı.")
         } catch (e: Exception) {
             return QuestionBankImportResult(0, 0, 0, existing, "Dosya okunamadı: ${e.message ?: "Bilinmeyen hata"}")
         }
 
-        val result = parseAndMergeImportedJson(existing, rawJson)
+        val isZip = bytes.size >= 2 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte()
+        val result = if (isZip) {
+            importFromExcelOrCsvBytes(existing, bytes)
+        } else {
+            val asText = bytes.toString(Charsets.UTF_8).removePrefix("\uFEFF").trim()
+            if (asText.startsWith("{") || asText.startsWith("[")) {
+                parseAndMergeImportedJson(existing, asText)
+            } else {
+                importFromExcelOrCsvBytes(existing, bytes)
+            }
+        }
+
         if (result.isSuccess) {
             persistBank(context, result.mergedList)
         }

@@ -45,7 +45,8 @@ object DailyQuizExcelHelper {
     data class ParsedExcelQuestionItem(
         val rowNumber: Int,
         val question: DailyQuizQuestion,
-        val warningNote: String? = null
+        val warningNote: String? = null,
+        val topicTag: String = ""
     )
 
     data class DailyQuizExcelParseResult(
@@ -64,7 +65,8 @@ object DailyQuizExcelHelper {
         val answerIdx: Int = 6,
         val categoryIdx: Int = 7,
         val starIdx: Int = 8,
-        val explanationIdx: Int = 9
+        val explanationIdx: Int = 9,
+        val topicIdx: Int = -1
     )
 
     private val TEMPLATE_HEADERS = listOf(
@@ -214,6 +216,144 @@ object DailyQuizExcelHelper {
                 )
             )
             val guideRows = buildGuideRows()
+            zip.addTextEntry(
+                "xl/worksheets/sheet2.xml",
+                buildWorksheetXml(
+                    headers = guideRows.first(),
+                    rows = guideRows.drop(1),
+                    colWidths = listOf(26, 78),
+                    rowStyleResolver = { idx -> if (idx == 0) 1 else 0 },
+                    numericColumnIndices = emptySet()
+                )
+            )
+        }
+        return baos.toByteArray()
+    }
+
+    /**
+     * Kişisel Soru Bankası sorularını mevcut Günün Soruları Excel şablonuyla (%100 aynı 10 sütun +
+     * isteğe bağlı 11. 'Konu Etiketi' sütunu) tam uyumlu .xlsx çalışma kitabı olarak üretir.
+     * Hem Soru Bankam'a hem de doğrudan Günün Soruları → Excel'den Soru Yükle ekranına yüklenebilir.
+     */
+    fun writeQuestionBankXlsxBytes(
+        items: List<DailyQuizQuestionBankHelper.QuestionBankItem>
+    ): ByteArray {
+        val headers = TEMPLATE_HEADERS + "Konu Etiketi"
+        val dataRows = items.map { item ->
+            val q = item.question
+            val typeLabel = when (q.type) {
+                DailyQuestionType.MULTIPLE_CHOICE -> "Çoktan Seçmeli"
+                DailyQuestionType.TRUE_FALSE -> "Doğru / Yanlış"
+                DailyQuestionType.SHORT_ANSWER -> "Kısa Cevap"
+            }
+            val optA = if (q.type == DailyQuestionType.MULTIPLE_CHOICE) q.options.getOrNull(0)?.text.orEmpty() else ""
+            val optB = if (q.type == DailyQuestionType.MULTIPLE_CHOICE) q.options.getOrNull(1)?.text.orEmpty() else ""
+            val optC = if (q.type == DailyQuestionType.MULTIPLE_CHOICE) q.options.getOrNull(2)?.text.orEmpty() else ""
+            val optD = if (q.type == DailyQuestionType.MULTIPLE_CHOICE) q.options.getOrNull(3)?.text.orEmpty() else ""
+            val answerCell = when (q.type) {
+                DailyQuestionType.MULTIPLE_CHOICE -> {
+                    val idx = q.options.indexOfFirst { it.id == q.correctOptionId }
+                    when (idx) {
+                        0 -> "A"
+                        1 -> "B"
+                        2 -> "C"
+                        3 -> "D"
+                        else -> ""
+                    }
+                }
+                DailyQuestionType.TRUE_FALSE -> {
+                    val idx = q.options.indexOfFirst { it.id == q.correctOptionId }
+                    val optText = q.options.getOrNull(idx)?.text?.trim().orEmpty()
+                    when {
+                        optText.isNotBlank() -> optText
+                        idx == 0 -> "Doğru"
+                        idx == 1 -> "Yanlış"
+                        else -> ""
+                    }
+                }
+                DailyQuestionType.SHORT_ANSWER -> q.correctTextAnswer.trim()
+            }
+            val categoryName = StarCategory.findById(item.categoryId.ifBlank { q.categoryId }).name
+            val starStr = q.starReward.coerceIn(1, 10).toString()
+            listOf(
+                typeLabel,
+                q.prompt.trim(),
+                optA.trim(),
+                optB.trim(),
+                optC.trim(),
+                optD.trim(),
+                answerCell,
+                categoryName,
+                starStr,
+                q.explanation.trim(),
+                item.topicTag.trim()
+            )
+        }
+        val guideRows = buildGuideRows() + listOf(
+            listOf(
+                "11. Konu Etiketi",
+                "İsteğe bağlıdır (Soru Bankası için). Boş bırakılırsa 'Genel Tekrar' atanır. Bu Excel dosyası hem Soru Bankam hem de Günün Soruları yükleme ekranıyla birebir uyumludur."
+            )
+        )
+
+        val baos = ByteArrayOutputStream()
+        ZipOutputStream(baos).use { zip ->
+            zip.addTextEntry(
+                "[Content_Types].xml",
+                """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Default Extension="xml" ContentType="application/xml"/>
+<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+</Types>"""
+            )
+            zip.addTextEntry(
+                "_rels/.rels",
+                """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>"""
+            )
+            zip.addTextEntry(
+                "xl/workbook.xml",
+                """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+<sheets>
+<sheet name="Sorular" sheetId="1" r:id="rId1"/>
+<sheet name="Kılavuz" sheetId="2" r:id="rId2"/>
+</sheets>
+</workbook>"""
+            )
+            zip.addTextEntry(
+                "xl/_rels/workbook.xml.rels",
+                """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>
+<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>"""
+            )
+            zip.addTextEntry("xl/styles.xml", buildStylesXml())
+            zip.addTextEntry(
+                "xl/worksheets/sheet1.xml",
+                buildWorksheetXml(
+                    headers = headers,
+                    rows = dataRows,
+                    colWidths = listOf(18, 44, 18, 18, 18, 18, 18, 18, 10, 34, 22),
+                    rowStyleResolver = { rowIdx ->
+                        when (items.getOrNull(rowIdx)?.question?.type) {
+                            DailyQuestionType.MULTIPLE_CHOICE -> 2
+                            DailyQuestionType.TRUE_FALSE -> 3
+                            DailyQuestionType.SHORT_ANSWER -> 4
+                            null -> 0
+                        }
+                    },
+                    numericColumnIndices = setOf(8)
+                )
+            )
             zip.addTextEntry(
                 "xl/worksheets/sheet2.xml",
                 buildWorksheetXml(
@@ -456,6 +596,7 @@ object DailyQuizExcelHelper {
             val rawCategory = row.cellAt(colMap.categoryIdx)
             val rawStars = row.cellAt(colMap.starIdx)
             val explanation = row.cellAt(colMap.explanationIdx)
+            val rawTopic = if (colMap.topicIdx >= 0) row.cellAt(colMap.topicIdx) else ""
 
             if (prompt.isBlank()) {
                 skipped.add("Satır $excelRowNumber: Soru metni boş olduğu için atlandı.")
@@ -512,7 +653,8 @@ object DailyQuizExcelHelper {
                                 categoryId = categoryId,
                                 starReward = starReward
                             ),
-                            warningNote = warning
+                            warningNote = warning,
+                            topicTag = rawTopic
                         )
                     )
                 }
@@ -544,7 +686,8 @@ object DailyQuizExcelHelper {
                                 categoryId = categoryId,
                                 starReward = starReward
                             ),
-                            warningNote = warning
+                            warningNote = warning,
+                            topicTag = rawTopic
                         )
                     )
                 }
@@ -569,7 +712,8 @@ object DailyQuizExcelHelper {
                                 categoryId = categoryId,
                                 starReward = starReward
                             ),
-                            warningNote = warning
+                            warningNote = warning,
+                            topicTag = rawTopic
                         )
                     )
                 }
@@ -601,6 +745,10 @@ object DailyQuizExcelHelper {
             return if (found >= 0) found else defaultIdx
         }
 
+        fun findOptionalCol(predicate: (String) -> Boolean): Int {
+            return normalized.indexOfFirst(predicate)
+        }
+
         return ColumnMap(
             typeIdx = findCol(0) { it.contains("tur") || it.contains("tip") || it == "type" },
             promptIdx = findCol(1) { it.contains("soru metni") || it == "soru" || it.contains("metin") || it == "prompt" },
@@ -611,7 +759,8 @@ object DailyQuizExcelHelper {
             answerIdx = findCol(6) { it.contains("cevap") || it.contains("yanit") || it == "answer" },
             categoryIdx = findCol(7) { it.contains("ders") || it.contains("kategori") || it == "category" },
             starIdx = findCol(8) { it.contains("yildiz") || it.contains("puan") || it == "star" },
-            explanationIdx = findCol(9) { it.contains("aciklama") || it.contains("ipucu") || it.contains("not") }
+            explanationIdx = findCol(9) { it.contains("aciklama") || it.contains("ipucu") || it.contains("not") },
+            topicIdx = findOptionalCol { it.contains("konu") || it.contains("etiket") || it == "topic" }
         )
     }
 

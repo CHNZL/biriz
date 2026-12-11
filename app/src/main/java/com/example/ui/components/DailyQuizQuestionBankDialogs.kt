@@ -66,6 +66,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.model.DailyQuizQuestion
 import com.example.data.model.StarCategory
+import com.example.util.DailyQuizExcelHelper
 import com.example.util.DailyQuizQuestionBankHelper
 
 /**
@@ -300,94 +301,118 @@ fun QuestionBankPickerDialog(
                     }
                 }
 
-                // Yedekleme & Zümre Paylaşım Çubuğu (Dışa Aktar / Dosyadan İçe Aktar)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            val exportItems = if (selectedIds.isNotEmpty()) {
-                                items.filter { it.id in selectedIds }
-                            } else {
-                                items
-                            }
-                            val res = DailyQuizQuestionBankHelper.exportBankToShareableFile(
-                                context = context,
-                                items = exportItems
-                            )
-                            res.onSuccess { (uri, fileName) ->
-                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "application/json"
-                                    putExtra(Intent.EXTRA_STREAM, uri)
-                                    putExtra(Intent.EXTRA_SUBJECT, "Biriz Soru Bankası Yedeği ($fileName)")
-                                    putExtra(
-                                        Intent.EXTRA_TEXT,
-                                        "Biriz Kişisel Soru Bankası yedeği (${exportItems.size} soru). Biriz uygulamasında Soru Bankam → İçe Aktar adımıyla yükleyebilirsiniz."
-                                    )
-                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                // Excel İndirme & Yükleme Çubuğu (Günün Soruları Excel şablonuyla birebir uyumlu)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                val exportItems = if (selectedIds.isNotEmpty()) {
+                                    items.filter { it.id in selectedIds }
+                                } else {
+                                    items
                                 }
-                                context.startActivity(
-                                    Intent.createChooser(shareIntent, "Soru Bankasını Yedekle / Paylaş")
+                                val res = DailyQuizQuestionBankHelper.exportBankToExcel(
+                                    context = context,
+                                    items = exportItems
                                 )
-                            }.onFailure { err ->
-                                Toast.makeText(
-                                    context,
-                                    err.message ?: "Yedek dosyası oluşturulamadı.",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
-                        },
-                        enabled = items.isNotEmpty(),
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("question_bank_export_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.FileUpload,
-                            contentDescription = "Dışa Aktar",
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = if (selectedIds.isNotEmpty()) "Seçileni Paylaş (${selectedIds.size})" else "Yedekle / Paylaş",
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                                res.onSuccess { exported ->
+                                    if (exported.savedToDownloads) {
+                                        Toast.makeText(
+                                            context,
+                                            "📥 ${exported.questionCount} soru İndirilenler/BIRIZ/${exported.fileName} olarak kaydedildi.",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    }
+                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = DailyQuizExcelHelper.XLSX_MIME
+                                        putExtra(Intent.EXTRA_STREAM, exported.shareUri)
+                                        putExtra(Intent.EXTRA_SUBJECT, "Biriz Soru Bankası (${exported.fileName})")
+                                        putExtra(
+                                            Intent.EXTRA_TEXT,
+                                            "Biriz Soru Bankası Excel dosyası (${exported.questionCount} soru). Günün Soruları ve Soru Bankam ekranlarıyla birebir uyumludur."
+                                        )
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    context.startActivity(
+                                        Intent.createChooser(shareIntent, "Soru Bankası Excel'ini Paylaş / Aç")
+                                    )
+                                }.onFailure { err ->
+                                    Toast.makeText(
+                                        context,
+                                        err.message ?: "Excel dosyası oluşturulamadı.",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            },
+                            enabled = items.isNotEmpty(),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("question_bank_export_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.FileUpload,
+                                contentDescription = "Excel olarak indir ve paylaş",
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = if (selectedIds.isNotEmpty()) "Excel İndir (${selectedIds.size})" else "Excel İndir / Paylaş",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
 
-                    OutlinedButton(
-                        onClick = {
-                            try {
-                                importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                            } catch (_: Exception) {
-                                Toast.makeText(context, "Dosya seçici açılamadı.", Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("question_bank_import_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.FileDownload,
-                            contentDescription = "İçe Aktar",
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = "Dosyadan İçe Aktar",
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        OutlinedButton(
+                            onClick = {
+                                try {
+                                    importLauncher.launch(
+                                        arrayOf(
+                                            DailyQuizExcelHelper.XLSX_MIME,
+                                            "text/csv",
+                                            "text/comma-separated-values",
+                                            "application/csv",
+                                            "application/json",
+                                            "text/plain",
+                                            "*/*"
+                                        )
+                                    )
+                                } catch (_: Exception) {
+                                    Toast.makeText(context, "Dosya seçici açılamadı.", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("question_bank_import_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.FileDownload,
+                                contentDescription = "Excel dosyasından yükle",
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = "Excel'den Yükle",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
+                    Text(
+                        text = "📊 Günün Soruları Excel şablonu (.xlsx / .csv) ile birebir uyumludur.",
+                        fontSize = 10.5.sp,
+                        color = textSecondary
+                    )
                 }
 
                 // Arama kutusu
