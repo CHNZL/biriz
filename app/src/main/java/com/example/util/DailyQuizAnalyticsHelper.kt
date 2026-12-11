@@ -1107,6 +1107,122 @@ object DailyQuizAnalyticsHelper {
             notifId = notifId
         )
     }
+
+    data class SmartBoardQuizReviewOption(
+        val label: String,
+        val text: String,
+        val isCorrect: Boolean,
+        val pickPercent: Int
+    )
+
+    data class SmartBoardQuizReviewQuestion(
+        val originalIndex: Int,
+        val categoryName: String,
+        val prompt: String,
+        val questionType: String,
+        val options: List<SmartBoardQuizReviewOption>,
+        val correctTextAnswer: String,
+        val explanation: String,
+        val attemptCount: Int,
+        val correctCount: Int,
+        val wrongCount: Int,
+        val accuracyPercent: Int,
+        val needsReview: Boolean
+    )
+
+    data class SmartBoardQuizReviewDeck(
+        val quizId: String,
+        val quizTitle: String,
+        val dateRangeLabel: String,
+        val participantCount: Int,
+        val totalStudents: Int,
+        val overallAccuracyPercent: Int,
+        val sortedHardestFirst: Boolean,
+        val questions: List<SmartBoardQuizReviewQuestion>
+    )
+
+    /**
+     * Akıllı Tahta'da sınıfla birlikte inceleme için tamamen anonimleştirilmiş (öğrenci ismi/numarası
+     * içermeyen) soru inceleme destesi üretir. Varsayılan olarak sınıfın en çok zorlandığı soruları öne alır.
+     */
+    fun buildSmartBoardQuizReviewDeck(
+        quiz: DailyQuiz,
+        submissions: List<DailyQuizSubmission>,
+        totalStudents: Int,
+        hardestFirst: Boolean = true
+    ): SmartBoardQuizReviewDeck {
+        val quizSubs = submissions.filter { it.quizId == quiz.id }
+        val participantCount = quizSubs.map { it.studentId }.filter { it.isNotBlank() }.distinct().size
+        val totalQAnswers = quizSubs.sumOf { it.totalQuestions.coerceAtLeast(0) }
+        val totalCorrectAnswers = quizSubs.sumOf { it.correctCount.coerceAtLeast(0) }
+        val overallAcc = if (totalQAnswers > 0) {
+            ((totalCorrectAnswers * 100.0) / totalQAnswers).roundToInt().coerceIn(0, 100)
+        } else {
+            0
+        }
+
+        val letters = listOf("A", "B", "C", "D", "E", "F")
+        val rawItems = quiz.questions.mapIndexed { idx, q ->
+            val qAnswers = quizSubs.mapNotNull { sub ->
+                sub.answers.firstOrNull { it.questionId == q.id }
+            }
+            val attempts = qAnswers.size
+            val correct = qAnswers.count { it.isCorrect }
+            val wrong = (attempts - correct).coerceAtLeast(0)
+            val acc = if (attempts > 0) ((correct * 100.0) / attempts).roundToInt().coerceIn(0, 100) else 0
+            val cat = StarCategory.findById(q.categoryId)
+
+            val reviewOptions = q.options.mapIndexed { optIdx, opt ->
+                val label = letters.getOrElse(optIdx) { "${optIdx + 1}" }
+                val pickedCount = qAnswers.count { ans ->
+                    ans.selectedOptionId == opt.id
+                }
+                val pickPct = if (attempts > 0) ((pickedCount * 100.0) / attempts).roundToInt().coerceIn(0, 100) else 0
+                SmartBoardQuizReviewOption(
+                    label = label,
+                    text = opt.text.trim(),
+                    isCorrect = opt.id == q.correctOptionId,
+                    pickPercent = pickPct
+                )
+            }
+
+            SmartBoardQuizReviewQuestion(
+                originalIndex = idx + 1,
+                categoryName = cat.name,
+                prompt = q.prompt.trim().ifBlank { "Soru ${idx + 1}" },
+                questionType = q.type.name,
+                options = reviewOptions,
+                correctTextAnswer = q.correctTextAnswer.trim(),
+                explanation = q.explanation.trim(),
+                attemptCount = attempts,
+                correctCount = correct,
+                wrongCount = wrong,
+                accuracyPercent = acc,
+                needsReview = attempts > 0 && acc < 70
+            )
+        }
+
+        val ordered = if (hardestFirst) {
+            rawItems.sortedWith(
+                compareBy<SmartBoardQuizReviewQuestion> { if (it.attemptCount == 0) 101 else it.accuracyPercent }
+                    .thenByDescending { it.wrongCount }
+                    .thenBy { it.originalIndex }
+            )
+        } else {
+            rawItems
+        }
+
+        return SmartBoardQuizReviewDeck(
+            quizId = quiz.id,
+            quizTitle = quiz.title.trim().ifBlank { "Günün Soruları" },
+            dateRangeLabel = formatDateRangeForDisplay(quiz.publishDateKey, quiz.effectiveEndDateKey),
+            participantCount = participantCount,
+            totalStudents = totalStudents.coerceAtLeast(participantCount),
+            overallAccuracyPercent = overallAcc,
+            sortedHardestFirst = hardestFirst,
+            questions = ordered
+        )
+    }
 }
 
 

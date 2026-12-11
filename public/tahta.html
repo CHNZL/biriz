@@ -5668,6 +5668,25 @@
       }
 
       var activeCastMirrorId = "";
+      var quizReviewLocalState = { castUpdatedAt: 0, activeIndex: 0, revealAnswer: false };
+
+      window.quizReviewStep = function(delta) {
+        var c = latestStateData && latestStateData.boardCast;
+        var qr = c && c.quizReview;
+        var qs = (qr && Array.isArray(qr.questions)) ? qr.questions : [];
+        if (qs.length === 0) return;
+        var nextIdx = Math.max(0, Math.min(qs.length - 1, quizReviewLocalState.activeIndex + delta));
+        quizReviewLocalState.activeIndex = nextIdx;
+        quizReviewLocalState.revealAnswer = false;
+        renderBoardCast(c);
+      };
+
+      window.quizReviewToggleReveal = function() {
+        var c = latestStateData && latestStateData.boardCast;
+        if (!c || !c.quizReview) return;
+        quizReviewLocalState.revealAnswer = !quizReviewLocalState.revealAnswer;
+        renderBoardCast(c);
+      };
 
       function renderBoardCast(cast) {
         var toolbar = document.getElementById("board-cast-toolbar");
@@ -5675,6 +5694,118 @@
         if (!toolbar || !stage || !cast) return;
 
         var castType = String(cast.type || "URL").toUpperCase();
+
+        if (castType === "QUIZ_REVIEW") {
+          revokeActiveCastBlob();
+          activeCastMirrorId = "";
+          var qr = cast.quizReview || {};
+          var qs = Array.isArray(qr.questions) ? qr.questions : [];
+          var castTs = Number(cast.updatedAt || 0);
+          if (castTs !== quizReviewLocalState.castUpdatedAt) {
+            quizReviewLocalState.castUpdatedAt = castTs;
+            quizReviewLocalState.activeIndex = Math.max(0, Math.min(Math.max(0, qs.length - 1), Number(qr.activeIndex || 0)));
+            quizReviewLocalState.revealAnswer = qr.revealAnswer === true;
+          }
+          var idx = Math.max(0, Math.min(Math.max(0, qs.length - 1), quizReviewLocalState.activeIndex));
+          var q = qs[idx] || null;
+          var reveal = quizReviewLocalState.revealAnswer === true;
+          var quizTitle = String(qr.quizTitle || cast.title || "Günün Soruları İnceleme");
+          var partCount = Number(qr.participantCount || 0);
+          var totalStu = Number(qr.totalStudents || 0);
+          var overallAcc = Number(qr.overallAccuracyPercent || 0);
+          var hardestLabel = qr.sortedHardestFirst ? "🔥 En Zorlar Önde" : "🔢 Soru Sırasıyla";
+
+          toolbar.innerHTML =
+            '<div class="stats-bar">' +
+              '<div class="stat-pill star-stat">🎯 <strong>' + escapeHtml(quizTitle) + '</strong></div>' +
+              '<div class="stat-pill book-stat">👥 Katılım: <strong>' + partCount + '/' + totalStu + '</strong></div>' +
+              '<div class="stat-pill boy-stat">📊 Sınıf Doğruluğu: <strong>%' + overallAcc + '</strong></div>' +
+              '<div class="stat-pill girl-stat">' + hardestLabel + '</div>' +
+            '</div>' +
+            '<div class="sort-controls">' +
+              '<button class="sort-btn" onclick="quizReviewStep(-1)" ' + (idx <= 0 ? 'disabled style="opacity:0.45;"' : '') + '>◀ Önceki</button>' +
+              '<span style="font-weight:900; font-size:0.95rem; color:var(--navy-primary); padding:0 6px;">' + (qs.length > 0 ? (idx + 1) + ' / ' + qs.length : '0 / 0') + '</span>' +
+              '<button class="sort-btn" onclick="quizReviewStep(1)" ' + (idx >= qs.length - 1 ? 'disabled style="opacity:0.45;"' : '') + '>Sonraki ▶</button>' +
+              '<button class="sort-btn ' + (reveal ? 'active' : '') + '" onclick="quizReviewToggleReveal()">' + (reveal ? '🙈 Cevabı Gizle' : '👁️ Doğru Cevabı Göster') + '</button>' +
+              '<button class="sort-btn sort-star active" onclick="returnToClassBoardLocally()">📋 Sınıf Ekranı</button>' +
+            '</div>';
+
+          if (!q) {
+            stage.innerHTML = '<div style="flex:1; display:flex; align-items:center; justify-content:center; font-size:1.5rem; font-weight:800; color:#64748B;">İncelenecek soru bulunamadı.</div>';
+            return;
+          }
+
+          var acc = Number(q.accuracyPercent || 0);
+          var attempts = Number(q.attemptCount || 0);
+          var accColor = acc < 55 ? "#DC2626" : (acc < 75 ? "#D97706" : "#059669");
+          var accBg = acc < 55 ? "#FEE2E2" : (acc < 75 ? "#FEF3C7" : "#D1FAE5");
+          var accText = attempts > 0
+            ? (acc < 55 ? ("🔥 En Çok Zorlanılan • %" + acc + " Doğru") : (acc < 75 ? ("⚠️ Pekiştirme Gerekli • %" + acc + " Doğru") : ("✅ Çok İyi • %" + acc + " Doğru")))
+            : "Henüz sınıf yanıtı yok";
+
+          var opts = Array.isArray(q.options) ? q.options : [];
+          var optionsHtml = "";
+          if (opts.length > 0) {
+            optionsHtml = '<div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap:14px; width:100%;">';
+            for (var oi = 0; oi < opts.length; oi++) {
+              var opt = opts[oi] || {};
+              var isCorr = opt.isCorrect === true;
+              var pct = Number(opt.pickPercent || 0);
+              var cardBg = (reveal && isCorr) ? "#ECFDF5" : "#FFFFFF";
+              var cardBorder = (reveal && isCorr) ? "3px solid #10B981" : "2px solid #CBD5E1";
+              var badgeBg = (reveal && isCorr) ? "#10B981" : "#1E3A8A";
+              var barCol = (reveal && isCorr) ? "#10B981" : "#38BDF8";
+              optionsHtml +=
+                '<div style="background:' + cardBg + '; border:' + cardBorder + '; border-radius:16px; padding:16px 18px; display:flex; flex-direction:column; gap:10px; box-shadow:0 4px 12px rgba(15,23,42,0.06);">' +
+                  '<div style="display:flex; align-items:center; gap:12px;">' +
+                    '<span style="min-width:38px; height:38px; border-radius:11px; background:' + badgeBg + '; color:#FFF; font-weight:900; font-size:1.15rem; display:inline-flex; align-items:center; justify-content:center;">' + escapeHtml(String(opt.label || "")) + '</span>' +
+                    '<div style="flex:1; font-size:clamp(1.1rem, 2.3vh, 1.55rem); font-weight:800; color:#0F172A; line-height:1.3;">' + escapeHtml(String(opt.text || "")) + '</div>' +
+                    ((reveal && isCorr) ? '<span style="font-size:1.4rem;">✅</span>' : '') +
+                  '</div>' +
+                  (attempts > 0
+                    ? '<div style="display:flex; align-items:center; gap:10px;">' +
+                        '<div style="flex:1; height:10px; background:#E2E8F0; border-radius:999px; overflow:hidden;">' +
+                          '<div style="width:' + Math.max(0, Math.min(100, pct)) + '%; height:100%; background:' + barCol + '; border-radius:999px;"></div>' +
+                        '</div>' +
+                        '<span style="font-size:0.95rem; font-weight:900; color:#334155; min-width:52px; text-align:right;">%' + pct + '</span>' +
+                      '</div>'
+                    : '') +
+                '</div>';
+            }
+            optionsHtml += '</div>';
+          } else {
+            var shortAns = String(q.correctTextAnswer || "");
+            optionsHtml =
+              '<div style="background:' + (reveal ? '#ECFDF5' : '#F8FAFC') + '; border:' + (reveal ? '3px solid #10B981' : '2px dashed #94A3B8') + '; border-radius:18px; padding:24px; text-align:center;">' +
+                '<div style="font-size:1rem; font-weight:800; color:#64748B; margin-bottom:6px;">Kısa Yanıtlı Soru</div>' +
+                '<div style="font-size:clamp(1.4rem, 3.2vh, 2.2rem); font-weight:900; color:' + (reveal ? '#047857' : '#475569') + ';">' +
+                  (reveal ? ("✅ Doğru Cevap: " + escapeHtml(shortAns || "—")) : "💭 Cevabı birlikte tartışıp 'Doğru Cevabı Göster' butonuna dokunun") +
+                '</div>' +
+              '</div>';
+          }
+
+          var explanationHtml = (reveal && q.explanation)
+            ? '<div style="background:#EFF6FF; border:2px solid #93C5FD; border-radius:14px; padding:14px 18px; font-size:clamp(1rem, 2vh, 1.3rem); font-weight:800; color:#1E3A8A;">💡 Çözüm Notu: ' + escapeHtml(String(q.explanation)) + '</div>'
+            : '';
+
+          stage.innerHTML =
+            '<div style="flex:1; min-height:0; overflow:auto; display:flex; flex-direction:column; gap:16px; background:linear-gradient(135deg, #F8FAFC 0%, #EFF6FF 100%); border-radius:18px; padding:22px 26px;">' +
+              '<div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px;">' +
+                '<div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">' +
+                  '<span style="background:#13294B; color:#FFF; padding:6px 14px; border-radius:999px; font-weight:900; font-size:0.95rem;">Soru #' + Number(q.originalIndex || (idx + 1)) + '</span>' +
+                  '<span style="background:#E0F2FE; color:#0369A1; padding:6px 14px; border-radius:999px; font-weight:900; font-size:0.95rem;">📚 ' + escapeHtml(String(q.categoryName || "Genel")) + '</span>' +
+                '</div>' +
+                '<div style="background:' + accBg + '; color:' + accColor + '; padding:7px 16px; border-radius:999px; font-weight:900; font-size:1rem;">' + accText + '</div>' +
+              '</div>' +
+              '<div style="background:#FFFFFF; border:2px solid #DBEAFE; border-radius:18px; padding:20px 24px; font-size:clamp(1.3rem, 3.1vh, 2.15rem); font-weight:900; color:#0F172A; line-height:1.38; box-shadow:0 6px 18px rgba(19,41,75,0.06);">' +
+                escapeHtml(String(q.prompt || "")) +
+              '</div>' +
+              optionsHtml +
+              explanationHtml +
+              '<div style="margin-top:auto; font-size:0.85rem; font-weight:800; color:#64748B; text-align:right;">🔒 KVKK Korumalı Görünüm — Bireysel öğrenci ismi gösterilmez</div>' +
+            '</div>';
+          return;
+        }
 
         if (castType === "SCREEN_MIRROR") {
           revokeActiveCastBlob();

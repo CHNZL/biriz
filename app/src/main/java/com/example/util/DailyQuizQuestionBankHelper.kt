@@ -1,12 +1,18 @@
 package com.example.util
 
 import android.content.Context
+import android.net.Uri
+import androidx.core.content.FileProvider
 import com.example.data.model.DailyQuestionType
 import com.example.data.model.DailyQuizOption
 import com.example.data.model.DailyQuizQuestion
 import com.example.data.model.StarCategory
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import java.util.UUID
 
@@ -22,6 +28,18 @@ object DailyQuizQuestionBankHelper {
     private const val PREFS_NAME = "biriz_teacher_question_bank_prefs"
     private const val KEY_BANK_ITEMS_JSON = "question_bank_items_v1"
     const val MAX_BANK_ITEMS = 400
+    const val EXPORT_SCHEMA_VERSION = 1
+    const val MAX_IMPORT_BYTES = 2 * 1024 * 1024 // 2 MB güvenlik sınırı
+
+    data class QuestionBankImportResult(
+        val totalParsed: Int,
+        val newlyAdded: Int,
+        val updatedExisting: Int,
+        val mergedList: List<QuestionBankItem>,
+        val errorMessage: String? = null
+    ) {
+        val isSuccess: Boolean get() = errorMessage == null && totalParsed > 0
+    }
 
     data class QuestionBankItem(
         val id: String,
@@ -371,5 +389,191 @@ object DailyQuizQuestionBankHelper {
         } catch (_: Exception) {
             emptyList()
         }
+    }
+
+    /**
+     * Saf Kotlin toplu içe aktarma birleştiricisi (JVM birim testleriyle doğrudan doğrulanabilir).
+     * Mevcut soruları silmez; aynı soru+ders+konu varsa günceller, yenilerini başa ekler.
+     */
+    fun mergeImportedItems(
+        existing: List<QuestionBankItem>,
+        imported: List<QuestionBankItem>
+    ): QuestionBankImportResult {
+        val validImported = imported.filter { it.question.prompt.trim().isNotBlank() }
+        if (validImported.isEmpty()) {
+            return QuestionBankImportResult(
+                totalParsed = 0,
+                newlyAdded = 0,
+                updatedExisting = 0,
+                mergedList = existing,
+                errorMessage = "Dosyada geçerli soru bulunamadı."
+            )
+        }
+        var current = existing
+        var newlyAdded = 0
+        var updatedExisting = 0
+        validImported.forEach { rawItem ->
+            val sanitizedPrompt = rawItem.question.prompt.trim().take(1_200)
+            val sanitizedExplanation = rawItem.question.explanation.trim().take(800)
+            val sanitizedCorrectText = rawItem.question.correctTextAnswer.trim().take(300)
+            val sanitizedOptions = rawItem.question.options.take(6).map { opt ->
+                opt.copy(text = opt.text.trim().take(400))
+            }
+            val cleanItem = rawItem.copy(
+                categoryId = StarCategory.findById(rawItem.categoryId).id,
+                topicTag = normalizeTopicTag(rawItem.topicTag),
+                question = rawItem.question.copy(
+                    prompt = sanitizedPrompt,
+                    explanation = sanitizedExplanation,
+                    correctTextAnswer = sanitizedCorrectText,
+                    options = sanitizedOptions,
+                    categoryId = StarCategory.findById(rawItem.categoryId).id,
+                    starReward = rawItem.question.starReward.coerceIn(1, 10)
+                )
+            )
+            val sizeBefore = current.size
+            val normPrompt = sanitizedPrompt.lowercase(Locale.forLanguageTag("tr"))
+            val hadMatch = current.any { item ->
+                item.id == cleanItem.id || (
+                    item.question.prompt.trim().lowercase(Locale.forLanguageTag("tr")) == normPrompt &&
+                        StarCategory.findById(item.categoryId).id == cleanItem.categoryId &&
+                        item.topicTag.equals(cleanItem.topicTag, ignoreCase = true)
+                    )
+            }
+            current = mergeOrUpsertItem(current, cleanItem)
+            if (hadMatch) {
+                updatedExisting++
+            } else if (current.size >= sizeBefore) {
+                newlyAdded++
+            }
+        }
+        return QuestionBankImportResult(
+            totalParsed = validImported.size,
+            newlyAdded = newlyAdded,
+            updatedExisting = updatedExisting,
+            mergedList = current,
+            errorMessage = null
+        )
+    }
+
+    /**
+     * Telefon değiştirme veya zümre paylaşımı için taşınabilir JSON yedek zarfı üretir.
+     */
+    fun buildExportEnvelopeJson(
+        items: List<QuestionBankItem>,
+        teacherLabel: String = "",
+        nowMs: Long = System.currentTimeMillis()
+    ): String {
+        val itemsArray = JSONArray(serializeBankJson(items))
+        val envelope = JSONObject().apply {
+            put("app", "Biriz")
+            put("type", "question_bank_backup")
+            put("schemaVersion", EXPORT_SCHEMA_VERSION)
+            put("exportedAt", nowMs)
+            if (teacherLabel.isNotBlank()) put("exportedBy", teacherLabel.trim().take(80))
+            put("questionCount", itemsArray.length())
+            put("items", itemsArray)
+        }
+        return envelope.toString(2)
+    }
+
+    /**
+     * Hem Biriz yedek zarfı ({ "items": [...] }) hem de düz dizi ([...]) JSON formatlarını güvenle ayrıştırır.
+     */
+    fun parseAndMergeImportedJson(
+        existing: List<QuestionBankItem>,
+        rawJson: String
+    ): QuestionBankImportResult {
+        val trimmed = rawJson.trim()
+        if (trimmed.isBlank()) {
+            return QuestionBankImportResult(0, 0, 0, existing, "Seçilen dosya boş görünüyor.")
+        }
+        if (trimmed.toByteArray(Charsets.UTF_8).size > MAX_IMPORT_BYTES) {
+            return QuestionBankImportResult(0, 0, 0, existing, "Dosya boyutu 2 MB sınırını aşıyor.")
+        }
+        val itemsJsonStr = try {
+            when {
+                trimmed.startsWith("{") -> {
+                    val obj = JSONObject(trimmed)
+                    val arr = obj.optJSONArray("items")
+                        ?: return QuestionBankImportResult(
+                            0, 0, 0, existing,
+                            "Geçerli bir Biriz Soru Bankası yedek dosyası değil."
+                        )
+                    arr.toString()
+                }
+                trimmed.startsWith("[") -> trimmed
+                else -> return QuestionBankImportResult(
+                    0, 0, 0, existing,
+                    "Dosya JSON biçiminde değil. Lütfen .json uzantılı bir yedek seçin."
+                )
+            }
+        } catch (_: Exception) {
+            return QuestionBankImportResult(0, 0, 0, existing, "JSON dosyası okunamadı veya bozuk.")
+        }
+
+        val parsed = parseBankJson(itemsJsonStr)
+        return mergeImportedItems(existing, parsed)
+    }
+
+    /**
+     * Kişisel Soru Bankasını depolama izni gerektirmeden FileProvider üzerinden paylaşılabilir JSON dosyasına yazar.
+     */
+    fun exportBankToShareableFile(
+        context: Context,
+        items: List<QuestionBankItem>,
+        teacherLabel: String = ""
+    ): Result<Pair<Uri, String>> {
+        if (items.isEmpty()) {
+            return Result.failure(IllegalStateException("Dışa aktarılacak kayıtlı soru bulunmuyor."))
+        }
+        return try {
+            val dateStamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.ROOT).format(Date())
+            val fileName = "Biriz_Soru_Bankasi_$dateStamp.json"
+            val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+            val outFile = File(exportDir, fileName)
+            val content = buildExportEnvelopeJson(items, teacherLabel)
+            outFile.writeText(content, Charsets.UTF_8)
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                outFile
+            )
+            Result.success(uri to fileName)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Android belge seçicisinden (SAF - sıfır depolama izni) gelen JSON yedeğini doğrular ve bankayla birleştirir.
+     */
+    fun importBankFromUri(context: Context, uri: Uri): QuestionBankImportResult {
+        val existing = loadBank(context)
+        val rawJson = try {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(8192)
+                var total = 0
+                while (true) {
+                    val read = input.read(buf)
+                    if (read <= 0) break
+                    total += read
+                    if (total > MAX_IMPORT_BYTES) {
+                        return QuestionBankImportResult(0, 0, 0, existing, "Dosya boyutu 2 MB sınırını aşıyor.")
+                    }
+                    out.write(buf, 0, read)
+                }
+                out.toString(Charsets.UTF_8.name())
+            } ?: return QuestionBankImportResult(0, 0, 0, existing, "Seçilen dosya açılamadı.")
+        } catch (e: Exception) {
+            return QuestionBankImportResult(0, 0, 0, existing, "Dosya okunamadı: ${e.message ?: "Bilinmeyen hata"}")
+        }
+
+        val result = parseAndMergeImportedJson(existing, rawJson)
+        if (result.isSuccess) {
+            persistBank(context, result.mergedList)
+        }
+        return result
     }
 }

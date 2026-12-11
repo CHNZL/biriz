@@ -840,6 +840,7 @@ private fun TeacherDailyReportSection(
 
     var expandedQuestionIds by remember(activeQuiz.id) { mutableStateOf<Set<String>>(emptySet()) }
     var showReminderConfirmDialog by remember(activeQuiz.id) { mutableStateOf(false) }
+    var showSmartBoardReviewDialog by remember(activeQuiz.id) { mutableStateOf(false) }
     val reminderPrefs = remember(context) {
         context.getSharedPreferences("biriz_quiz_reminder_prefs", android.content.Context.MODE_PRIVATE)
     }
@@ -854,6 +855,17 @@ private fun TeacherDailyReportSection(
         DailyQuizAnalyticsHelper.buildUnsolvedReminderPlan(
             quiz = activeQuiz,
             unsolvedStudents = report.unsolvedStudents
+        )
+    }
+
+    if (showSmartBoardReviewDialog) {
+        com.example.ui.components.DailyQuizSmartBoardReviewDialog(
+            classId = classId,
+            quiz = activeQuiz,
+            submissions = submissions,
+            totalStudents = students.size,
+            isDarkTheme = isDarkTheme,
+            onDismiss = { showSmartBoardReviewDialog = false }
         )
     }
 
@@ -1047,6 +1059,48 @@ private fun TeacherDailyReportSection(
                     isDarkTheme = isDarkTheme,
                     modifier = Modifier.weight(1f)
                 )
+            }
+        }
+
+        // Akıllı Tahtada Sınıfla Birlikte İnceleme (KVKK Korumalı, En Zor Sorular Önde)
+        item {
+            Surface(
+                onClick = { showSmartBoardReviewDialog = true },
+                shape = RoundedCornerShape(14.dp),
+                color = Color(0xFF0EA5E9).copy(alpha = if (isDarkTheme) 0.16f else 0.10f),
+                border = BorderStroke(1.dp, Color(0xFF0EA5E9).copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("daily_quiz_smartboard_review_button")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "🖥️ Sınıfla Birlikte İncele (Akıllı Tahta Modu)",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (isDarkTheme) Color(0xFF38BDF8) else Color(0xFF0369A1)
+                        )
+                        Text(
+                            text = "En çok zorlanılan soruları öne çıkarır • Öğrenci ismi göstermez",
+                            fontSize = 11.sp,
+                            color = textSecondary
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Başlat ›",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color(0xFF0EA5E9)
+                    )
+                }
             }
         }
 

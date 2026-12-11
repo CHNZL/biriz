@@ -2293,6 +2293,89 @@ object SmartBoardHelper {
         }
     }
 
+    fun getActiveSessionCode(): String? = activeSessionCode
+
+    /**
+     * Günün Soruları "Sınıfla Birlikte İnceleme" destesini öğrenci ismi olmadan (yalnızca sınıf
+     * doğruluk yüzdesi ve şık dağılımıyla) Akıllı Tahta'ya yansıtır.
+     */
+    suspend fun castQuizReviewToBoard(
+        context: Context,
+        classId: String,
+        sessionCode: String?,
+        deck: DailyQuizAnalyticsHelper.SmartBoardQuizReviewDeck,
+        activeIndex: Int = 0,
+        revealAnswer: Boolean = false
+    ): Result<String> {
+        return try {
+            val rawCode = sessionCode?.takeIf { it.isNotBlank() } ?: activeSessionCode ?: getSavedSessionCode(context).orEmpty()
+            val cleanCode = normalizeCode(rawCode)
+            if (cleanCode.length < 4 || activeSessionCode != cleanCode) {
+                return Result.failure(IllegalStateException("Önce Akıllı Tahta bağlantısı kurun."))
+            }
+            if (deck.questions.isEmpty()) {
+                return Result.failure(IllegalArgumentException("İncelenecek soru bulunamadı."))
+            }
+            val safeIdx = activeIndex.coerceIn(0, deck.questions.lastIndex)
+            val now = System.currentTimeMillis()
+
+            val questionMaps = deck.questions.map { q ->
+                mapOf(
+                    "originalIndex" to q.originalIndex,
+                    "categoryName" to q.categoryName,
+                    "prompt" to q.prompt,
+                    "questionType" to q.questionType,
+                    "options" to q.options.map { opt ->
+                        mapOf(
+                            "label" to opt.label,
+                            "text" to opt.text,
+                            "isCorrect" to opt.isCorrect,
+                            "pickPercent" to opt.pickPercent
+                        )
+                    },
+                    "correctTextAnswer" to q.correctTextAnswer,
+                    "explanation" to q.explanation,
+                    "attemptCount" to q.attemptCount,
+                    "correctCount" to q.correctCount,
+                    "wrongCount" to q.wrongCount,
+                    "accuracyPercent" to q.accuracyPercent,
+                    "needsReview" to q.needsReview
+                )
+            }
+
+            val reviewPayload = hashMapOf<String, Any?>(
+                "quizId" to deck.quizId,
+                "quizTitle" to deck.quizTitle,
+                "dateRangeLabel" to deck.dateRangeLabel,
+                "participantCount" to deck.participantCount,
+                "totalStudents" to deck.totalStudents,
+                "overallAccuracyPercent" to deck.overallAccuracyPercent,
+                "sortedHardestFirst" to deck.sortedHardestFirst,
+                "activeIndex" to safeIdx,
+                "revealAnswer" to revealAnswer,
+                "questions" to questionMaps
+            )
+
+            val castMap = hashMapOf<String, Any?>(
+                "active" to true,
+                "castId" to "quiz_review_${deck.quizId}",
+                "type" to "QUIZ_REVIEW",
+                "title" to "Günün Soruları İnceleme • ${deck.quizTitle}",
+                "quizReview" to reviewPayload,
+                "updatedAt" to now
+            )
+
+            val pubRes = publishBoardCastMap(context, classId, cleanCode, castMap)
+            if (pubRes is RestWriteResult.HttpError && pubRes.code == 429) {
+                return Result.failure(IllegalStateException("Firebase günlük ücretsiz yazma kotası doldu (HTTP 429)."))
+            }
+            Result.success(deck.quizTitle)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error casting quiz review to smart board", e)
+            Result.failure(e)
+        }
+    }
+
     /**
      * Tahtadaki dosya/URL/program/ekran yayınını durdurur ve tahtayı tekrar BİRİZ uygulama menülerine döndürür.
      */

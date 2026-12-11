@@ -7307,6 +7307,32 @@ class BirizViewModel(
         )
     }
 
+    fun executeAcademicYearTransition(
+        plan: com.example.util.AcademicYearTransitionHelper.TransitionPlan,
+        onFinished: (Boolean, String) -> Unit
+    ) {
+        val ctx = appContext
+        val currentRoom = _uiState.value.activeClassRoom
+        if (ctx == null || currentRoom == null) {
+            onFinished(false, "Aktif sınıf bulunamadı.")
+            return
+        }
+        viewModelScope.launch {
+            val result = com.example.util.AcademicYearTransitionHelper.executeTransition(
+                context = ctx,
+                classRoom = currentRoom,
+                plan = plan
+            )
+            if (result.success) {
+                _uiState.value = _uiState.value.copy(
+                    activeClassRoom = result.updatedClassRoom,
+                    announcements = if (plan.resetAnnouncements) emptyList() else _uiState.value.announcements
+                )
+            }
+            onFinished(result.success, result.message)
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
         scheduleListenerRegistration?.remove()

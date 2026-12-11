@@ -1253,6 +1253,9 @@ fun TeacherDailyQuizEditorScreen(
                 questionBankItems = DailyQuizQuestionBankHelper.deleteFromBank(context, itemId)
                 Toast.makeText(context, "Soru bankadan silindi.", Toast.LENGTH_SHORT).show()
             },
+            onBankUpdated = { updatedBank ->
+                questionBankItems = updatedBank
+            },
             onImportSelected = { selectedBankItems ->
                 val freshQuestions = selectedBankItems.map { DailyQuizQuestionBankHelper.toFreshQuizQuestion(it) }
                 questionBankItems = DailyQuizQuestionBankHelper.incrementUsageCounts(

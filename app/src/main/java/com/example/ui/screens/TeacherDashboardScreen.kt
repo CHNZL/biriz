@@ -268,6 +268,10 @@ fun TeacherDashboardScreen(
     onToggleTeacherParentDeferral: (Boolean) -> Unit = {},
     onUpdateTeacherParentDeferralWindow: (Int, Int, Int, Int) -> Unit = { _, _, _, _ -> },
     onSyncWebMigrationData: (String?) -> Unit = {},
+    onAcademicYearTransition: (
+        com.example.util.AcademicYearTransitionHelper.TransitionPlan,
+        (Boolean, String) -> Unit
+    ) -> Unit = { _, cb -> cb(false, "") },
     pendingLibraryRequestsCount: Int = 0
 ) {
     val context = LocalContext.current
@@ -1262,6 +1266,7 @@ fun TeacherDashboardScreen(
                         ProfileSettingsSubScreen(
                             classRoom = classRoom,
                             studentCount = students.size,
+                            students = students,
                             isDarkTheme = isDarkTheme,
                             notificationPreferences = notificationPreferences,
                             onToggleNotificationCategory = onToggleNotificationCategory,
@@ -1278,7 +1283,8 @@ fun TeacherDashboardScreen(
                             onBackToClassList = { onSelectSubPage(DashboardSubPage.SINIF_LISTESI) },
                             onCopyCode = copyCodeToClipboard,
                             onOpenUpdateDialog = onOpenUpdateDialog,
-                            onSyncWebMigrationData = onSyncWebMigrationData
+                            onSyncWebMigrationData = onSyncWebMigrationData,
+                            onAcademicYearTransition = onAcademicYearTransition
                         )
                     }
 

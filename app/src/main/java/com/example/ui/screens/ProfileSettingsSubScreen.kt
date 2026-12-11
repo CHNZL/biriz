@@ -85,6 +85,7 @@ import com.example.ui.theme.BirizTurquoise
 fun ProfileSettingsSubScreen(
     classRoom: ClassRoom,
     studentCount: Int,
+    students: List<com.example.data.model.Student> = emptyList(),
     isDarkTheme: Boolean,
     notificationPreferences: Map<String, Boolean> = NotificationPreferencesHelper.defaultPreferences(),
     onToggleNotificationCategory: (NotificationCategory, Boolean) -> Unit = { _, _ -> },
@@ -101,11 +102,16 @@ fun ProfileSettingsSubScreen(
     onBackToClassList: () -> Unit,
     onCopyCode: (String) -> Unit,
     onOpenUpdateDialog: (() -> Unit)? = null,
-    onSyncWebMigrationData: (String?) -> Unit = {}
+    onSyncWebMigrationData: (String?) -> Unit = {},
+    onAcademicYearTransition: (
+        com.example.util.AcademicYearTransitionHelper.TransitionPlan,
+        (Boolean, String) -> Unit
+    ) -> Unit = { _, cb -> cb(false, "") }
 ) {
     val context = LocalContext.current
     var showUpdateDialog by remember { mutableStateOf(false) }
     var showParentQrDialog by remember { mutableStateOf(false) }
+    var showAcademicYearWizard by remember { mutableStateOf(false) }
     val jsonPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri ->
@@ -236,6 +242,42 @@ fun ProfileSettingsSubScreen(
             ProfileDetailRow("İl / İlçe", "${classRoom.cityName} / ${classRoom.districtName}", isDark = isDarkTheme)
             ProfileDetailRow("Sınıf ve Şube", "${classRoom.gradeLevel}/${classRoom.section} Şubesi", isDark = isDarkTheme)
             ProfileDetailRow("Kayıtlı Öğrenci", "$studentCount Öğrenci", isDark = isDarkTheme)
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            val nextSuggestedGrade = com.example.util.AcademicYearTransitionHelper.suggestNextGradeLevel(classRoom.gradeLevel)
+            OutlinedButton(
+                onClick = { showAcademicYearWizard = true },
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, BirizTurquoise.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("btn_open_academic_year_wizard")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.School,
+                    contentDescription = null,
+                    tint = BirizTurquoise,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "🎓 Yeni Eğitim Yılına Geçiş (${classRoom.gradeLevel}/${classRoom.section} → $nextSuggestedGrade/${classRoom.section})",
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
+                )
+            }
+        }
+
+        if (showAcademicYearWizard) {
+            com.example.ui.components.AcademicYearTransitionWizardDialog(
+                classRoom = classRoom,
+                students = students,
+                isDarkTheme = isDarkTheme,
+                onDismiss = { showAcademicYearWizard = false },
+                onConfirmTransition = onAcademicYearTransition
+            )
         }
 
         // 2b. Bildirim Tercihleri (Kategori Bazlı Açma/Kapama) Bento Kartı

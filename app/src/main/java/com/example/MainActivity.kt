@@ -632,6 +632,9 @@ fun BirizApp(viewModel: BirizViewModel) {
                             onSyncWebMigrationData = { customJson ->
                                 viewModel.syncWebMigrationDataNow(customJson)
                             },
+                            onAcademicYearTransition = { plan, onFinished ->
+                                viewModel.executeAcademicYearTransition(plan, onFinished)
+                            },
                             pendingLibraryRequestsCount = uiState.pendingLibraryRequestsCount
                         )
                     } else {

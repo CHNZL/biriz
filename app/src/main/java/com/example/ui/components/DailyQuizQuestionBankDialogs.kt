@@ -1,5 +1,9 @@
 package com.example.ui.components
 
+import android.content.Intent
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -8,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,6 +30,8 @@ import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.LibraryBooks
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Search
@@ -35,6 +42,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -48,6 +56,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -185,13 +194,37 @@ fun QuestionBankPickerDialog(
     isDarkTheme: Boolean,
     onDismiss: () -> Unit,
     onDeleteItem: (String) -> Unit,
+    onBankUpdated: (List<DailyQuizQuestionBankHelper.QuestionBankItem>) -> Unit = {},
     onImportSelected: (List<DailyQuizQuestionBankHelper.QuestionBankItem>) -> Unit
 ) {
+    val context = LocalContext.current
     val surfaceBg = if (isDarkTheme) Color(0xFF0F172A) else Color.White
     val cardBg = if (isDarkTheme) Color(0xFF1E293B) else Color(0xFFF8FAFC)
     val borderCol = if (isDarkTheme) Color(0xFF334155) else Color(0xFFE2E8F0)
     val textPrimary = if (isDarkTheme) Color.White else Color(0xFF0F172A)
     val textSecondary = if (isDarkTheme) Color(0xFF94A3B8) else Color(0xFF64748B)
+
+    val importLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val res = DailyQuizQuestionBankHelper.importBankFromUri(context, uri)
+            if (res.isSuccess) {
+                onBankUpdated(res.mergedList)
+                val summaryMsg = buildString {
+                    append("📥 ${res.newlyAdded} yeni soru eklendi")
+                    if (res.updatedExisting > 0) append(", ${res.updatedExisting} mevcut soru güncellendi")
+                }
+                Toast.makeText(context, summaryMsg, Toast.LENGTH_LONG).show()
+            } else {
+                Toast.makeText(
+                    context,
+                    res.errorMessage ?: "Soru bankası içe aktarılamadı.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
 
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategoryId by remember { mutableStateOf<String?>(null) }
@@ -264,6 +297,96 @@ fun QuestionBankPickerDialog(
                     }
                     IconButton(onClick = onDismiss) {
                         Icon(Icons.Default.Close, contentDescription = "Kapat", tint = textSecondary)
+                    }
+                }
+
+                // Yedekleme & Zümre Paylaşım Çubuğu (Dışa Aktar / Dosyadan İçe Aktar)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            val exportItems = if (selectedIds.isNotEmpty()) {
+                                items.filter { it.id in selectedIds }
+                            } else {
+                                items
+                            }
+                            val res = DailyQuizQuestionBankHelper.exportBankToShareableFile(
+                                context = context,
+                                items = exportItems
+                            )
+                            res.onSuccess { (uri, fileName) ->
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "application/json"
+                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                    putExtra(Intent.EXTRA_SUBJECT, "Biriz Soru Bankası Yedeği ($fileName)")
+                                    putExtra(
+                                        Intent.EXTRA_TEXT,
+                                        "Biriz Kişisel Soru Bankası yedeği (${exportItems.size} soru). Biriz uygulamasında Soru Bankam → İçe Aktar adımıyla yükleyebilirsiniz."
+                                    )
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                context.startActivity(
+                                    Intent.createChooser(shareIntent, "Soru Bankasını Yedekle / Paylaş")
+                                )
+                            }.onFailure { err ->
+                                Toast.makeText(
+                                    context,
+                                    err.message ?: "Yedek dosyası oluşturulamadı.",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        },
+                        enabled = items.isNotEmpty(),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("question_bank_export_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.FileUpload,
+                            contentDescription = "Dışa Aktar",
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = if (selectedIds.isNotEmpty()) "Seçileni Paylaş (${selectedIds.size})" else "Yedekle / Paylaş",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            try {
+                                importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                            } catch (_: Exception) {
+                                Toast.makeText(context, "Dosya seçici açılamadı.", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("question_bank_import_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.FileDownload,
+                            contentDescription = "İçe Aktar",
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "Dosyadan İçe Aktar",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
 

@@ -273,6 +273,11 @@ fun CommunicationSubScreen(
 
     // Modal Durumları
     var isCreateOrEditDialogOpen by remember { mutableStateOf(false) }
+    var prefillAnnouncementTitle by remember { mutableStateOf("") }
+    var prefillAnnouncementContent by remember { mutableStateOf("") }
+    var weeklySummaryPreview by remember {
+        mutableStateOf<com.example.util.WeeklyClassroomSummaryHelper.WeeklyClassroomSummary?>(null)
+    }
     var isBulkMessageDialogOpen by remember { mutableStateOf(false) }
     var isBulkClearChatsDialogOpen by remember { mutableStateOf(false) }
     var editingAnnouncement by remember { mutableStateOf<Announcement?>(null) }
@@ -404,7 +409,16 @@ fun CommunicationSubScreen(
                         onLoadOlderAnnouncements = onLoadOlderAnnouncements,
                         onNewAnnouncementClick = {
                             editingAnnouncement = null
+                            prefillAnnouncementTitle = ""
+                            prefillAnnouncementContent = ""
                             isCreateOrEditDialogOpen = true
+                        },
+                        onWeeklySummaryClick = {
+                            weeklySummaryPreview = com.example.util.WeeklyClassroomSummaryHelper.buildFromLocalCaches(
+                                context = context,
+                                classRoom = classRoom,
+                                students = students
+                            )
                         },
                         onAnnouncementClick = { ann ->
                             selectedAnnouncementId = ann.id
@@ -438,12 +452,18 @@ fun CommunicationSubScreen(
             classRoom = classRoom,
             students = students,
             announcementToEdit = editingAnnouncement,
+            initialTitle = prefillAnnouncementTitle,
+            initialContent = prefillAnnouncementContent,
             isDarkTheme = isDarkTheme,
             fontOffset = fontOffset,
             onFontOffsetChange = { next ->
                 updateFontOffset(next)
             },
-            onDismiss = { isCreateOrEditDialogOpen = false },
+            onDismiss = {
+                isCreateOrEditDialogOpen = false
+                prefillAnnouncementTitle = ""
+                prefillAnnouncementContent = ""
+            },
             onSave = { targetType, targetStudentIds, targetStudentNames, title, content, poll ->
                 if (editingAnnouncement != null) {
                     onEditAnnouncement(
@@ -480,6 +500,53 @@ fun CommunicationSubScreen(
                     onSaveAnnouncement(newAnn)
                 }
                 isCreateOrEditDialogOpen = false
+                prefillAnnouncementTitle = ""
+                prefillAnnouncementContent = ""
+            }
+        )
+    }
+
+    // 1b. Tek Dokunuşla Haftalık Sınıf Özeti (Veli Bülteni) Önizleme & Yayınlama Modalı
+    weeklySummaryPreview?.let { summary ->
+        com.example.ui.components.WeeklyClassroomSummaryDialog(
+            summary = summary,
+            isDarkTheme = isDarkTheme,
+            onDismiss = { weeklySummaryPreview = null },
+            onEditBeforePublish = { draftTitle, draftBody ->
+                weeklySummaryPreview = null
+                editingAnnouncement = null
+                prefillAnnouncementTitle = draftTitle
+                prefillAnnouncementContent = draftBody
+                isCreateOrEditDialogOpen = true
+            },
+            onPublishImmediately = { draftTitle, draftBody ->
+                val allParentNames = AnnouncementIdentityHelper.formatExpectedRecipientsForAnnouncement(
+                    targetType = AnnouncementTargetType.ALL_CLASS,
+                    targetStudentIds = emptyList(),
+                    allStudents = students
+                )
+                val bulletinAnn = Announcement(
+                    id = UUID.randomUUID().toString(),
+                    classId = classRoom.id,
+                    title = draftTitle,
+                    content = draftBody,
+                    targetType = AnnouncementTargetType.ALL_CLASS,
+                    targetStudentIds = emptyList(),
+                    targetStudentNames = emptyList(),
+                    poll = null,
+                    createdAt = System.currentTimeMillis(),
+                    updatedAt = System.currentTimeMillis(),
+                    isEdited = false,
+                    deliveredToParentNames = allParentNames,
+                    readReceipts = emptyMap()
+                )
+                onSaveAnnouncement(bulletinAnn)
+                weeklySummaryPreview = null
+                android.widget.Toast.makeText(
+                    context,
+                    "✨ Haftalık sınıf özeti duyuru olarak yayınlandı!",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
             }
         )
     }
@@ -587,6 +654,7 @@ private fun AnnouncementsListView(
     isLoadingOlderAnnouncements: Boolean = false,
     onLoadOlderAnnouncements: () -> Unit = {},
     onNewAnnouncementClick: () -> Unit,
+    onWeeklySummaryClick: () -> Unit = {},
     onAnnouncementClick: (Announcement) -> Unit
 ) {
     var selectedFilter by remember { mutableStateOf("Tümü") } // Tümü, Tüm Sınıf, Özel, Anketli
@@ -615,47 +683,92 @@ private fun AnnouncementsListView(
                 glowColor = BirizAmber,
                 shape = RoundedCornerShape(18.dp)
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = "📢 Sınıf Duyuru Portalı",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (isDarkTheme) BirizDarkTextPrimary else BirizNavyPrimary
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = "📢 Sınıf Duyuru Portalı",
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = if (isDarkTheme) BirizDarkTextPrimary else BirizNavyPrimary
+                                text = "Detay, anket ve raporları açmak için duyuru satırına dokunun.",
+                                fontSize = 11.5.sp,
+                                color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
                             )
                         }
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "Detay, anket ve raporları açmak için duyuru satırına dokunun.",
-                            fontSize = 11.5.sp,
-                            color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
-                        )
+
+                        Spacer(modifier = Modifier.width(8.dp))
+
+                        Button(
+                            onClick = onNewAnnouncementClick,
+                            colors = ButtonDefaults.buttonColors(containerColor = BirizNavyPrimary),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.testTag("btn_create_announcement")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Yeni Duyuru", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        }
                     }
 
-                    Spacer(modifier = Modifier.width(8.dp))
-
-                    Button(
-                        onClick = onNewAnnouncementClick,
-                        colors = ButtonDefaults.buttonColors(containerColor = BirizNavyPrimary),
+                    // Tek Dokunuşla Haftalık Sınıf Özeti (Veli Bülteni) Çubuğu
+                    Surface(
+                        onClick = onWeeklySummaryClick,
                         shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        modifier = Modifier.testTag("btn_create_announcement")
+                        color = BirizTurquoise.copy(alpha = if (isDarkTheme) 0.16f else 0.10f),
+                        border = BorderStroke(1.dp, BirizTurquoise.copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("btn_weekly_summary_bulletin")
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Yeni Duyuru", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "✨ Tek Dokunuşla Haftalık Sınıf Özeti",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
+                                )
+                                Text(
+                                    text = "Kitap, Günün Soruları ve yıldız özetinden hazır Cuma bülteni oluştur",
+                                    fontSize = 10.5.sp,
+                                    color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Hazırla ›",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = BirizTurquoise
+                            )
+                        }
                     }
                 }
             }
@@ -1700,6 +1813,8 @@ private fun CreateOrEditAnnouncementDialog(
     classRoom: ClassRoom,
     students: List<Student>,
     announcementToEdit: Announcement?,
+    initialTitle: String = "",
+    initialContent: String = "",
     isDarkTheme: Boolean,
     fontOffset: Int,
     onFontOffsetChange: (Int) -> Unit,
@@ -1718,8 +1833,8 @@ private fun CreateOrEditAnnouncementDialog(
         }
     }
 
-    var title by remember { mutableStateOf(announcementToEdit?.title ?: "") }
-    var content by remember { mutableStateOf(announcementToEdit?.content ?: "") }
+    var title by remember { mutableStateOf(announcementToEdit?.title ?: initialTitle) }
+    var content by remember { mutableStateOf(announcementToEdit?.content ?: initialContent) }
 
     // Anket Alanları
     var isPollEnabled by remember { mutableStateOf(announcementToEdit?.poll != null) }

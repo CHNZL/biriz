@@ -8972,4 +8972,289 @@ class ExampleUnitTest {
     assertTrue(com.example.util.AppCrashDiagnosticsHelper.canUploadMoreToday("2026-12-11", 2, "2026-12-11"))
     assertFalse(com.example.util.AppCrashDiagnosticsHelper.canUploadMoreToday("2026-12-11", 3, "2026-12-11"))
   }
+
+  @Test
+  fun testWeeklyClassroomSummaryAggregationAndKvkkAnonymity() {
+    val cal = java.util.Calendar.getInstance().apply {
+      set(2026, java.util.Calendar.DECEMBER, 11, 15, 30, 0) // Friday
+      set(java.util.Calendar.MILLISECOND, 0)
+    }
+    val fridayMs = cal.timeInMillis
+    val weekStartMs = com.example.util.WeeklyClassroomSummaryHelper.computeWeekStartMs(fridayMs)
+    val inWeekMs = weekStartMs + 2L * 24L * 60L * 60L * 1000L // Wednesday
+    val lastWeekMs = weekStartMs - 3L * 24L * 60L * 60L * 1000L // Previous Friday
+
+    val classRoom = com.example.data.model.ClassRoom(
+      id = "cls_3a",
+      cityName = "Ankara",
+      districtName = "Çankaya",
+      schoolName = "Atatürk İlkokulu",
+      gradeLevel = 3,
+      section = "A",
+      teacherName = "Cihan Öğretmen"
+    )
+    val students = listOf(
+      com.example.data.model.Student(id = "s1", studentNumber = "1", fullName = "ÖZEL İSİM AYŞE", gender = "Kız"),
+      com.example.data.model.Student(id = "s2", studentNumber = "2", fullName = "ÖZEL İSİM MEHMET", gender = "Erkek")
+    )
+    val readings = listOf(
+      com.example.data.model.ReadingRecord(
+        id = "r1", bookId = "b1", bookName = "Küçük Prens", pageCount = 90,
+        studentId = "s1", studentName = "ÖZEL İSİM AYŞE", startDate = inWeekMs - 1000L, endDate = inWeekMs
+      ),
+      com.example.data.model.ReadingRecord(
+        id = "r2", bookId = "b2", bookName = "Pino", pageCount = 60,
+        studentId = "s2", studentName = "ÖZEL İSİM MEHMET", startDate = inWeekMs - 1000L, endDate = inWeekMs + 500L
+      ),
+      // Older week must be excluded
+      com.example.data.model.ReadingRecord(
+        id = "r_old", bookId = "b3", bookName = "Eski Kitap", pageCount = 300,
+        studentId = "s1", studentName = "ÖZEL İSİM AYŞE", startDate = lastWeekMs - 1000L, endDate = lastWeekMs
+      )
+    )
+    val quiz = com.example.data.model.DailyQuiz(
+      id = "q_week",
+      classId = "cls_3a",
+      publishDateKey = "2026-12-09",
+      title = "Çarşamba Görevi",
+      createdAt = inWeekMs
+    )
+    val subs = listOf(
+      com.example.data.model.DailyQuizSubmission(
+        id = "q_week_s1", classId = "cls_3a", quizId = "q_week", publishDateKey = "2026-12-09",
+        studentId = "s1", studentName = "ÖZEL İSİM AYŞE", studentNumber = "1",
+        totalQuestions = 4, correctCount = 4, wrongCount = 0, questionStarsEarned = 4, totalStarsEarned = 4,
+        completedAt = inWeekMs
+      ),
+      com.example.data.model.DailyQuizSubmission(
+        id = "q_week_s2", classId = "cls_3a", quizId = "q_week", publishDateKey = "2026-12-09",
+        studentId = "s2", studentName = "ÖZEL İSİM MEHMET", studentNumber = "2",
+        totalQuestions = 4, correctCount = 2, wrongCount = 2, questionStarsEarned = 2, totalStarsEarned = 2,
+        completedAt = inWeekMs + 1000L
+      )
+    )
+    val stars = listOf(
+      com.example.data.model.StarRewardRecord(
+        id = "st1", classId = "cls_3a", studentId = "s1", studentName = "ÖZEL İSİM AYŞE", studentNumber = "1",
+        categoryId = "matematik", categoryName = "Matematik", starCount = 10, note = "", timestamp = inWeekMs
+      ),
+      com.example.data.model.StarRewardRecord(
+        id = "st2", classId = "cls_3a", studentId = "s2", studentName = "ÖZEL İSİM MEHMET", studentNumber = "2",
+        categoryId = "sorumluluk", categoryName = "Sorumluluk", starCount = 6, note = "", timestamp = inWeekMs
+      ),
+      com.example.data.model.StarRewardRecord(
+        id = "st_old", classId = "cls_3a", studentId = "s1", studentName = "ÖZEL İSİM AYŞE", studentNumber = "1",
+        categoryId = "turkce", categoryName = "Türkçe", starCount = 99, note = "", timestamp = lastWeekMs
+      )
+    )
+
+    val summary = com.example.util.WeeklyClassroomSummaryHelper.buildWeeklySummary(
+      classRoom = classRoom,
+      students = students,
+      starRecords = stars,
+      readingRecords = readings,
+      dailyQuizzes = listOf(quiz),
+      dailyQuizSubmissions = subs,
+      nowMs = fridayMs
+    )
+
+    assertEquals(2, summary.weeklyBooksCompleted)
+    assertEquals(150, summary.weeklyPagesRead)
+    assertEquals(100, summary.weeklyQuizParticipationPercent)
+    assertEquals(75, summary.weeklyQuizAccuracyPercent)
+    assertEquals(16, summary.weeklyStarsTotal)
+    assertEquals("matematik", summary.topStarCategories.first().categoryId)
+    assertTrue(summary.suggestedTitle.contains("3/A"))
+    assertTrue(summary.suggestedBody.contains("2 kitap"))
+    assertTrue(summary.suggestedBody.contains("150 sayfa"))
+    // KVKK check: individual student names MUST NEVER appear in weekly class bulletin
+    assertFalse(summary.suggestedTitle.contains("AYŞE"))
+    assertFalse(summary.suggestedBody.contains("AYŞE"))
+    assertFalse(summary.suggestedBody.contains("MEHMET"))
+  }
+
+  @Test
+  fun testSmartBoardQuizReviewDeckHardestFirstAndKvkkAnonymity() {
+    val qEasy = com.example.data.model.DailyQuizQuestion(
+      id = "q_easy",
+      type = com.example.data.model.DailyQuestionType.MULTIPLE_CHOICE,
+      prompt = "2 + 2 kaçtır?",
+      options = listOf(
+        com.example.data.model.DailyQuizOption(id = "e1", text = "4"),
+        com.example.data.model.DailyQuizOption(id = "e2", text = "5")
+      ),
+      correctOptionId = "e1",
+      categoryId = "matematik"
+    )
+    val qHard = com.example.data.model.DailyQuizQuestion(
+      id = "q_hard",
+      type = com.example.data.model.DailyQuestionType.MULTIPLE_CHOICE,
+      prompt = "3/4 ile 1/4 toplamı nedir?",
+      options = listOf(
+        com.example.data.model.DailyQuizOption(id = "h1", text = "1"),
+        com.example.data.model.DailyQuizOption(id = "h2", text = "4/8")
+      ),
+      correctOptionId = "h1",
+      explanation = "Paydalar eşitken paylar toplanır: 4/4 = 1.",
+      categoryId = "matematik"
+    )
+    val quiz = com.example.data.model.DailyQuiz(
+      id = "qz_sb",
+      classId = "cls_3a",
+      publishDateKey = "2026-12-10",
+      title = "Kesirler Tekrarı",
+      questions = listOf(qEasy, qHard)
+    )
+    val subs = listOf(
+      com.example.data.model.DailyQuizSubmission(
+        id = "s1", classId = "cls_3a", quizId = "qz_sb", publishDateKey = "2026-12-10",
+        studentId = "st_1", studentName = "GİZLİ ÖĞRENCİ ALİ", studentNumber = "1",
+        answers = listOf(
+          com.example.data.model.DailyQuestionAnswerRecord(questionId = "q_easy", categoryId = "matematik", selectedOptionId = "e1", isCorrect = true, earnedStars = 1),
+          com.example.data.model.DailyQuestionAnswerRecord(questionId = "q_hard", categoryId = "matematik", selectedOptionId = "h2", isCorrect = false, earnedStars = 0)
+        ),
+        totalQuestions = 2, correctCount = 1, wrongCount = 1, completedAt = 1000L
+      ),
+      com.example.data.model.DailyQuizSubmission(
+        id = "s2", classId = "cls_3a", quizId = "qz_sb", publishDateKey = "2026-12-10",
+        studentId = "st_2", studentName = "GİZLİ ÖĞRENCİ VELİ", studentNumber = "2",
+        answers = listOf(
+          com.example.data.model.DailyQuestionAnswerRecord(questionId = "q_easy", categoryId = "matematik", selectedOptionId = "e1", isCorrect = true, earnedStars = 1),
+          com.example.data.model.DailyQuestionAnswerRecord(questionId = "q_hard", categoryId = "matematik", selectedOptionId = "h2", isCorrect = false, earnedStars = 0)
+        ),
+        totalQuestions = 2, correctCount = 1, wrongCount = 1, completedAt = 2000L
+      )
+    )
+
+    val hardestDeck = com.example.util.DailyQuizAnalyticsHelper.buildSmartBoardQuizReviewDeck(
+      quiz = quiz,
+      submissions = subs,
+      totalStudents = 10,
+      hardestFirst = true
+    )
+    assertEquals(2, hardestDeck.participantCount)
+    assertEquals(50, hardestDeck.overallAccuracyPercent)
+    assertEquals(2, hardestDeck.questions.size)
+    // Hardest question (0% accuracy) MUST come first
+    assertEquals(2, hardestDeck.questions[0].originalIndex)
+    assertEquals(0, hardestDeck.questions[0].accuracyPercent)
+    assertTrue(hardestDeck.questions[0].needsReview)
+    assertEquals(100, hardestDeck.questions[0].options.first { it.label == "B" }.pickPercent)
+    // Easy question (100% accuracy) comes second
+    assertEquals(1, hardestDeck.questions[1].originalIndex)
+    assertEquals(100, hardestDeck.questions[1].accuracyPercent)
+
+    // Original order mode keeps originalIndex 1 before 2
+    val sequentialDeck = com.example.util.DailyQuizAnalyticsHelper.buildSmartBoardQuizReviewDeck(
+      quiz = quiz,
+      submissions = subs,
+      totalStudents = 10,
+      hardestFirst = false
+    )
+    assertEquals(1, sequentialDeck.questions[0].originalIndex)
+    assertEquals(2, sequentialDeck.questions[1].originalIndex)
+  }
+
+  @Test
+  fun testQuestionBankMergeImportedItemsSanitizationAndDedup() {
+    val existingItem = com.example.util.DailyQuizQuestionBankHelper.QuestionBankItem(
+      id = "qb_existing",
+      categoryId = "matematik",
+      topicTag = "Kesirler",
+      question = com.example.data.model.DailyQuizQuestion(
+        id = "q1",
+        type = com.example.data.model.DailyQuestionType.SHORT_ANSWER,
+        prompt = "Yarım hangi kesirle gösterilir?",
+        correctTextAnswer = "1/2",
+        categoryId = "matematik",
+        starReward = 2
+      ),
+      createdAt = 100L,
+      usageCount = 4
+    )
+    val importedDup = existingItem.copy(
+      id = "qb_import_dup",
+      question = existingItem.question.copy(starReward = 99),
+      createdAt = 200L,
+      usageCount = 0
+    )
+    val importedNew = com.example.util.DailyQuizQuestionBankHelper.QuestionBankItem(
+      id = "qb_import_new",
+      categoryId = "turkce",
+      topicTag = "Eş Anlam",
+      question = com.example.data.model.DailyQuizQuestion(
+        id = "q2",
+        type = com.example.data.model.DailyQuestionType.SHORT_ANSWER,
+        prompt = "Al kelimesinin eş anlamlısı nedir?",
+        correctTextAnswer = "Kırmızı",
+        categoryId = "turkce",
+        starReward = 0
+      ),
+      createdAt = 300L
+    )
+    val importedBlank = importedNew.copy(
+      id = "qb_blank",
+      question = importedNew.question.copy(prompt = "   ")
+    )
+
+    val result = com.example.util.DailyQuizQuestionBankHelper.mergeImportedItems(
+      existing = listOf(existingItem),
+      imported = listOf(importedDup, importedNew, importedBlank)
+    )
+
+    assertTrue(result.isSuccess)
+    assertEquals(2, result.totalParsed)
+    assertEquals(1, result.newlyAdded)
+    assertEquals(1, result.updatedExisting)
+    assertEquals(2, result.mergedList.size)
+    // Clamped rewards (99 -> 10, 0 -> 1) and preserved usageCount on duplicate
+    val updatedExisting = result.mergedList.first { it.id == "qb_existing" }
+    assertEquals(10, updatedExisting.question.starReward)
+    assertEquals(4, updatedExisting.usageCount)
+    val addedNew = result.mergedList.first { it.id == "qb_import_new" }
+    assertEquals(1, addedNew.question.starReward)
+  }
+
+  @Test
+  fun testAcademicYearTransitionGradeSuggestionAndPlanSafety() {
+    val helper = com.example.util.AcademicYearTransitionHelper
+    assertEquals(2, helper.suggestNextGradeLevel(1))
+    assertEquals(4, helper.suggestNextGradeLevel(3))
+    assertEquals(1, helper.suggestNextGradeLevel(4))
+    assertEquals(5, helper.suggestNextGradeLevel(8))
+    assertEquals("B", helper.normalizeSection(" b! "))
+
+    val classRoom = com.example.data.model.ClassRoom(
+      id = "cls_3a",
+      cityName = "İzmir",
+      districtName = "Bornova",
+      schoolName = "Cumhuriyet İlkokulu",
+      gradeLevel = 3,
+      section = "A",
+      teacherName = "Cihan Öğretmen"
+    )
+    val students = listOf(
+      com.example.data.model.Student(id = "s1", studentNumber = "1", fullName = "Ali", gender = "Erkek", parentEmail = "ali.veli@example.com"),
+      com.example.data.model.Student(id = "s2", studentNumber = "2", fullName = "Ayşe", gender = "Kız")
+    )
+
+    val plan = helper.buildTransitionPlan(
+      classRoom = classRoom,
+      students = students,
+      targetGradeLevel = 4,
+      targetSection = "a",
+      resetStars = true,
+      resetReadingHistory = true,
+      resetDailyQuizzes = true,
+      resetAnnouncements = false
+    )
+
+    assertTrue(plan.isValid)
+    assertEquals("3/A", plan.currentLabel)
+    assertEquals("4/A", plan.targetLabel)
+    assertEquals(2, plan.studentCount)
+    assertEquals(1, plan.linkedParentCount)
+    assertEquals(4, plan.preservedSummaryItems().size)
+    assertEquals(3, plan.resetSummaryItems().size)
+  }
 }
