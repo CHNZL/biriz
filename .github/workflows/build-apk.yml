@@ -19,6 +19,11 @@ on:
         description: 'İsteğe bağlı sürüm notları (Her satır: Başlık: Açıklama)'
         required: false
         default: ''
+      mandatory_update:
+        description: 'Zorunlu Güncelleme (Eski cihazlar devam etmeden önce günceller)'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -144,7 +149,8 @@ jobs:
               --apk-url "https://github.com/${REPO}/releases/download/v${VERSION_NAME}/Biriz.apk" \
               --output-dir "release-output" \
               --notes-file "release-notes.md" \
-              --manual-notes "${{ github.event.inputs.release_notes }}"
+              --manual-notes "${{ github.event.inputs.release_notes }}" \
+              --mandatory "${{ github.event.inputs.mandatory_update }}"
             cat release-output/version.json
           else
             cp "${APK_SRC}" "release-output/Biriz-TEST-v${VERSION_NAME}.apk"

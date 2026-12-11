@@ -141,7 +141,9 @@ fun AppUpdateDialog(
         }
         AppUpdateNotificationHelper.cancelUpdateNotification(context)
         AppUpdateDownloadController.startDownload(context, info)
-        onDismiss()
+        if (!info.isMandatoryUpdate()) {
+            onDismiss()
+        }
     }
 
     fun runCheck() {
@@ -432,7 +434,9 @@ fun AppUpdateDialog(
                                     }
                                     if (mandatoryHere) {
                                         Text(
-                                            text = "Sorunsuz kullanım ve güncel iyileştirmeler için devam etmeden önce bu güncellemeyi kurmanız gerekiyor.",
+                                            text = info.mandatoryReason.ifBlank {
+                                                "Sorunsuz kullanım ve güncel iyileştirmeler için devam etmeden önce bu güncellemeyi kurmanız gerekiyor."
+                                            },
                                             fontSize = 11.5.sp,
                                             lineHeight = 15.sp,
                                             color = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFF92400E)
@@ -577,15 +581,17 @@ fun AppUpdateDialog(
                                 ) {
                                     Text("İptal Et", fontSize = 12.sp, color = BirizError, fontWeight = FontWeight.SemiBold)
                                 }
-                                Button(
-                                    onClick = onDismiss,
-                                    modifier = Modifier
-                                        .weight(1.3f)
-                                        .testTag("close_update_dialog_button"),
-                                    shape = RoundedCornerShape(10.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = BirizNavyPrimary)
-                                ) {
-                                    Text("Pencereyi Kapat", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                if (!isMandatoryUpdate) {
+                                    Button(
+                                        onClick = onDismiss,
+                                        modifier = Modifier
+                                            .weight(1.3f)
+                                            .testTag("close_update_dialog_button"),
+                                        shape = RoundedCornerShape(10.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = BirizNavyPrimary)
+                                    ) {
+                                        Text("Pencereyi Kapat", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
                                 }
                             }
                         }

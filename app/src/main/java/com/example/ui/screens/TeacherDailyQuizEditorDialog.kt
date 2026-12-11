@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.LibraryBooks
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Save
@@ -72,12 +74,15 @@ import com.example.data.model.StarCategory
 import com.example.ui.components.DailyQuizDatePickerCard
 import com.example.ui.components.DailyQuizExcelActionDialog
 import com.example.ui.components.DailyQuizExcelPreviewDialog
+import com.example.ui.components.QuestionBankPickerDialog
 import com.example.ui.components.QuizAudioPlayerChip
 import com.example.ui.components.QuizMediaPickerActionBar
 import com.example.ui.components.QuizPhotoAttachmentView
+import com.example.ui.components.SaveToQuestionBankDialog
 import com.example.util.DailyQuizAiParser
 import com.example.util.DailyQuizAnalyticsHelper
 import com.example.util.DailyQuizExcelHelper
+import com.example.util.DailyQuizQuestionBankHelper
 import com.example.util.DailyQuizScannerViewModel
 import com.example.util.QuizMediaHelper
 import com.example.util.QuizScanUiState
@@ -144,7 +149,7 @@ fun TeacherDailyQuizEditorScreen(
         mutableStateOf(initialQuiz?.publishDateKey ?: DailyQuizAnalyticsHelper.todayDateKey())
     }
     var endDateKey by remember(initialQuiz?.id) {
-        mutableStateOf(initialQuiz?.effectiveEndDateKey ?: publishDateKey)
+        mutableStateOf(initialQuiz?.effectiveEndDateKey ?: DailyQuiz.UNLIMITED_END_DATE_KEY)
     }
     var defaultCategoryId by remember(initialQuiz?.id) {
         mutableStateOf(initialQuiz?.defaultCategoryId ?: "matematik")
@@ -194,6 +199,13 @@ fun TeacherDailyQuizEditorScreen(
     var recordingSeconds by remember { mutableIntStateOf(0) }
     var categoryPickerMode by remember { mutableStateOf<String?>(null) }
     var validationError by remember { mutableStateOf<String?>(null) }
+
+    // Kişisel Soru Bankası durumları (cihaz içi, 0 bulut kotası)
+    var questionBankItems by remember {
+        mutableStateOf(DailyQuizQuestionBankHelper.loadBank(context))
+    }
+    var showQuestionBankPicker by remember { mutableStateOf(false) }
+    var questionToSaveInBank by remember { mutableStateOf<DailyQuizQuestion?>(null) }
 
     // Sayfa sayısı = 1 (Ayarlar) + questions.size + 1 (Yeni Soru Ekle Kartı)
     val totalPages = questions.size + 2
@@ -731,7 +743,7 @@ fun TeacherDailyQuizEditorScreen(
                         existingSubmissionCount = existingSubmissionCount,
                         onDateSelected = { pickedStart ->
                             publishDateKey = pickedStart
-                            if (endDateKey < pickedStart) {
+                            if (!DailyQuizAnalyticsHelper.isUnlimitedEndDateKey(endDateKey) && endDateKey < pickedStart) {
                                 endDateKey = pickedStart
                             }
                         },
@@ -762,10 +774,15 @@ fun TeacherDailyQuizEditorScreen(
                         shuffleOptions = shuffleOptions,
                         onShuffleChange = { shuffleOptions = it },
                         isDarkTheme = isDarkTheme,
+                        questionBankCount = questionBankItems.size,
                         onOpenAiScanner = { openScanDialogFor(null) },
                         onOpenExcelImport = {
                             excelErrorMessage = null
                             showExcelActionDialog = true
+                        },
+                        onOpenQuestionBank = {
+                            questionBankItems = DailyQuizQuestionBankHelper.loadBank(context)
+                            showQuestionBankPicker = true
                         },
                         onContinueToQuestions = {
                             coroutineScope.launch { pagerState.animateScrollToPage(1) }
@@ -798,6 +815,14 @@ fun TeacherDailyQuizEditorScreen(
                         },
                         onPickCategory = { categoryPickerMode = "Q:${question.id}" },
                         onScanThisQuestion = { openScanDialogFor(question.id) },
+                        onSaveToQuestionBank = {
+                            if (question.prompt.isBlank() && question.imageMediaId == null && question.audioMediaId == null) {
+                                Toast.makeText(context, "Bankaya kaydetmek için önce soru metnini yazın.", Toast.LENGTH_SHORT).show()
+                            } else {
+                                questionBankItems = DailyQuizQuestionBankHelper.loadBank(context)
+                                questionToSaveInBank = question
+                            }
+                        },
                         onPickGallery = { optId -> launchGalleryFor(MediaAttachTarget(question.id, optId)) },
                         onTakeCamera = { optId -> launchCameraFor(MediaAttachTarget(question.id, optId)) },
                         onToggleRecord = { optId -> toggleRecordAudioFor(MediaAttachTarget(question.id, optId)) }
@@ -811,12 +836,17 @@ fun TeacherDailyQuizEditorScreen(
                         maxStars = maxStars,
                         publishDateKey = publishDateKey,
                         endDateKey = endDateKey,
+                        questionBankCount = questionBankItems.size,
                         isDarkTheme = isDarkTheme,
                         onAddEmptyQuestion = { addEmptyQuestionAndScroll() },
                         onOpenAiScanner = { openScanDialogFor(null) },
                         onOpenExcelImport = {
                             excelErrorMessage = null
                             showExcelActionDialog = true
+                        },
+                        onOpenQuestionBank = {
+                            questionBankItems = DailyQuizQuestionBankHelper.loadBank(context)
+                            showQuestionBankPicker = true
                         },
                         onSaveQuiz = { validateAndSave() }
                     )
@@ -1185,6 +1215,78 @@ fun TeacherDailyQuizEditorScreen(
             }
         )
     }
+
+    // --- KİŞİSEL SORU BANKASINA KAYDETME DİYALOĞU ---
+    val saveCandidate = questionToSaveInBank
+    if (saveCandidate != null) {
+        val existingTopicsForCat = remember(questionBankItems, saveCandidate.categoryId) {
+            DailyQuizQuestionBankHelper.collectDistinctTopics(questionBankItems, saveCandidate.categoryId)
+        }
+        SaveToQuestionBankDialog(
+            question = saveCandidate,
+            existingTopics = existingTopicsForCat,
+            isDarkTheme = isDarkTheme,
+            onDismiss = { questionToSaveInBank = null },
+            onConfirmSave = { topicTag ->
+                questionBankItems = DailyQuizQuestionBankHelper.saveQuestionToBank(
+                    context = context,
+                    question = saveCandidate,
+                    topicTag = topicTag
+                )
+                questionToSaveInBank = null
+                Toast.makeText(
+                    context,
+                    "📚 Soru \"#$topicTag\" etiketiyle kişisel bankaya kaydedildi.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        )
+    }
+
+    // --- KİŞİSEL SORU BANKASINDAN SEÇİP EKLEME DİYALOĞU ---
+    if (showQuestionBankPicker) {
+        QuestionBankPickerDialog(
+            items = questionBankItems,
+            isDarkTheme = isDarkTheme,
+            onDismiss = { showQuestionBankPicker = false },
+            onDeleteItem = { itemId ->
+                questionBankItems = DailyQuizQuestionBankHelper.deleteFromBank(context, itemId)
+                Toast.makeText(context, "Soru bankadan silindi.", Toast.LENGTH_SHORT).show()
+            },
+            onImportSelected = { selectedBankItems ->
+                val freshQuestions = selectedBankItems.map { DailyQuizQuestionBankHelper.toFreshQuizQuestion(it) }
+                questionBankItems = DailyQuizQuestionBankHelper.incrementUsageCounts(
+                    context,
+                    selectedBankItems.map { it.id }
+                )
+                val isSingleEmptyBlank = questions.size == 1 &&
+                    questions.first().prompt.isBlank() &&
+                    questions.first().imageMediaId == null &&
+                    questions.first().audioMediaId == null &&
+                    questions.first().options.all { it.text.isBlank() }
+
+                val jumpToPage = if (isSingleEmptyBlank) {
+                    questions = freshQuestions
+                    1
+                } else {
+                    val startIndex = questions.size
+                    questions = questions + freshQuestions
+                    startIndex + 1
+                }
+                validationError = null
+                showQuestionBankPicker = false
+                Toast.makeText(
+                    context,
+                    "📚 ${freshQuestions.size} soru bankadan pakete eklendi!",
+                    Toast.LENGTH_SHORT
+                ).show()
+                coroutineScope.launch {
+                    delay(50L)
+                    pagerState.animateScrollToPage(jumpToPage.coerceAtMost(questions.size))
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -1271,8 +1373,10 @@ private fun SettingsDeckCard(
     shuffleOptions: Boolean,
     onShuffleChange: (Boolean) -> Unit,
     isDarkTheme: Boolean,
+    questionBankCount: Int = 0,
     onOpenAiScanner: () -> Unit,
     onOpenExcelImport: () -> Unit,
+    onOpenQuestionBank: () -> Unit = {},
     onContinueToQuestions: () -> Unit
 ) {
     val cardBg = if (isDarkTheme) Color(0xFF1E293B) else Color.White
@@ -1530,6 +1634,29 @@ private fun SettingsDeckCard(
                 Switch(checked = shuffleOptions, onCheckedChange = onShuffleChange)
             }
 
+            OutlinedButton(
+                onClick = onOpenQuestionBank,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.2.dp, Color(0xFF0EA5E9).copy(alpha = 0.6f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 46.dp)
+                    .testTag("settings_open_question_bank_button")
+            ) {
+                Icon(Icons.Default.LibraryBooks, contentDescription = null, tint = Color(0xFF0EA5E9), modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = if (questionBankCount > 0) {
+                        "Kişisel Soru Bankamdan Ekle ($questionBankCount)"
+                    } else {
+                        "Kişisel Soru Bankam"
+                    },
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF0EA5E9)
+                )
+            }
+
             Spacer(Modifier.height(4.dp))
             Button(
                 onClick = onContinueToQuestions,
@@ -1565,6 +1692,7 @@ private fun QuestionDeckCard(
     onDeleteQuestion: () -> Unit,
     onPickCategory: () -> Unit,
     onScanThisQuestion: () -> Unit,
+    onSaveToQuestionBank: () -> Unit = {},
     onPickGallery: (optionId: String?) -> Unit,
     onTakeCamera: (optionId: String?) -> Unit,
     onToggleRecord: (optionId: String?) -> Unit
@@ -1625,6 +1753,19 @@ private fun QuestionDeckCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    IconButton(
+                        onClick = onSaveToQuestionBank,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .testTag("question_card_save_to_bank_$questionNumber")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.BookmarkAdd,
+                            contentDescription = "Soru bankasına kaydet",
+                            tint = Color(0xFF0EA5E9),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                     FilledTonalButton(
                         onClick = onScanThisQuestion,
                         shape = RoundedCornerShape(10.dp),
@@ -1639,7 +1780,7 @@ private fun QuestionDeckCard(
                     ) {
                         Icon(Icons.Default.DocumentScanner, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Fotoğraftan Tara", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                        Text("Tara", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                     }
                     if (canDelete) {
                         IconButton(
@@ -2007,10 +2148,12 @@ private fun AddOrScanFinalDeckCard(
     maxStars: Int,
     publishDateKey: String,
     endDateKey: String,
+    questionBankCount: Int = 0,
     isDarkTheme: Boolean,
     onAddEmptyQuestion: () -> Unit,
     onOpenAiScanner: () -> Unit,
     onOpenExcelImport: () -> Unit,
+    onOpenQuestionBank: () -> Unit = {},
     onSaveQuiz: () -> Unit
 ) {
     val cardBg = if (isDarkTheme) Color(0xFF1E293B) else Color.White
@@ -2120,6 +2263,48 @@ private fun AddOrScanFinalDeckCard(
                         )
                         Text(
                             text = "Şablonu indirip üç soru türünde toplu soru yükleyin",
+                            fontSize = 12.sp,
+                            color = Color.White.copy(alpha = 0.92f)
+                        )
+                    }
+                }
+            }
+
+            // 1c) Kişisel Soru Bankasından Ekle
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = Color.Transparent,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Brush.horizontalGradient(listOf(Color(0xFF0284C7), Color(0xFF0EA5E9))))
+                    .clickable(onClick = onOpenQuestionBank)
+                    .testTag("final_card_question_bank_button")
+            ) {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.LibraryBooks,
+                        contentDescription = "Kişisel soru bankasından ekle",
+                        tint = Color.White,
+                        modifier = Modifier.size(28.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (questionBankCount > 0) {
+                                "Kişisel Soru Bankasından Ekle ($questionBankCount)"
+                            } else {
+                                "Kişisel Soru Bankam"
+                            },
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White
+                        )
+                        Text(
+                            text = "Daha önce konu etiketiyle sakladığınız soruları tek dokunuşla ekleyin",
                             fontSize = 12.sp,
                             color = Color.White.copy(alpha = 0.92f)
                         )

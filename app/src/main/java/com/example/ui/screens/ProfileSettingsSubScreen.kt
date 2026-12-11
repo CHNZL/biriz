@@ -60,6 +60,7 @@ import com.example.ui.components.BentoCard
 import com.example.ui.components.NotificationPreferencesSection
 import com.example.ui.components.ParentDownloadQrDialog
 import com.example.data.repository.StarRewardPersistenceHelper
+import com.example.util.AppCrashDiagnosticsHelper
 import com.example.util.AppUpdateManager
 import com.example.util.LibraryPersistenceHelper
 import com.example.util.NotificationCategory
@@ -540,6 +541,85 @@ fun ProfileSettingsSubScreen(
                         fontSize = 13.sp,
                         color = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
                     )
+                }
+            }
+        }
+
+        // 3b. Otomatik Hata & Kararlılık İzleme Kartı
+        var crashHistory by remember {
+            mutableStateOf(AppCrashDiagnosticsHelper.loadRecentCrashHistory(context))
+        }
+        BentoCard(
+            isDark = isDarkTheme,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("crash_diagnostics_card")
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.Security,
+                    contentDescription = "Hata ve Kararlılık İzleme",
+                    tint = if (crashHistory.isEmpty()) BirizSuccess else BirizAmber,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Otomatik Hata & Kararlılık İzleme",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    color = if (isDarkTheme) BirizDarkTextPrimary else BirizNavyPrimary
+                )
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Text(
+                text = if (crashHistory.isEmpty()) {
+                    "Aktif ve sorunsuz: Bu cihazda kayıtlı çökme bulunmuyor. Beklenmedik bir hata yaşanırsa kişisel veri içermeden otomatik kaydedilir."
+                } else {
+                    "Bu cihazda ${crashHistory.size} hata/çökme kaydı yakalandı. Son olay: ${crashHistory.first().exceptionType} (${crashHistory.first().lastScreen})."
+                },
+                fontSize = 12.sp,
+                color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary,
+                lineHeight = 17.sp
+            )
+
+            if (crashHistory.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            val summary = AppCrashDiagnosticsHelper.formatCrashSummaryForSharing(crashHistory)
+                            onCopyCode(summary)
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1.2f)
+                            .testTag("copy_crash_diagnostics_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ContentCopy,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Raporu Kopyala", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            AppCrashDiagnosticsHelper.clearCrashHistory(context)
+                            crashHistory = emptyList()
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(0.8f)
+                            .testTag("clear_crash_diagnostics_button")
+                    ) {
+                        Text("Temizle", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }

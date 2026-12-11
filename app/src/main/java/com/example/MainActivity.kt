@@ -90,6 +90,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import com.example.ui.viewmodel.BirizViewModel
 import com.example.ui.viewmodel.BirizViewModelFactory
 import com.example.ui.viewmodel.ScreenState
+import com.example.util.AppCrashDiagnosticsHelper
 import com.example.util.AppUpdateDownloadController
 import com.example.util.AppUpdateManager
 import com.example.util.AppUpdateNotificationHelper
@@ -111,6 +112,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         enableEdgeToEdge()
+
+        // Hafif otomatik çökme/hata izleyiciyi kur ve varsa önceki oturumun bekleyen raporunu arka planda ilet
+        AppCrashDiagnosticsHelper.install(applicationContext)
+        AppCrashDiagnosticsHelper.flushPendingCrashesAsync(applicationContext)
 
         // Android 8.0+ bildirim kanallarını açılışta garantiye al
         AppUpdateNotificationHelper.createNotificationChannel(applicationContext)
@@ -259,10 +264,21 @@ fun BirizApp(viewModel: BirizViewModel) {
     val context = LocalContext.current
     var isFullscreenQuizFocus by remember { mutableStateOf(false) }
 
-    LaunchedEffect(uiState.currentScreen) {
+    LaunchedEffect(uiState.currentScreen, uiState.currentSubPage) {
         if (uiState.currentScreen != ScreenState.PARENT_PORTAL) {
             isFullscreenQuizFocus = false
         }
+        val roleTag = when (uiState.currentScreen) {
+            ScreenState.TEACHER_DASHBOARD, ScreenState.SETUP_SUCCESS -> "teacher"
+            ScreenState.PARENT_PORTAL -> "parent"
+            else -> "guest"
+        }
+        val screenTag = if (uiState.currentScreen == ScreenState.TEACHER_DASHBOARD) {
+            "TEACHER_${uiState.currentSubPage.name}"
+        } else {
+            uiState.currentScreen.name
+        }
+        AppCrashDiagnosticsHelper.recordScreenBreadcrumb(screenTag, roleTag)
     }
     val effectiveQuizFocus = isFullscreenQuizFocus && uiState.currentScreen == ScreenState.PARENT_PORTAL
 

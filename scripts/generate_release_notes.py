@@ -741,6 +741,7 @@ def main() -> None:
     parser.add_argument("--output-dir", default="release-output")
     parser.add_argument("--notes-file", default="release-notes.md")
     parser.add_argument("--manual-notes", default="")
+    parser.add_argument("--mandatory", default="false")
     args = parser.parse_args()
 
     prev_tag = get_previous_tag()
@@ -773,6 +774,23 @@ def main() -> None:
     items = deduplicate_items(items, limit=6)
     release_notes_text = "\n".join(f"• {it['title']}: {it['summary']}" for it in items)
 
+    # Zorunlu güncelleme politikasını (workflow bayrağı veya release-notes.json) oku
+    is_mandatory = str(args.mandatory).strip().lower() in ("true", "1", "yes", "evet")
+    min_supported_version_code = 0
+    mandatory_reason = ""
+    rn_path = Path("release-notes.json")
+    if rn_path.exists():
+        try:
+            rn_data = json.loads(rn_path.read_text(encoding="utf-8"))
+            if rn_data.get("mandatory") is True or rn_data.get("isMandatory") is True:
+                is_mandatory = True
+            raw_min_code = rn_data.get("minSupportedVersionCode", 0)
+            if isinstance(raw_min_code, int) and raw_min_code > 0:
+                min_supported_version_code = raw_min_code
+            mandatory_reason = str(rn_data.get("mandatoryReason", "")).strip()
+        except Exception:
+            pass
+
     out_dir = Path(args.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -782,6 +800,9 @@ def main() -> None:
         "tag": f"v{args.version_name}",
         "apkUrl": args.apk_url,
         "appName": "BİRİZ",
+        "mandatory": is_mandatory,
+        "minSupportedVersionCode": min_supported_version_code,
+        "mandatoryReason": mandatory_reason,
         "releaseTitle": title,
         "releaseItems": items,
         "releaseNotes": release_notes_text,
@@ -792,8 +813,14 @@ def main() -> None:
     )
 
     bullet_md = "\n".join(f"- **{it['title']}:** {it['summary']}" for it in items)
+    mandatory_banner = (
+        "\n> 🔒 **Zorunlu Güncelleme:** Sorunsuz kullanım ve veri verimliliği için bu sürüme geçilmesi önerilir.\n"
+        if is_mandatory
+        else ""
+    )
     notes_md = (
-        f"### 🚀 BİRİZ v{args.version_name} — {title}\n\n"
+        f"### 🚀 BİRİZ v{args.version_name} — {title}\n"
+        f"{mandatory_banner}\n"
         f"#### ✨ Bu Sürümde Neler Değişti?\n"
         f"{bullet_md}\n\n"
         f"#### 📲 İndirme Seçenekleri\n"
@@ -806,3 +833,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+

@@ -1,10 +1,233 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Akıllı tahta web ekranı (tahta.html) ve mobil uygulamanın
-    // yetki engeline takılmadan senkronize çalışabilmesi için tüm koleksiyonlarda açık erişim
+
+    // =========================================================================
+    // Ortak Kimlik Doğrulama & Rol Yardımcıları (Kota Dostu - Okumalarda 0 ek get())
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function hasAuthEmail() {
+      return isSignedIn() && request.auth.token.email != null;
+    }
+
+    function isClassroomOwnerData(data) {
+      return isSignedIn() && data != null && (
+        data.teacherId == request.auth.uid ||
+        (hasAuthEmail() && data.teacherEmail is string &&
+          data.teacherEmail.lower() == request.auth.token.email.lower())
+      );
+    }
+
+    // Yalnızca öğretmen yazma işlemlerinde çağrılır (okuma kotasını etkilemez)
+    function isClassroomTeacher(classId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/classrooms/$(classId)) &&
+        isClassroomOwnerData(
+          get(/databases/$(database)/documents/classrooms/$(classId)).data
+        );
+    }
+
+    function isOwnUserDoc(userId) {
+      return isSignedIn() && (
+        request.auth.uid == userId ||
+        (resource != null && resource.data.userId == request.auth.uid) ||
+        (resource != null && hasAuthEmail() && resource.data.email == request.auth.token.email)
+      );
+    }
+
+    // =========================================================================
+    // 1. Kullanıcı Profilleri (Yalnızca Hesap Sahibi Erişebilir)
+    // =========================================================================
+    match /users/{userId} {
+      allow read: if isOwnUserDoc(userId);
+      allow create: if isSignedIn() && (
+        request.auth.uid == userId ||
+        request.resource.data.userId == request.auth.uid
+      );
+      allow update, delete: if isOwnUserDoc(userId);
+    }
+
+    // Silinen hesap mezar taşı kayıtları (yalnızca oturum açmış kullanıcı, toplu listeleme kapalı)
+    match /deleted_accounts/{docId} {
+      allow get, delete: if isSignedIn();
+      allow create, update: if isSignedIn();
+      allow list: if false;
+    }
+
+    // =========================================================================
+    // 2. Okul Kayıtları (Oturum Açmış Kullanıcılar Okuyabilir/Ekleyebilir, Silme Kapalı)
+    // =========================================================================
+    match /schools/{schoolId} {
+      allow read, create, update: if isSignedIn();
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // 3. Otomatik Hata/Çökme Günlüğü (Yalnızca Yazma - Kişisel Veri İzole)
+    // =========================================================================
+    match /app_diagnostics_crashes/{crashId} {
+      allow create: if isSignedIn() &&
+        request.resource.data.reporterUid == request.auth.uid &&
+        request.resource.data.keys().size() <= 20;
+      allow read, update, delete: if false;
+    }
+
+    // =========================================================================
+    // 4. Akıllı Tahta Oturumları (tahta.html Doğrudan Oturum Kodu İle Bağlanır)
+    // Toplu oturum listeleme (list) ve silme yalnızca oturum açmış kullanıcılara açık
+    // =========================================================================
+    match /board_sessions/{sessionCode} {
+      allow get, create, update: if true;
+      allow list, delete: if isSignedIn();
+
+      match /cast_chunks/{chunkId} {
+        allow get, create, update: if true;
+        allow list, delete: if isSignedIn();
+      }
+    }
+
+    // =========================================================================
+    // 5. Veli İlk Eşleştirme İçin collectionGroup("students") Okuma İzni
+    // =========================================================================
+    match /{path=**}/students/{studentId} {
+      allow read: if isSignedIn();
+    }
+
+    // =========================================================================
+    // 6. Sınıflar ve Alt Koleksiyonlar (Rol Bazlı Öğretmen / Veli Yetkilendirmesi)
+    // =========================================================================
+    match /classrooms/{classId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && (
+        request.resource.data.teacherId == request.auth.uid ||
+        (hasAuthEmail() && request.resource.data.teacherEmail is string &&
+          request.resource.data.teacherEmail.lower() == request.auth.token.email.lower())
+      );
+      allow update, delete: if isClassroomOwnerData(resource.data);
+
+      // Öğrenci Listesi: Oluşturma ve silme yalnızca öğretmen; güncelleme veli bağlama için oturum açmışlara açık
+      match /students/{studentId} {
+        allow read: if isSignedIn();
+        allow create, delete: if isClassroomTeacher(classId);
+        allow update: if isSignedIn();
+      }
+
+      // Günün Soruları & Medya: Yalnızca sınıf öğretmeni yazabilir
+      match /daily_quizzes/{quizId} {
+        allow read: if isSignedIn();
+        allow write: if isClassroomTeacher(classId);
+      }
+      match /daily_quiz_media/{mediaId} {
+        allow read: if isSignedIn();
+        allow write: if isClassroomTeacher(classId);
+      }
+
+      // Günün Soruları Öğrenci Teslimleri: Veliler çözüm gönderir, öğretmen okuyabilir/temizleyebilir
+      match /daily_quiz_submissions/{submissionId} {
+        allow read, create, update: if isSignedIn();
+        allow delete: if isClassroomTeacher(classId);
+      }
+
+      // Duyurular: Oluşturma ve silme yalnızca öğretmen; anket oylama güncellemesi oturum açmışlara açık
+      match /announcements/{announcementId} {
+        allow read: if isSignedIn();
+        allow create, delete: if isClassroomTeacher(classId);
+        allow update: if isSignedIn();
+      }
+
+      // Duyuru okundu onayları, mesajlar, sohbet/bildirim temizleme ve kitap talepleri (Veli + Öğretmen)
+      match /announcement_receipts/{receiptId} {
+        allow read, write: if isSignedIn();
+      }
+      match /messages/{messageId} {
+        allow read, write: if isSignedIn();
+      }
+      match /chat_clear_state/{stateId} {
+        allow read, write: if isSignedIn();
+      }
+      match /notification_read_state/{stateId} {
+        allow read, write: if isSignedIn();
+      }
+      match /library_requests/{requestId} {
+        allow read, write: if isSignedIn();
+      }
+
+      // Yıldızlar, Yıldız Özeti / Aktivite Nabzı (meta), Canlı Tahta:
+      // Öğretmen yıldız verir, veli Günün Soruları çözdüğünde yıldız kazanır ve aktivite nabzı güncellenir
+      match /stars/{starId} {
+        allow read, write: if isSignedIn();
+      }
+      match /star_records/{recordId} {
+        allow read, write: if isSignedIn();
+      }
+      match /meta/{metaId} {
+        allow read, write: if isSignedIn();
+      }
+      match /live_board/{docId} {
+        allow read, write: if isSignedIn();
+      }
+
+      // Öğretmen Yönetim Araçları: Yalnızca sınıf öğretmeni yazabilir
+      match /schedule/{docId} {
+        allow read: if isSignedIn();
+        allow write: if isClassroomTeacher(classId);
+      }
+      match /seating/{docId} {
+        allow read: if isSignedIn();
+        allow write: if isClassroomTeacher(classId);
+      }
+      match /groups/{docId} {
+        allow read: if isSignedIn();
+        allow write: if isClassroomTeacher(classId);
+      }
+      match /lucky_student/{docId} {
+        allow read: if isSignedIn();
+        allow write: if isClassroomTeacher(classId);
+      }
+      match /library_books/{bookId} {
+        allow read: if isSignedIn();
+        allow write: if isClassroomTeacher(classId);
+      }
+      match /reading_records/{recordId} {
+        allow read: if isSignedIn();
+        allow write: if isClassroomTeacher(classId);
+      }
+      match /tournaments/{tournamentId} {
+        allow read: if isSignedIn();
+        allow write: if isClassroomTeacher(classId);
+
+        match /matches/{matchId} {
+          allow read: if isSignedIn();
+          allow write: if isClassroomTeacher(classId);
+        }
+      }
+    }
+
+    // =========================================================================
+    // 7. Eski Sürüm Uyumluluk / Temizlik Koleksiyonları
+    // =========================================================================
+    match /classes/{classId} {
+      allow read, write: if isSignedIn();
+      match /live_board/{docId} {
+        allow read, write: if isSignedIn();
+      }
+    }
+
+    match /tournaments/{tournamentId} {
+      allow read, write: if isSignedIn();
+      match /matches/{matchId} {
+        allow read, write: if isSignedIn();
+      }
+    }
+
+    // =========================================================================
+    // Varsayılan Kural: Eşleşmeyen Tüm Yolları Reddet (Zero-Trust)
+    // =========================================================================
     match /{document=**} {
-      allow read, write: if true;
+      allow read, write: if false;
     }
   }
 }

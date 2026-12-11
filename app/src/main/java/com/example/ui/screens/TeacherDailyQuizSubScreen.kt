@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Insights
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
@@ -49,10 +50,12 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.DailyQuestionType
 import com.example.data.model.DailyQuiz
 import com.example.data.model.DailyQuizSubmission
+import com.example.data.model.NotificationType
 import com.example.data.model.StarCategory
 import com.example.data.model.Student
 import com.example.ui.components.DailyQuizDatePickerCard
 import com.example.ui.components.DailyQuizStartDateFilterBar
+import com.example.util.CloudflarePushRelayHelper
 import com.example.util.DailyQuizAnalyticsHelper
 import com.example.util.DailyQuizPersistenceHelper
 import kotlinx.coroutines.launch
@@ -302,7 +305,7 @@ fun TeacherDailyQuizSubScreen(
                         id = "dq_${UUID.randomUUID().toString().replace("-", "").take(14)}",
                         title = "${quiz.title} (Kopya)",
                         publishDateKey = today,
-                        endDateKey = today,
+                        endDateKey = DailyQuiz.UNLIMITED_END_DATE_KEY,
                         createdAt = System.currentTimeMillis(),
                         updatedAt = System.currentTimeMillis()
                     )
@@ -322,6 +325,7 @@ fun TeacherDailyQuizSubScreen(
             )
 
             1 -> TeacherDailyReportSection(
+                classId = classId,
                 quizzes = quizzes,
                 students = students,
                 submissions = submissions,
@@ -792,6 +796,7 @@ private fun TeacherQuizListSection(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TeacherDailyReportSection(
+    classId: String,
     quizzes: List<DailyQuiz>,
     students: List<Student>,
     submissions: List<DailyQuizSubmission>,
@@ -802,6 +807,7 @@ private fun TeacherDailyReportSection(
     onSelectQuizId: (String) -> Unit,
     isDarkTheme: Boolean
 ) {
+    val context = LocalContext.current
     val cardBg = if (isDarkTheme) Color(0xFF1E293B) else Color.White
     val subtleSurfaceBg = if (isDarkTheme) Color(0xFF0F172A) else Color(0xFFF8FAFC)
     val borderCol = if (isDarkTheme) Color(0xFF334155) else Color(0xFFE2E8F0)
@@ -833,6 +839,133 @@ private fun TeacherDailyReportSection(
     }
 
     var expandedQuestionIds by remember(activeQuiz.id) { mutableStateOf<Set<String>>(emptySet()) }
+    var showReminderConfirmDialog by remember(activeQuiz.id) { mutableStateOf(false) }
+    val reminderPrefs = remember(context) {
+        context.getSharedPreferences("biriz_quiz_reminder_prefs", android.content.Context.MODE_PRIVATE)
+    }
+    val reminderPrefKey = remember(classId, activeQuiz.id) { "last_remind_${classId}_${activeQuiz.id}" }
+    var lastReminderSentMs by remember(reminderPrefKey) {
+        mutableLongStateOf(reminderPrefs.getLong(reminderPrefKey, 0L))
+    }
+    val nowMs = System.currentTimeMillis()
+    val isReminderCoolingDown = DailyQuizAnalyticsHelper.isReminderOnCooldown(lastReminderSentMs, nowMs)
+    val remainingCooldownMin = DailyQuizAnalyticsHelper.remainingReminderCooldownMinutes(lastReminderSentMs, nowMs)
+    val reminderPlan = remember(activeQuiz, report.unsolvedStudents) {
+        DailyQuizAnalyticsHelper.buildUnsolvedReminderPlan(
+            quiz = activeQuiz,
+            unsolvedStudents = report.unsolvedStudents
+        )
+    }
+
+    if (showReminderConfirmDialog && reminderPlan.targetStudentIds.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { showReminderConfirmDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.NotificationsActive,
+                    contentDescription = null,
+                    tint = Color(0xFF0EA5E9)
+                )
+            },
+            title = {
+                Text(
+                    text = "Çözmeyenlere Hatırlatma Gönder",
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 16.sp
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = buildString {
+                            append("Henüz çözmeyen ${report.unsolvedStudents.size} öğrencinin velisine nazik bildirim gönderilecektir.")
+                            if (reminderPlan.unlinkedCount > 0) {
+                                append(" (${reminderPlan.linkedCount} bağlı veli, ${reminderPlan.unlinkedCount} öğrencide veli henüz bağlı değil.)")
+                            }
+                        },
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = subtleSurfaceBg,
+                        border = BorderStroke(1.dp, borderCol)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = reminderPlan.title,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = textPrimary
+                            )
+                            Text(
+                                text = reminderPlan.body,
+                                fontSize = 12.sp,
+                                color = textSecondary,
+                                lineHeight = 16.sp
+                            )
+                        }
+                    }
+                    Text(
+                        text = "⚡ Mevcut anlık bildirim hattını kullanır, veritabanı kotası harcamaz.",
+                        fontSize = 11.5.sp,
+                        color = Color(0xFF10B981),
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val sendNow = System.currentTimeMillis()
+                        val freshPlan = DailyQuizAnalyticsHelper.buildUnsolvedReminderPlan(
+                            quiz = activeQuiz,
+                            unsolvedStudents = report.unsolvedStudents,
+                            nowMs = sendNow
+                        )
+                        CloudflarePushRelayHelper.notifyPush(
+                            classId = classId,
+                            targetRole = "parent",
+                            targetStudentIds = freshPlan.targetStudentIds,
+                            title = freshPlan.title,
+                            body = freshPlan.body,
+                            type = NotificationType.ANNOUNCEMENT,
+                            notifId = freshPlan.notifId,
+                            targetSubPage = "DAILY_QUIZ",
+                            targetId = activeQuiz.id
+                        )
+                        reminderPrefs.edit().putLong(reminderPrefKey, sendNow).apply()
+                        lastReminderSentMs = sendNow
+                        showReminderConfirmDialog = false
+                        val targetLabel = if (freshPlan.linkedCount > 0) {
+                            "${freshPlan.linkedCount} bağlı veliye"
+                        } else {
+                            "${freshPlan.targetStudentIds.size} öğrenci velisine"
+                        }
+                        Toast.makeText(
+                            context,
+                            "🔔 $targetLabel nazik hatırlatma gönderildi.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0EA5E9)),
+                    modifier = Modifier.testTag("confirm_daily_quiz_remind_button")
+                ) {
+                    Text("Gönder (${report.unsolvedStudents.size})", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showReminderConfirmDialog = false }) {
+                    Text("Vazgeç")
+                }
+            }
+        )
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -1366,14 +1499,65 @@ private fun TeacherDailyReportSection(
             }
         }
 
-        // Henüz Çözmeyenler
+        // Henüz Çözmeyenler + Tek Dokunuşla Hatırlatma Butonu
         item {
-            Text(
-                text = "⏳ Henüz Çözmeyenler (${report.unsolvedStudents.size})",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.ExtraBold,
-                color = textPrimary
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "⏳ Henüz Çözmeyenler (${report.unsolvedStudents.size})",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = textPrimary,
+                    modifier = Modifier.weight(1f)
+                )
+                if (report.unsolvedStudents.isNotEmpty()) {
+                    FilledTonalButton(
+                        onClick = {
+                            if (isReminderCoolingDown) {
+                                Toast.makeText(
+                                    context,
+                                    "Hatırlatma az önce gönderildi. Tekrar göndermek için $remainingCooldownMin dk bekleyin.",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            } else {
+                                showReminderConfirmDialog = true
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = if (isReminderCoolingDown) {
+                                Color(0xFF64748B).copy(alpha = 0.14f)
+                            } else {
+                                Color(0xFF0EA5E9).copy(alpha = 0.16f)
+                            },
+                            contentColor = if (isReminderCoolingDown) textSecondary else Color(0xFF0284C7)
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 40.dp)
+                            .testTag("daily_quiz_remind_unsolved_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.NotificationsActive,
+                            contentDescription = "Çözmeyen velilere hatırlatma gönder",
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (isReminderCoolingDown) {
+                                "Gönderildi ($remainingCooldownMin dk)"
+                            } else {
+                                "Velilere Hatırlat"
+                            },
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
         }
         if (report.unsolvedStudents.isEmpty()) {
             item {
@@ -1880,6 +2064,7 @@ private fun QuickQuizDateRangeDialog(
     val quickExtendOptions = remember(todayKey, startDateKey) {
         val baseEndToday = if (todayKey < startDateKey) startDateKey else todayKey
         listOf(
+            "∞ Süresiz" to DailyQuiz.UNLIMITED_END_DATE_KEY,
             "Bugün Dahil" to baseEndToday,
             "Yarına Uzat" to DailyQuizAnalyticsHelper.addDaysToDateKey(baseEndToday, 1),
             "+2 Gün" to DailyQuizAnalyticsHelper.addDaysToDateKey(baseEndToday, 2),

@@ -46,13 +46,19 @@ data class UpdateInfo(
     val releaseTag: String = "",
     val releaseTitle: String = "",
     val releaseItems: List<UpdateReleaseItem> = emptyList(),
-    val isMandatory: Boolean = false
+    val isMandatory: Boolean = false,
+    val minSupportedVersionCode: Int = 0,
+    val mandatoryReason: String = ""
 ) {
     fun parsedReleaseItems(): List<UpdateReleaseItem> =
         releaseItems.ifEmpty { AppUpdateManager.parseReleaseNotes(releaseNotes) }
 
     fun isMandatoryUpdate(): Boolean =
-        isMandatory || AppUpdateManager.detectMandatoryUpdate(releaseTitle, releaseNotes)
+        isUpdateAvailable && (
+            isMandatory ||
+                (minSupportedVersionCode > 0 && currentVersionCode in 1 until minSupportedVersionCode) ||
+                AppUpdateManager.detectMandatoryUpdate(releaseTitle, releaseNotes)
+            )
 }
 
 object AppUpdateManager {
@@ -332,8 +338,11 @@ object AppUpdateManager {
                 apkUrl = "https://github.com/$repo/releases/download/$tag/Biriz.apk"
             }
 
+            val minSupportedVersionCode = json.optInt("minSupportedVersionCode", 0).coerceAtLeast(0)
+            val mandatoryReason = json.optString("mandatoryReason", "").trim()
             val isMandatory = json.optBoolean("mandatory", false) ||
                 json.optBoolean("isMandatory", false) ||
+                (minSupportedVersionCode > 0 && currentVersionCode in 1 until minSupportedVersionCode) ||
                 detectMandatoryUpdate(releaseTitle, releaseNotes)
             val isUpdate = isRemoteNewer(rawName, latestVersionCode, currentVersionName, currentVersionCode)
             UpdateInfo(
@@ -347,7 +356,9 @@ object AppUpdateManager {
                 releaseTag = tag,
                 releaseTitle = releaseTitle,
                 releaseItems = releaseItems,
-                isMandatory = isMandatory
+                isMandatory = isMandatory,
+                minSupportedVersionCode = minSupportedVersionCode,
+                mandatoryReason = mandatoryReason
             )
         } catch (_: Exception) {
             null
@@ -542,8 +553,11 @@ object AppUpdateManager {
                 apkUrl = "https://github.com/$repo/releases/download/$tag/Biriz.apk"
             }
 
+            val minSupportedVersionCode = json.optInt("minSupportedVersionCode", 0).coerceAtLeast(0)
+            val mandatoryReason = json.optString("mandatoryReason", "").trim()
             val isMandatory = json.optBoolean("mandatory", false) ||
                 json.optBoolean("isMandatory", false) ||
+                (minSupportedVersionCode > 0 && currentVersionCode in 1 until minSupportedVersionCode) ||
                 detectMandatoryUpdate(releaseTitle, releaseNotes)
             val isUpdate = isRemoteNewer(latestVersionName, latestVersionCode, currentVersionName, currentVersionCode)
 
@@ -558,7 +572,9 @@ object AppUpdateManager {
                 releaseTag = tag,
                 releaseTitle = releaseTitle,
                 releaseItems = releaseItems,
-                isMandatory = isMandatory
+                isMandatory = isMandatory,
+                minSupportedVersionCode = minSupportedVersionCode,
+                mandatoryReason = mandatoryReason
             )
         } catch (e: Exception) {
             null

@@ -554,10 +554,11 @@ fun DailyQuizDatePickerCard(
     val context = LocalContext.current
     val todayKey = DailyQuizAnalyticsHelper.todayDateKey()
     val effectiveEnd = DailyQuizAnalyticsHelper.resolveEffectiveEndDateKey(publishDateKey, endDateKey)
+    val isUnlimited = DailyQuizAnalyticsHelper.isUnlimitedEndDateKey(effectiveEnd)
     val status = DailyQuizAnalyticsHelper.getQuizLifecycleStatus(publishDateKey, effectiveEnd, todayKey)
     val startShort = DailyQuizAnalyticsHelper.formatDateKeyForDisplay(publishDateKey)
-    val endShort = DailyQuizAnalyticsHelper.formatDateKeyForDisplay(effectiveEnd)
-    val durationDays = (DailyQuizAnalyticsHelper.daysBetweenDateKeys(publishDateKey, effectiveEnd) + 1).coerceAtLeast(1)
+    val endShort = if (isUnlimited) "∞ Süresiz" else DailyQuizAnalyticsHelper.formatDateKeyForDisplay(effectiveEnd)
+    val durationDays = if (isUnlimited) 0 else (DailyQuizAnalyticsHelper.daysBetweenDateKeys(publishDateKey, effectiveEnd) + 1).coerceAtLeast(1)
 
     val badgeColor = when (status) {
         DailyQuizAnalyticsHelper.QuizLifecycleStatus.ACTIVE_TODAY -> Color(0xFF10B981)
@@ -633,7 +634,7 @@ fun DailyQuizDatePickerCard(
                     color = badgeColor.copy(alpha = 0.15f)
                 ) {
                     Text(
-                        text = "${status.label} ($durationDays gün)",
+                        text = if (isUnlimited) "${status.label} (Süresiz)" else "${status.label} ($durationDays gün)",
                         fontSize = 10.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = badgeColor,
@@ -657,7 +658,7 @@ fun DailyQuizDatePickerCard(
                         .clickable {
                             openPicker(publishDateKey) { picked ->
                                 onDateSelected(picked)
-                                if (onEndDateSelected != null && effectiveEnd < picked) {
+                                if (onEndDateSelected != null && !isUnlimited && effectiveEnd < picked) {
                                     onEndDateSelected(picked)
                                 }
                             }
@@ -698,7 +699,10 @@ fun DailyQuizDatePickerCard(
                             .weight(1f)
                             .testTag("daily_quiz_end_date_picker_button")
                             .clickable {
-                                openPicker(effectiveEnd, minDateKey = publishDateKey) { picked ->
+                                openPicker(
+                                    initialKey = if (isUnlimited) publishDateKey else effectiveEnd,
+                                    minDateKey = publishDateKey
+                                ) { picked ->
                                     onEndDateSelected(picked)
                                 }
                             }
@@ -731,7 +735,11 @@ fun DailyQuizDatePickerCard(
                                 color = textPrimary
                             )
                             Text(
-                                text = DailyQuizAnalyticsHelper.formatDateKeyWithDayName(effectiveEnd),
+                                text = if (isUnlimited) {
+                                    "Tarih seçmek için dokun"
+                                } else {
+                                    DailyQuizAnalyticsHelper.formatDateKeyWithDayName(effectiveEnd)
+                                },
                                 fontSize = 10.5.sp,
                                 color = textSecondary,
                                 maxLines = 1,
@@ -742,9 +750,10 @@ fun DailyQuizDatePickerCard(
                 }
             }
 
-            // Hızlı Süre Seçenekleri (1 Gün / 2 Gün / 3 Gün / 1 Hafta)
+            // Hızlı Süre Seçenekleri (Süresiz / 1 Gün / 2 Gün / 3 Gün / 1 Hafta)
             if (onEndDateSelected != null) {
                 val presets = listOf(
+                    null to "∞ Süresiz",
                     0 to "Sadece 1 Gün",
                     1 to "2 Günlük",
                     2 to "3 Günlük",
@@ -757,19 +766,28 @@ fun DailyQuizDatePickerCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     presets.forEach { (extraDays, label) ->
-                        val targetEnd = DailyQuizAnalyticsHelper.addDaysToDateKey(publishDateKey, extraDays)
+                        val targetEnd = if (extraDays == null) {
+                            com.example.data.model.DailyQuiz.UNLIMITED_END_DATE_KEY
+                        } else {
+                            DailyQuizAnalyticsHelper.addDaysToDateKey(publishDateKey, extraDays)
+                        }
                         val isSelected = effectiveEnd == targetEnd
                         FilterChip(
                             selected = isSelected,
                             onClick = { onEndDateSelected(targetEnd) },
-                            label = { Text(label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
+                            label = { Text(label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
+                            modifier = if (extraDays == null) Modifier.testTag("daily_quiz_preset_unlimited") else Modifier
                         )
                     }
                 }
             }
 
             Text(
-                text = "⭐ Öğrenciler $startShort – $endShort (dahil) arasında çözdüklerinde yıldız kazanır. Bitiş tarihinden sonra çözebilirler ancak yıldız alamazlar.",
+                text = if (isUnlimited) {
+                    "⭐ Bu görev süresizdir. Öğrenciler $startShort tarihinden itibaren ne zaman çözerlerse çözsünler yıldız kazanır."
+                } else {
+                    "⭐ Öğrenciler $startShort – $endShort (dahil) arasında çözdüklerinde yıldız kazanır. Bitiş tarihinden sonra çözebilirler ancak yıldız alamazlar."
+                },
                 fontSize = 11.sp,
                 lineHeight = 15.sp,
                 color = textSecondary

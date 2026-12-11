@@ -958,9 +958,14 @@ private fun ParentDailyQuizCard(
                 )
 
                 val catNames = quiz.questions.map { StarCategory.findById(it.categoryId).name }.distinct().joinToString(" • ")
+                val dateSubtitleSuffix = when {
+                    !isStarEarningToday -> ""
+                    quiz.isUnlimited -> " • 📅 ${DailyQuizAnalyticsHelper.formatDateKeyForDisplay(quiz.publishDateKey)}"
+                    quiz.isMultiDay -> " • 📅 $dateRangeLabel"
+                    else -> ""
+                }
                 Text(
-                    text = "${quiz.questions.size} Soru • $catNames" +
-                        if (quiz.isMultiDay && isStarEarningToday) " • 📅 $dateRangeLabel" else "",
+                    text = "${quiz.questions.size} Soru • $catNames$dateSubtitleSuffix",
                     fontSize = 12.sp,
                     color = textSecondary
                 )
@@ -972,7 +977,11 @@ private fun ParentDailyQuizCard(
                         color = Color(0xFFF59E0B).copy(alpha = if (isDarkTheme) 0.20f else 0.16f)
                     ) {
                         Text(
-                            text = "🎁 Tüm soruları süre bitmeden doğru bilirsen +${quiz.bonusStars} Bonus Yıldız daha kazanırsın!",
+                            text = if (quiz.isUnlimited) {
+                                "🎁 Tüm soruları doğru bilirsen +${quiz.bonusStars} Bonus Yıldız daha kazanırsın!"
+                            } else {
+                                "🎁 Tüm soruları süre bitmeden doğru bilirsen +${quiz.bonusStars} Bonus Yıldız daha kazanırsın!"
+                            },
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFF92400E),

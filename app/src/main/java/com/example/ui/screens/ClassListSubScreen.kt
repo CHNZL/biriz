@@ -116,6 +116,7 @@ import com.example.ui.theme.BirizTextPrimary
 import com.example.ui.theme.BirizTextSecondary
 import com.example.ui.theme.BirizTurquoise
 import com.example.util.ExcelPdfHelper
+import com.example.util.StudentReportCardPdfHelper
 import com.example.util.TurkishTextHelper
 
 enum class ClassListTopTab {
@@ -983,6 +984,27 @@ fun ClassListSubScreen(
                                                         )
                                                     } catch (e: Exception) {
                                                         Toast.makeText(context, "Hata: ${e.message}", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                }
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("📄 Öğrenci Gelişim Karneleri (PDF)", fontSize = 12.sp) },
+                                                onClick = {
+                                                    isShareMenuOpen = false
+                                                    if (students.isEmpty()) {
+                                                        Toast.makeText(context, "Karne oluşturmak için listeye en az 1 öğrenci eklemelisiniz.", Toast.LENGTH_SHORT).show()
+                                                        return@DropdownMenuItem
+                                                    }
+                                                    try {
+                                                        val reportUri = StudentReportCardPdfHelper.exportClassReportCardsPdf(context, classRoom, students)
+                                                        ExcelPdfHelper.shareFile(
+                                                            context = context,
+                                                            uri = reportUri,
+                                                            mimeType = "application/pdf",
+                                                            chooserTitle = "Dönem Sonu Öğrenci Gelişim Karneleri (PDF) Aç / Paylaş"
+                                                        )
+                                                    } catch (e: Exception) {
+                                                        Toast.makeText(context, "Karne PDF hatası: ${e.message}", Toast.LENGTH_SHORT).show()
                                                     }
                                                 }
                                             )
@@ -2522,7 +2544,52 @@ fun StudentDetailDialog(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Tek Sayfalık Veli Gelişim Karnesi (PDF) Dışa Aktarma Butonu
+                OutlinedButton(
+                    onClick = {
+                        try {
+                            val pdfUri = StudentReportCardPdfHelper.exportStudentReportCardPdf(
+                                context = context,
+                                classRoom = classRoom,
+                                student = student
+                            )
+                            ExcelPdfHelper.shareFile(
+                                context = context,
+                                uri = pdfUri,
+                                mimeType = "application/pdf",
+                                chooserTitle = "${student.fullName} — Gelişim Karnesi (PDF)"
+                            )
+                        } catch (e: Exception) {
+                            Toast.makeText(context, "Karne PDF oluşturulamadı: ${e.message}", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.2.dp, BirizTurquoise),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = if (isDarkTheme) BirizTurquoise.copy(alpha = 0.14f) else Color(0xFFF0FDFA)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("btn_detail_student_report_card_pdf")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.PictureAsPdf,
+                        contentDescription = "Öğrenci Gelişim Karnesi PDF",
+                        tint = if (isDarkTheme) BirizTurquoise else Color(0xFF0F766E),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Dönem Sonu Gelişim Karnesi (PDF)",
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 13.sp,
+                        color = if (isDarkTheme) BirizTurquoise else Color(0xFF0F766E)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
 
                 // Alt Eylem Butonları: Sil (🗑️) ve Düzenle (✏️)
                 Row(

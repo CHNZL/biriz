@@ -63,12 +63,25 @@ data class DailyQuiz(
     val effectiveEndDateKey: String
         get() = endDateKey.trim().takeIf { it.length == 10 && it >= publishDateKey } ?: publishDateKey
 
-    /** Görev birden fazla güne yayılmış mı? */
+    /** Görev süresiz (son yıldız günü sınırı olmadan sürekli aktif) mi? */
+    val isUnlimited: Boolean
+        get() = effectiveEndDateKey == UNLIMITED_END_DATE_KEY
+
+    /** Görev belirli birden fazla güne yayılmış mı (süresiz görevler ayrı etiketlenir)? */
     val isMultiDay: Boolean
-        get() = effectiveEndDateKey > publishDateKey
+        get() = !isUnlimited && effectiveEndDateKey > publishDateKey
 
     val totalQuestionStars: Int get() = questions.sumOf { it.starReward.coerceAtLeast(1) }
     val maxEarnableStars: Int get() = totalQuestionStars + if (bonusEnabled) bonusStars.coerceAtLeast(0) else 0
+
+    companion object {
+        /**
+         * Süresiz görevler için geriye dönük tam uyumlu 10 karakterlik tarih belirteci.
+         * Eski APK sürümleri dahi "9999-12-31" değerini geçerli ileri tarih olarak görüp
+         * görevi yıldızlı/aktif tutar.
+         */
+        const val UNLIMITED_END_DATE_KEY = "9999-12-31"
+    }
 }
 
 /**

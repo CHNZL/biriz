@@ -154,8 +154,13 @@ object DailyQuizAnalyticsHelper {
         }
     }
 
+    fun isUnlimitedEndDateKey(endDateKey: String?): Boolean {
+        return endDateKey?.trim() == DailyQuiz.UNLIMITED_END_DATE_KEY
+    }
+
     fun resolveEffectiveEndDateKey(publishDateKey: String, endDateKey: String?): String {
         val cleanEnd = endDateKey?.trim().orEmpty()
+        if (cleanEnd == DailyQuiz.UNLIMITED_END_DATE_KEY) return DailyQuiz.UNLIMITED_END_DATE_KEY
         return if (cleanEnd.length == 10 && cleanEnd >= publishDateKey) cleanEnd else publishDateKey
     }
 
@@ -191,14 +196,15 @@ object DailyQuizAnalyticsHelper {
     fun formatDateRangeForDisplay(publishDateKey: String, endDateKey: String? = null): String {
         val effectiveEnd = resolveEffectiveEndDateKey(publishDateKey, endDateKey)
         val startDisp = formatDateKeyForDisplay(publishDateKey)
-        return if (effectiveEnd > publishDateKey) {
-            "$startDisp – ${formatDateKeyForDisplay(effectiveEnd)}"
-        } else {
-            startDisp
+        return when {
+            isUnlimitedEndDateKey(effectiveEnd) -> "$startDisp • Süresiz"
+            effectiveEnd > publishDateKey -> "$startDisp – ${formatDateKeyForDisplay(effectiveEnd)}"
+            else -> startDisp
         }
     }
 
     fun formatDeadlineCountdownLabel(endDateKey: String, todayKey: String = todayDateKey()): String {
+        if (isUnlimitedEndDateKey(endDateKey)) return "Süresiz"
         val diff = daysBetweenDateKeys(todayKey, endDateKey)
         return when {
             diff < 0 -> "Süresi Doldu (${formatDateKeyForDisplay(endDateKey)})"
@@ -224,7 +230,7 @@ object DailyQuizAnalyticsHelper {
         val effectiveEnd = resolveEffectiveEndDateKey(publishDateKey, endDateKey)
         return when {
             todayKey < publishDateKey -> QuizLifecycleStatus.SCHEDULED
-            todayKey <= effectiveEnd -> QuizLifecycleStatus.ACTIVE_TODAY
+            isUnlimitedEndDateKey(effectiveEnd) || todayKey <= effectiveEnd -> QuizLifecycleStatus.ACTIVE_TODAY
             else -> QuizLifecycleStatus.PAST
         }
     }
@@ -290,6 +296,7 @@ object DailyQuizAnalyticsHelper {
         referenceDateKey: String = todayDateKey()
     ): Boolean {
         val effectiveEnd = resolveEffectiveEndDateKey(publishDateKey, endDateKey)
+        if (isUnlimitedEndDateKey(effectiveEnd)) return false
         return effectiveEnd.isNotBlank() && effectiveEnd < referenceDateKey
     }
 
@@ -341,7 +348,6 @@ object DailyQuizAnalyticsHelper {
             .distinctBy { it.id }
             .sortedWith(
                 compareByDescending<DailyQuiz> { it.publishDateKey }
-                    .thenByDescending { it.effectiveEndDateKey }
                     .thenByDescending { it.createdAt }
                     .thenByDescending { it.updatedAt }
             )
@@ -1025,5 +1031,82 @@ object DailyQuizAnalyticsHelper {
         if (!newestActiveStart.isNullOrBlank()) return newestActiveStart
         return options.first().dateKey
     }
+
+    const val UNSOLVED_REMINDER_COOLDOWN_MS: Long = 10L * 60L * 1000L
+
+    data class UnsolvedReminderPlan(
+        val targetStudentIds: List<String>,
+        val linkedCount: Int,
+        val unlinkedCount: Int,
+        val title: String,
+        val body: String,
+        val notifId: String
+    )
+
+    fun isReminderOnCooldown(
+        lastSentAtMs: Long,
+        nowMs: Long = System.currentTimeMillis(),
+        cooldownMs: Long = UNSOLVED_REMINDER_COOLDOWN_MS
+    ): Boolean {
+        if (lastSentAtMs <= 0L || nowMs < lastSentAtMs) return false
+        return (nowMs - lastSentAtMs) < cooldownMs
+    }
+
+    fun remainingReminderCooldownMinutes(
+        lastSentAtMs: Long,
+        nowMs: Long = System.currentTimeMillis(),
+        cooldownMs: Long = UNSOLVED_REMINDER_COOLDOWN_MS
+    ): Int {
+        if (!isReminderOnCooldown(lastSentAtMs, nowMs, cooldownMs)) return 0
+        val remainingMs = (cooldownMs - (nowMs - lastSentAtMs)).coerceAtLeast(1L)
+        return ((remainingMs + 59_999L) / 60_000L).toInt().coerceAtLeast(1)
+    }
+
+    /**
+     * Henüz çözmeyen öğrencilerin velileri için nazik, kotasız (FCM/Cloudflare) push hatırlatma planı oluşturur.
+     */
+    fun buildUnsolvedReminderPlan(
+        quiz: DailyQuiz,
+        unsolvedStudents: List<Student>,
+        nowMs: Long = System.currentTimeMillis(),
+        todayKey: String = todayDateKey(nowMs)
+    ): UnsolvedReminderPlan {
+        val targetIds = unsolvedStudents
+            .map { it.id.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+        val linkedCount = unsolvedStudents.count { it.isParentLinked }
+        val unlinkedCount = (unsolvedStudents.size - linkedCount).coerceAtLeast(0)
+        val quizTitle = quiz.title.trim().ifBlank { "Günün Soruları" }
+        val questionCount = quiz.questions.size
+        val lifecycle = getQuizLifecycleStatus(quiz, todayKey)
+
+        val title = "🌟 Nazik Hatırlatma: $quizTitle".take(120)
+        val body = when {
+            quiz.isUnlimited -> {
+                "Sevgili velimiz, \"$quizTitle\" ($questionCount soru) etkinliğimiz öğrencimizi bekliyor. Müsait olduğunuzda birlikte tamamlayabilirsiniz."
+            }
+            lifecycle == QuizLifecycleStatus.PAST -> {
+                "Sevgili velimiz, \"$quizTitle\" ($questionCount soru) telafi olarak çözüme açık. Öğrencimiz dilediği zaman tamamlayabilir."
+            }
+            else -> {
+                val endLabel = formatDateKeyForDisplay(quiz.effectiveEndDateKey)
+                "Sevgili velimiz, \"$quizTitle\" ($questionCount soru) için son gün $endLabel. Müsait olduğunuzda birlikte çözebilirsiniz."
+            }
+        }.take(240)
+
+        val bucket = nowMs / UNSOLVED_REMINDER_COOLDOWN_MS
+        val notifId = "dq_remind_${quiz.id}_$bucket"
+
+        return UnsolvedReminderPlan(
+            targetStudentIds = targetIds,
+            linkedCount = linkedCount,
+            unlinkedCount = unlinkedCount,
+            title = title,
+            body = body,
+            notifId = notifId
+        )
+    }
 }
+
 

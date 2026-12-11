@@ -8669,4 +8669,307 @@ class ExampleUnitTest {
     assertEquals(listOf("q2_s1", "q1_s1"), mergedSubs.map { it.id })
     assertEquals(5, mergedSubs.first { it.id == "q2_s1" }.correctCount)
   }
+
+  @Test
+  fun testUnlimitedDailyQuizLifecycleFormattingAndNeverLate() {
+    val sampleQ = listOf(
+      com.example.data.model.DailyQuizQuestion(
+        id = "q1",
+        prompt = "3 + 4 kaçtır?",
+        type = com.example.data.model.DailyQuestionType.SHORT_ANSWER,
+        correctTextAnswer = "7",
+        starReward = 2
+      )
+    )
+    val unlimitedQuiz = com.example.data.model.DailyQuiz(
+      id = "dq_unlimited",
+      classId = "c1",
+      title = "Süresiz Tekrar Görevi",
+      publishDateKey = "2026-12-11",
+      endDateKey = com.example.data.model.DailyQuiz.UNLIMITED_END_DATE_KEY,
+      questions = sampleQ,
+      createdAt = 5000L
+    )
+
+    assertEquals("9999-12-31", com.example.data.model.DailyQuiz.UNLIMITED_END_DATE_KEY)
+    assertTrue(unlimitedQuiz.isUnlimited)
+    assertFalse(unlimitedQuiz.isMultiDay)
+    assertTrue(com.example.util.DailyQuizAnalyticsHelper.isUnlimitedEndDateKey(unlimitedQuiz.effectiveEndDateKey))
+
+    // Scheduled before publishDateKey, active on publishDateKey and even years later
+    assertEquals(
+      com.example.util.DailyQuizAnalyticsHelper.QuizLifecycleStatus.SCHEDULED,
+      com.example.util.DailyQuizAnalyticsHelper.getQuizLifecycleStatus(unlimitedQuiz, todayKey = "2026-12-10")
+    )
+    assertEquals(
+      com.example.util.DailyQuizAnalyticsHelper.QuizLifecycleStatus.ACTIVE_TODAY,
+      com.example.util.DailyQuizAnalyticsHelper.getQuizLifecycleStatus(unlimitedQuiz, todayKey = "2026-12-11")
+    )
+    assertEquals(
+      com.example.util.DailyQuizAnalyticsHelper.QuizLifecycleStatus.ACTIVE_TODAY,
+      com.example.util.DailyQuizAnalyticsHelper.getQuizLifecycleStatus(unlimitedQuiz, todayKey = "2028-06-15")
+    )
+    assertFalse(com.example.util.DailyQuizAnalyticsHelper.isQuizLate(unlimitedQuiz, referenceDateKey = "2028-06-15"))
+
+    // Display formatting shows Süresiz cleanly
+    assertEquals("Süresiz", com.example.util.DailyQuizAnalyticsHelper.formatDeadlineCountdownLabel(unlimitedQuiz.effectiveEndDateKey, "2026-12-11"))
+    assertTrue(
+      com.example.util.DailyQuizAnalyticsHelper.formatDateRangeForDisplay(
+        unlimitedQuiz.publishDateKey,
+        unlimitedQuiz.effectiveEndDateKey
+      ).endsWith("Süresiz")
+    )
+
+    // Parent partitioning keeps unlimited quiz in pendingToday (never missed)
+    val parts = com.example.util.DailyQuizAnalyticsHelper.partitionParentQuizzesByStatus(
+      quizzes = listOf(unlimitedQuiz),
+      solvedQuizIds = emptySet(),
+      todayKey = "2027-03-01"
+    )
+    assertEquals(listOf("dq_unlimited"), parts.pendingToday.map { it.id })
+    assertTrue(parts.pendingMissed.isEmpty())
+  }
+
+  @Test
+  fun testUnsolvedQuizReminderPlanAndCooldownPolicy() {
+    val q = com.example.data.model.DailyQuizQuestion(
+      id = "q1",
+      prompt = "5 + 5 kaçtır?",
+      type = com.example.data.model.DailyQuestionType.SHORT_ANSWER,
+      correctTextAnswer = "10",
+      starReward = 2
+    )
+    val unlimitedQuiz = com.example.data.model.DailyQuiz(
+      id = "dq_rem_1",
+      classId = "c1",
+      title = "Matematik Tekrarı",
+      publishDateKey = "2026-12-11",
+      endDateKey = com.example.data.model.DailyQuiz.UNLIMITED_END_DATE_KEY,
+      questions = listOf(q),
+      createdAt = 1000L
+    )
+    val pastQuiz = unlimitedQuiz.copy(
+      id = "dq_rem_2",
+      publishDateKey = "2026-12-01",
+      endDateKey = "2026-12-05"
+    )
+    val linkedStudent = com.example.data.model.Student(
+      id = "std_1",
+      studentNumber = "1",
+      fullName = "AYŞE YILMAZ",
+      gender = "Kız",
+      parentName = "Fatma Yılmaz",
+      parentEmail = "fatma@example.com"
+    )
+    val unlinkedStudent = com.example.data.model.Student(
+      id = "std_2",
+      studentNumber = "2",
+      fullName = "MEHMET KAYA",
+      gender = "Erkek"
+    )
+
+    val plan = com.example.util.DailyQuizAnalyticsHelper.buildUnsolvedReminderPlan(
+      quiz = unlimitedQuiz,
+      unsolvedStudents = listOf(linkedStudent, unlinkedStudent, linkedStudent),
+      nowMs = 1_800_000_000_000L,
+      todayKey = "2026-12-11"
+    )
+    assertEquals(listOf("std_1", "std_2"), plan.targetStudentIds)
+    assertEquals(2, plan.linkedCount)
+    assertEquals(1, plan.unlinkedCount)
+    assertTrue(plan.body.contains("bekliyor"))
+    assertTrue(plan.notifId.startsWith("dq_remind_dq_rem_1_"))
+
+    val pastPlan = com.example.util.DailyQuizAnalyticsHelper.buildUnsolvedReminderPlan(
+      quiz = pastQuiz,
+      unsolvedStudents = listOf(linkedStudent),
+      nowMs = 1_800_000_000_000L,
+      todayKey = "2026-12-11"
+    )
+    assertTrue(pastPlan.body.contains("telafi"))
+
+    // 10-minute cooldown verification
+    val now = 1_000_000L
+    assertTrue(com.example.util.DailyQuizAnalyticsHelper.isReminderOnCooldown(now - 60_000L, now))
+    assertEquals(9, com.example.util.DailyQuizAnalyticsHelper.remainingReminderCooldownMinutes(now - 60_000L, now))
+    assertFalse(com.example.util.DailyQuizAnalyticsHelper.isReminderOnCooldown(now - 11L * 60_000L, now))
+    assertEquals(0, com.example.util.DailyQuizAnalyticsHelper.remainingReminderCooldownMinutes(now - 11L * 60_000L, now))
+  }
+
+  @Test
+  fun testPersonalQuestionBankNormalizationFilteringFreshIdRemappingAndDedup() {
+    assertEquals("Genel Tekrar", com.example.util.DailyQuizQuestionBankHelper.normalizeTopicTag("   "))
+    assertEquals("Kesirler ve Ondalık", com.example.util.DailyQuizQuestionBankHelper.normalizeTopicTag("  Kesirler   ve  Ondalık  "))
+
+    val srcQuestion = com.example.data.model.DailyQuizQuestion(
+      id = "q_orig_1",
+      categoryId = "matematik",
+      prompt = "Bir bütünün yarısı hangi kesirle gösterilir?",
+      type = com.example.data.model.DailyQuestionType.MULTIPLE_CHOICE,
+      options = listOf(
+        com.example.data.model.DailyQuizOption(id = "opt_a", text = "1/2"),
+        com.example.data.model.DailyQuizOption(id = "opt_b", text = "1/4")
+      ),
+      correctOptionId = "opt_a",
+      starReward = 2
+    )
+    val item1 = com.example.util.DailyQuizQuestionBankHelper.QuestionBankItem(
+      id = "bank_1",
+      categoryId = "matematik",
+      topicTag = "Kesirler",
+      question = srcQuestion,
+      createdAt = 100L,
+      usageCount = 3
+    )
+    val item2 = com.example.util.DailyQuizQuestionBankHelper.QuestionBankItem(
+      id = "bank_2",
+      categoryId = "turkce",
+      topicTag = "Noktalama",
+      question = srcQuestion.copy(
+        id = "q_orig_2",
+        categoryId = "turkce",
+        prompt = "Soru cümlesinin sonuna hangi işaret konur?"
+      ),
+      createdAt = 200L,
+      usageCount = 1
+    )
+
+    // Filtering by category, topic, and query
+    val mathOnly = com.example.util.DailyQuizQuestionBankHelper.filterItems(listOf(item1, item2), categoryIdFilter = "matematik")
+    assertEquals(listOf("bank_1"), mathOnly.map { it.id })
+    val queryMatched = com.example.util.DailyQuizQuestionBankHelper.filterItems(listOf(item1, item2), query = "soru cümlesinin")
+    assertEquals(listOf("bank_2"), queryMatched.map { it.id })
+    assertEquals(listOf("Kesirler"), com.example.util.DailyQuizQuestionBankHelper.collectDistinctTopics(listOf(item1, item2), "matematik"))
+
+    // Fresh question clone remaps question ID, option IDs, and keeps correctOptionId pointing to "1/2"
+    val cloned = com.example.util.DailyQuizQuestionBankHelper.toFreshQuizQuestion(item1)
+    assertNotEquals("q_orig_1", cloned.id)
+    assertEquals(2, cloned.options.size)
+    assertNotEquals("opt_a", cloned.options[0].id)
+    assertEquals(cloned.options[0].id, cloned.correctOptionId)
+    assertEquals("1/2", cloned.options.first { it.id == cloned.correctOptionId }.text)
+
+    // Duplicate prompt + category + topic upserts in place preserving usageCount
+    val duplicateCandidate = item1.copy(id = "bank_dup_new", createdAt = 500L, usageCount = 0)
+    val merged = com.example.util.DailyQuizQuestionBankHelper.mergeOrUpsertItem(listOf(item1, item2), duplicateCandidate)
+    assertEquals(2, merged.size)
+    val preserved = merged.first { it.id == "bank_1" }
+    assertEquals(3, preserved.usageCount)
+    assertEquals(500L, preserved.createdAt)
+  }
+
+  @Test
+  fun testStudentDevelopmentReportCardAggregation() {
+    val student = com.example.data.model.Student(
+      id = "std_rpt_1",
+      studentNumber = "12",
+      fullName = "ZEYNEP AKSU",
+      gender = "Kız"
+    )
+    val starRecords = listOf(
+      com.example.data.model.StarRewardRecord(
+        id = "sr1", classId = "c1", studentId = "std_rpt_1",
+        studentName = "ZEYNEP AKSU", studentNumber = "12",
+        categoryId = "matematik", categoryName = "Matematik", starCount = 6, note = "", timestamp = 100L
+      ),
+      com.example.data.model.StarRewardRecord(
+        id = "sr2", classId = "c1", studentId = "std_rpt_1",
+        studentName = "ZEYNEP AKSU", studentNumber = "12",
+        categoryId = "turkce", categoryName = "Türkçe", starCount = 4, note = "", timestamp = 200L
+      ),
+      com.example.data.model.StarRewardRecord(
+        id = "sr_other", classId = "c1", studentId = "std_other",
+        studentName = "BAŞKA", studentNumber = "99",
+        categoryId = "matematik", categoryName = "Matematik", starCount = 50, note = "", timestamp = 300L
+      )
+    )
+    val books = listOf(
+      com.example.data.model.Book(id = "b1", registrationNo = 1, name = "Küçük Prens", author = "Exupery", pageCount = 112, currentStudentId = "std_rpt_1"),
+      com.example.data.model.Book(id = "b2", registrationNo = 2, name = "Şeker Portakalı", author = "Vasconcelos", pageCount = 180, currentStudentId = "std_other")
+    )
+    val readingRecords = listOf(
+      com.example.data.model.ReadingRecord(id = "rr1", studentId = "std_rpt_1", studentName = "ZEYNEP AKSU", bookId = "b3", bookName = "Pino", pageCount = 60, startDate = 500L, endDate = 1000L),
+      com.example.data.model.ReadingRecord(id = "rr2", studentId = "std_rpt_1", studentName = "ZEYNEP AKSU", bookId = "b4", bookName = "Alice", pageCount = 100, startDate = 1500L, endDate = 2000L)
+    )
+    val quizSubs = listOf(
+      com.example.data.model.DailyQuizSubmission(
+        id = "q1_std_rpt_1", classId = "c1", quizId = "q1", publishDateKey = "2026-12-10",
+        studentId = "std_rpt_1", studentName = "ZEYNEP AKSU", studentNumber = "12",
+        answers = listOf(
+          com.example.data.model.DailyQuestionAnswerRecord(questionId = "a1", categoryId = "matematik", isCorrect = true, earnedStars = 2),
+          com.example.data.model.DailyQuestionAnswerRecord(questionId = "a2", categoryId = "matematik", isCorrect = true, earnedStars = 2),
+          com.example.data.model.DailyQuestionAnswerRecord(questionId = "a3", categoryId = "turkce", isCorrect = false, earnedStars = 0)
+        ),
+        totalQuestions = 3, correctCount = 2, wrongCount = 1, questionStarsEarned = 4, totalStarsEarned = 4, completedAt = 3000L
+      )
+    )
+
+    val report = com.example.util.StudentReportCardPdfHelper.buildStudentReportData(
+      student = student,
+      starRecords = starRecords,
+      books = books,
+      readingRecords = readingRecords,
+      quizSubmissions = quizSubs,
+      fallbackTotalStars = 12
+    )
+
+    // Effective total stars respects higher fallback (12 vs 10 from detailed records)
+    assertEquals(12, report.totalStars)
+    assertEquals(2, report.starDistribution.size)
+    assertEquals("matematik", report.starDistribution.first().categoryId)
+    assertEquals(60, report.starDistribution.first().sharePercent)
+
+    // Reading stats
+    assertEquals(2, report.completedBooksCount)
+    assertEquals(160, report.totalPagesRead)
+    assertEquals(80, report.avgPagesPerBook)
+    assertEquals(listOf("Küçük Prens"), report.currentlyReadingBooks)
+
+    // Quiz mastery + pedagogical summary note
+    assertEquals(1, report.quizMastery.completedQuizCount)
+    assertEquals(67, report.quizMastery.accuracyPercent)
+    assertTrue(report.summaryEvaluationNote.isNotBlank())
+  }
+
+  @Test
+  fun testMandatoryUpdatePolicyWithMinSupportedVersionCode() {
+    val base = com.example.util.UpdateInfo(
+      isUpdateAvailable = true,
+      currentVersionName = "1.02.20",
+      currentVersionCode = 10220,
+      latestVersionName = "1.02.28",
+      latestVersionCode = 10228,
+      downloadUrl = "https://example.com/Biriz.apk",
+      releaseNotes = "Kota ve güvenlik iyileştirmeleri",
+      isMandatory = false,
+      minSupportedVersionCode = 10224,
+      mandatoryReason = "Eski sürüm kota koruması için güncellenmelidir."
+    )
+    // Below minSupportedVersionCode -> forced mandatory even when isMandatory == false
+    assertTrue(base.isMandatoryUpdate())
+
+    // At or above minSupportedVersionCode -> optional unless isMandatory == true
+    val newerClient = base.copy(currentVersionCode = 10224)
+    assertFalse(newerClient.isMandatoryUpdate())
+    assertTrue(newerClient.copy(isMandatory = true).isMandatoryUpdate())
+
+    // Already on latest version -> never mandatory
+    assertFalse(base.copy(isUpdateAvailable = false, isMandatory = true).isMandatoryUpdate())
+  }
+
+  @Test
+  fun testCrashDiagnosticsSanitizationAndDailyQuotaCap() {
+    val dirtyLog = "Auth failure for veli.ahmet@gmail.com with Bearer eyJhbGciOi.payload.sig and key AIzaSyAbCdEfGhIjKlMnOpQrStUvWxYz123"
+    val clean = com.example.util.AppCrashDiagnosticsHelper.sanitizeDiagnosticText(dirtyLog, maxChars = 500)
+    assertFalse(clean.contains("veli.ahmet@gmail.com"))
+    assertFalse(clean.contains("eyJhbGciOi"))
+    assertFalse(clean.contains("AIzaSyAbCdEf"))
+    assertTrue(clean.contains("[gizli-eposta]"))
+    assertTrue(clean.contains("[gizli-anahtar]"))
+
+    // Daily cloud upload cap (max 3/day)
+    assertTrue(com.example.util.AppCrashDiagnosticsHelper.canUploadMoreToday("2026-12-10", 3, "2026-12-11"))
+    assertTrue(com.example.util.AppCrashDiagnosticsHelper.canUploadMoreToday("2026-12-11", 2, "2026-12-11"))
+    assertFalse(com.example.util.AppCrashDiagnosticsHelper.canUploadMoreToday("2026-12-11", 3, "2026-12-11"))
+  }
 }
