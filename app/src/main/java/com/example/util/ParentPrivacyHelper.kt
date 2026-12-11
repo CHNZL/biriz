@@ -34,21 +34,41 @@ object ParentPrivacyHelper {
         linkedStudentIds: Set<String>,
         activeStudentId: String,
         maxLimit: Int = Int.MAX_VALUE,
-        studentTotalsOverride: Map<String, Int>? = null
+        studentTotalsOverride: Map<String, Int>? = null,
+        linkedStudentSummaryTotals: Map<String, Int>? = null
     ): List<MaskedClassStarRank> {
         val starSumByStudent: Map<String, Int> = if (studentTotalsOverride != null) {
             val merged = studentTotalsOverride.toMutableMap()
-            val liveLinkedTotals = allClassStars
-                .filter { it.studentId in linkedStudentIds }
-                .groupBy { it.studentId }
-                .mapValues { (_, list) -> list.sumOf { it.starCount } }
-            linkedStudentIds.forEach { childId ->
-                val liveTotal = liveLinkedTotals[childId]
-                if (liveTotal != null) {
-                    merged[childId] = liveTotal
+            if (linkedStudentSummaryTotals != null) {
+                // 1 belgelik öğrenci özeti (`student_star_summaries/{sid}`) tüm geçmişi içeren kesin toplamdır;
+                // `allClassStars` yalnızca son 5 kaydı taşıdığı için sıralamadaki toplamı asla kesilmiş liste ile ezme.
+                linkedStudentIds.forEach { childId ->
+                    val summaryTotal = linkedStudentSummaryTotals[childId]
+                    if (summaryTotal != null) {
+                        merged[childId] = summaryTotal
+                    }
+                }
+            } else {
+                val liveLinkedTotals = allClassStars
+                    .filter { it.studentId in linkedStudentIds }
+                    .groupBy { it.studentId }
+                    .mapValues { (_, list) -> list.sumOf { it.starCount } }
+                linkedStudentIds.forEach { childId ->
+                    val liveTotal = liveLinkedTotals[childId]
+                    if (liveTotal != null) {
+                        merged[childId] = liveTotal
+                    }
                 }
             }
             merged
+        } else if (linkedStudentSummaryTotals != null && linkedStudentSummaryTotals.isNotEmpty()) {
+            val computed = allClassStars.groupBy { it.studentId }
+                .mapValues { (_, list) -> list.sumOf { it.starCount } }
+                .toMutableMap()
+            linkedStudentIds.forEach { childId ->
+                linkedStudentSummaryTotals[childId]?.let { computed[childId] = it }
+            }
+            computed
         } else {
             allClassStars.groupBy { it.studentId }
                 .mapValues { (_, list) -> list.sumOf { it.starCount } }
@@ -57,6 +77,8 @@ object ParentPrivacyHelper {
             compareByDescending<Student> { starSumByStudent[it.id] ?: 0 }
                 .thenByDescending { it.id == activeStudentId }
                 .thenByDescending { linkedStudentIds.contains(it.id) }
+                .thenBy { it.studentNumber.toIntOrNull() ?: Int.MAX_VALUE }
+                .thenBy { it.id }
         )
         return sorted.take(maxLimit.coerceAtLeast(0)).mapIndexed { index, s ->
             val isMine = linkedStudentIds.contains(s.id)

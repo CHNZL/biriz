@@ -8604,4 +8604,69 @@ class ExampleUnitTest {
     assertEquals(5L, com.example.util.DailyQuizPersistenceHelper.LIVE_HOME_QUIZZES_WINDOW_LIMIT)
     assertEquals(60L, com.example.util.DailyQuizPersistenceHelper.LIVE_HOME_SUBMISSIONS_WINDOW_LIMIT)
   }
+
+  @Test
+  fun testParentStarRankingUsesAuthoritativeSummaryTotalNotTop5AndQuizHistoryMerge() {
+    val students = listOf(
+      com.example.data.model.Student(id = "s1", studentNumber = "1", fullName = "Ali Kaya", gender = "Erkek"),
+      com.example.data.model.Student(id = "s2", studentNumber = "2", fullName = "Ayşe Demir", gender = "Kız"),
+      com.example.data.model.Student(id = "s3", studentNumber = "3", fullName = "Mehmet Yılmaz", gender = "Erkek")
+    )
+    // Parent only has the child's LAST 5 star records (sum = 12), NOT full history (95)!
+    val truncatedRecentFive = (1..5).map { i ->
+      com.example.data.model.StarRewardRecord(
+        id = "r_$i",
+        classId = "c1",
+        studentId = "s1",
+        studentName = "Ali Kaya",
+        studentNumber = "1",
+        categoryId = "daily_quiz",
+        categoryName = "Günün Soruları",
+        starCount = if (i <= 2) 3 else 2,
+        note = ""
+      )
+    }
+    assertEquals(12, truncatedRecentFive.sumOf { it.starCount })
+
+    // Class summary has s1=92 (before latest +3), s2=90, s3=85; s1's authoritative summary already has 95
+    val ranking = com.example.util.ParentPrivacyHelper.buildMaskedClassStarRanking(
+      allStudents = students,
+      allClassStars = truncatedRecentFive,
+      linkedStudentIds = setOf("s1"),
+      activeStudentId = "s1",
+      maxLimit = 10,
+      studentTotalsOverride = mapOf("s1" to 92, "s2" to 90, "s3" to 85),
+      linkedStudentSummaryTotals = mapOf("s1" to 95)
+    )
+
+    // Child MUST rank #1 with true 95 stars — NEVER overwritten down to 12 from recent-5 list!
+    assertEquals(3, ranking.size)
+    assertEquals("s1", ranking[0].studentId)
+    assertEquals(95, ranking[0].starCount)
+    assertEquals(1, ranking[0].rank)
+    assertEquals("s2", ranking[1].studentId)
+    assertEquals(90, ranking[1].starCount)
+    assertEquals("s3", ranking[2].studentId)
+    assertEquals(85, ranking[2].starCount)
+
+    // Narrowed live quiz submissions window (90) preserves older cached history on merge
+    assertEquals(90L, com.example.util.DailyQuizPersistenceHelper.LIVE_SUBMISSIONS_WINDOW_LIMIT)
+    val olderCached = com.example.data.model.DailyQuizSubmission(
+      id = "q1_s1", classId = "c1", quizId = "q1", publishDateKey = "2026-12-08",
+      studentId = "s1", studentName = "Ali", studentNumber = "1",
+      totalQuestions = 5, correctCount = 4, completedAt = 1000L
+    )
+    val staleLocalCopy = com.example.data.model.DailyQuizSubmission(
+      id = "q2_s1", classId = "c1", quizId = "q2", publishDateKey = "2026-12-10",
+      studentId = "s1", studentName = "Ali", studentNumber = "1",
+      totalQuestions = 5, correctCount = 3, completedAt = 2000L
+    )
+    val freshCloudCopy = staleLocalCopy.copy(correctCount = 5, completedAt = 2500L)
+    val mergedSubs = com.example.util.DailyQuizPersistenceHelper.mergeSubmissionsPreservingHistory(
+      recentCloud = listOf(freshCloudCopy),
+      cachedLocal = listOf(staleLocalCopy, olderCached)
+    )
+    assertEquals(listOf("q2_s1", "q1_s1"), mergedSubs.map { it.id })
+    assertEquals(5, mergedSubs.first { it.id == "q2_s1" }.correctCount)
+  }
 }

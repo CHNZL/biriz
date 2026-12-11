@@ -1019,6 +1019,7 @@ fun ParentPortalSubScreen(
                             ParentStarsDetailView(
                                 student = activeStudent,
                                 studentStarSummary = activeStudentStarSummary,
+                                linkedStudentSummaryTotals = studentStarSummaries.mapValues { it.value.totalStars },
                                 stars = activeStudentStars,
                                 allClassStars = allClassStars,
                                 classStarTotalsSummary = classStarTotalsSummary,
@@ -1536,6 +1537,7 @@ private fun ParentEmptyStateView(
 private fun ParentStarsDetailView(
     student: Student,
     studentStarSummary: com.example.data.repository.StudentStarSummary?,
+    linkedStudentSummaryTotals: Map<String, Int>,
     stars: List<StarRewardRecord>,
     allClassStars: List<StarRewardRecord>,
     classStarTotalsSummary: Map<String, Int>?,
@@ -1549,14 +1551,22 @@ private fun ParentStarsDetailView(
     var selectedSubTab by remember { mutableIntStateOf(0) } // 0 = Yıldız Özeti, 1 = Sınıf Sıralaması
 
     // Sınıf sıralamasında yalnızca İLK 10 öğrenci gösterilir (Kendi çocuğu ilk 10'daysa ismiyle, diğerleri 'Öğrenci' olarak maskelenir)
-    val rankedStudents = remember(allStudents, allClassStars, classStarTotalsSummary, linkedStudentIds, student.id) {
+    val rankedStudents = remember(
+        allStudents,
+        allClassStars,
+        classStarTotalsSummary,
+        linkedStudentSummaryTotals,
+        linkedStudentIds,
+        student.id
+    ) {
         ParentPrivacyHelper.buildMaskedClassStarRanking(
             allStudents = allStudents,
             allClassStars = allClassStars,
             linkedStudentIds = linkedStudentIds,
             activeStudentId = student.id,
             maxLimit = 10,
-            studentTotalsOverride = classStarTotalsSummary
+            studentTotalsOverride = classStarTotalsSummary,
+            linkedStudentSummaryTotals = linkedStudentSummaryTotals.takeIf { it.isNotEmpty() }
         )
     }
 

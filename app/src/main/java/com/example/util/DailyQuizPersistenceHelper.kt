@@ -67,8 +67,9 @@ object DailyQuizPersistenceHelper {
     private const val MISSING_MEDIA_CACHE_MS = 2 * 60_000L
     private const val LIVE_QUIZZES_WINDOW_LIMIT = 30L
     const val LIVE_HOME_QUIZZES_WINDOW_LIMIT = 5L
-    private const val LIVE_SUBMISSIONS_WINDOW_LIMIT = 200L
+    const val LIVE_SUBMISSIONS_WINDOW_LIMIT = 90L
     const val LIVE_HOME_SUBMISSIONS_WINDOW_LIMIT = 60L
+    private const val QUIZ_SPECIFIC_SUB_FETCH_COOLDOWN_MS = 5L * 60_000L
 
     private val syncScope = CoroutineScope(Dispatchers.IO)
     private val prefsLock = Any()
@@ -78,6 +79,7 @@ object DailyQuizPersistenceHelper {
     private val inFlightMediaCallbacks = HashMap<String, MutableList<(QuizMediaAsset?) -> Unit>>()
     private val lastQuizCloudRefreshAtMs = ConcurrentHashMap<String, Long>()
     private val lastSubCloudRefreshAtMs = ConcurrentHashMap<String, Long>()
+    private val lastQuizSpecificSubFetchAtMs = ConcurrentHashMap<String, Long>()
 
     private fun getFirestore(context: Context): FirebaseFirestore? {
         return try {
@@ -811,11 +813,10 @@ object DailyQuizPersistenceHelper {
         ) {
             is FirestoreAuthRestHelper.RestFetchResult.Found -> {
                 val parsed = restRes.data.mapNotNull { parseSubmissionRestDocument(it, classId) }
-                    .distinctBy { it.id }
-                    .sortedByDescending { it.completedAt }
-                saveSubmissionsLocalOnly(appCtx, classId, parsed)
+                val merged = mergeSubmissionsPreservingHistory(parsed, loadSubmissions(appCtx, classId))
+                saveSubmissionsLocalOnly(appCtx, classId, merged)
                 lastSubCloudRefreshAtMs[classId] = System.currentTimeMillis()
-                return@withContext Result.success(parsed)
+                return@withContext Result.success(merged)
             }
             is FirestoreAuthRestHelper.RestFetchResult.NotFound -> {
                 saveSubmissionsLocalOnly(appCtx, classId, emptyList())
@@ -847,11 +848,10 @@ object DailyQuizPersistenceHelper {
             }
             if (snap != null) {
                 val list = snap.documents.mapNotNull { parseSubmissionDocument(it, classId) }
-                    .distinctBy { it.id }
-                    .sortedByDescending { it.completedAt }
-                saveSubmissionsLocalOnly(appCtx, classId, list)
+                val merged = mergeSubmissionsPreservingHistory(list, loadSubmissions(appCtx, classId))
+                saveSubmissionsLocalOnly(appCtx, classId, merged)
                 lastSubCloudRefreshAtMs[classId] = System.currentTimeMillis()
-                return@withContext Result.success(list)
+                return@withContext Result.success(merged)
             }
         } catch (e: Exception) {
             if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
@@ -862,6 +862,65 @@ object DailyQuizPersistenceHelper {
         }
 
         Result.failure(IllegalStateException("Çözümler sunucudan alınamadı"))
+    }
+
+    /**
+     * Canlı çözüm penceresi ([LIVE_SUBMISSIONS_WINDOW_LIMIT] = 90) dışına düşen daha eski
+     * bir görev raporunun çözümlerini yalnızca öğretmen o raporu açtığında tek seferlik çeker
+     * ve yerel önbellekle birleştirir.
+     */
+    fun mergeSubmissionsPreservingHistory(
+        recentCloud: List<DailyQuizSubmission>,
+        cachedLocal: List<DailyQuizSubmission>
+    ): List<DailyQuizSubmission> {
+        return (recentCloud + cachedLocal)
+            .distinctBy { it.id }
+            .sortedByDescending { it.completedAt }
+    }
+
+    suspend fun fetchSubmissionsForQuizFromCloud(
+        context: Context,
+        classId: String,
+        quizId: String,
+        force: Boolean = false
+    ): Result<List<DailyQuizSubmission>> = withContext(Dispatchers.IO) {
+        if (classId.isBlank() || classId == "default" || quizId.isBlank()) {
+            return@withContext Result.success(loadSubmissions(context, classId))
+        }
+        val appCtx = context.applicationContext ?: context
+        if (FirestoreQuotaGuard.isForegroundCoolingDown()) {
+            return@withContext Result.success(loadSubmissions(appCtx, classId))
+        }
+        val cacheKey = "$classId:$quizId"
+        val now = System.currentTimeMillis()
+        val lastAt = lastQuizSpecificSubFetchAtMs[cacheKey] ?: 0L
+        if (!force && (now - lastAt) < QUIZ_SPECIFIC_SUB_FETCH_COOLDOWN_MS) {
+            return@withContext Result.success(loadSubmissions(appCtx, classId))
+        }
+        try {
+            val db = getFirestore(appCtx) ?: return@withContext Result.success(loadSubmissions(appCtx, classId))
+            val snap = withTimeoutOrNull(6000L) {
+                db.collection("classrooms").document(classId)
+                    .collection(COLL_SUBMISSIONS)
+                    .whereEqualTo("quizId", quizId)
+                    .limit(60L)
+                    .get(Source.SERVER)
+                    .await()
+            }
+            if (snap != null) {
+                val fetched = snap.documents.mapNotNull { parseSubmissionDocument(it, classId) }
+                val merged = mergeSubmissionsPreservingHistory(fetched, loadSubmissions(appCtx, classId))
+                saveSubmissionsLocalOnly(appCtx, classId, merged)
+                lastQuizSpecificSubFetchAtMs[cacheKey] = System.currentTimeMillis()
+                return@withContext Result.success(merged)
+            }
+        } catch (e: Exception) {
+            if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "DailyQuiz.fetchQuizSubmissions")
+            }
+            Log.w(TAG, "Quiz bazlı çözüm çekme hatası ($quizId): ${e.message}")
+        }
+        Result.success(loadSubmissions(appCtx, classId))
     }
 
     fun observeFirestoreSubmissions(
@@ -927,11 +986,12 @@ object DailyQuizPersistenceHelper {
                             }
                         }
                         try {
-                            val list = snapshot.documents.mapNotNull { parseSubmissionDocument(it, classId) }
-                                .distinctBy { it.id }
-                                .sortedByDescending { it.completedAt }
-                            saveSubmissionsLocalOnly(appCtx, classId, list)
-                            emit(list)
+                            val recent = snapshot.documents.mapNotNull { parseSubmissionDocument(it, classId) }
+                            val merged = mergeSubmissionsPreservingHistory(recent, loadSubmissions(appCtx, classId))
+                            if (!snapshot.metadata.isFromCache || recent.isNotEmpty()) {
+                                saveSubmissionsLocalOnly(appCtx, classId, merged)
+                            }
+                            emit(merged)
                         } catch (e: Exception) {
                             Log.e(TAG, "Quiz çözümleri snapshot okunamadı: ${e.message}")
                         }

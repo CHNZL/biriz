@@ -106,6 +106,26 @@ fun TeacherDailyQuizSubScreen(
     var selectedReportQuizId by remember { mutableStateOf<String?>(null) }
     var selectedStudentMastery by remember { mutableStateOf<DailyQuizAnalyticsHelper.StudentMasterySummary?>(null) }
 
+    // Canlı 90 çözüm penceresi dışına düşebilecek eski görevlerin çözümlerini yalnızca öğretmen
+    // o eski görevin raporunu seçtiğinde tek seferlik (5 dk önbellekli) olarak tamamla
+    LaunchedEffect(classId, selectedTab, selectedReportQuizId, quizzes.size) {
+        val targetQuizId = selectedReportQuizId?.trim().orEmpty()
+        if (selectedTab != 1 || targetQuizId.isBlank()) return@LaunchedEffect
+        val newestTwoIds = quizzes.take(2).map { it.id }.toSet()
+        if (targetQuizId !in newestTwoIds) {
+            DailyQuizPersistenceHelper.fetchSubmissionsForQuizFromCloud(
+                context = context,
+                classId = classId,
+                quizId = targetQuizId,
+                force = false
+            ).onSuccess { merged ->
+                if (merged.size >= submissions.size) {
+                    submissions = merged
+                }
+            }
+        }
+    }
+
     val todayKey = DailyQuizAnalyticsHelper.todayDateKey()
     val startDateOptions = remember(quizzes, todayKey) {
         DailyQuizAnalyticsHelper.collectStartDateOptions(quizzes, todayKey)

@@ -75,6 +75,9 @@ object StarRewardPersistenceHelper {
     private val studentSummaryDebounceJobs = ConcurrentHashMap<String, Job>()
     private val pendingStudentSummaryTargets = ConcurrentHashMap<String, MutableSet<String>>()
     private val lastSyncedStudentSummarySignature = ConcurrentHashMap<String, String>()
+    private val liveCloudStarsSyncedClasses = ConcurrentHashMap<String, Boolean>()
+    private val appliedLegacyDeltaRecordIds: MutableSet<String> =
+        java.util.Collections.synchronizedSet(mutableSetOf())
 
     private fun isLocalParentRole(context: Context): Boolean {
         return try {
@@ -791,45 +794,39 @@ object StarRewardPersistenceHelper {
     }
 
     /**
-     * Veli cihazından (örn. Günün Soruları ödülü) yıldız eklendiğinde öğretmen tarafından
-     * oluşturulmuş mevcut `meta/stars_summary` belgesini atomik olarak artırır.
-     * Belge henüz oluşturulmadıysa yeni/eksik belge yaratmamak için yalnızca `update` kullanır.
+     * Veli cihazından (örn. Günün Soruları ödülü) veya öğretmen cihazından tam yıldız listesi
+     * henüz canlı senkronlanmadan (örn. Kitaplık / Turnuva ödülü) yıldız eklendiğinde:
+     * 1) `student_star_summaries/{sid}` belgesini idempotent transaction ile günceller.
+     * 2) Transaction sonucu kesinleşen `updated.totalStars` değerini `meta/stars_summary`
+     *    belgesine (`totals.<sid>`) mutlak değer olarak yazar (tekrar denemede çift sayım olmaz
+     *    ve sınıf arkadaşlarının son Günün Soruları puanları asla ezilmez).
+     * 3) Eski sınıflarda `student_star_summaries` henüz yoksa tekil kayıt korumalı atomik artış uygular.
      */
-    private fun incrementParentStarSummaryDeltaIfExists(
+    private fun applyAtomicStarSummaryDeltaIfExists(
         context: Context,
         classId: String,
         newRecords: List<StarRewardRecord>
     ) {
         if (classId.isBlank() || classId == "default" || newRecords.isEmpty()) return
         val appCtx = context.applicationContext ?: context
-        val deltas = buildStudentTotalsMap(newRecords)
-        if (deltas.isEmpty()) return
-        val db = getFirestore(appCtx) ?: return
-        val docRef = db.collection("classrooms").document(classId)
-            .collection(META_COLLECTION).document(META_STARS_SUMMARY_DOC)
-        val updates = HashMap<String, Any>()
-        deltas.forEach { (sid, delta) ->
-            if (delta > 0 && !sid.contains('.')) {
-                updates["totals.$sid"] = FieldValue.increment(delta.toLong())
-            }
-        }
-        if (updates.isEmpty()) return
-        updates["updatedAt"] = System.currentTimeMillis()
-        docRef.update(updates)
-            .addOnFailureListener {
-                // Eski sürüm öğretmen sınıfında belge yoksa sessizce yoksayılır;
-                // öğretmen uygulamayı açınca tam özet oluşturulur.
-            }
-
-        // Öğrenci başına 1 belgelik yıldız özetini de (varsa) atomik & idempotent şekilde güncelle
         val byStudent = newRecords.groupBy { it.studentId.trim() }.filterKeys { it.isNotBlank() }
+        if (byStudent.isEmpty()) return
+        val db = getFirestore(appCtx) ?: return
+        val metaDocRef = db.collection("classrooms").document(classId)
+            .collection(META_COLLECTION).document(META_STARS_SUMMARY_DOC)
         val nowMs = System.currentTimeMillis()
+
         byStudent.forEach { (sid, recs) ->
-            // Yerel önbelleği anında güncelle (ekran tepkisi 0 ms)
+            // Yerel önbellekleri anında güncelle (ekran tepkisi 0 ms)
             val localExisting = loadStudentStarSummary(appCtx, classId, sid)
             if (localExisting != null) {
                 val localUpdated = applyIdempotentStarDeltaToSummary(localExisting, recs, nowMs)
                 saveStudentStarSummaryLocal(appCtx, classId, localUpdated)
+                val localClassTotals = loadClassStarTotalsSummary(appCtx, classId).toMutableMap()
+                if (localClassTotals.isNotEmpty()) {
+                    localClassTotals[sid] = localUpdated.totalStars
+                    saveClassStarTotalsSummaryLocal(appCtx, classId, localClassTotals)
+                }
             }
             val studentSummaryRef = db.collection("classrooms").document(classId)
                 .collection(STUDENT_STAR_SUMMARIES_COLLECTION).document(sid)
@@ -848,9 +845,38 @@ object StarRewardPersistenceHelper {
             }.addOnSuccessListener { updated ->
                 if (updated != null) {
                     saveStudentStarSummaryLocal(appCtx, classId, updated)
+                    val localClassTotals = loadClassStarTotalsSummary(appCtx, classId).toMutableMap()
+                    if (localClassTotals.isNotEmpty()) {
+                        localClassTotals[sid] = updated.totalStars
+                        saveClassStarTotalsSummaryLocal(appCtx, classId, localClassTotals)
+                    }
+                    if (!sid.contains('.')) {
+                        metaDocRef.update(
+                            mapOf(
+                                "totals.$sid" to updated.totalStars,
+                                "updatedAt" to System.currentTimeMillis()
+                            )
+                        ).addOnFailureListener {
+                            // Eski sürüm sınıfında meta/stars_summary henüz yoksa sessizce yoksayılır.
+                        }
+                    }
+                } else if (!sid.contains('.')) {
+                    // Eski sürüm sınıfta student_star_summaries yoksa tekil kayıt korumalı atomik artış
+                    val freshRecs = recs.filter { rec ->
+                        rec.id.isNotBlank() && appliedLegacyDeltaRecordIds.add("$classId:${rec.id}")
+                    }
+                    val delta = freshRecs.sumOf { it.starCount }
+                    if (delta > 0) {
+                        metaDocRef.update(
+                            mapOf(
+                                "totals.$sid" to FieldValue.increment(delta.toLong()),
+                                "updatedAt" to System.currentTimeMillis()
+                            )
+                        ).addOnFailureListener { }
+                    }
                 }
             }.addOnFailureListener {
-                // Belge henüz öğretmen tarafından oluşturulmadıysa sessizce yoksayılır
+                // Ağ/kota hatasında outbox tekrar denemesinde güvenli şekilde tamamlanır
             }
         }
     }
@@ -1094,8 +1120,10 @@ object StarRewardPersistenceHelper {
         syncScope.launch {
             uploadRecordToFirestore(context, classId, record)
         }
-        if (isLocalParentRole(context)) {
-            incrementParentStarSummaryDeltaIfExists(context, classId, listOf(record))
+        val hasAuthoritativeFullStars = !isLocalParentRole(context) &&
+            liveCloudStarsSyncedClasses[classId] == true
+        if (!hasAuthoritativeFullStars) {
+            applyAtomicStarSummaryDeltaIfExists(context, classId, listOf(record))
         } else {
             scheduleClassStarsSummarySync(context, classId, current)
             scheduleStudentStarSummariesSync(context, classId, current, setOf(record.studentId))
@@ -1128,8 +1156,10 @@ object StarRewardPersistenceHelper {
         syncScope.launch {
             uploadRecordsBatchToFirestore(context, classId, newRecords)
         }
-        if (isLocalParentRole(context)) {
-            incrementParentStarSummaryDeltaIfExists(context, classId, newRecords)
+        val hasAuthoritativeFullStars = !isLocalParentRole(context) &&
+            liveCloudStarsSyncedClasses[classId] == true
+        if (!hasAuthoritativeFullStars) {
+            applyAtomicStarSummaryDeltaIfExists(context, classId, newRecords)
         } else {
             scheduleClassStarsSummarySync(context, classId, current)
             scheduleStudentStarSummariesSync(
@@ -1427,6 +1457,7 @@ object StarRewardPersistenceHelper {
                                     saveStarRecords(appCtx, classId, mergedRecords)
                                 }
                                 if (!isFromCache && !isLocalParentRole) {
+                                    liveCloudStarsSyncedClasses[classId] = true
                                     scheduleClassStarsSummarySync(appCtx, classId, mergedRecords)
                                     scheduleStudentStarSummariesSync(appCtx, classId, mergedRecords)
                                     if (getPendingOutboxCount(appCtx, classId) == 0) {
@@ -1951,8 +1982,10 @@ object StarRewardPersistenceHelper {
                     com.example.util.ActivityPulseDomain.STARS
                 )
                 val latestAll = loadStarRecords(appCtx, classId)
-                if (isLocalParentRole(appCtx)) {
-                    incrementParentStarSummaryDeltaIfExists(appCtx, classId, pending.take(flushedCount))
+                val hasAuthoritativeFullStars = !isLocalParentRole(appCtx) &&
+                    liveCloudStarsSyncedClasses[classId] == true
+                if (!hasAuthoritativeFullStars) {
+                    applyAtomicStarSummaryDeltaIfExists(appCtx, classId, pending.take(flushedCount))
                 } else {
                     scheduleClassStarsSummarySync(appCtx, classId, latestAll)
                     scheduleStudentStarSummariesSync(
