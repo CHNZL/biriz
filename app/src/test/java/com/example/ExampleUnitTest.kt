@@ -9846,4 +9846,86 @@ class ExampleUnitTest {
     assertEquals(20.0, elifReport.intervals[2].dailyPages, 0.001)
     assertEquals(1, elifReport.intervals[2].concurrentBooksCount)
   }
+
+  @Test
+  fun testReadingPaceAnalysisTeacherApprovalMarksNotSuspiciousAndPreservesUntouchedState() {
+    val tz = java.util.TimeZone.getTimeZone("Europe/Istanbul")
+    fun dayMs(year: Int, monthOneBased: Int, day: Int): Long {
+      return java.util.Calendar.getInstance(tz).apply {
+        set(year, monthOneBased - 1, day, 12, 0, 0)
+        set(java.util.Calendar.MILLISECOND, 0)
+      }.timeInMillis
+    }
+
+    val st = com.example.data.model.Student(id = "st_rev", studentNumber = "9", fullName = "Kerem Demir", gender = "Erkek")
+    // Two separate suspicious bursts:
+    // Burst 1: 18-19 Eylül (200 sf -> 100 sf/g)
+    // Burst 2: 24 Eylül (150 sf -> 150 sf/g)
+    val records = listOf(
+      com.example.data.model.ReadingRecord(
+        id = "rec_1", bookId = "b1", bookName = "Kalın Roman 1", pageCount = 200,
+        studentId = st.id, studentName = st.fullName, studentNumber = st.studentNumber,
+        startDate = dayMs(2026, 9, 18), endDate = dayMs(2026, 9, 19)
+      ),
+      com.example.data.model.ReadingRecord(
+        id = "rec_2", bookId = "b2", bookName = "Kalın Roman 2", pageCount = 150,
+        studentId = st.id, studentName = st.fullName, studentNumber = st.studentNumber,
+        startDate = dayMs(2026, 9, 24), endDate = dayMs(2026, 9, 24)
+      )
+    )
+
+    // 1. Hiçbir işlem yapılmazsa her şey şüpheli olarak kalır
+    val untouched = com.example.util.ReadingPaceAnalysisHelper.analyzeClass(
+      students = listOf(st),
+      records = records,
+      suspiciousThresholdPagesPerDay = 100,
+      timeZone = tz
+    )
+    assertEquals(1, untouched.suspiciousStudentsCount)
+    val untouchedRep = untouched.studentReports.first()
+    assertEquals(com.example.util.ReadingPaceAnalysisHelper.PaceAnomalyLevel.SUSPICIOUS, untouchedRep.overallRisk)
+    assertEquals("Şüpheli", com.example.util.ReadingPaceAnalysisHelper.studentStatusLabel(untouchedRep))
+    assertNull(untouchedRep.approvalNote)
+    assertFalse(untouchedRep.isFullyTeacherApproved)
+
+    // 2. Öğretmen yalnızca 18-19 Eylül aralığını inceleyip onaylarsa -> o aralık "Şüpheli Değil", 24 Eylül hâlâ "Şüpheli"
+    val partialKeys = untouchedRep.intervals[0].dayKeys.map {
+      com.example.util.ReadingPaceAnalysisHelper.approvalKey(st.id, it)
+    }.toSet()
+    val partial = com.example.util.ReadingPaceAnalysisHelper.analyzeClass(
+      students = listOf(st),
+      records = records,
+      suspiciousThresholdPagesPerDay = 100,
+      approvedDayKeys = partialKeys,
+      timeZone = tz
+    )
+    val partialRep = partial.studentReports.first()
+    assertEquals(1, partial.suspiciousStudentsCount)
+    assertEquals(com.example.util.ReadingPaceAnalysisHelper.PaceAnomalyLevel.SUSPICIOUS, partialRep.overallRisk)
+    assertFalse(partialRep.isFullyTeacherApproved)
+    assertTrue(partialRep.intervals[0].isTeacherApproved)
+    assertEquals("Şüpheli Değil", com.example.util.ReadingPaceAnalysisHelper.intervalStatusLabel(partialRep.intervals[0]))
+    assertFalse(partialRep.intervals[1].isTeacherApproved)
+    assertEquals("Şüpheli", com.example.util.ReadingPaceAnalysisHelper.intervalStatusLabel(partialRep.intervals[1]))
+
+    // 3. Öğretmen 24 Eylül'ü de onaylarsa -> öğrenci "Şüpheli Değil" ve açıklama "Öğretmen onayladı"
+    val fullKeys = partialKeys + untouchedRep.intervals[1].dayKeys.map {
+      com.example.util.ReadingPaceAnalysisHelper.approvalKey(st.id, it)
+    }
+    val approved = com.example.util.ReadingPaceAnalysisHelper.analyzeClass(
+      students = listOf(st),
+      records = records,
+      suspiciousThresholdPagesPerDay = 100,
+      approvedDayKeys = fullKeys,
+      timeZone = tz
+    )
+    assertEquals(0, approved.suspiciousStudentsCount)
+    assertEquals(1, approved.approvedStudentsCount)
+    val approvedRep = approved.studentReports.first()
+    assertEquals(com.example.util.ReadingPaceAnalysisHelper.PaceAnomalyLevel.NORMAL, approvedRep.overallRisk)
+    assertTrue(approvedRep.isFullyTeacherApproved)
+    assertEquals("Şüpheli Değil", com.example.util.ReadingPaceAnalysisHelper.studentStatusLabel(approvedRep))
+    assertEquals("Öğretmen onayladı", approvedRep.approvalNote)
+    assertTrue(approvedRep.flagReasons.isEmpty())
+  }
 }

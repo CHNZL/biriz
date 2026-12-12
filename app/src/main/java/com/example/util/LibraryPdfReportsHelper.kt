@@ -1587,7 +1587,9 @@ object LibraryPdfReportsHelper {
         data class StudentDetailHeader(
             val report: ReadingPaceAnalysisHelper.StudentReadingPaceReport,
             val isContinuation: Boolean
-        ) : PacePdfBlock(if (!isContinuation && report.flagReasons.isNotEmpty()) 58f else 44f)
+        ) : PacePdfBlock(
+            if (!isContinuation && (report.flagReasons.isNotEmpty() || report.approvalNote != null)) 58f else 44f
+        )
 
         data class StudentIntervalRow(
             val interval: ReadingPaceAnalysisHelper.ReadingLoadInterval,
@@ -1604,7 +1606,8 @@ object LibraryPdfReportsHelper {
         students: List<Student>,
         books: List<Book> = emptyList(),
         suspiciousThresholdPagesPerDay: Int = ReadingPaceAnalysisHelper.DEFAULT_SUSPICIOUS_PAGES_PER_DAY,
-        onlyFlaggedStudents: Boolean = false
+        onlyFlaggedStudents: Boolean = false,
+        approvedDayKeys: Set<String> = ReadingPaceAnalysisHelper.getApprovedDayKeys(context, classRoom.id)
     ): Uri {
         val file = createPdfFile(context, "Okuma_Hizlari_ve_Dogruluk_Analizi", classRoom)
         val pdf = PdfDocument()
@@ -1613,7 +1616,8 @@ object LibraryPdfReportsHelper {
             students = students,
             records = records,
             books = books,
-            suspiciousThresholdPagesPerDay = suspiciousThresholdPagesPerDay
+            suspiciousThresholdPagesPerDay = suspiciousThresholdPagesPerDay,
+            approvedDayKeys = approvedDayKeys
         )
 
         val visibleReports = if (onlyFlaggedStudents) {
@@ -1741,6 +1745,9 @@ object LibraryPdfReportsHelper {
         val suspiciousTextPaint = Paint().apply { color = 0xFFDC2626.toInt(); textSize = 8.0f; typeface = Typeface.DEFAULT_BOLD; isAntiAlias = true }
         val elevatedBgPaint = Paint().apply { color = 0xFFFFFBEB.toInt(); style = Paint.Style.FILL }
         val elevatedTextPaint = Paint().apply { color = 0xFFD97706.toInt(); textSize = 8.0f; typeface = Typeface.DEFAULT_BOLD; isAntiAlias = true }
+        val approvedBgPaint = Paint().apply { color = 0xFFECFDF5.toInt(); style = Paint.Style.FILL }
+        val approvedTextPaint = Paint().apply { color = 0xFF0D9488.toInt(); textSize = 7.8f; typeface = Typeface.DEFAULT_BOLD; isAntiAlias = true }
+        val approvedNotePaint = Paint().apply { color = 0xFF0F766E.toInt(); textSize = 7.4f; typeface = Typeface.DEFAULT_BOLD; isAntiAlias = true }
         val normalTextPaint = Paint().apply { color = 0xFF059669.toInt(); textSize = 8.0f; typeface = Typeface.DEFAULT_BOLD; isAntiAlias = true }
 
         val sectionTitlePaint = Paint().apply { color = navyTheme; textSize = 10.5f; typeface = Typeface.DEFAULT_BOLD; isAntiAlias = true }
@@ -1750,12 +1757,14 @@ object LibraryPdfReportsHelper {
         val studentMetaPaint = Paint().apply { color = 0xFF334155.toInt(); textSize = 7.6f; isAntiAlias = true }
         val flagReasonPaint = Paint().apply { color = 0xFFB91C1C.toInt(); textSize = 7.4f; typeface = Typeface.DEFAULT_BOLD; isAntiAlias = true }
 
-        fun statusPaintFor(level: ReadingPaceAnalysisHelper.PaceAnomalyLevel): Paint = when (level) {
-            ReadingPaceAnalysisHelper.PaceAnomalyLevel.SUSPICIOUS -> suspiciousTextPaint
-            ReadingPaceAnalysisHelper.PaceAnomalyLevel.ELEVATED -> elevatedTextPaint
-            ReadingPaceAnalysisHelper.PaceAnomalyLevel.NORMAL -> normalTextPaint
-            ReadingPaceAnalysisHelper.PaceAnomalyLevel.NO_DATA -> tdMutedPaint
-        }
+        fun statusPaintFor(level: ReadingPaceAnalysisHelper.PaceAnomalyLevel, isApproved: Boolean = false): Paint =
+            if (isApproved) approvedTextPaint
+            else when (level) {
+                ReadingPaceAnalysisHelper.PaceAnomalyLevel.SUSPICIOUS -> suspiciousTextPaint
+                ReadingPaceAnalysisHelper.PaceAnomalyLevel.ELEVATED -> elevatedTextPaint
+                ReadingPaceAnalysisHelper.PaceAnomalyLevel.NORMAL -> normalTextPaint
+                ReadingPaceAnalysisHelper.PaceAnomalyLevel.NO_DATA -> tdMutedPaint
+            }
 
         val totalPagesCount = pages.size
         val filterNote = if (onlyFlaggedStudents) "Sadece Şüpheli/Dikkat • " else ""
@@ -1848,43 +1857,50 @@ object LibraryPdfReportsHelper {
                         canvas.drawRect(leftX, y, rightX, y + 20f, thBgPaint)
                         canvas.drawText("No", 42f, y + 13.5f, thTextPaint)
                         canvas.drawText("Öğrenci Adı Soyadı", 76f, y + 13.5f, thTextPaint)
-                        canvas.drawText("Kitap", 216f, y + 13.5f, thTextPaint)
-                        canvas.drawText("Aktif Gün", 252f, y + 13.5f, thTextPaint)
-                        canvas.drawText("Günlük Ort.", 302f, y + 13.5f, thTextPaint)
-                        canvas.drawText("En Yoğun Gün (Pik)", 368f, y + 13.5f, thTextPaint)
-                        canvas.drawText("Maks. Çakış.", 468f, y + 13.5f, thTextPaint)
-                        canvas.drawText("Durum", 518f, y + 13.5f, thTextPaint)
+                        canvas.drawText("Kitap", 214f, y + 13.5f, thTextPaint)
+                        canvas.drawText("Aktif Gün", 248f, y + 13.5f, thTextPaint)
+                        canvas.drawText("Günlük Ort.", 296f, y + 13.5f, thTextPaint)
+                        canvas.drawText("En Yoğun Gün (Pik)", 358f, y + 13.5f, thTextPaint)
+                        canvas.drawText("Çakışma", 456f, y + 13.5f, thTextPaint)
+                        canvas.drawText("Durum", 504f, y + 13.5f, thTextPaint)
                     }
 
                     is PacePdfBlock.SummaryStudentRow -> {
                         val rep = block.report
-                        val rowBg = when (rep.overallRisk) {
-                            ReadingPaceAnalysisHelper.PaceAnomalyLevel.SUSPICIOUS -> suspiciousBgPaint
-                            ReadingPaceAnalysisHelper.PaceAnomalyLevel.ELEVATED -> elevatedBgPaint
-                            else -> if (block.zebra) zebraPaint else null
+                        val rowBg = when {
+                            rep.isFullyTeacherApproved -> approvedBgPaint
+                            rep.overallRisk == ReadingPaceAnalysisHelper.PaceAnomalyLevel.SUSPICIOUS -> suspiciousBgPaint
+                            rep.overallRisk == ReadingPaceAnalysisHelper.PaceAnomalyLevel.ELEVATED -> elevatedBgPaint
+                            block.zebra -> zebraPaint
+                            else -> null
                         }
                         rowBg?.let { canvas.drawRect(leftX, y, rightX, y + block.height, it) }
 
                         val baseY = y + 13f
                         canvas.drawText(rep.student.studentNumber, 42f, baseY, tdTextPaint)
-                        canvas.drawText(truncateTextToWidth(rep.student.fullName, tdBoldPaint, 134f), 76f, baseY, tdBoldPaint)
-                        canvas.drawText("${rep.totalBooks}", 222f, baseY, tdTextPaint)
-                        canvas.drawText(if (rep.activeDaysCount > 0) "${rep.activeDaysCount} g" else "-", 258f, baseY, tdTextPaint)
+                        canvas.drawText(truncateTextToWidth(rep.student.fullName, tdBoldPaint, 132f), 76f, baseY, tdBoldPaint)
+                        canvas.drawText("${rep.totalBooks}", 220f, baseY, tdTextPaint)
+                        canvas.drawText(if (rep.activeDaysCount > 0) "${rep.activeDaysCount} g" else "-", 254f, baseY, tdTextPaint)
 
                         val avgText = if (rep.activeDaysCount > 0) {
                             "${ReadingPaceAnalysisHelper.formatPages(rep.averageDailyPages)} sf/g"
                         } else "-"
-                        canvas.drawText(avgText, 302f, baseY, tdBoldPaint)
+                        canvas.drawText(avgText, 296f, baseY, tdBoldPaint)
 
                         val peakText = if (rep.activeDaysCount > 0) {
                             "${ReadingPaceAnalysisHelper.formatPages(rep.peakDailyPages)} sf (${rep.peakDayLabel})"
                         } else "-"
-                        val peakPaint = statusPaintFor(rep.overallRisk)
-                        canvas.drawText(truncateTextToWidth(peakText, peakPaint, 95f), 368f, baseY, peakPaint)
+                        val peakPaint = statusPaintFor(rep.overallRisk, rep.isFullyTeacherApproved)
+                        canvas.drawText(truncateTextToWidth(peakText, peakPaint, 93f), 358f, baseY, peakPaint)
 
                         val concText = if (rep.maxConcurrentBooks > 1) "${rep.maxConcurrentBooks} kitap" else if (rep.maxConcurrentBooks == 1) "1 kitap" else "-"
-                        canvas.drawText(concText, 472f, baseY, tdTextPaint)
-                        canvas.drawText(ReadingPaceAnalysisHelper.riskLabel(rep.overallRisk), 518f, baseY, peakPaint)
+                        canvas.drawText(concText, 456f, baseY, tdTextPaint)
+                        canvas.drawText(
+                            truncateTextToWidth(ReadingPaceAnalysisHelper.studentStatusLabel(rep), peakPaint, rightX - 504f),
+                            504f,
+                            baseY,
+                            peakPaint
+                        )
                         canvas.drawLine(leftX, y + block.height, rightX, y + block.height, rowDividerPaint)
                     }
 
@@ -1900,11 +1916,13 @@ object LibraryPdfReportsHelper {
 
                     is PacePdfBlock.StudentDetailHeader -> {
                         val rep = block.report
-                        val bannerH = if (!block.isContinuation && rep.flagReasons.isNotEmpty()) 38f else 24f
+                        val hasNoteLine = !block.isContinuation && (rep.flagReasons.isNotEmpty() || rep.approvalNote != null)
+                        val bannerH = if (hasNoteLine) 38f else 24f
                         val rect = RectF(leftX, y, rightX, y + bannerH)
-                        val bannerBg = when (rep.overallRisk) {
-                            ReadingPaceAnalysisHelper.PaceAnomalyLevel.SUSPICIOUS -> suspiciousBgPaint
-                            ReadingPaceAnalysisHelper.PaceAnomalyLevel.ELEVATED -> elevatedBgPaint
+                        val bannerBg = when {
+                            rep.isFullyTeacherApproved -> approvedBgPaint
+                            rep.overallRisk == ReadingPaceAnalysisHelper.PaceAnomalyLevel.SUSPICIOUS -> suspiciousBgPaint
+                            rep.overallRisk == ReadingPaceAnalysisHelper.PaceAnomalyLevel.ELEVATED -> elevatedBgPaint
                             else -> studentBannerBgPaint
                         }
                         canvas.drawRoundRect(rect, 4f, 4f, bannerBg)
@@ -1912,19 +1930,24 @@ object LibraryPdfReportsHelper {
 
                         val contSuffix = if (block.isContinuation) " (Devamı)" else ""
                         val titleStr = "#${rep.student.studentNumber} ${rep.student.fullName}$contSuffix"
-                        canvas.drawText(truncateTextToWidth(titleStr, studentTitlePaint, 225f), leftX + 7f, y + 15f, studentTitlePaint)
+                        canvas.drawText(truncateTextToWidth(titleStr, studentTitlePaint, 220f), leftX + 7f, y + 15f, studentTitlePaint)
 
                         val metricsStr = "${rep.totalBooks} kitap • ${rep.totalPages} sf • ${rep.activeDaysCount} gün • Ort: ${ReadingPaceAnalysisHelper.formatPages(rep.averageDailyPages)} sf/g • Pik: ${ReadingPaceAnalysisHelper.formatPages(rep.peakDailyPages)} sf"
-                        canvas.drawText(truncateTextToWidth(metricsStr, studentMetaPaint, 240f), 268f, y + 15f, studentMetaPaint)
+                        canvas.drawText(truncateTextToWidth(metricsStr, studentMetaPaint, 222f), 262f, y + 15f, studentMetaPaint)
 
-                        val riskStr = ReadingPaceAnalysisHelper.riskLabel(rep.overallRisk).uppercase(Locale("tr"))
-                        val rPaint = statusPaintFor(rep.overallRisk)
+                        val riskStr = ReadingPaceAnalysisHelper.studentStatusLabel(rep).uppercase(Locale("tr"))
+                        val rPaint = statusPaintFor(rep.overallRisk, rep.isFullyTeacherApproved)
                         val rW = rPaint.measureText(riskStr)
                         canvas.drawText(riskStr, rightX - 7f - rW, y + 15f, rPaint)
 
-                        if (!block.isContinuation && rep.flagReasons.isNotEmpty()) {
-                            val warnText = "⚠ İnceleme Notu: ${rep.flagReasons.joinToString(" • ")}"
-                            canvas.drawText(truncateTextToWidth(warnText, flagReasonPaint, usableWidth - 14f), leftX + 7f, y + 30f, flagReasonPaint)
+                        if (hasNoteLine) {
+                            if (rep.flagReasons.isNotEmpty()) {
+                                val warnText = "⚠ İnceleme Notu: ${rep.flagReasons.joinToString(" • ")}"
+                                canvas.drawText(truncateTextToWidth(warnText, flagReasonPaint, usableWidth - 14f), leftX + 7f, y + 30f, flagReasonPaint)
+                            } else if (rep.approvalNote != null) {
+                                val okText = "✓ Açıklama: ${rep.approvalNote}"
+                                canvas.drawText(truncateTextToWidth(okText, approvedNotePaint, usableWidth - 14f), leftX + 7f, y + 30f, approvedNotePaint)
+                            }
                         }
 
                         // Alt tablo başlık şeridi
@@ -1934,15 +1957,17 @@ object LibraryPdfReportsHelper {
                         canvas.drawText("Gün", 140f, subTop + 12.5f, thTextPaint)
                         canvas.drawText("Günlük Hız", 174f, subTop + 12.5f, thTextPaint)
                         canvas.drawText("Bu Aralıkta Okunan Kitaplar ve Günlük Sayfa Payları", 242f, subTop + 12.5f, thTextPaint)
-                        canvas.drawText("Durum", 518f, subTop + 12.5f, thTextPaint)
+                        canvas.drawText("Durum", 504f, subTop + 12.5f, thTextPaint)
                     }
 
                     is PacePdfBlock.StudentIntervalRow -> {
                         val iv = block.interval
-                        val bg = when (iv.anomalyLevel) {
-                            ReadingPaceAnalysisHelper.PaceAnomalyLevel.SUSPICIOUS -> suspiciousBgPaint
-                            ReadingPaceAnalysisHelper.PaceAnomalyLevel.ELEVATED -> elevatedBgPaint
-                            else -> if (block.zebra) zebraPaint else null
+                        val bg = when {
+                            iv.isTeacherApproved -> approvedBgPaint
+                            iv.anomalyLevel == ReadingPaceAnalysisHelper.PaceAnomalyLevel.SUSPICIOUS -> suspiciousBgPaint
+                            iv.anomalyLevel == ReadingPaceAnalysisHelper.PaceAnomalyLevel.ELEVATED -> elevatedBgPaint
+                            block.zebra -> zebraPaint
+                            else -> null
                         }
                         bg?.let { canvas.drawRect(leftX, y, rightX, y + block.height, it) }
 
@@ -1950,7 +1975,7 @@ object LibraryPdfReportsHelper {
                         canvas.drawText(truncateTextToWidth(iv.rangeLabel, tdBoldPaint, 94f), 42f, baseY, tdBoldPaint)
                         canvas.drawText("${iv.dayCount} g", 142f, baseY, tdTextPaint)
 
-                        val pacePaint = statusPaintFor(iv.anomalyLevel)
+                        val pacePaint = statusPaintFor(iv.anomalyLevel, iv.isTeacherApproved)
                         val paceStr = "${ReadingPaceAnalysisHelper.formatPages(iv.dailyPages)} sf/g"
                         canvas.drawText(paceStr, 174f, baseY, pacePaint)
 
@@ -1958,13 +1983,19 @@ object LibraryPdfReportsHelper {
                             "${share.bookName} (${ReadingPaceAnalysisHelper.formatPages(share.dailyPages)})"
                         }
                         val overlapPrefix = if (iv.isOverlapping) "[${iv.concurrentBooksCount} ktp] " else ""
+                        val approvalPrefix = if (iv.isTeacherApproved) "(${ReadingPaceAnalysisHelper.TEACHER_APPROVED_NOTE}) " else ""
                         canvas.drawText(
-                            truncateTextToWidth("$overlapPrefix$booksBreakdown", tdTextPaint, 270f),
+                            truncateTextToWidth("$approvalPrefix$overlapPrefix$booksBreakdown", tdTextPaint, 256f),
                             242f,
                             baseY,
                             tdTextPaint
                         )
-                        canvas.drawText(ReadingPaceAnalysisHelper.riskLabel(iv.anomalyLevel), 518f, baseY, pacePaint)
+                        canvas.drawText(
+                            truncateTextToWidth(ReadingPaceAnalysisHelper.intervalStatusLabel(iv), pacePaint, rightX - 504f),
+                            504f,
+                            baseY,
+                            pacePaint
+                        )
                         canvas.drawLine(leftX, y + block.height, rightX, y + block.height, rowDividerPaint)
                     }
 

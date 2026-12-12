@@ -228,6 +228,7 @@ fun LibrarySubScreen(
     var showExportDialog by remember { mutableStateOf(false) }
     var showReadingPaceReportDialog by remember { mutableStateOf(false) }
     var paceDialogInitialStudentId by remember { mutableStateOf<String?>(null) }
+    var paceApprovalRevision by remember { mutableIntStateOf(0) }
     var bookToDelete by remember { mutableStateOf<Book?>(null) }
     var recordToDelete by remember { mutableStateOf<ReadingRecord?>(null) }
 
@@ -574,10 +575,12 @@ fun LibrarySubScreen(
                 2 -> {
                     // TAB 2: OKUMA ANALİTİĞİ & ÖĞRENCİ KARNESİ
                     ReadingAnalyticsView(
+                        classRoomId = classRoom.id,
                         books = books,
                         records = records,
                         students = students,
                         selectedStudentId = selectedStudentFilterId,
+                        paceApprovalRevision = paceApprovalRevision,
                         isDarkTheme = isDarkTheme,
                         onSelectStudent = { selectedStudentFilterId = it },
                         onOpenReadingPaceReport = { studentId ->
@@ -1220,6 +1223,7 @@ fun LibrarySubScreen(
                 students = students,
                 isDarkTheme = isDarkTheme,
                 initialExpandedStudentId = paceDialogInitialStudentId,
+                onApprovalsChanged = { paceApprovalRevision++ },
                 onDismiss = { showReadingPaceReportDialog = false }
             )
         }
@@ -3109,14 +3113,17 @@ private fun ReadingMovementsView(
 // -------------------------------------------------------------
 @Composable
 private fun ReadingAnalyticsView(
+    classRoomId: String,
     books: List<Book>,
     records: List<ReadingRecord>,
     students: List<Student>,
     selectedStudentId: String?,
+    paceApprovalRevision: Int,
     isDarkTheme: Boolean,
     onSelectStudent: (String?) -> Unit,
     onOpenReadingPaceReport: (String?) -> Unit = {}
 ) {
+    val context = LocalContext.current
     val primaryText = if (isDarkTheme) BirizDarkTextPrimary else BirizTextPrimary
     val secondaryText = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
 
@@ -3329,11 +3336,15 @@ private fun ReadingAnalyticsView(
         Spacer(modifier = Modifier.height(10.dp))
 
         // Okuma Hızları & Doğruluk Analizi Raporu Hızlı Erişim Kartı
-        val paceSummaryQuick = remember(students, records, books) {
+        val approvedPaceKeys = remember(classRoomId, paceApprovalRevision) {
+            com.example.util.ReadingPaceAnalysisHelper.getApprovedDayKeys(context, classRoomId)
+        }
+        val paceSummaryQuick = remember(students, records, books, approvedPaceKeys) {
             com.example.util.ReadingPaceAnalysisHelper.analyzeClass(
                 students = students,
                 records = records,
-                books = books
+                books = books,
+                approvedDayKeys = approvedPaceKeys
             )
         }
         val paceAccent = when {

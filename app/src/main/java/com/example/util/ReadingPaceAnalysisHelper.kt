@@ -1,5 +1,6 @@
 package com.example.util
 
+import android.content.Context
 import com.example.data.model.Book
 import com.example.data.model.ReadingRecord
 import com.example.data.model.Student
@@ -30,7 +31,10 @@ object ReadingPaceAnalysisHelper {
 
     const val DEFAULT_SUSPICIOUS_PAGES_PER_DAY = 100
     val THRESHOLD_PRESETS = listOf(60, 80, 100, 120, 150)
+    const val TEACHER_APPROVED_NOTE = "Öğretmen onayladı"
     private const val MAX_SPAN_DAYS_CAP = 365
+    private const val PREFS_NAME = "biriz_reading_pace_approvals_prefs"
+    private const val KEY_APPROVED_PREFIX = "approved_days_"
 
     enum class PaceAnomalyLevel {
         NO_DATA,
@@ -60,7 +64,9 @@ object ReadingPaceAnalysisHelper {
         val fullDateLabel: String,
         val totalDailyPages: Double,
         val books: List<BookDailyShare>,
-        val anomalyLevel: PaceAnomalyLevel
+        val anomalyLevel: PaceAnomalyLevel,
+        val rawAnomalyLevel: PaceAnomalyLevel = anomalyLevel,
+        val isTeacherApproved: Boolean = false
     ) {
         val concurrentBooksCount: Int get() = books.size
         val isOverlapping: Boolean get() = books.size > 1
@@ -79,7 +85,10 @@ object ReadingPaceAnalysisHelper {
         val dayCount: Int,
         val dailyPages: Double,
         val books: List<BookDailyShare>,
-        val anomalyLevel: PaceAnomalyLevel
+        val anomalyLevel: PaceAnomalyLevel,
+        val dayKeys: List<String> = emptyList(),
+        val rawAnomalyLevel: PaceAnomalyLevel = anomalyLevel,
+        val isTeacherApproved: Boolean = false
     ) {
         val concurrentBooksCount: Int get() = books.size
         val isOverlapping: Boolean get() = books.size > 1
@@ -104,7 +113,10 @@ object ReadingPaceAnalysisHelper {
         val overallRisk: PaceAnomalyLevel,
         val flagReasons: List<String>,
         val dailyLoads: List<DailyReadingLoad>,
-        val intervals: List<ReadingLoadInterval>
+        val intervals: List<ReadingLoadInterval>,
+        val approvedDaysCount: Int = 0,
+        val isFullyTeacherApproved: Boolean = false,
+        val approvalNote: String? = null
     )
 
     data class ClassReadingPaceSummary(
@@ -121,7 +133,8 @@ object ReadingPaceAnalysisHelper {
         val elevatedStudentsCount: Int,
         val normalStudentsCount: Int,
         val totalOverlapDaysAcrossClass: Int,
-        val studentReports: List<StudentReadingPaceReport>
+        val studentReports: List<StudentReadingPaceReport>,
+        val approvedStudentsCount: Int = 0
     )
 
     private data class CalendarDay(
@@ -140,11 +153,59 @@ object ReadingPaceAnalysisHelper {
         return (safeSuspicious * 0.65).roundToInt().coerceAtLeast(20).coerceAtMost(safeSuspicious - 5)
     }
 
+    fun approvalKey(studentId: String, dayKey: String): String = "$studentId|$dayKey"
+
+    fun getApprovedDayKeys(context: Context, classRoomId: String): Set<String> {
+        if (classRoomId.isBlank()) return emptySet()
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val stored = prefs.getStringSet("$KEY_APPROVED_PREFIX$classRoomId", null) ?: return emptySet()
+        return stored.toSet()
+    }
+
+    fun markDaysApproved(
+        context: Context,
+        classRoomId: String,
+        studentId: String,
+        dayKeys: Collection<String>
+    ): Set<String> {
+        if (classRoomId.isBlank() || studentId.isBlank() || dayKeys.isEmpty()) {
+            return getApprovedDayKeys(context, classRoomId)
+        }
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val updated = HashSet(prefs.getStringSet("$KEY_APPROVED_PREFIX$classRoomId", null).orEmpty())
+        dayKeys.forEach { dayKey ->
+            if (dayKey.isNotBlank()) {
+                updated.add(approvalKey(studentId, dayKey))
+            }
+        }
+        prefs.edit().putStringSet("$KEY_APPROVED_PREFIX$classRoomId", updated).apply()
+        return updated.toSet()
+    }
+
+    fun unmarkDaysApproved(
+        context: Context,
+        classRoomId: String,
+        studentId: String,
+        dayKeys: Collection<String>
+    ): Set<String> {
+        if (classRoomId.isBlank() || studentId.isBlank() || dayKeys.isEmpty()) {
+            return getApprovedDayKeys(context, classRoomId)
+        }
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val updated = HashSet(prefs.getStringSet("$KEY_APPROVED_PREFIX$classRoomId", null).orEmpty())
+        dayKeys.forEach { dayKey ->
+            updated.remove(approvalKey(studentId, dayKey))
+        }
+        prefs.edit().putStringSet("$KEY_APPROVED_PREFIX$classRoomId", updated).apply()
+        return updated.toSet()
+    }
+
     fun analyzeClass(
         students: List<Student>,
         records: List<ReadingRecord>,
         books: List<Book> = emptyList(),
         suspiciousThresholdPagesPerDay: Int = DEFAULT_SUSPICIOUS_PAGES_PER_DAY,
+        approvedDayKeys: Set<String> = emptySet(),
         timeZone: TimeZone = TimeZone.getDefault()
     ): ClassReadingPaceSummary {
         val safeSuspicious = suspiciousThresholdPagesPerDay.coerceAtLeast(20)
@@ -163,6 +224,7 @@ object ReadingPaceAnalysisHelper {
                 booksByNormalizedName = booksByNormalizedName,
                 suspiciousThreshold = safeSuspicious,
                 elevatedThreshold = elevatedThreshold,
+                approvedDayKeys = approvedDayKeys,
                 timeZone = timeZone
             )
         }.sortedWith(
@@ -195,7 +257,8 @@ object ReadingPaceAnalysisHelper {
             elevatedStudentsCount = studentReports.count { it.overallRisk == PaceAnomalyLevel.ELEVATED },
             normalStudentsCount = studentReports.count { it.overallRisk == PaceAnomalyLevel.NORMAL },
             totalOverlapDaysAcrossClass = studentReports.sumOf { it.overlapDaysCount },
-            studentReports = studentReports
+            studentReports = studentReports,
+            approvedStudentsCount = studentReports.count { it.isFullyTeacherApproved }
         )
     }
 
@@ -206,6 +269,7 @@ object ReadingPaceAnalysisHelper {
         booksByNormalizedName: Map<String, Book>,
         suspiciousThreshold: Int,
         elevatedThreshold: Int,
+        approvedDayKeys: Set<String>,
         timeZone: TimeZone
     ): StudentReadingPaceReport {
         val trLocale = Locale("tr")
@@ -310,12 +374,15 @@ object ReadingPaceAnalysisHelper {
             val (cDay, shares) = pair
             val orderedShares = shares.sortedByDescending { it.dailyPages }
             val totalDayPages = orderedShares.sumOf { it.dailyPages }
-            val level = classifyDay(
+            val rawLevel = classifyDay(
                 totalDailyPages = totalDayPages,
                 concurrentBooksCount = orderedShares.size,
                 suspiciousThreshold = suspiciousThreshold,
                 elevatedThreshold = elevatedThreshold
             )
+            val isApproved = (rawLevel == PaceAnomalyLevel.SUSPICIOUS || rawLevel == PaceAnomalyLevel.ELEVATED) &&
+                approvedDayKeys.contains(approvalKey(student.id, cDay.key))
+            val effectiveLevel = if (isApproved) PaceAnomalyLevel.NORMAL else rawLevel
             DailyReadingLoad(
                 dayKey = cDay.key,
                 dayOrdinal = cDay.ordinal,
@@ -324,7 +391,9 @@ object ReadingPaceAnalysisHelper {
                 fullDateLabel = cDay.fullLabel,
                 totalDailyPages = totalDayPages,
                 books = orderedShares,
-                anomalyLevel = level
+                anomalyLevel = effectiveLevel,
+                rawAnomalyLevel = rawLevel,
+                isTeacherApproved = isApproved
             )
         }
 
@@ -336,27 +405,47 @@ object ReadingPaceAnalysisHelper {
         val overlapDays = sortedDays.count { it.isOverlapping }
         val suspiciousDays = sortedDays.count { it.anomalyLevel == PaceAnomalyLevel.SUSPICIOUS }
         val elevatedDays = sortedDays.count { it.anomalyLevel == PaceAnomalyLevel.ELEVATED }
+        val approvedDaysCount = sortedDays.count { it.isTeacherApproved }
 
         val overallRisk = when {
             suspiciousDays > 0 -> PaceAnomalyLevel.SUSPICIOUS
             elevatedDays > 0 -> PaceAnomalyLevel.ELEVATED
             else -> PaceAnomalyLevel.NORMAL
         }
+        val isFullyApproved = approvedDaysCount > 0 && overallRisk == PaceAnomalyLevel.NORMAL
 
-        val reasons = buildList {
-            if (peakDay.totalDailyPages >= suspiciousThreshold) {
-                add("Pik gün ${formatPages(peakDay.totalDailyPages)} sf/gün (${peakDay.dateLabel})")
-            } else if (peakDay.totalDailyPages >= elevatedThreshold) {
-                add("Yüksek tempo günü ${formatPages(peakDay.totalDailyPages)} sf/gün (${peakDay.dateLabel})")
+        val unapprovedFlaggedDays = sortedDays.filter {
+            !it.isTeacherApproved &&
+                (it.anomalyLevel == PaceAnomalyLevel.SUSPICIOUS || it.anomalyLevel == PaceAnomalyLevel.ELEVATED)
+        }
+
+        val reasons = if (unapprovedFlaggedDays.isEmpty()) {
+            emptyList()
+        } else {
+            val unapprovedPeak = unapprovedFlaggedDays.maxByOrNull { it.totalDailyPages }!!
+            val unapprovedMaxConcurrent = unapprovedFlaggedDays.maxOf { it.concurrentBooksCount }
+            val unapprovedOverlapDays = unapprovedFlaggedDays.count { it.isOverlapping }
+            buildList {
+                if (unapprovedPeak.totalDailyPages >= suspiciousThreshold) {
+                    add("Pik gün ${formatPages(unapprovedPeak.totalDailyPages)} sf/gün (${unapprovedPeak.dateLabel})")
+                } else if (unapprovedPeak.totalDailyPages >= elevatedThreshold) {
+                    add("Yüksek tempo günü ${formatPages(unapprovedPeak.totalDailyPages)} sf/gün (${unapprovedPeak.dateLabel})")
+                }
+                if (unapprovedMaxConcurrent >= 3) {
+                    add("Aynı gün $unapprovedMaxConcurrent kitap çakıştı")
+                } else if (unapprovedOverlapDays > 0) {
+                    add("$unapprovedOverlapDays günde eşzamanlı kitap çakışması")
+                }
+                if (sameDayFinishCount > 0) {
+                    add("$sameDayFinishCount kitap 1 günde bitirildi")
+                }
             }
-            if (maxConcurrent >= 3) {
-                add("Aynı gün $maxConcurrent kitap çakıştı")
-            } else if (overlapDays > 0 && overallRisk != PaceAnomalyLevel.NORMAL) {
-                add("$overlapDays günde eşzamanlı kitap çakışması")
-            }
-            if (sameDayFinishCount > 0 && overallRisk != PaceAnomalyLevel.NORMAL) {
-                add("$sameDayFinishCount kitap 1 günde bitirildi")
-            }
+        }
+
+        val approvalNote = when {
+            isFullyApproved -> TEACHER_APPROVED_NOTE
+            approvedDaysCount > 0 -> "$TEACHER_APPROVED_NOTE ($approvedDaysCount gün)"
+            else -> null
         }
 
         return StudentReadingPaceReport(
@@ -377,7 +466,10 @@ object ReadingPaceAnalysisHelper {
             overallRisk = overallRisk,
             flagReasons = reasons,
             dailyLoads = sortedDays,
-            intervals = intervals
+            intervals = intervals,
+            approvedDaysCount = approvedDaysCount,
+            isFullyTeacherApproved = isFullyApproved,
+            approvalNote = approvalNote
         )
     }
 
@@ -402,15 +494,17 @@ object ReadingPaceAnalysisHelper {
         val result = mutableListOf<ReadingLoadInterval>()
         var groupStart = dailyLoads.first()
         var groupEnd = groupStart
-        var groupCount = 1
+        var groupDayKeys = mutableListOf(groupStart.dayKey)
 
         fun signatureOf(day: DailyReadingLoad): String {
-            return day.books.joinToString("|") { "${it.recordId}:${it.bookName}:${it.totalPages}:${it.spanDays}" }
+            val booksSig = day.books.joinToString("|") { "${it.recordId}:${it.bookName}:${it.totalPages}:${it.spanDays}" }
+            return "$booksSig#${day.anomalyLevel.name}#${day.isTeacherApproved}"
         }
 
         var currentSignature = signatureOf(groupStart)
 
         fun flushGroup() {
+            val groupCount = groupDayKeys.size
             val rangeLabel = if (groupCount == 1) {
                 groupStart.dateLabel
             } else {
@@ -430,7 +524,10 @@ object ReadingPaceAnalysisHelper {
                     dayCount = groupCount,
                     dailyPages = groupStart.totalDailyPages,
                     books = groupStart.books,
-                    anomalyLevel = groupStart.anomalyLevel
+                    anomalyLevel = groupStart.anomalyLevel,
+                    dayKeys = groupDayKeys.toList(),
+                    rawAnomalyLevel = groupStart.rawAnomalyLevel,
+                    isTeacherApproved = groupStart.isTeacherApproved
                 )
             )
         }
@@ -441,12 +538,12 @@ object ReadingPaceAnalysisHelper {
             val isConsecutiveDay = day.dayOrdinal == groupEnd.dayOrdinal + 1L
             if (isConsecutiveDay && sig == currentSignature) {
                 groupEnd = day
-                groupCount++
+                groupDayKeys.add(day.dayKey)
             } else {
                 flushGroup()
                 groupStart = day
                 groupEnd = day
-                groupCount = 1
+                groupDayKeys = mutableListOf(day.dayKey)
                 currentSignature = sig
             }
         }
@@ -534,6 +631,21 @@ object ReadingPaceAnalysisHelper {
         PaceAnomalyLevel.ELEVATED -> "Dikkat"
         PaceAnomalyLevel.NORMAL -> "Normal"
         PaceAnomalyLevel.NO_DATA -> "Kayıt Yok"
+    }
+
+    fun studentStatusLabel(report: StudentReadingPaceReport): String = when {
+        report.isFullyTeacherApproved -> "Şüpheli Değil"
+        else -> riskLabel(report.overallRisk)
+    }
+
+    fun intervalStatusLabel(interval: ReadingLoadInterval): String = when {
+        interval.isTeacherApproved -> "Şüpheli Değil"
+        else -> riskLabel(interval.anomalyLevel)
+    }
+
+    fun dayStatusLabel(day: DailyReadingLoad): String = when {
+        day.isTeacherApproved -> "Şüpheli Değil"
+        else -> riskLabel(day.anomalyLevel)
     }
 
     fun formatPages(value: Double): String {

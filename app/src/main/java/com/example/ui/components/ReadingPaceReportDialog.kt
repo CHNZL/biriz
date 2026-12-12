@@ -25,11 +25,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Undo
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -89,6 +91,7 @@ fun ReadingPaceReportDialog(
     students: List<Student>,
     isDarkTheme: Boolean,
     initialExpandedStudentId: String? = null,
+    onApprovalsChanged: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -102,13 +105,17 @@ fun ReadingPaceReportDialog(
         mutableStateOf(initialExpandedStudentId)
     }
     var showDayByDay by remember { mutableStateOf(false) }
+    var approvedDayKeys by remember(classRoom.id) {
+        mutableStateOf(ReadingPaceAnalysisHelper.getApprovedDayKeys(context, classRoom.id))
+    }
 
-    val summary = remember(students, records, books, suspiciousThreshold) {
+    val summary = remember(students, records, books, suspiciousThreshold, approvedDayKeys) {
         ReadingPaceAnalysisHelper.analyzeClass(
             students = students,
             records = records,
             books = books,
-            suspiciousThresholdPagesPerDay = suspiciousThreshold
+            suspiciousThresholdPagesPerDay = suspiciousThreshold,
+            approvedDayKeys = approvedDayKeys
         )
     }
 
@@ -216,7 +223,8 @@ fun ReadingPaceReportDialog(
                                         students = students,
                                         books = books,
                                         suspiciousThresholdPagesPerDay = suspiciousThreshold,
-                                        onlyFlaggedStudents = onlyFlagged
+                                        onlyFlaggedStudents = onlyFlagged,
+                                        approvedDayKeys = approvedDayKeys
                                     )
                                     ExcelPdfHelper.shareFile(
                                         context = context,
@@ -298,9 +306,11 @@ fun ReadingPaceReportDialog(
                             PaceKpiMiniCard(
                                 label = "İncelenmeli",
                                 value = if (flaggedTotal == 0) "Temiz" else "${summary.suspiciousStudentsCount} Şüp • ${summary.elevatedStudentsCount} Dik",
-                                sub = if (summary.totalOverlapDaysAcrossClass > 0) {
-                                    "${summary.totalOverlapDaysAcrossClass} çakışmalı gün"
-                                } else "Eşik ≥$suspiciousThreshold sf/g",
+                                sub = when {
+                                    summary.approvedStudentsCount > 0 -> "${summary.approvedStudentsCount} öğrenci onaylı"
+                                    summary.totalOverlapDaysAcrossClass > 0 -> "${summary.totalOverlapDaysAcrossClass} çakışmalı gün"
+                                    else -> "Eşik ≥$suspiciousThreshold sf/g"
+                                },
                                 accent = if (summary.suspiciousStudentsCount > 0) Color(0xFFDC2626)
                                 else if (summary.elevatedStudentsCount > 0) Color(0xFFD97706)
                                 else Color(0xFF059669),
@@ -474,7 +484,25 @@ fun ReadingPaceReportDialog(
                                 onToggleExpand = {
                                     expandedStudentId = if (isExpanded) null else report.student.id
                                 },
-                                onToggleDayByDay = { showDayByDay = !showDayByDay }
+                                onToggleDayByDay = { showDayByDay = !showDayByDay },
+                                onApproveDays = { dayKeysToApprove ->
+                                    approvedDayKeys = ReadingPaceAnalysisHelper.markDaysApproved(
+                                        context = context,
+                                        classRoomId = classRoom.id,
+                                        studentId = report.student.id,
+                                        dayKeys = dayKeysToApprove
+                                    )
+                                    onApprovalsChanged()
+                                },
+                                onRevokeDays = { dayKeysToRevoke ->
+                                    approvedDayKeys = ReadingPaceAnalysisHelper.unmarkDaysApproved(
+                                        context = context,
+                                        classRoomId = classRoom.id,
+                                        studentId = report.student.id,
+                                        dayKeys = dayKeysToRevoke
+                                    )
+                                    onApprovalsChanged()
+                                }
                             )
                         }
                     }
@@ -539,12 +567,16 @@ private fun StudentPaceReportCard(
     primaryText: Color,
     secondaryText: Color,
     onToggleExpand: () -> Unit,
-    onToggleDayByDay: () -> Unit
+    onToggleDayByDay: () -> Unit,
+    onApproveDays: (List<String>) -> Unit,
+    onRevokeDays: (List<String>) -> Unit
 ) {
-    val riskColor = riskColorFor(report.overallRisk)
-    val cardBorder = when (report.overallRisk) {
-        PaceAnomalyLevel.SUSPICIOUS -> Color(0xFFDC2626).copy(alpha = 0.55f)
-        PaceAnomalyLevel.ELEVATED -> Color(0xFFD97706).copy(alpha = 0.50f)
+    val approvedAccent = Color(0xFF0D9488)
+    val riskColor = if (report.isFullyTeacherApproved) approvedAccent else riskColorFor(report.overallRisk)
+    val cardBorder = when {
+        report.overallRisk == PaceAnomalyLevel.SUSPICIOUS -> Color(0xFFDC2626).copy(alpha = 0.55f)
+        report.overallRisk == PaceAnomalyLevel.ELEVATED -> Color(0xFFD97706).copy(alpha = 0.50f)
+        report.isFullyTeacherApproved -> approvedAccent.copy(alpha = 0.45f)
         else -> borderColor
     }
 
@@ -610,7 +642,7 @@ private fun StudentPaceReportCard(
                         border = BorderStroke(1.dp, riskColor.copy(alpha = 0.35f))
                     ) {
                         Text(
-                            text = ReadingPaceAnalysisHelper.riskLabel(report.overallRisk),
+                            text = ReadingPaceAnalysisHelper.studentStatusLabel(report),
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = riskColor,
@@ -654,7 +686,7 @@ private fun StudentPaceReportCard(
                         MetricPill(
                             label = "Maks. Çakışma",
                             value = if (report.maxConcurrentBooks > 1) "${report.maxConcurrentBooks} kitap" else "Yok (1 ktp)",
-                            valueColor = if (report.maxConcurrentBooks >= 3) Color(0xFFDC2626)
+                            valueColor = if (report.maxConcurrentBooks >= 3 && !report.isFullyTeacherApproved) Color(0xFFDC2626)
                             else if (report.maxConcurrentBooks == 2) Color(0xFF4F46E5)
                             else secondaryText,
                             isDarkTheme = isDarkTheme,
@@ -677,7 +709,7 @@ private fun StudentPaceReportCard(
                         trackColor = if (isDarkTheme) Color(0xFF334155) else Color(0xFFE2E8F0)
                     )
 
-                    // Uyarı gerekçeleri
+                    // Uyarı gerekçeleri (onaylanmamış şüpheli/dikkat günleri varsa)
                     if (report.flagReasons.isNotEmpty()) {
                         Spacer(modifier = Modifier.height(6.dp))
                         Surface(
@@ -698,10 +730,43 @@ private fun StudentPaceReportCard(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = report.flagReasons.joinToString(" • "),
+                                    text = report.flagReasons.joinToString(" • ") +
+                                        if (!isExpanded) " • İnceleyip onaylamak için dokunun" else "",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = riskColor,
+                                    lineHeight = 14.sp
+                                )
+                            }
+                        }
+                    }
+
+                    // Öğretmen onay notu ("Öğretmen onayladı")
+                    if (report.approvalNote != null) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = approvedAccent.copy(alpha = 0.11f),
+                            border = BorderStroke(1.dp, approvedAccent.copy(alpha = 0.25f))
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = "Öğretmen Onayladı",
+                                    tint = approvedAccent,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Açıklama: ${report.approvalNote}",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = approvedAccent,
                                     lineHeight = 14.sp
                                 )
                             }
@@ -751,30 +816,40 @@ private fun StudentPaceReportCard(
 
                     if (showDayByDay) {
                         report.dailyLoads.forEach { day ->
+                            val dayKeys = listOf(day.dayKey)
                             IntervalOrDayRow(
+                                itemTagKey = "${report.student.id}_${day.dayKey}",
                                 dateLabel = day.dateLabel,
                                 dayCountBadge = "1 gün",
                                 dailyPages = day.totalDailyPages,
                                 books = day.books,
                                 anomalyLevel = day.anomalyLevel,
+                                isTeacherApproved = day.isTeacherApproved,
                                 suspiciousThreshold = suspiciousThreshold,
                                 isDarkTheme = isDarkTheme,
                                 primaryText = primaryText,
-                                secondaryText = secondaryText
+                                secondaryText = secondaryText,
+                                onApproveClick = { onApproveDays(dayKeys) },
+                                onRevokeApprovalClick = { onRevokeDays(dayKeys) }
                             )
                         }
                     } else {
                         report.intervals.forEach { iv ->
+                            val ivKeys = iv.dayKeys.ifEmpty { listOf(iv.startDayKey) }
                             IntervalOrDayRow(
+                                itemTagKey = "${report.student.id}_${iv.startDayKey}_${iv.endDayKey}",
                                 dateLabel = iv.rangeLabel,
                                 dayCountBadge = "${iv.dayCount} gün",
                                 dailyPages = iv.dailyPages,
                                 books = iv.books,
                                 anomalyLevel = iv.anomalyLevel,
+                                isTeacherApproved = iv.isTeacherApproved,
                                 suspiciousThreshold = suspiciousThreshold,
                                 isDarkTheme = isDarkTheme,
                                 primaryText = primaryText,
-                                secondaryText = secondaryText
+                                secondaryText = secondaryText,
+                                onApproveClick = { onApproveDays(ivKeys) },
+                                onRevokeApprovalClick = { onRevokeDays(ivKeys) }
                             )
                         }
                     }
@@ -819,27 +894,36 @@ private fun MetricPill(
 
 @Composable
 private fun IntervalOrDayRow(
+    itemTagKey: String,
     dateLabel: String,
     dayCountBadge: String,
     dailyPages: Double,
     books: List<ReadingPaceAnalysisHelper.BookDailyShare>,
     anomalyLevel: PaceAnomalyLevel,
+    isTeacherApproved: Boolean,
     suspiciousThreshold: Int,
     isDarkTheme: Boolean,
     primaryText: Color,
-    secondaryText: Color
+    secondaryText: Color,
+    onApproveClick: () -> Unit,
+    onRevokeApprovalClick: () -> Unit
 ) {
-    val levelColor = riskColorFor(anomalyLevel)
-    val rowBg = when (anomalyLevel) {
-        PaceAnomalyLevel.SUSPICIOUS -> if (isDarkTheme) Color(0xFF3F151A) else Color(0xFFFEF2F2)
-        PaceAnomalyLevel.ELEVATED -> if (isDarkTheme) Color(0xFF3B2810) else Color(0xFFFFFBEB)
+    val approvedAccent = Color(0xFF0D9488)
+    val levelColor = if (isTeacherApproved) approvedAccent else riskColorFor(anomalyLevel)
+    val rowBg = when {
+        isTeacherApproved -> if (isDarkTheme) Color(0xFF0F2E28) else Color(0xFFECFDF5)
+        anomalyLevel == PaceAnomalyLevel.SUSPICIOUS -> if (isDarkTheme) Color(0xFF3F151A) else Color(0xFFFEF2F2)
+        anomalyLevel == PaceAnomalyLevel.ELEVATED -> if (isDarkTheme) Color(0xFF3B2810) else Color(0xFFFFFBEB)
         else -> if (isDarkTheme) Color(0xFF1E293B) else Color.White
     }
-    val rowBorder = when (anomalyLevel) {
-        PaceAnomalyLevel.SUSPICIOUS -> Color(0xFFDC2626).copy(alpha = 0.45f)
-        PaceAnomalyLevel.ELEVATED -> Color(0xFFD97706).copy(alpha = 0.45f)
+    val rowBorder = when {
+        isTeacherApproved -> approvedAccent.copy(alpha = 0.45f)
+        anomalyLevel == PaceAnomalyLevel.SUSPICIOUS -> Color(0xFFDC2626).copy(alpha = 0.45f)
+        anomalyLevel == PaceAnomalyLevel.ELEVATED -> Color(0xFFD97706).copy(alpha = 0.45f)
         else -> if (isDarkTheme) Color(0xFF334155) else Color(0xFFE2E8F0)
     }
+
+    val needsReview = anomalyLevel == PaceAnomalyLevel.SUSPICIOUS || anomalyLevel == PaceAnomalyLevel.ELEVATED
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -930,6 +1014,107 @@ private fun IntervalOrDayRow(
                         fontWeight = FontWeight.SemiBold,
                         color = secondaryText
                     )
+                }
+            }
+
+            // Öğretmen İnceleme & Onay Satırı (yalnızca şüpheli/dikkat veya öğretmen onaylı işlemlerde gösterilir)
+            if (isTeacherApproved) {
+                Spacer(modifier = Modifier.height(7.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = "Şüpheli Değil",
+                            tint = approvedAccent,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "Şüpheli Değil • ${ReadingPaceAnalysisHelper.TEACHER_APPROVED_NOTE}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = approvedAccent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Surface(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onRevokeApprovalClick() }
+                            .testTag("revoke_pace_item_$itemTagKey"),
+                        shape = RoundedCornerShape(8.dp),
+                        color = Color.Transparent,
+                        border = BorderStroke(1.dp, approvedAccent.copy(alpha = 0.45f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Undo,
+                                contentDescription = "Onayı Kaldır",
+                                tint = approvedAccent,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Geri Al",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = approvedAccent
+                            )
+                        }
+                    }
+                }
+            } else if (needsReview) {
+                Spacer(modifier = Modifier.height(7.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = if (anomalyLevel == PaceAnomalyLevel.SUSPICIOUS) "Şüpheli işlem • İncelenebilir" else "Yüksek tempo • İncelenebilir",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = levelColor
+                    )
+                    Surface(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onApproveClick() }
+                            .testTag("approve_pace_item_$itemTagKey"),
+                        shape = RoundedCornerShape(8.dp),
+                        color = Color(0xFF0D9488)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = "Şüpheli Değil Olarak Onayla",
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = "Şüpheli Değil • Onayla",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
+                    }
                 }
             }
         }
