@@ -271,7 +271,7 @@ fun DailyQuizSmartBoardReviewDialog(
                                 ) {
                                     Text(
                                         text = if (currentQuestion.attemptCount > 0) {
-                                            "Sınıf Doğruluğu %${currentQuestion.accuracyPercent}"
+                                            "${currentQuestion.correctCount}/${currentQuestion.attemptCount} kişi • %${currentQuestion.accuracyPercent} Doğru"
                                         } else {
                                             "Henüz yanıt yok"
                                         },
@@ -321,9 +321,9 @@ fun DailyQuizSmartBoardReviewDialog(
                                                     )
                                                     if (currentQuestion.attemptCount > 0) {
                                                         Text(
-                                                            text = "%${opt.pickPercent}",
+                                                            text = "${opt.pickCount} kişi (%${opt.pickPercent})",
                                                             fontSize = 11.5.sp,
-                                                            fontWeight = FontWeight.Bold,
+                                                            fontWeight = FontWeight.ExtraBold,
                                                             color = if (highlightCorrect) BirizSuccess else secondaryText
                                                         )
                                                     }
@@ -350,17 +350,29 @@ fun DailyQuizSmartBoardReviewDialog(
                                     border = BorderStroke(1.dp, if (revealAnswer) BirizSuccess else borderCol),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Text(
-                                        text = if (revealAnswer) {
-                                            "✅ Doğru Cevap: ${currentQuestion.correctTextAnswer.ifBlank { "—" }}"
-                                        } else {
-                                            "Kısa yanıtlı soru — Cevabı göstermek için aşağıdaki butona dokunun."
-                                        },
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (revealAnswer) BirizSuccess else secondaryText,
-                                        modifier = Modifier.padding(12.dp)
-                                    )
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = if (revealAnswer) {
+                                                "✅ Doğru Cevap: ${currentQuestion.correctTextAnswer.ifBlank { "—" }}"
+                                            } else {
+                                                "Kısa yanıtlı soru — Cevabı göstermek için aşağıdaki butona dokunun."
+                                            },
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (revealAnswer) BirizSuccess else secondaryText
+                                        )
+                                        if (currentQuestion.attemptCount > 0) {
+                                            Text(
+                                                text = "👥 ${currentQuestion.attemptCount} yanıt • ✅ ${currentQuestion.correctCount} doğru • ❌ ${currentQuestion.wrongCount} yanlış",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = secondaryText
+                                            )
+                                        }
+                                    }
                                 }
                             }
 

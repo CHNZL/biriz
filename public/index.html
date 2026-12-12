@@ -5904,10 +5904,13 @@
 
           var acc = Number(q.accuracyPercent || 0);
           var attempts = Number(q.attemptCount || 0);
+          var corrCount = Number(q.correctCount != null ? q.correctCount : Math.round((attempts * acc) / 100));
+          var wrongCount = Number(q.wrongCount != null ? q.wrongCount : Math.max(0, attempts - corrCount));
           var accColor = acc < 55 ? "#DC2626" : (acc < 75 ? "#D97706" : "#059669");
           var accBg = acc < 55 ? "#FEE2E2" : (acc < 75 ? "#FEF3C7" : "#D1FAE5");
+          var accLabelPrefix = acc < 55 ? "🔥 En Çok Zorlanılan" : (acc < 75 ? "⚠️ Pekiştirme Gerekli" : "✅ Çok İyi");
           var accText = attempts > 0
-            ? (acc < 55 ? ("🔥 En Çok Zorlanılan • %" + acc + " Doğru") : (acc < 75 ? ("⚠️ Pekiştirme Gerekli • %" + acc + " Doğru") : ("✅ Çok İyi • %" + acc + " Doğru")))
+            ? (accLabelPrefix + " • " + corrCount + "/" + attempts + " kişi (%" + acc + " Doğru)")
             : "Henüz sınıf yanıtı yok";
 
           var opts = Array.isArray(q.options) ? q.options : [];
@@ -5918,10 +5921,15 @@
               var opt = opts[oi] || {};
               var isCorr = opt.isCorrect === true;
               var pct = Number(opt.pickPercent || 0);
+              var pickCount = (opt.pickCount !== undefined && opt.pickCount !== null)
+                ? Number(opt.pickCount)
+                : Math.round((attempts * pct) / 100);
               var cardBg = (reveal && isCorr) ? "#ECFDF5" : "#FFFFFF";
               var cardBorder = (reveal && isCorr) ? "3px solid #10B981" : "2px solid #CBD5E1";
               var badgeBg = (reveal && isCorr) ? "#10B981" : "#1E3A8A";
               var barCol = (reveal && isCorr) ? "#10B981" : "#38BDF8";
+              var countPillBg = (reveal && isCorr) ? "#D1FAE5" : "#F1F5F9";
+              var countPillColor = (reveal && isCorr) ? "#047857" : "#1E293B";
               optionsHtml +=
                 '<div style="background:' + cardBg + '; border:' + cardBorder + '; border-radius:16px; padding:16px 18px; display:flex; flex-direction:column; gap:10px; box-shadow:0 4px 12px rgba(15,23,42,0.06);">' +
                   '<div style="display:flex; align-items:center; gap:12px;">' +
@@ -5931,10 +5939,10 @@
                   '</div>' +
                   (attempts > 0
                     ? '<div style="display:flex; align-items:center; gap:10px;">' +
-                        '<div style="flex:1; height:10px; background:#E2E8F0; border-radius:999px; overflow:hidden;">' +
+                        '<div style="flex:1; height:11px; background:#E2E8F0; border-radius:999px; overflow:hidden;">' +
                           '<div style="width:' + Math.max(0, Math.min(100, pct)) + '%; height:100%; background:' + barCol + '; border-radius:999px;"></div>' +
                         '</div>' +
-                        '<span style="font-size:0.95rem; font-weight:900; color:#334155; min-width:52px; text-align:right;">%' + pct + '</span>' +
+                        '<span style="background:' + countPillBg + '; color:' + countPillColor + '; padding:4px 10px; border-radius:999px; font-size:0.95rem; font-weight:900; white-space:nowrap;">' + pickCount + ' kişi <span style="opacity:0.78;">(%' + pct + ')</span></span>' +
                       '</div>'
                     : '') +
                 '</div>';
@@ -5942,12 +5950,20 @@
             optionsHtml += '</div>';
           } else {
             var shortAns = String(q.correctTextAnswer || "");
+            var shortStatsHtml = attempts > 0
+              ? '<div style="display:inline-flex; align-items:center; gap:12px; margin-top:12px; background:#FFFFFF; border:1.5px solid #CBD5E1; border-radius:999px; padding:6px 16px; font-size:0.98rem; font-weight:900; color:#334155;">' +
+                  '<span>👥 ' + attempts + ' kişi yanıtladı</span>' +
+                  '<span style="color:#059669;">✅ ' + corrCount + ' doğru</span>' +
+                  '<span style="color:#DC2626;">❌ ' + wrongCount + ' yanlış</span>' +
+                '</div>'
+              : '';
             optionsHtml =
               '<div style="background:' + (reveal ? '#ECFDF5' : '#F8FAFC') + '; border:' + (reveal ? '3px solid #10B981' : '2px dashed #94A3B8') + '; border-radius:18px; padding:24px; text-align:center;">' +
                 '<div style="font-size:1rem; font-weight:800; color:#64748B; margin-bottom:6px;">Kısa Yanıtlı Soru</div>' +
                 '<div style="font-size:clamp(1.4rem, 3.2vh, 2.2rem); font-weight:900; color:' + (reveal ? '#047857' : '#475569') + ';">' +
                   (reveal ? ("✅ Doğru Cevap: " + escapeHtml(shortAns || "—")) : "💭 Cevabı birlikte tartışıp 'Doğru Cevabı Göster' butonuna dokunun") +
                 '</div>' +
+                shortStatsHtml +
               '</div>';
           }
 
@@ -5961,6 +5977,7 @@
                 '<div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">' +
                   '<span style="background:#13294B; color:#FFF; padding:6px 14px; border-radius:999px; font-weight:900; font-size:0.95rem;">Soru #' + Number(q.originalIndex || (idx + 1)) + '</span>' +
                   '<span style="background:#E0F2FE; color:#0369A1; padding:6px 14px; border-radius:999px; font-weight:900; font-size:0.95rem;">📚 ' + escapeHtml(String(q.categoryName || "Genel")) + '</span>' +
+                  (attempts > 0 ? '<span style="background:#F1F5F9; color:#334155; padding:6px 13px; border-radius:999px; font-weight:900; font-size:0.92rem;">✅ ' + corrCount + ' Doğru • ❌ ' + wrongCount + ' Yanlış</span>' : '') +
                 '</div>' +
                 '<div style="background:' + accBg + '; color:' + accColor + '; padding:7px 16px; border-radius:999px; font-weight:900; font-size:1rem;">' + accText + '</div>' +
               '</div>' +

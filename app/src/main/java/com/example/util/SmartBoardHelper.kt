@@ -2369,7 +2369,8 @@ object SmartBoardHelper {
                             "label" to opt.label,
                             "text" to opt.text,
                             "isCorrect" to opt.isCorrect,
-                            "pickPercent" to opt.pickPercent
+                            "pickPercent" to opt.pickPercent,
+                            "pickCount" to opt.pickCount
                         )
                     },
                     "correctTextAnswer" to q.correctTextAnswer,

@@ -1112,7 +1112,8 @@ object DailyQuizAnalyticsHelper {
         val label: String,
         val text: String,
         val isCorrect: Boolean,
-        val pickPercent: Int
+        val pickPercent: Int,
+        val pickCount: Int = 0
     )
 
     data class SmartBoardQuizReviewQuestion(
@@ -1182,7 +1183,8 @@ object DailyQuizAnalyticsHelper {
                     label = label,
                     text = opt.text.trim(),
                     isCorrect = opt.id == q.correctOptionId,
-                    pickPercent = pickPct
+                    pickPercent = pickPct,
+                    pickCount = pickedCount
                 )
             }
 

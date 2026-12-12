@@ -9140,9 +9140,12 @@ class ExampleUnitTest {
     assertEquals(0, hardestDeck.questions[0].accuracyPercent)
     assertTrue(hardestDeck.questions[0].needsReview)
     assertEquals(100, hardestDeck.questions[0].options.first { it.label == "B" }.pickPercent)
+    assertEquals(2, hardestDeck.questions[0].options.first { it.label == "B" }.pickCount)
+    assertEquals(0, hardestDeck.questions[0].options.first { it.label == "A" }.pickCount)
     // Easy question (100% accuracy) comes second
     assertEquals(1, hardestDeck.questions[1].originalIndex)
     assertEquals(100, hardestDeck.questions[1].accuracyPercent)
+    assertEquals(2, hardestDeck.questions[1].options.first { it.label == "A" }.pickCount)
 
     // Original order mode keeps originalIndex 1 before 2
     val sequentialDeck = com.example.util.DailyQuizAnalyticsHelper.buildSmartBoardQuizReviewDeck(
