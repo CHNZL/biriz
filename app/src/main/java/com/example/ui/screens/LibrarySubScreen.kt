@@ -226,6 +226,8 @@ fun LibrarySubScreen(
 
     var showBatchClassReadDialog by remember { mutableStateOf(false) }
     var showExportDialog by remember { mutableStateOf(false) }
+    var showReadingPaceReportDialog by remember { mutableStateOf(false) }
+    var paceDialogInitialStudentId by remember { mutableStateOf<String?>(null) }
     var bookToDelete by remember { mutableStateOf<Book?>(null) }
     var recordToDelete by remember { mutableStateOf<ReadingRecord?>(null) }
 
@@ -577,7 +579,11 @@ fun LibrarySubScreen(
                         students = students,
                         selectedStudentId = selectedStudentFilterId,
                         isDarkTheme = isDarkTheme,
-                        onSelectStudent = { selectedStudentFilterId = it }
+                        onSelectStudent = { selectedStudentFilterId = it },
+                        onOpenReadingPaceReport = { studentId ->
+                            paceDialogInitialStudentId = studentId
+                            showReadingPaceReportDialog = true
+                        }
                     )
                 }
 
@@ -1196,7 +1202,25 @@ fun LibrarySubScreen(
                 records = records,
                 students = students,
                 isDarkTheme = isDarkTheme,
+                onOpenReadingPaceReport = {
+                    showExportDialog = false
+                    paceDialogInitialStudentId = null
+                    showReadingPaceReportDialog = true
+                },
                 onDismiss = { showExportDialog = false }
+            )
+        }
+
+        // 7b. Okuma Hızları & Sahte Okuma Doğruluk Raporu Diyaloğu
+        if (showReadingPaceReportDialog) {
+            com.example.ui.components.ReadingPaceReportDialog(
+                classRoom = classRoom,
+                books = books,
+                records = records,
+                students = students,
+                isDarkTheme = isDarkTheme,
+                initialExpandedStudentId = paceDialogInitialStudentId,
+                onDismiss = { showReadingPaceReportDialog = false }
             )
         }
 
@@ -3090,7 +3114,8 @@ private fun ReadingAnalyticsView(
     students: List<Student>,
     selectedStudentId: String?,
     isDarkTheme: Boolean,
-    onSelectStudent: (String?) -> Unit
+    onSelectStudent: (String?) -> Unit,
+    onOpenReadingPaceReport: (String?) -> Unit = {}
 ) {
     val primaryText = if (isDarkTheme) BirizDarkTextPrimary else BirizTextPrimary
     val secondaryText = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
@@ -3300,6 +3325,78 @@ private fun ReadingAnalyticsView(
             isDarkTheme = isDarkTheme,
             onSelectStudent = onSelectStudent
         )
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Okuma Hızları & Doğruluk Analizi Raporu Hızlı Erişim Kartı
+        val paceSummaryQuick = remember(students, records, books) {
+            com.example.util.ReadingPaceAnalysisHelper.analyzeClass(
+                students = students,
+                records = records,
+                books = books
+            )
+        }
+        val paceAccent = when {
+            paceSummaryQuick.suspiciousStudentsCount > 0 -> Color(0xFFDC2626)
+            paceSummaryQuick.elevatedStudentsCount > 0 -> Color(0xFFD97706)
+            else -> Color(0xFF0D9488)
+        }
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .clickable { onOpenReadingPaceReport(selectedStudentId) }
+                .testTag("analytics_open_reading_pace_report_card"),
+            shape = RoundedCornerShape(14.dp),
+            color = if (isDarkTheme) paceAccent.copy(alpha = 0.14f) else paceAccent.copy(alpha = 0.08f),
+            border = BorderStroke(1.dp, paceAccent.copy(alpha = 0.35f))
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(text = "🚀", fontSize = 20.sp)
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Okuma Hızları & Doğruluk Raporu",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = primaryText
+                    )
+                    val quickStatusText = when {
+                        paceSummaryQuick.suspiciousStudentsCount > 0 ->
+                            "${paceSummaryQuick.suspiciousStudentsCount} şüpheli, ${paceSummaryQuick.elevatedStudentsCount} dikkat kaydı • Çakışmalı gün dökümü ve PDF"
+                        paceSummaryQuick.elevatedStudentsCount > 0 ->
+                            "${paceSummaryQuick.elevatedStudentsCount} yüksek tempo kaydı • Çakışmalı gün dökümü ve PDF"
+                        else ->
+                            "Kişi kişi çakışmalı tarih aralığı sayfa yükü ve A4 PDF raporu"
+                    }
+                    Text(
+                        text = quickStatusText,
+                        fontSize = 11.sp,
+                        color = secondaryText,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = paceAccent
+                ) {
+                    Text(
+                        text = "İncele",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            }
+        }
 
         Spacer(modifier = Modifier.height(16.dp))
 
@@ -5486,6 +5583,7 @@ private fun ExportLibraryDialog(
     records: List<ReadingRecord>,
     students: List<Student>,
     isDarkTheme: Boolean,
+    onOpenReadingPaceReport: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -5664,6 +5762,18 @@ private fun ExportLibraryDialog(
                         val uri = LibraryPdfReportsHelper.exportDailyAveragePagesPdf(context, classRoom, records, students)
                         ExcelPdfHelper.shareFile(context, uri, "application/pdf", "Günlük Ortalama Okunan Sayfa Sayısı")
                         onDismiss()
+                    }
+                )
+
+                // 10. Okuma Hızları & Doğruluk Analizi (Çakışmalı Tarih Aralığı + Sahte Okuma Denetimi)
+                ReportOptionCard(
+                    icon = "🚀",
+                    title = "Okuma Hızları & Doğruluk Analizi (İncele + PDF)",
+                    subtitle = "Kişi kişi çakışmalı tarih aralıklarında günlük sayfa toplamı ve sahte okuma denetimi",
+                    themeColor = Color(0xFFDC2626), // Crimson
+                    isDarkTheme = isDarkTheme,
+                    onClick = {
+                        onOpenReadingPaceReport()
                     }
                 )
 

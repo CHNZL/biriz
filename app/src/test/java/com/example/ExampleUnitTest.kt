@@ -9730,4 +9730,120 @@ class ExampleUnitTest {
     assertEquals("5.242", com.example.util.WeeklyClassroomSummaryHelper.formatTrNumber(5242))
     assertEquals("Sorumluluk", com.example.util.WeeklyClassroomSummaryHelper.shortCategoryLabel("Sorumluluk Sahibi Öğrenci"))
   }
+
+  @Test
+  fun testReadingPaceAnalysisOverlappingIntervalsAndFakeDetection() {
+    val tz = java.util.TimeZone.getTimeZone("Europe/Istanbul")
+    fun dayMs(year: Int, monthOneBased: Int, day: Int, hour: Int = 12): Long {
+      return java.util.Calendar.getInstance(tz).apply {
+        set(year, monthOneBased - 1, day, hour, 0, 0)
+        set(java.util.Calendar.MILLISECOND, 0)
+      }.timeInMillis
+    }
+
+    val sNormal = com.example.data.model.Student(id = "st_1", studentNumber = "12", fullName = "Elif Yılmaz", gender = "Kız")
+    val sFake = com.example.data.model.Student(id = "st_2", studentNumber = "15", fullName = "Mert Kaya", gender = "Erkek")
+
+    val records = listOf(
+      // User's exact example for Elif:
+      // Book A: 80 pages across 17-20 Eylül (4 days inclusive) -> 20.0 sf/gün
+      com.example.data.model.ReadingRecord(
+        id = "r1",
+        bookId = "b1",
+        bookName = "Küçük Prens",
+        pageCount = 80,
+        studentId = sNormal.id,
+        studentName = sNormal.fullName,
+        studentNumber = sNormal.studentNumber,
+        startDate = dayMs(2026, 9, 17),
+        endDate = dayMs(2026, 9, 20)
+      ),
+      // Book B: 160 pages across 18-25 Eylül (8 days inclusive) -> 20.0 sf/gün
+      com.example.data.model.ReadingRecord(
+        id = "r2",
+        bookId = "b2",
+        bookName = "Şeker Portakalı",
+        pageCount = 160,
+        studentId = sNormal.id,
+        studentName = sNormal.fullName,
+        studentNumber = sNormal.studentNumber,
+        startDate = dayMs(2026, 9, 18),
+        endDate = dayMs(2026, 9, 25)
+      ),
+      // Fake reading scenario for Mert: 3 books stacked onto 18-19 Eylül (2 days) -> 150 sf/gün!
+      com.example.data.model.ReadingRecord(
+        id = "r3",
+        bookId = "b3",
+        bookName = "Kitap 1",
+        pageCount = 100,
+        studentId = sFake.id,
+        studentName = sFake.fullName,
+        studentNumber = sFake.studentNumber,
+        startDate = dayMs(2026, 9, 18),
+        endDate = dayMs(2026, 9, 19)
+      ),
+      com.example.data.model.ReadingRecord(
+        id = "r4",
+        bookId = "b4",
+        bookName = "Kitap 2",
+        pageCount = 100,
+        studentId = sFake.id,
+        studentName = sFake.fullName,
+        studentNumber = sFake.studentNumber,
+        startDate = dayMs(2026, 9, 18),
+        endDate = dayMs(2026, 9, 19)
+      ),
+      com.example.data.model.ReadingRecord(
+        id = "r5",
+        bookId = "b5",
+        bookName = "Kitap 3",
+        pageCount = 100,
+        studentId = sFake.id,
+        studentName = sFake.fullName,
+        studentNumber = sFake.studentNumber,
+        startDate = dayMs(2026, 9, 18),
+        endDate = dayMs(2026, 9, 19)
+      )
+    )
+
+    val summary = com.example.util.ReadingPaceAnalysisHelper.analyzeClass(
+      students = listOf(sNormal, sFake),
+      records = records,
+      suspiciousThresholdPagesPerDay = 100,
+      timeZone = tz
+    )
+
+    // Risk-first sorting places suspicious student first
+    assertEquals(2, summary.studentReports.size)
+    assertEquals(1, summary.suspiciousStudentsCount)
+    assertEquals(1, summary.normalStudentsCount)
+    assertEquals(sFake.id, summary.studentReports[0].student.id)
+    assertEquals(com.example.util.ReadingPaceAnalysisHelper.PaceAnomalyLevel.SUSPICIOUS, summary.studentReports[0].overallRisk)
+    assertEquals(150.0, summary.studentReports[0].peakDailyPages, 0.001)
+    assertEquals(3, summary.studentReports[0].maxConcurrentBooks)
+
+    // Verify Elif's exact overlapping day-by-day math
+    val elifReport = summary.studentReports.first { it.student.id == sNormal.id }
+    assertEquals(com.example.util.ReadingPaceAnalysisHelper.PaceAnomalyLevel.NORMAL, elifReport.overallRisk)
+    assertEquals(9, elifReport.activeDaysCount) // 17..25 Eylül inclusive = 9 days
+    assertEquals(240, elifReport.totalPages)
+    assertEquals(40.0, elifReport.peakDailyPages, 0.001)
+    assertEquals(2, elifReport.maxConcurrentBooks)
+    assertEquals(3, elifReport.overlapDaysCount) // 18, 19, 20 Eylül
+    assertEquals(240.0 / 9.0, elifReport.averageDailyPages, 0.001)
+
+    // Verify interval compression: 17 Eyl (1g, 20 sf), 18-20 Eyl (3g, 40 sf, 2 books), 21-25 Eyl (5g, 20 sf)
+    assertEquals(3, elifReport.intervals.size)
+    assertEquals(1, elifReport.intervals[0].dayCount)
+    assertEquals(20.0, elifReport.intervals[0].dailyPages, 0.001)
+    assertEquals(1, elifReport.intervals[0].concurrentBooksCount)
+
+    assertEquals(3, elifReport.intervals[1].dayCount)
+    assertEquals(40.0, elifReport.intervals[1].dailyPages, 0.001)
+    assertEquals(2, elifReport.intervals[1].concurrentBooksCount)
+
+    assertEquals(5, elifReport.intervals[2].dayCount)
+    assertEquals(20.0, elifReport.intervals[2].dailyPages, 0.001)
+    assertEquals(1, elifReport.intervals[2].concurrentBooksCount)
+  }
 }

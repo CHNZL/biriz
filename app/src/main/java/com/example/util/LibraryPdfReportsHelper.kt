@@ -1569,4 +1569,426 @@ object LibraryPdfReportsHelper {
         val totalDays: Int,
         val bookCount: Int
     )
+
+    // ---------------------------------------------------------------------------------------------
+    // 10. OKUMA HIZLARI & DOĞRULUK ANALİZİ RAPORU (PDF - Çakışmalı Günlük Sayfa Yükü)
+    // Aynı tarih aralığında okunan kitapların günlük ortalama sayfalarını o günlere toplayarak
+    // kişi bazlı gerçek okuma hızını ve olağandışı/sahte okuma kayıtlarını raporlar.
+    // ---------------------------------------------------------------------------------------------
+    private sealed class PacePdfBlock(val height: Float) {
+        data object SummaryBannerAndLegend : PacePdfBlock(86f)
+        data object SummaryTableHeader : PacePdfBlock(22f)
+        data class SummaryStudentRow(
+            val report: ReadingPaceAnalysisHelper.StudentReadingPaceReport,
+            val zebra: Boolean
+        ) : PacePdfBlock(19f)
+
+        data object DetailSectionIntro : PacePdfBlock(28f)
+        data class StudentDetailHeader(
+            val report: ReadingPaceAnalysisHelper.StudentReadingPaceReport,
+            val isContinuation: Boolean
+        ) : PacePdfBlock(if (!isContinuation && report.flagReasons.isNotEmpty()) 58f else 44f)
+
+        data class StudentIntervalRow(
+            val interval: ReadingPaceAnalysisHelper.ReadingLoadInterval,
+            val zebra: Boolean
+        ) : PacePdfBlock(20f)
+
+        data object StudentBlockSpacer : PacePdfBlock(10f)
+    }
+
+    fun exportReadingSpeedAnalysisPdf(
+        context: Context,
+        classRoom: ClassRoom,
+        records: List<ReadingRecord>,
+        students: List<Student>,
+        books: List<Book> = emptyList(),
+        suspiciousThresholdPagesPerDay: Int = ReadingPaceAnalysisHelper.DEFAULT_SUSPICIOUS_PAGES_PER_DAY,
+        onlyFlaggedStudents: Boolean = false
+    ): Uri {
+        val file = createPdfFile(context, "Okuma_Hizlari_ve_Dogruluk_Analizi", classRoom)
+        val pdf = PdfDocument()
+
+        val summary = ReadingPaceAnalysisHelper.analyzeClass(
+            students = students,
+            records = records,
+            books = books,
+            suspiciousThresholdPagesPerDay = suspiciousThresholdPagesPerDay
+        )
+
+        val visibleReports = if (onlyFlaggedStudents) {
+            summary.studentReports.filter {
+                it.overallRisk == ReadingPaceAnalysisHelper.PaceAnomalyLevel.SUSPICIOUS ||
+                    it.overallRisk == ReadingPaceAnalysisHelper.PaceAnomalyLevel.ELEVATED
+            }
+        } else {
+            summary.studentReports
+        }
+
+        val leftX = 36f
+        val rightX = (PAGE_WIDTH - 36).toFloat()
+        val usableWidth = rightX - leftX
+        val headerBottomY = 104f
+        val maxContentBottomY = (PAGE_HEIGHT - 42).toFloat()
+
+        // 1) Blok listesini oluştur
+        val allBlocks = mutableListOf<PacePdfBlock>()
+        allBlocks.add(PacePdfBlock.SummaryBannerAndLegend)
+        if (visibleReports.isNotEmpty()) {
+            allBlocks.add(PacePdfBlock.SummaryTableHeader)
+            visibleReports.forEachIndexed { idx, rep ->
+                allBlocks.add(PacePdfBlock.SummaryStudentRow(rep, idx % 2 == 1))
+            }
+        }
+
+        val detailReports = visibleReports.filter { it.intervals.isNotEmpty() }
+        if (detailReports.isNotEmpty()) {
+            allBlocks.add(PacePdfBlock.DetailSectionIntro)
+            detailReports.forEach { rep ->
+                allBlocks.add(PacePdfBlock.StudentDetailHeader(rep, isContinuation = false))
+                rep.intervals.forEachIndexed { idx, interval ->
+                    allBlocks.add(PacePdfBlock.StudentIntervalRow(interval, idx % 2 == 1))
+                }
+                allBlocks.add(PacePdfBlock.StudentBlockSpacer)
+            }
+        }
+
+        // 2) Sayfalara böl (yetim başlık olmadan temiz sayfalama)
+        val pages = mutableListOf<MutableList<PacePdfBlock>>()
+        var currentPage = mutableListOf<PacePdfBlock>()
+        var cursorY = headerBottomY
+        var activeStudentForContinuation: ReadingPaceAnalysisHelper.StudentReadingPaceReport? = null
+
+        fun startNewPage(repeatSummaryHeader: Boolean = false, continueStudent: ReadingPaceAnalysisHelper.StudentReadingPaceReport? = null) {
+            if (currentPage.isNotEmpty()) {
+                pages.add(currentPage)
+            }
+            currentPage = mutableListOf()
+            cursorY = headerBottomY
+            if (repeatSummaryHeader) {
+                currentPage.add(PacePdfBlock.SummaryTableHeader)
+                cursorY += PacePdfBlock.SummaryTableHeader.height
+            } else if (continueStudent != null) {
+                val contHeader = PacePdfBlock.StudentDetailHeader(continueStudent, isContinuation = true)
+                currentPage.add(contHeader)
+                cursorY += contHeader.height
+            }
+        }
+
+        allBlocks.forEachIndexed { idx, block ->
+            // Yeni öğrenci başlığı + ilk satır aynı sayfaya sığsın
+            val requiredHeight = when (block) {
+                is PacePdfBlock.StudentDetailHeader -> block.height + 24f
+                is PacePdfBlock.SummaryTableHeader -> block.height + 22f
+                is PacePdfBlock.DetailSectionIntro -> block.height + 70f
+                else -> block.height
+            }
+
+            if (block is PacePdfBlock.StudentBlockSpacer) {
+                activeStudentForContinuation = null
+                if (cursorY + block.height <= maxContentBottomY) {
+                    currentPage.add(block)
+                    cursorY += block.height
+                }
+                return@forEachIndexed
+            }
+
+            if (cursorY + requiredHeight > maxContentBottomY && currentPage.isNotEmpty()) {
+                when (block) {
+                    is PacePdfBlock.SummaryStudentRow -> startNewPage(repeatSummaryHeader = true)
+                    is PacePdfBlock.StudentIntervalRow -> startNewPage(continueStudent = activeStudentForContinuation)
+                    else -> startNewPage()
+                }
+            }
+
+            if (block is PacePdfBlock.StudentDetailHeader) {
+                activeStudentForContinuation = block.report
+            } else if (block is PacePdfBlock.SummaryStudentRow || block is PacePdfBlock.DetailSectionIntro) {
+                activeStudentForContinuation = null
+            }
+
+            currentPage.add(block)
+            cursorY += block.height
+        }
+        if (currentPage.isNotEmpty()) {
+            pages.add(currentPage)
+        }
+        if (pages.isEmpty()) {
+            pages.add(mutableListOf(PacePdfBlock.SummaryBannerAndLegend))
+        }
+
+        // Paint tanımları
+        val kpiBgPaint = Paint().apply { color = 0xFFF8FAFC.toInt(); style = Paint.Style.FILL }
+        val kpiBorderPaint = Paint().apply { color = 0xFFCBD5E1.toInt(); style = Paint.Style.STROKE; strokeWidth = 0.8f }
+        val kpiLabelPaint = Paint().apply { color = mutedText; textSize = 7.4f; typeface = Typeface.DEFAULT_BOLD; isAntiAlias = true }
+        val kpiValuePaint = Paint().apply { color = navyTheme; textSize = 11.5f; typeface = Typeface.DEFAULT_BOLD; isAntiAlias = true }
+        val kpiSubPaint = Paint().apply { color = mutedText; textSize = 7.0f; isAntiAlias = true }
+
+        val infoBgPaint = Paint().apply { color = 0xFFEFF6FF.toInt(); style = Paint.Style.FILL }
+        val infoBorderPaint = Paint().apply { color = 0xFFBFDBFE.toInt(); style = Paint.Style.STROKE; strokeWidth = 0.8f }
+        val infoTextPaint = Paint().apply { color = 0xFF1E3A8A.toInt(); textSize = 7.5f; isAntiAlias = true }
+
+        val thBgPaint = Paint().apply { color = navyTheme; style = Paint.Style.FILL }
+        val thTextPaint = Paint().apply { color = Color.WHITE; textSize = 8.0f; typeface = Typeface.DEFAULT_BOLD; isAntiAlias = true }
+        val subThBgPaint = Paint().apply { color = 0xFF334E68.toInt(); style = Paint.Style.FILL }
+        val tdTextPaint = Paint().apply { color = darkText; textSize = 8.0f; isAntiAlias = true }
+        val tdBoldPaint = Paint().apply { color = darkText; textSize = 8.0f; typeface = Typeface.DEFAULT_BOLD; isAntiAlias = true }
+        val tdMutedPaint = Paint().apply { color = mutedText; textSize = 7.5f; isAntiAlias = true }
+        val zebraPaint = Paint().apply { color = zebraColor; style = Paint.Style.FILL }
+        val rowDividerPaint = Paint().apply { color = 0xFFE2E8F0.toInt(); strokeWidth = 0.5f }
+
+        val suspiciousBgPaint = Paint().apply { color = 0xFFFEF2F2.toInt(); style = Paint.Style.FILL }
+        val suspiciousTextPaint = Paint().apply { color = 0xFFDC2626.toInt(); textSize = 8.0f; typeface = Typeface.DEFAULT_BOLD; isAntiAlias = true }
+        val elevatedBgPaint = Paint().apply { color = 0xFFFFFBEB.toInt(); style = Paint.Style.FILL }
+        val elevatedTextPaint = Paint().apply { color = 0xFFD97706.toInt(); textSize = 8.0f; typeface = Typeface.DEFAULT_BOLD; isAntiAlias = true }
+        val normalTextPaint = Paint().apply { color = 0xFF059669.toInt(); textSize = 8.0f; typeface = Typeface.DEFAULT_BOLD; isAntiAlias = true }
+
+        val sectionTitlePaint = Paint().apply { color = navyTheme; textSize = 10.5f; typeface = Typeface.DEFAULT_BOLD; isAntiAlias = true }
+        val studentBannerBgPaint = Paint().apply { color = 0xFFF1F5F9.toInt(); style = Paint.Style.FILL }
+        val studentBannerBorderPaint = Paint().apply { color = 0xFFCBD5E1.toInt(); style = Paint.Style.STROKE; strokeWidth = 0.8f }
+        val studentTitlePaint = Paint().apply { color = navyTheme; textSize = 9.2f; typeface = Typeface.DEFAULT_BOLD; isAntiAlias = true }
+        val studentMetaPaint = Paint().apply { color = 0xFF334155.toInt(); textSize = 7.6f; isAntiAlias = true }
+        val flagReasonPaint = Paint().apply { color = 0xFFB91C1C.toInt(); textSize = 7.4f; typeface = Typeface.DEFAULT_BOLD; isAntiAlias = true }
+
+        fun statusPaintFor(level: ReadingPaceAnalysisHelper.PaceAnomalyLevel): Paint = when (level) {
+            ReadingPaceAnalysisHelper.PaceAnomalyLevel.SUSPICIOUS -> suspiciousTextPaint
+            ReadingPaceAnalysisHelper.PaceAnomalyLevel.ELEVATED -> elevatedTextPaint
+            ReadingPaceAnalysisHelper.PaceAnomalyLevel.NORMAL -> normalTextPaint
+            ReadingPaceAnalysisHelper.PaceAnomalyLevel.NO_DATA -> tdMutedPaint
+        }
+
+        val totalPagesCount = pages.size
+        val filterNote = if (onlyFlaggedStudents) "Sadece Şüpheli/Dikkat • " else ""
+        val subHeader = "${filterNote}Şüphe Eşiği: ≥${summary.suspiciousThresholdPagesPerDay} sf/gün • Çakışmalı Günlük Hesap"
+
+        pages.forEachIndexed { pageIndex, blocks ->
+            val pageNum = pageIndex + 1
+            val pageInfo = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, pageNum).create()
+            val page = pdf.startPage(pageInfo)
+            val canvas = page.canvas
+
+            var y = drawDocumentHeader(
+                canvas = canvas,
+                context = context,
+                classRoom = classRoom,
+                docTitle = "Okuma Hızları ve Doğruluk Analizi Raporu",
+                subTitle = subHeader
+            )
+
+            blocks.forEach { block ->
+                when (block) {
+                    PacePdfBlock.SummaryBannerAndLegend -> {
+                        val gap = 8f
+                        val cardW = (usableWidth - gap * 3) / 4f
+                        val cardH = 44f
+
+                        data class KpiBox(val label: String, val value: String, val sub: String, val valueColor: Int)
+                        val kpis = listOf(
+                            KpiBox(
+                                label = "SINIF GÜNLÜK ORT.",
+                                value = "${ReadingPaceAnalysisHelper.formatPages(summary.classAverageDailyPages)} sf/g",
+                                sub = "${summary.activeStudentsCount}/${summary.totalStudents} aktif öğrenci",
+                                valueColor = tealTheme
+                            ),
+                            KpiBox(
+                                label = "EN YÜKSEK PİK GÜN",
+                                value = if (summary.highestPeakDailyPages > 0.0) {
+                                    "${ReadingPaceAnalysisHelper.formatPages(summary.highestPeakDailyPages)} sf"
+                                } else "-",
+                                sub = if (summary.highestPeakStudentName.isNotBlank()) {
+                                    "${summary.highestPeakStudentName} (${summary.highestPeakDateLabel})"
+                                } else "Kayıt yok",
+                                valueColor = if (summary.highestPeakDailyPages >= summary.suspiciousThresholdPagesPerDay) 0xFFDC2626.toInt() else navyTheme
+                            ),
+                            KpiBox(
+                                label = "ŞÜPHELİ / DİKKAT",
+                                value = "${summary.suspiciousStudentsCount} / ${summary.elevatedStudentsCount}",
+                                sub = "Eşik: ≥${summary.suspiciousThresholdPagesPerDay} / ≥${summary.elevatedThresholdPagesPerDay} sf",
+                                valueColor = if (summary.suspiciousStudentsCount > 0) 0xFFDC2626.toInt() else 0xFF059669.toInt()
+                            ),
+                            KpiBox(
+                                label = "ÇAKIŞMALI OKUMA",
+                                value = "${summary.totalOverlapDaysAcrossClass} gün",
+                                sub = "${summary.totalAnalyzedRecords} kitap incelendi",
+                                valueColor = 0xFF4F46E5.toInt()
+                            )
+                        )
+
+                        kpis.forEachIndexed { idx, box ->
+                            val bx = leftX + idx * (cardW + gap)
+                            val rect = RectF(bx, y, bx + cardW, y + cardH)
+                            canvas.drawRoundRect(rect, 5f, 5f, kpiBgPaint)
+                            canvas.drawRoundRect(rect, 5f, 5f, kpiBorderPaint)
+                            canvas.drawText(box.label, bx + 7f, y + 12f, kpiLabelPaint)
+                            kpiValuePaint.color = box.valueColor
+                            canvas.drawText(truncateTextToWidth(box.value, kpiValuePaint, cardW - 14f), bx + 7f, y + 27f, kpiValuePaint)
+                            canvas.drawText(truncateTextToWidth(box.sub, kpiSubPaint, cardW - 14f), bx + 7f, y + 38f, kpiSubPaint)
+                        }
+
+                        // Yöntem açıklama bandı
+                        val noteTop = y + cardH + 6f
+                        val noteRect = RectF(leftX, noteTop, rightX, noteTop + 26f)
+                        canvas.drawRoundRect(noteRect, 4f, 4f, infoBgPaint)
+                        canvas.drawRoundRect(noteRect, 4f, 4f, infoBorderPaint)
+                        canvas.drawText(
+                            "Hesaplama: Her kitabın sayfa sayısı okunduğu günlere (başlangıç–bitiş dahil) bölünür; aynı güne denk gelen kitapların günlük ortalamaları toplanır.",
+                            leftX + 7f,
+                            noteTop + 11f,
+                            infoTextPaint
+                        )
+                        canvas.drawText(
+                            "Örnek: Kitap A (17–20 Eyl, 20 sf/g) + Kitap B (18–25 Eyl, 20 sf/g) -> 18–20 Eyl arası 40,0 sf/gün olarak hesaplanır.",
+                            leftX + 7f,
+                            noteTop + 21f,
+                            infoTextPaint
+                        )
+                    }
+
+                    PacePdfBlock.SummaryTableHeader -> {
+                        canvas.drawRect(leftX, y, rightX, y + 20f, thBgPaint)
+                        canvas.drawText("No", 42f, y + 13.5f, thTextPaint)
+                        canvas.drawText("Öğrenci Adı Soyadı", 76f, y + 13.5f, thTextPaint)
+                        canvas.drawText("Kitap", 216f, y + 13.5f, thTextPaint)
+                        canvas.drawText("Aktif Gün", 252f, y + 13.5f, thTextPaint)
+                        canvas.drawText("Günlük Ort.", 302f, y + 13.5f, thTextPaint)
+                        canvas.drawText("En Yoğun Gün (Pik)", 368f, y + 13.5f, thTextPaint)
+                        canvas.drawText("Maks. Çakış.", 468f, y + 13.5f, thTextPaint)
+                        canvas.drawText("Durum", 518f, y + 13.5f, thTextPaint)
+                    }
+
+                    is PacePdfBlock.SummaryStudentRow -> {
+                        val rep = block.report
+                        val rowBg = when (rep.overallRisk) {
+                            ReadingPaceAnalysisHelper.PaceAnomalyLevel.SUSPICIOUS -> suspiciousBgPaint
+                            ReadingPaceAnalysisHelper.PaceAnomalyLevel.ELEVATED -> elevatedBgPaint
+                            else -> if (block.zebra) zebraPaint else null
+                        }
+                        rowBg?.let { canvas.drawRect(leftX, y, rightX, y + block.height, it) }
+
+                        val baseY = y + 13f
+                        canvas.drawText(rep.student.studentNumber, 42f, baseY, tdTextPaint)
+                        canvas.drawText(truncateTextToWidth(rep.student.fullName, tdBoldPaint, 134f), 76f, baseY, tdBoldPaint)
+                        canvas.drawText("${rep.totalBooks}", 222f, baseY, tdTextPaint)
+                        canvas.drawText(if (rep.activeDaysCount > 0) "${rep.activeDaysCount} g" else "-", 258f, baseY, tdTextPaint)
+
+                        val avgText = if (rep.activeDaysCount > 0) {
+                            "${ReadingPaceAnalysisHelper.formatPages(rep.averageDailyPages)} sf/g"
+                        } else "-"
+                        canvas.drawText(avgText, 302f, baseY, tdBoldPaint)
+
+                        val peakText = if (rep.activeDaysCount > 0) {
+                            "${ReadingPaceAnalysisHelper.formatPages(rep.peakDailyPages)} sf (${rep.peakDayLabel})"
+                        } else "-"
+                        val peakPaint = statusPaintFor(rep.overallRisk)
+                        canvas.drawText(truncateTextToWidth(peakText, peakPaint, 95f), 368f, baseY, peakPaint)
+
+                        val concText = if (rep.maxConcurrentBooks > 1) "${rep.maxConcurrentBooks} kitap" else if (rep.maxConcurrentBooks == 1) "1 kitap" else "-"
+                        canvas.drawText(concText, 472f, baseY, tdTextPaint)
+                        canvas.drawText(ReadingPaceAnalysisHelper.riskLabel(rep.overallRisk), 518f, baseY, peakPaint)
+                        canvas.drawLine(leftX, y + block.height, rightX, y + block.height, rowDividerPaint)
+                    }
+
+                    PacePdfBlock.DetailSectionIntro -> {
+                        canvas.drawText(
+                            "KİŞİ BAZLI ÇAKIŞMALI TARİH ARALIKLARI VE GÜNLÜK OKUMA HIZI DÖKÜMÜ",
+                            leftX,
+                            y + 18f,
+                            sectionTitlePaint
+                        )
+                        canvas.drawLine(leftX, y + 23f, rightX, y + 23f, kpiBorderPaint)
+                    }
+
+                    is PacePdfBlock.StudentDetailHeader -> {
+                        val rep = block.report
+                        val bannerH = if (!block.isContinuation && rep.flagReasons.isNotEmpty()) 38f else 24f
+                        val rect = RectF(leftX, y, rightX, y + bannerH)
+                        val bannerBg = when (rep.overallRisk) {
+                            ReadingPaceAnalysisHelper.PaceAnomalyLevel.SUSPICIOUS -> suspiciousBgPaint
+                            ReadingPaceAnalysisHelper.PaceAnomalyLevel.ELEVATED -> elevatedBgPaint
+                            else -> studentBannerBgPaint
+                        }
+                        canvas.drawRoundRect(rect, 4f, 4f, bannerBg)
+                        canvas.drawRoundRect(rect, 4f, 4f, studentBannerBorderPaint)
+
+                        val contSuffix = if (block.isContinuation) " (Devamı)" else ""
+                        val titleStr = "#${rep.student.studentNumber} ${rep.student.fullName}$contSuffix"
+                        canvas.drawText(truncateTextToWidth(titleStr, studentTitlePaint, 225f), leftX + 7f, y + 15f, studentTitlePaint)
+
+                        val metricsStr = "${rep.totalBooks} kitap • ${rep.totalPages} sf • ${rep.activeDaysCount} gün • Ort: ${ReadingPaceAnalysisHelper.formatPages(rep.averageDailyPages)} sf/g • Pik: ${ReadingPaceAnalysisHelper.formatPages(rep.peakDailyPages)} sf"
+                        canvas.drawText(truncateTextToWidth(metricsStr, studentMetaPaint, 240f), 268f, y + 15f, studentMetaPaint)
+
+                        val riskStr = ReadingPaceAnalysisHelper.riskLabel(rep.overallRisk).uppercase(Locale("tr"))
+                        val rPaint = statusPaintFor(rep.overallRisk)
+                        val rW = rPaint.measureText(riskStr)
+                        canvas.drawText(riskStr, rightX - 7f - rW, y + 15f, rPaint)
+
+                        if (!block.isContinuation && rep.flagReasons.isNotEmpty()) {
+                            val warnText = "⚠ İnceleme Notu: ${rep.flagReasons.joinToString(" • ")}"
+                            canvas.drawText(truncateTextToWidth(warnText, flagReasonPaint, usableWidth - 14f), leftX + 7f, y + 30f, flagReasonPaint)
+                        }
+
+                        // Alt tablo başlık şeridi
+                        val subTop = y + bannerH + 2f
+                        canvas.drawRect(leftX, subTop, rightX, subTop + 18f, subThBgPaint)
+                        canvas.drawText("Tarih Aralığı", 42f, subTop + 12.5f, thTextPaint)
+                        canvas.drawText("Gün", 140f, subTop + 12.5f, thTextPaint)
+                        canvas.drawText("Günlük Hız", 174f, subTop + 12.5f, thTextPaint)
+                        canvas.drawText("Bu Aralıkta Okunan Kitaplar ve Günlük Sayfa Payları", 242f, subTop + 12.5f, thTextPaint)
+                        canvas.drawText("Durum", 518f, subTop + 12.5f, thTextPaint)
+                    }
+
+                    is PacePdfBlock.StudentIntervalRow -> {
+                        val iv = block.interval
+                        val bg = when (iv.anomalyLevel) {
+                            ReadingPaceAnalysisHelper.PaceAnomalyLevel.SUSPICIOUS -> suspiciousBgPaint
+                            ReadingPaceAnalysisHelper.PaceAnomalyLevel.ELEVATED -> elevatedBgPaint
+                            else -> if (block.zebra) zebraPaint else null
+                        }
+                        bg?.let { canvas.drawRect(leftX, y, rightX, y + block.height, it) }
+
+                        val baseY = y + 13.5f
+                        canvas.drawText(truncateTextToWidth(iv.rangeLabel, tdBoldPaint, 94f), 42f, baseY, tdBoldPaint)
+                        canvas.drawText("${iv.dayCount} g", 142f, baseY, tdTextPaint)
+
+                        val pacePaint = statusPaintFor(iv.anomalyLevel)
+                        val paceStr = "${ReadingPaceAnalysisHelper.formatPages(iv.dailyPages)} sf/g"
+                        canvas.drawText(paceStr, 174f, baseY, pacePaint)
+
+                        val booksBreakdown = iv.books.joinToString(" + ") { share ->
+                            "${share.bookName} (${ReadingPaceAnalysisHelper.formatPages(share.dailyPages)})"
+                        }
+                        val overlapPrefix = if (iv.isOverlapping) "[${iv.concurrentBooksCount} ktp] " else ""
+                        canvas.drawText(
+                            truncateTextToWidth("$overlapPrefix$booksBreakdown", tdTextPaint, 270f),
+                            242f,
+                            baseY,
+                            tdTextPaint
+                        )
+                        canvas.drawText(ReadingPaceAnalysisHelper.riskLabel(iv.anomalyLevel), 518f, baseY, pacePaint)
+                        canvas.drawLine(leftX, y + block.height, rightX, y + block.height, rowDividerPaint)
+                    }
+
+                    PacePdfBlock.StudentBlockSpacer -> Unit
+                }
+                y += block.height
+            }
+
+            if (visibleReports.isEmpty()) {
+                canvas.drawText(
+                    if (onlyFlaggedStudents) "Seçilen eşik değerine göre şüpheli veya dikkat gerektiren okuma kaydı bulunmamaktadır."
+                    else "Sınıfta analiz edilecek okuma kaydı bulunmamaktadır.",
+                    leftX,
+                    y + 18f,
+                    tdMutedPaint
+                )
+            }
+
+            drawFooter(canvas, pageNum, totalPagesCount)
+            pdf.finishPage(page)
+        }
+
+        FileOutputStream(file).use { pdf.writeTo(it) }
+        pdf.close()
+        return getFileUri(context, file)
+    }
 }
