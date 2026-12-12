@@ -1392,6 +1392,10 @@ private fun SettingsDeckCard(
     val textSecondary = if (isDarkTheme) Color(0xFF94A3B8) else Color(0xFF64748B)
     val defaultCat = StarCategory.findById(defaultCategoryId)
     val bonusCat = StarCategory.findById(bonusCategoryId)
+    var showBonusSettingsDialog by remember { mutableStateOf(false) }
+    val bonusShortName = remember(bonusCat.name) {
+        com.example.util.WeeklyClassroomSummaryHelper.shortCategoryLabel(bonusCat.name)
+    }
 
     Card(
         shape = RoundedCornerShape(22.dp),
@@ -1650,156 +1654,140 @@ private fun SettingsDeckCard(
                     }
                 }
 
-                // 6) Yan Yana Modern Görsel Seçenek Kartları (Tam Puan Bonusu | Şıkları Karıştır)
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = sectionBg,
-                    border = BorderStroke(1.dp, borderCol),
-                    modifier = Modifier.fillMaxWidth()
+                // 6) Yan Yana Birleşik Seçenek Kartları (Tek Tuşta Tam Puan Bonusu | Şıkları Karıştır)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    // Tek Birleşik Tam Puan Bonusu Tuşu (Açık/Kapalı + Kategori + Yıldız Sayısı)
+                    val bonusAccent = Color(0xFFF59E0B)
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (bonusEnabled) {
+                            bonusAccent.copy(alpha = if (isDarkTheme) 0.20f else 0.11f)
+                        } else {
+                            sectionBg
+                        },
+                        border = BorderStroke(
+                            width = if (bonusEnabled) 1.4.dp else 1.dp,
+                            color = if (bonusEnabled) bonusAccent else borderCol
+                        ),
+                        modifier = Modifier
+                            .weight(1.22f)
+                            .heightIn(min = 54.dp)
+                            .clickable { showBonusSettingsDialog = true }
+                            .testTag("bonus_stars_switch")
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            // Tam Puan Bonusu Kartı
-                            val bonusAccent = Color(0xFFF59E0B)
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (bonusEnabled) {
-                                    bonusAccent.copy(alpha = if (isDarkTheme) 0.22f else 0.12f)
-                                } else {
-                                    if (isDarkTheme) Color(0xFF1E293B) else Color.White
-                                },
-                                border = BorderStroke(
-                                    width = if (bonusEnabled) 1.4.dp else 1.dp,
-                                    color = if (bonusEnabled) bonusAccent else borderCol
-                                ),
+                            Box(
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .clickable { onBonusEnabledChange(!bonusEnabled) }
-                                    .testTag("bonus_stars_switch")
+                                    .size(30.dp)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(
+                                        if (bonusEnabled) bonusAccent.copy(alpha = 0.22f)
+                                        else textSecondary.copy(alpha = 0.12f)
+                                    ),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Star,
-                                        contentDescription = "Tam Puan Bonusu",
-                                        tint = if (bonusEnabled) bonusAccent else textSecondary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Tam Puan Bonusu",
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = textPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = if (bonusEnabled) "Açık • +$bonusStars ⭐" else "Kapalı",
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (bonusEnabled) {
-                                                if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFFB45309)
-                                            } else textSecondary
-                                        )
-                                    }
-                                    Icon(
-                                        imageVector = if (bonusEnabled) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
-                                        contentDescription = null,
-                                        tint = if (bonusEnabled) bonusAccent else textSecondary.copy(alpha = 0.6f),
-                                        modifier = Modifier.size(17.dp)
-                                    )
-                                }
+                                Icon(
+                                    imageVector = Icons.Default.Star,
+                                    contentDescription = "Tam Puan Bonusu Ayarları",
+                                    tint = if (bonusEnabled) bonusAccent else textSecondary,
+                                    modifier = Modifier.size(17.dp)
+                                )
                             }
-
-                            // Şıkları Karıştır Kartı
-                            val shuffleAccent = Color(0xFF6366F1)
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (shuffleOptions) {
-                                    shuffleAccent.copy(alpha = if (isDarkTheme) 0.22f else 0.12f)
-                                } else {
-                                    if (isDarkTheme) Color(0xFF1E293B) else Color.White
-                                },
-                                border = BorderStroke(
-                                    width = if (shuffleOptions) 1.4.dp else 1.dp,
-                                    color = if (shuffleOptions) shuffleAccent else borderCol
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .clickable { onShuffleChange(!shuffleOptions) }
-                                    .testTag("shuffle_options_switch")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Shuffle,
-                                        contentDescription = "Şıkları Karıştır",
-                                        tint = if (shuffleOptions) shuffleAccent else textSecondary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Şıkları Karıştır",
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = textPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = if (shuffleOptions) "Açık" else "Kapalı",
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (shuffleOptions) {
-                                                if (isDarkTheme) Color(0xFFC7D2FE) else Color(0xFF4338CA)
-                                            } else textSecondary
-                                        )
-                                    }
-                                    Icon(
-                                        imageVector = if (shuffleOptions) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
-                                        contentDescription = null,
-                                        tint = if (shuffleOptions) shuffleAccent else textSecondary.copy(alpha = 0.6f),
-                                        modifier = Modifier.size(17.dp)
-                                    )
-                                }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Tam Puan Bonusu",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (bonusEnabled) {
+                                        "+$bonusStars ⭐ • $bonusShortName"
+                                    } else {
+                                        "Kapalı • Ayarla"
+                                    },
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (bonusEnabled) {
+                                        if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFFB45309)
+                                    } else textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
+                            Icon(
+                                imageVector = Icons.Default.Settings,
+                                contentDescription = "Tam Puan Bonusu Düzenle",
+                                tint = if (bonusEnabled) bonusAccent else textSecondary.copy(alpha = 0.7f),
+                                modifier = Modifier.size(16.dp)
+                            )
                         }
+                    }
 
-                        AnimatedVisibility(visible = bonusEnabled) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                CategorySelectorChip(
-                                    category = bonusCat,
-                                    isDarkTheme = isDarkTheme,
-                                    onClick = onPickBonusCategory,
-                                    modifier = Modifier.weight(1f)
+                    // Şıkları Karıştır Kartı
+                    val shuffleAccent = Color(0xFF6366F1)
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (shuffleOptions) {
+                            shuffleAccent.copy(alpha = if (isDarkTheme) 0.20f else 0.11f)
+                        } else {
+                            sectionBg
+                        },
+                        border = BorderStroke(
+                            width = if (shuffleOptions) 1.4.dp else 1.dp,
+                            color = if (shuffleOptions) shuffleAccent else borderCol
+                        ),
+                        modifier = Modifier
+                            .weight(0.88f)
+                            .heightIn(min = 54.dp)
+                            .clickable { onShuffleChange(!shuffleOptions) }
+                            .testTag("shuffle_options_switch")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Shuffle,
+                                contentDescription = "Şıkları Karıştır",
+                                tint = if (shuffleOptions) shuffleAccent else textSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Şıkları Karıştır",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
-                                StarStepperControl(
-                                    value = bonusStars,
-                                    minValue = 1,
-                                    maxValue = 15,
-                                    isDarkTheme = isDarkTheme,
-                                    onValueChange = onBonusStarsChange
+                                Text(
+                                    text = if (shuffleOptions) "Açık" else "Kapalı",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (shuffleOptions) {
+                                        if (isDarkTheme) Color(0xFFC7D2FE) else Color(0xFF4338CA)
+                                    } else textSecondary,
+                                    maxLines = 1
                                 )
                             }
+                            Icon(
+                                imageVector = if (shuffleOptions) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                                contentDescription = null,
+                                tint = if (shuffleOptions) shuffleAccent else textSecondary.copy(alpha = 0.6f),
+                                modifier = Modifier.size(16.dp)
+                            )
                         }
                     }
                 }
@@ -1858,6 +1846,281 @@ private fun SettingsDeckCard(
                         imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                         contentDescription = null,
                         modifier = Modifier.size(17.dp)
+                    )
+                }
+            }
+        }
+    }
+
+    if (showBonusSettingsDialog) {
+        FullScoreBonusConfigDialog(
+            bonusEnabled = bonusEnabled,
+            bonusCategory = bonusCat,
+            bonusStars = bonusStars,
+            isDarkTheme = isDarkTheme,
+            onBonusEnabledChange = onBonusEnabledChange,
+            onPickBonusCategory = onPickBonusCategory,
+            onBonusStarsChange = onBonusStarsChange,
+            onDismiss = { showBonusSettingsDialog = false }
+        )
+    }
+}
+
+/**
+ * Tam Puan Bonusu Ayarları Diyaloğu:
+ * Açık/Kapalı durumu, bonusun ekleneceği yıldız kategorisi (örn. Öğretmen Özel Ödülü)
+ * ve ekstra yıldız sayısını tek bir anlaşılır pencerede birleştirir.
+ */
+@Composable
+private fun FullScoreBonusConfigDialog(
+    bonusEnabled: Boolean,
+    bonusCategory: StarCategory,
+    bonusStars: Int,
+    isDarkTheme: Boolean,
+    onBonusEnabledChange: (Boolean) -> Unit,
+    onPickBonusCategory: () -> Unit,
+    onBonusStarsChange: (Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val cardBg = if (isDarkTheme) Color(0xFF0F172A) else Color.White
+    val sectionBg = if (isDarkTheme) Color(0xFF1E293B) else Color(0xFFF8FAFC)
+    val borderCol = if (isDarkTheme) Color(0xFF334155) else Color(0xFFE2E8F0)
+    val textPrimary = if (isDarkTheme) Color.White else Color(0xFF0F172A)
+    val textSecondary = if (isDarkTheme) Color(0xFF94A3B8) else Color(0xFF64748B)
+    val bonusAccent = Color(0xFFF59E0B)
+
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = cardBg,
+            border = BorderStroke(1.dp, borderCol),
+            shadowElevation = 14.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .testTag("full_score_bonus_config_dialog")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // Başlık
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(bonusAccent.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Star,
+                            contentDescription = "Tam Puan Bonusu",
+                            tint = bonusAccent,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Tam Puan Bonusu",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = textPrimary
+                        )
+                        Text(
+                            text = "Tüm soruları doğru bilen öğrenciye ekstra yıldız",
+                            fontSize = 11.5.sp,
+                            color = textSecondary
+                        )
+                    }
+                }
+
+                // 1) Açık / Kapalı Durumu
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (bonusEnabled) {
+                        bonusAccent.copy(alpha = if (isDarkTheme) 0.16f else 0.10f)
+                    } else {
+                        sectionBg
+                    },
+                    border = BorderStroke(
+                        width = if (bonusEnabled) 1.2.dp else 1.dp,
+                        color = if (bonusEnabled) bonusAccent.copy(alpha = 0.6f) else borderCol
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onBonusEnabledChange(!bonusEnabled) }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (bonusEnabled) "Bonus Ödülü Açık" else "Bonus Ödülü Kapalı",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = textPrimary
+                            )
+                            Text(
+                                text = if (bonusEnabled) {
+                                    "Tam puan alanlara +$bonusStars ekstra yıldız verilecek"
+                                } else {
+                                    "Sadece doğru soru yıldızları verilecek"
+                                },
+                                fontSize = 11.sp,
+                                color = textSecondary
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Switch(
+                            checked = bonusEnabled,
+                            onCheckedChange = onBonusEnabledChange,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = bonusAccent
+                            ),
+                            modifier = Modifier.testTag("bonus_config_dialog_switch")
+                        )
+                    }
+                }
+
+                // 2) Bonus Kategorisi ve Yıldız Miktarı (Açıkken Görünür)
+                AnimatedVisibility(visible = bonusEnabled) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        // Bonus Yıldız Kategorisi
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = sectionBg,
+                            border = BorderStroke(1.dp, borderCol),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                Text(
+                                    text = "BONUSUN EKLENECEĞİ YILDIZ ALANI",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 0.5.sp,
+                                    color = textSecondary
+                                )
+                                CategorySelectorChip(
+                                    category = bonusCategory,
+                                    isDarkTheme = isDarkTheme,
+                                    onClick = onPickBonusCategory,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Text(
+                                    text = "Tam puan bonusu öğrencinin \"${bonusCategory.name}\" alanına eklenir.",
+                                    fontSize = 10.5.sp,
+                                    color = textSecondary
+                                )
+                            }
+                        }
+
+                        // Bonus Yıldız Sayısı
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = sectionBg,
+                            border = BorderStroke(1.dp, borderCol),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "EKSTRA YILDIZ MİKTARI",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        letterSpacing = 0.5.sp,
+                                        color = textSecondary
+                                    )
+                                    StarStepperControl(
+                                        value = bonusStars,
+                                        minValue = 1,
+                                        maxValue = 15,
+                                        isDarkTheme = isDarkTheme,
+                                        onValueChange = onBonusStarsChange
+                                    )
+                                }
+
+                                // Hızlı Tek Dokunuşlu Yıldız Seçenekleri
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    listOf(1, 2, 3, 5).forEach { preset ->
+                                        val isSelected = bonusStars == preset
+                                        Surface(
+                                            onClick = { onBonusStarsChange(preset) },
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (isSelected) {
+                                                bonusAccent
+                                            } else {
+                                                if (isDarkTheme) Color(0xFF0F172A) else Color.White
+                                            },
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (isSelected) bonusAccent else borderCol
+                                            ),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 36.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text(
+                                                    text = "+$preset ⭐",
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = if (isSelected) Color.White else textPrimary
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Tamam Butonu
+                Button(
+                    onClick = onDismiss,
+                    shape = RoundedCornerShape(13.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0EA5E9)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("bonus_config_dialog_done_button")
+                ) {
+                    Text(
+                        text = "Tamam",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White
                     )
                 }
             }
