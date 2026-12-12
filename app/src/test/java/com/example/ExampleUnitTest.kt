@@ -9647,4 +9647,84 @@ class ExampleUnitTest {
     assertTrue(sheet2Xml.contains("Elif Kaya"))
     assertTrue(sheet2Xml.contains("Kitap Kurdu"))
   }
+
+  @Test
+  fun testWeeklyClassroomSummary_oldCatchUpQuizzesDoNotDiluteParticipation() {
+    val cal = java.util.Calendar.getInstance().apply {
+      set(2026, java.util.Calendar.DECEMBER, 12, 12, 10, 0) // Saturday 12 Dec
+      set(java.util.Calendar.MILLISECOND, 0)
+    }
+    val satMs = cal.timeInMillis
+    val weekStartMs = com.example.util.WeeklyClassroomSummaryHelper.computeWeekStartMs(satMs)
+    val wedMs = weekStartMs + 2L * 86_400_000L
+
+    val classRoom = com.example.data.model.ClassRoom(
+      id = "cls_4d",
+      cityName = "İzmir",
+      districtName = "Bornova",
+      schoolName = "Kepenek İlkokulu",
+      gradeLevel = 4,
+      section = "D",
+      teacherName = "Cihan Özel"
+    )
+    val students = (1..10).map { i ->
+      com.example.data.model.Student(id = "s$i", studentNumber = "$i", fullName = "Öğrenci $i", gender = "Kız")
+    }
+    // 2 quizzes published this week + 1 freshly published today (0 solves) + 4 old quizzes from last month
+    val quizzes = listOf(
+      com.example.data.model.DailyQuiz(id = "q_mon", classId = "cls_4d", publishDateKey = "2026-12-07", title = "Pzt", createdAt = weekStartMs),
+      com.example.data.model.DailyQuiz(id = "q_wed", classId = "cls_4d", publishDateKey = "2026-12-09", title = "Çar", createdAt = wedMs),
+      com.example.data.model.DailyQuiz(id = "q_sat_new", classId = "cls_4d", publishDateKey = "2026-12-12", title = "Yeni", createdAt = satMs),
+      com.example.data.model.DailyQuiz(id = "q_old_1", classId = "cls_4d", publishDateKey = "2026-11-20", title = "Eski 1"),
+      com.example.data.model.DailyQuiz(id = "q_old_2", classId = "cls_4d", publishDateKey = "2026-11-21", title = "Eski 2"),
+      com.example.data.model.DailyQuiz(id = "q_old_3", classId = "cls_4d", publishDateKey = "2026-11-22", title = "Eski 3"),
+      com.example.data.model.DailyQuiz(id = "q_old_4", classId = "cls_4d", publishDateKey = "2026-11-23", title = "Eski 4")
+    )
+    val subs = mutableListOf<com.example.data.model.DailyQuizSubmission>()
+    // 9 out of 10 students solved both q_mon and q_wed -> true weekly participation is 90%
+    for (i in 1..9) {
+      subs.add(
+        com.example.data.model.DailyQuizSubmission(
+          id = "q_mon_s$i", classId = "cls_4d", quizId = "q_mon", publishDateKey = "2026-12-07",
+          studentId = "s$i", studentName = "Öğrenci $i", studentNumber = "$i",
+          totalQuestions = 5, correctCount = 5, wrongCount = 0, completedAt = wedMs
+        )
+      )
+      subs.add(
+        com.example.data.model.DailyQuizSubmission(
+          id = "q_wed_s$i", classId = "cls_4d", quizId = "q_wed", publishDateKey = "2026-12-09",
+          studentId = "s$i", studentName = "Öğrenci $i", studentNumber = "$i",
+          totalQuestions = 5, correctCount = 4, wrongCount = 1, completedAt = wedMs
+        )
+      )
+    }
+    // 1 student did 4 catch-up solves on old November quizzes during this week
+    listOf("q_old_1", "q_old_2", "q_old_3", "q_old_4").forEach { oldId ->
+      subs.add(
+        com.example.data.model.DailyQuizSubmission(
+          id = "${oldId}_s1", classId = "cls_4d", quizId = oldId, publishDateKey = "2026-11-20",
+          studentId = "s1", studentName = "Öğrenci 1", studentNumber = "1",
+          totalQuestions = 5, correctCount = 5, wrongCount = 0, completedAt = wedMs
+        )
+      )
+    }
+
+    val summary = com.example.util.WeeklyClassroomSummaryHelper.buildWeeklySummary(
+      classRoom = classRoom,
+      students = students,
+      starRecords = emptyList(),
+      readingRecords = emptyList(),
+      dailyQuizzes = quizzes,
+      dailyQuizSubmissions = subs,
+      nowMs = satMs
+    )
+
+    // Must count ONLY the 2 active weekly quizzes (not the 4 old catch-up quizzes or unstarted today quiz)
+    assertEquals(2, summary.weeklyQuizzesCount)
+    assertEquals(90, summary.weeklyQuizParticipationPercent)
+    assertEquals(18, summary.weeklyQuizSubmissionsCount)
+    assertEquals(4, summary.catchUpQuizSubmissionsCount)
+    assertEquals("5.242", com.example.util.WeeklyClassroomSummaryHelper.formatTrNumber(5242))
+    assertEquals("Sorumluluk", com.example.util.WeeklyClassroomSummaryHelper.shortCategoryLabel("Sorumluluk Sahibi Öğrenci"))
+  }
 }

@@ -278,6 +278,7 @@ fun CommunicationSubScreen(
     var weeklySummaryPreview by remember {
         mutableStateOf<com.example.util.WeeklyClassroomSummaryHelper.WeeklyClassroomSummary?>(null)
     }
+    var isSyncingWeeklySummary by remember { mutableStateOf(false) }
     var isBulkMessageDialogOpen by remember { mutableStateOf(false) }
     var isBulkClearChatsDialogOpen by remember { mutableStateOf(false) }
     var editingAnnouncement by remember { mutableStateOf<Announcement?>(null) }
@@ -507,10 +508,45 @@ fun CommunicationSubScreen(
     }
 
     // 1b. Tek Dokunuşla Haftalık Sınıf Özeti (Veli Bülteni) Önizleme & Yayınlama Modalı
+    LaunchedEffect(weeklySummaryPreview != null, classRoom.id) {
+        if (weeklySummaryPreview == null) {
+            isSyncingWeeklySummary = false
+            return@LaunchedEffect
+        }
+        val missingQuizIds = com.example.util.WeeklyClassroomSummaryHelper.findWeeklyQuizIdsNeedingCloudSync(
+            context = context,
+            classId = classRoom.id
+        )
+        if (missingQuizIds.isEmpty()) return@LaunchedEffect
+        isSyncingWeeklySummary = true
+        try {
+            var fetchedAny = false
+            missingQuizIds.forEach { qId ->
+                val res = com.example.util.DailyQuizPersistenceHelper.fetchSubmissionsForQuizFromCloud(
+                    context = context,
+                    classId = classRoom.id,
+                    quizId = qId,
+                    force = false
+                )
+                if (res.isSuccess) fetchedAny = true
+            }
+            if (fetchedAny && weeklySummaryPreview != null) {
+                weeklySummaryPreview = com.example.util.WeeklyClassroomSummaryHelper.buildFromLocalCaches(
+                    context = context,
+                    classRoom = classRoom,
+                    students = students
+                )
+            }
+        } finally {
+            isSyncingWeeklySummary = false
+        }
+    }
+
     weeklySummaryPreview?.let { summary ->
         com.example.ui.components.WeeklyClassroomSummaryDialog(
             summary = summary,
             isDarkTheme = isDarkTheme,
+            isSyncingWeeklyQuizzes = isSyncingWeeklySummary,
             onDismiss = { weeklySummaryPreview = null },
             onEditBeforePublish = { draftTitle, draftBody ->
                 weeklySummaryPreview = null

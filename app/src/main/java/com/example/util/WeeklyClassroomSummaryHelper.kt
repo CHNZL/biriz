@@ -9,6 +9,8 @@ import com.example.data.model.StarCategory
 import com.example.data.model.StarRewardRecord
 import com.example.data.model.Student
 import com.example.data.repository.StarRewardPersistenceHelper
+import java.text.DecimalFormat
+import java.text.DecimalFormatSymbols
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -16,8 +18,8 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * Cuma / hafta sonu için mevcut cihaz içi yerel önbellekten (sıfır ek Firestore okuma kotası)
- * sıcak, KVKK uyumlu (öğrenci ismi içermeyen) Haftalık Sınıf Özeti bülteni oluşturur.
+ * Cuma / hafta sonu için mevcut cihaz içi yerel önbellekten
+ * sıcak, KVKK uyumlu (öğrenci ismi içermeyen) Haftalık Sınıf Özeti veli bülteni oluşturur.
  */
 object WeeklyClassroomSummaryHelper {
 
@@ -31,12 +33,16 @@ object WeeklyClassroomSummaryHelper {
         val weekStartMs: Long,
         val weekEndMs: Long,
         val weekRangeLabel: String,
+        val classLabel: String = "",
+        val teacherName: String = "",
         val studentCount: Int,
         val weeklyBooksCompleted: Int,
         val weeklyPagesRead: Int,
         val uniqueReadersCount: Int,
         val weeklyQuizzesCount: Int,
         val weeklyQuizSubmissionsCount: Int,
+        val weeklyUniqueQuizParticipantsCount: Int = 0,
+        val catchUpQuizSubmissionsCount: Int = 0,
         val weeklyQuizParticipationPercent: Int,
         val weeklyQuizAccuracyPercent: Int,
         val weeklyStarsTotal: Int,
@@ -45,7 +51,10 @@ object WeeklyClassroomSummaryHelper {
         val suggestedBody: String
     ) {
         val hasAnyActivity: Boolean
-            get() = weeklyBooksCompleted > 0 || weeklyQuizSubmissionsCount > 0 || weeklyStarsTotal > 0
+            get() = weeklyBooksCompleted > 0 ||
+                weeklyQuizSubmissionsCount > 0 ||
+                catchUpQuizSubmissionsCount > 0 ||
+                weeklyStarsTotal > 0
     }
 
     /**
@@ -67,6 +76,56 @@ object WeeklyClassroomSummaryHelper {
             set(Calendar.MILLISECOND, 0)
         }
         return cal.timeInMillis
+    }
+
+    /**
+     * Sayıları Türkçe binlik ayracıyla biçimlendirir (örn: 5242 -> "5.242").
+     */
+    fun formatTrNumber(value: Int): String {
+        val symbols = DecimalFormatSymbols(Locale.forLanguageTag("tr")).apply {
+            groupingSeparator = '.'
+            decimalSeparator = ','
+        }
+        return DecimalFormat("#,###", symbols).format(value.coerceAtLeast(0))
+    }
+
+    /**
+     * Dar özet kartlarında kesilmemesi için uzun kategori adlarını sadeleştirir.
+     */
+    fun shortCategoryLabel(categoryName: String): String {
+        val trimmed = categoryName.trim()
+        return when {
+            trimmed.equals("Sorumluluk Sahibi Öğrenci", ignoreCase = true) -> "Sorumluluk"
+            trimmed.equals("Yardımlaşma ve Paylaşma", ignoreCase = true) -> "Yardımlaşma"
+            trimmed.equals("Düzenli ve Temiz Çalışma", ignoreCase = true) -> "Düzen & Temizlik"
+            trimmed.equals("Öğretmen Özel Ödülü", ignoreCase = true) -> "Öğretmen Özel"
+            trimmed.length > 16 -> trimmed.substringBefore(" ").take(16)
+            else -> trimmed
+        }
+    }
+
+    /**
+     * Canlı çözüm penceresinin (en yeni 90 çözüm) dışına düşebilecek bu haftaki görevlerin ID'lerini döndürür.
+     * Haftalık özet açıldığında eksik kalan Pazartesi/Salı çözümleri 5 dk önbellekli olarak tamamlanabilir.
+     */
+    fun findWeeklyQuizIdsNeedingCloudSync(
+        context: Context,
+        classId: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<String> {
+        val weekStartMs = computeWeekStartMs(nowMs)
+        val weekStartDateKey = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date(weekStartMs))
+        val todayDateKey = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date(nowMs))
+
+        val quizzes = DailyQuizPersistenceHelper.loadQuizzes(context, classId)
+        if (quizzes.size <= 2) return emptyList()
+        val newestTwoIds = quizzes.take(2).map { it.id }.toSet()
+
+        return quizzes
+            .filter { q -> q.publishDateKey.trim() in weekStartDateKey..todayDateKey }
+            .map { it.id }
+            .filter { it.isNotBlank() && it !in newestTwoIds }
+            .distinct()
     }
 
     /**
@@ -97,6 +156,12 @@ object WeeklyClassroomSummaryHelper {
 
     /**
      * Saf Kotlin haftalık sınıf özeti hesaplayıcı (JVM birim testleriyle doğrudan doğrulanabilir).
+     *
+     * Günün Soruları katılım hesabı:
+     * - Yalnızca bu hafta yayınlanan (`publishDateKey in weekStartDateKey..todayDateKey`) görevler üzerinden hesaplanır.
+     * - Önceki haftalardan kalma görevlerin bu hafta yapılan telafi/ek çözümleri ayrı sayılır;
+     *   haftalık katılım paydasını şişirerek oranı yapay olarak düşürmez.
+     * - Bugün yeni yayınlanmış ve henüz hiç çözülmemiş bir görev, katılım ortalamasını haksız yere aşağı çekmez.
      */
     fun buildWeeklySummary(
         classRoom: ClassRoom,
@@ -126,31 +191,84 @@ object WeeklyClassroomSummaryHelper {
         val weeklyPagesRead = weeklyReading.sumOf { it.pageCount.coerceAtLeast(0) }
         val uniqueReadersCount = weeklyReading.map { it.studentId }.filter { it.isNotBlank() }.distinct().size
 
-        // 2. Haftalık Günün Soruları
-        val weeklyQuizzes = dailyQuizzes.filter { quiz ->
-            (quiz.publishDateKey in weekStartDateKey..todayDateKey) ||
-                (quiz.createdAt in weekStartMs..nowMs && quiz.publishDateKey <= todayDateKey)
+        // 2. Haftalık Günün Soruları (Doğru kapsam + telafi çözümleri ayrı)
+        val scopedSubmissions = dailyQuizSubmissions.filter { sub ->
+            activeStudentIds.isEmpty() || sub.studentId in activeStudentIds
         }
-        val weeklyQuizIds = weeklyQuizzes.map { it.id }.toSet()
-        val weeklySubs = dailyQuizSubmissions.filter { sub ->
-            val inStudentScope = activeStudentIds.isEmpty() || sub.studentId in activeStudentIds
-            val inTimeScope = sub.completedAt in weekStartMs..nowMs || sub.quizId in weeklyQuizIds
-            inStudentScope && inTimeScope
+
+        // Bu hafta yayınlanan görevler (yalnızca publishDateKey bu hafta olanlar)
+        val weeklyPublishedQuizzes = dailyQuizzes.filter { quiz ->
+            val key = quiz.publishDateKey.trim()
+            key.length == 10 && key in weekStartDateKey..todayDateKey
         }
-        val weeklyQuizSubmissionsCount = weeklySubs.size
-        val activeQuizCount = maxOf(
-            weeklyQuizzes.size,
-            weeklySubs.map { it.quizId }.filter { it.isNotBlank() }.distinct().size
-        )
-        val weeklyQuizParticipationPercent = if (activeQuizCount > 0 && students.isNotEmpty()) {
-            val expectedPairs = activeQuizCount * effectiveStudentCount
-            val distinctPairs = weeklySubs.map { "${it.quizId}_${it.studentId}" }.distinct().size
-            ((distinctPairs * 100.0) / expectedPairs).roundToInt().coerceIn(0, 100)
+        val weeklyPublishedIds = weeklyPublishedQuizzes.map { it.id }.toSet()
+
+        // Bu haftanın görevlerine ait tüm öğrenci çözümleri (hafta içi/sonu senkron saatinden bağımsız)
+        val weeklyPublishedSubsByQuiz = scopedSubmissions
+            .filter { it.quizId in weeklyPublishedIds }
+            .groupBy { it.quizId }
+
+        // Bugün yeni açılmış ve henüz 0 çözüm almış görevleri katılım paydasına dahil etme
+        val scoredWeeklyQuizzes = weeklyPublishedQuizzes.filter { quiz ->
+            val hasSubs = !weeklyPublishedSubsByQuiz[quiz.id].isNullOrEmpty()
+            hasSubs || quiz.publishDateKey.trim() < todayDateKey
+        }
+        val scoredQuizIds = scoredWeeklyQuizzes.map { it.id }.toSet()
+
+        val primaryWeeklySubs: List<DailyQuizSubmission>
+        val catchUpSubs: List<DailyQuizSubmission>
+        val reportedQuizCount: Int
+        val weeklyQuizParticipationPercent: Int
+
+        if (scoredWeeklyQuizzes.isNotEmpty()) {
+            primaryWeeklySubs = scopedSubmissions.filter { it.quizId in scoredQuizIds }
+            // Geçmiş haftaların görevlerine bu hafta yapılan telafi / ek çözümler
+            catchUpSubs = scopedSubmissions.filter { sub ->
+                sub.quizId !in weeklyPublishedIds && sub.completedAt in weekStartMs..nowMs
+            }
+            reportedQuizCount = scoredWeeklyQuizzes.size
+            val expectedPairs = scoredWeeklyQuizzes.size * effectiveStudentCount
+            val distinctPairs = primaryWeeklySubs
+                .map { "${it.quizId}_${it.studentId}" }
+                .distinct()
+                .size
+            weeklyQuizParticipationPercent = if (students.isNotEmpty() && expectedPairs > 0) {
+                ((distinctPairs * 100.0) / expectedPairs).roundToInt().coerceIn(0, 100)
+            } else {
+                0
+            }
         } else {
-            0
+            // Bu hafta yeni görev yayınlanmamış ama önceki çok-günlü/süresiz görevler çözülmüşse
+            val solvedThisWeek = scopedSubmissions.filter { it.completedAt in weekStartMs..nowMs }
+            val solvedQuizIds = solvedThisWeek.map { it.quizId }.filter { it.isNotBlank() }.distinct()
+            primaryWeeklySubs = solvedThisWeek
+            catchUpSubs = emptyList()
+            reportedQuizCount = solvedQuizIds.size
+            val uniqueStudents = solvedThisWeek.map { it.studentId }.filter { it.isNotBlank() }.distinct().size
+            weeklyQuizParticipationPercent = if (students.isNotEmpty() && uniqueStudents > 0) {
+                ((uniqueStudents * 100.0) / effectiveStudentCount).roundToInt().coerceIn(0, 100)
+            } else {
+                0
+            }
         }
-        val totalQuizQuestions = weeklySubs.sumOf { it.totalQuestions.coerceAtLeast(0) }
-        val totalQuizCorrect = weeklySubs.sumOf { it.correctCount.coerceAtLeast(0) }
+
+        val weeklyQuizSubmissionsCount = primaryWeeklySubs
+            .map { "${it.quizId}_${it.studentId}" }
+            .distinct()
+            .size
+        val catchUpQuizSubmissionsCount = catchUpSubs
+            .map { "${it.quizId}_${it.studentId}" }
+            .distinct()
+            .size
+        val weeklyUniqueQuizParticipantsCount = (primaryWeeklySubs + catchUpSubs)
+            .map { it.studentId }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .size
+
+        val accuracyBasisSubs = if (primaryWeeklySubs.isNotEmpty()) primaryWeeklySubs else catchUpSubs
+        val totalQuizQuestions = accuracyBasisSubs.sumOf { it.totalQuestions.coerceAtLeast(0) }
+        val totalQuizCorrect = accuracyBasisSubs.sumOf { it.correctCount.coerceAtLeast(0) }
         val weeklyQuizAccuracyPercent = if (totalQuizQuestions > 0) {
             ((totalQuizCorrect * 100.0) / totalQuizQuestions).roundToInt().coerceIn(0, 100)
         } else {
@@ -181,55 +299,102 @@ object WeeklyClassroomSummaryHelper {
                 )
             }
 
-        // 4. Sıcak ve KVKK Uyumlu Duyuru Metni (Bireysel öğrenci ismi içermez)
+        // 4. Sıcak, Açıklayıcı ve Profesyonel Veli Bülteni Metni (KVKK Uyumlu — Bireysel isim içermez)
         val classLabel = "${classRoom.gradeLevel}/${classRoom.section}".trim('/').ifBlank { "Sınıfımız" }
-        val suggestedTitle = "🌟 $classLabel Haftalık Sınıf Özeti ($weekRangeLabel)"
+        val suggestedTitle = "✨ $classLabel Haftalık Sınıf Bülteni • $weekRangeLabel"
 
         val bodyLines = mutableListOf<String>()
-        bodyLines.add("Sevgili velilerimiz,")
-        bodyLines.add("$weekRangeLabel haftasını sınıfça verimli ve keyifli bir şekilde tamamladık. İşte bu haftadan öne çıkan sınıf özetimiz:")
+        bodyLines.add("Değerli velilerimiz,")
         bodyLines.add("")
+        bodyLines.add(
+            "$weekRangeLabel haftasını sınıfça güzel bir tempo, merak ve emekle tamamladık. " +
+                "Çocuklarımızın bu haftaki ortak gelişim tablosunu sizlerle paylaşmak isteriz:"
+        )
+        bodyLines.add("")
+        bodyLines.add("━━━━━━━━━━━━━━━━━━")
 
+        // Kitap Okuma Bloğu
+        bodyLines.add("📚 KİTAP OKUMA")
         if (weeklyBooksCompleted > 0) {
-            val pagesPart = if (weeklyPagesRead > 0) " (toplam $weeklyPagesRead sayfa)" else ""
-            bodyLines.add("📚 Kitap Okuma: Bu hafta sınıfımızda $weeklyBooksCompleted kitap bitirildi$pagesPart.")
-        } else {
-            bodyLines.add("📚 Kitap Okuma: Yeni haftada okuma alışkanlığımızı daha da güçlendirmek için kitaplık takibimizi sürdüreceğiz.")
-        }
-
-        if (weeklyQuizSubmissionsCount > 0) {
-            val accPart = if (weeklyQuizAccuracyPercent > 0) ", sınıf doğruluk oranımız %$weeklyQuizAccuracyPercent olarak gerçekleşti" else ""
-            val partText = if (weeklyQuizParticipationPercent > 0) "%$weeklyQuizParticipationPercent katılım sağlandı" else "$weeklyQuizSubmissionsCount görev tamamlandı"
-            bodyLines.add("⭐ Günün Soruları: $activeQuizCount görevde $partText$accPart.")
-        } else if (weeklyQuizzes.isNotEmpty()) {
-            bodyLines.add("⭐ Günün Soruları: Bu hafta ${weeklyQuizzes.size} yeni etkinlik paylaşıldı; hafta sonu birlikte tamamlayabilirsiniz.")
-        }
-
-        if (weeklyStarsTotal > 0) {
-            val topHighlight = when (topStarCategories.size) {
-                0 -> ""
-                1 -> " En çok ${topStarCategories[0].categoryName} alanında yıldızlarımız parladı."
-                else -> " En çok ${topStarCategories[0].categoryName} ve ${topStarCategories[1].categoryName} alanlarında yıldızlarımız parladı."
+            val pagesPart = if (weeklyPagesRead > 0) " (toplam ${formatTrNumber(weeklyPagesRead)} sayfa)" else ""
+            bodyLines.add("• Bu hafta sınıfça ${formatTrNumber(weeklyBooksCompleted)} kitap tamamladık$pagesPart.")
+            if (uniqueReadersCount > 0 && students.isNotEmpty()) {
+                bodyLines.add("• Okuma etkinliğimize $uniqueReadersCount öğrencimiz aktif olarak katıldı.")
             }
-            bodyLines.add("🏅 Sınıf Yıldızları: Öğrencilerimiz bu hafta toplam $weeklyStarsTotal yıldız kazandı.$topHighlight")
+        } else {
+            bodyLines.add("• Yeni haftada okuma alışkanlığımızı güçlendirmek için sınıf kitaplığı takibimizi sürdüreceğiz.")
         }
 
+        // Günün Soruları Bloğu
+        if (weeklyQuizSubmissionsCount > 0 || weeklyPublishedQuizzes.isNotEmpty() || catchUpQuizSubmissionsCount > 0) {
+            bodyLines.add("")
+            bodyLines.add("🧠 GÜNÜN SORULARI")
+            if (weeklyQuizSubmissionsCount > 0) {
+                val accText = if (weeklyQuizAccuracyPercent > 0) {
+                    " ve %$weeklyQuizAccuracyPercent sınıf doğruluk oranına ulaştık"
+                } else {
+                    ""
+                }
+                val partText = if (weeklyQuizParticipationPercent > 0) {
+                    "%$weeklyQuizParticipationPercent ortalama katılım"
+                } else {
+                    "${formatTrNumber(weeklyQuizSubmissionsCount)} çözüm"
+                }
+                bodyLines.add("• Bu haftaki $reportedQuizCount görevde $partText$accText.")
+                val detailParts = mutableListOf<String>()
+                detailParts.add("Toplam ${formatTrNumber(weeklyQuizSubmissionsCount)} görev tamamlandı")
+                if (catchUpQuizSubmissionsCount > 0) {
+                    detailParts.add("+$catchUpQuizSubmissionsCount önceki haftalardan telafi çözümü yapıldı")
+                }
+                bodyLines.add("• ${detailParts.joinToString("; ")}.")
+            } else {
+                bodyLines.add(
+                    "• Bu hafta ${weeklyPublishedQuizzes.size} yeni etkinlik paylaşıldı; hafta sonu birlikte keyifle tamamlayabilirsiniz."
+                )
+            }
+        }
+
+        // Sınıf Yıldızları Bloğu
+        if (weeklyStarsTotal > 0) {
+            bodyLines.add("")
+            bodyLines.add("🏅 SINIF YILDIZLARI")
+            bodyLines.add("• Öğrencilerimiz bu hafta toplam ${formatTrNumber(weeklyStarsTotal)} yıldız kazandı.")
+            val topHighlight = when (topStarCategories.size) {
+                0 -> null
+                1 -> "En çok ${topStarCategories[0].categoryName} alanında yıldızlarımız parladı."
+                else -> "En çok ${topStarCategories[0].categoryName} ve ${topStarCategories[1].categoryName} alanlarında öne çıktık."
+            }
+            if (topHighlight != null) {
+                bodyLines.add("• $topHighlight")
+            }
+        }
+
+        bodyLines.add("━━━━━━━━━━━━━━━━━━")
         bodyLines.add("")
-        bodyLines.add("Çocuklarımızın emeği ve siz değerli velilerimizin desteği için çok teşekkür eder, güzel bir hafta sonu dileriz.")
+        bodyLines.add(
+            "Çocuklarımızın gayreti ve siz değerli velilerimizin desteği için gönülden teşekkür eder, " +
+                "huzurlu ve keyifli bir hafta sonu dileriz."
+        )
         if (classRoom.teacherName.isNotBlank()) {
-            bodyLines.add("— ${classRoom.teacherName}")
+            bodyLines.add("")
+            bodyLines.add("Sevgilerle,")
+            bodyLines.add("${classRoom.teacherName} • $classLabel Sınıf Öğretmeni")
         }
 
         return WeeklyClassroomSummary(
             weekStartMs = weekStartMs,
             weekEndMs = nowMs,
             weekRangeLabel = weekRangeLabel,
+            classLabel = classLabel,
+            teacherName = classRoom.teacherName,
             studentCount = students.size,
             weeklyBooksCompleted = weeklyBooksCompleted,
             weeklyPagesRead = weeklyPagesRead,
             uniqueReadersCount = uniqueReadersCount,
-            weeklyQuizzesCount = activeQuizCount,
+            weeklyQuizzesCount = reportedQuizCount,
             weeklyQuizSubmissionsCount = weeklyQuizSubmissionsCount,
+            weeklyUniqueQuizParticipantsCount = weeklyUniqueQuizParticipantsCount,
+            catchUpQuizSubmissionsCount = catchUpQuizSubmissionsCount,
             weeklyQuizParticipationPercent = weeklyQuizParticipationPercent,
             weeklyQuizAccuracyPercent = weeklyQuizAccuracyPercent,
             weeklyStarsTotal = weeklyStarsTotal,
