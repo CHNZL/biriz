@@ -124,9 +124,10 @@ fun ParentDailyQuizSubScreen(
     // Aktif Soru Çözme Ekranı (Tam Ekran Odak Modu + Kazara Çıkış Koruması)
     val runningQuiz = activeQuizToRun
     if (runningQuiz != null) {
+        val latestRunningQuiz = quizzes.firstOrNull { it.id == runningQuiz.id } ?: runningQuiz
         ParentQuizRunnerView(
             classId = classId,
-            quiz = runningQuiz,
+            quiz = latestRunningQuiz,
             student = student,
             parentEmail = parentEmail,
             parentName = parentName,

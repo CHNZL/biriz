@@ -98,6 +98,25 @@ fun TeacherDailyQuizSubScreen(
         }
     }
 
+    var starRecords by remember(classId) {
+        mutableStateOf(com.example.data.repository.StarRewardPersistenceHelper.loadStarRecords(context, classId))
+    }
+    LaunchedEffect(classId, submissions.size) {
+        starRecords = com.example.data.repository.StarRewardPersistenceHelper.loadStarRecords(context, classId)
+    }
+
+    val missedStarItems = remember(quizzes, submissions, students, starRecords) {
+        DailyQuizAnalyticsHelper.findMismarkedLateSubmissions(
+            quizzes = quizzes,
+            submissions = submissions,
+            students = students,
+            existingStarRecords = starRecords
+        )
+    }
+    val missedStarItemsBySubmissionId = remember(missedStarItems) {
+        missedStarItems.associateBy { it.originalSubmission.id }
+    }
+
     val coroutineScope = rememberCoroutineScope()
     var isRefreshing by remember { mutableStateOf(false) }
 
@@ -108,6 +127,27 @@ fun TeacherDailyQuizSubScreen(
     var deadlineEditQuiz by remember { mutableStateOf<DailyQuiz?>(null) }
     var selectedReportQuizId by remember { mutableStateOf<String?>(null) }
     var selectedStudentMastery by remember { mutableStateOf<DailyQuizAnalyticsHelper.StudentMasterySummary?>(null) }
+    var showMissedStarsRecoveryDialog by remember { mutableStateOf(false) }
+    var lastRecoveryResult by remember { mutableStateOf<DailyQuizPersistenceHelper.MissedQuizStarRecoveryResult?>(null) }
+
+    fun executeMissedStarsRecovery(itemsToRecover: List<DailyQuizAnalyticsHelper.MissedQuizStarRecoveryItem>) {
+        if (itemsToRecover.isEmpty()) return
+        val res = DailyQuizPersistenceHelper.recoverMissedQuizStars(
+            context = context,
+            classId = classId,
+            items = itemsToRecover
+        )
+        submissions = res.updatedSubmissions
+        starRecords = com.example.data.repository.StarRewardPersistenceHelper.loadStarRecords(context, classId)
+        showMissedStarsRecoveryDialog = false
+        lastRecoveryResult = res
+        val toastText = if (res.totalStarsAwarded > 0) {
+            "⭐ ${res.repairedSubmissionCount} öğrenci için toplam +${res.totalStarsAwarded} yıldız verildi!"
+        } else {
+            "✅ ${res.repairedSubmissionCount} telafi kaydı düzeltildi."
+        }
+        Toast.makeText(context, toastText, Toast.LENGTH_LONG).show()
+    }
 
     // Canlı 90 çözüm penceresi dışına düşebilecek eski görevlerin çözümlerini yalnızca öğretmen
     // o eski görevin raporunu seçtiğinde tek seferlik (5 dk önbellekli) olarak tamamla
@@ -256,6 +296,87 @@ fun TeacherDailyQuizSubScreen(
             }
         }
 
+        // Süresiz / Aktif Görevde Yanlışlıkla Telafi (0 ⭐) İşlenen Öğrenciler İçin Kurtarma Uyarısı
+        if (missedStarItems.isNotEmpty()) {
+            val totalPendingMissingStars = missedStarItems.sumOf { it.totalMissingStars }
+            val previewNames = missedStarItems.take(3).joinToString(", ") { item ->
+                val num = item.repairedSubmission.studentNumber.takeIf { it.isNotBlank() }?.let { "$it " } ?: ""
+                val starPart = if (item.totalMissingStars > 0) " (+${item.totalMissingStars} ⭐)" else ""
+                "$num${item.repairedSubmission.studentName}$starPart"
+            }
+            val extraCount = (missedStarItems.size - 3).coerceAtLeast(0)
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = Color(0xFFEF4444).copy(alpha = if (isDarkTheme) 0.18f else 0.09f),
+                border = BorderStroke(1.2.dp, Color(0xFFEF4444).copy(alpha = 0.50f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("missed_quiz_stars_banner")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.WarningAmber,
+                            contentDescription = "Eksik yıldız uyarısı",
+                            tint = if (isDarkTheme) Color(0xFFFCA5A5) else Color(0xFFDC2626),
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Eksik Yıldız Tespit Edildi (${missedStarItems.size} kayıt • +$totalPendingMissingStars ⭐)",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (isDarkTheme) Color(0xFFFECACA) else Color(0xFF991B1B)
+                            )
+                            Text(
+                                text = "Süresiz/aktif görevde eski sürüm veli uygulaması nedeniyle Telafi (0 ⭐) işlenen öğrenciler: $previewNames" +
+                                    if (extraCount > 0) " ve +$extraCount kişi daha" else "",
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp,
+                                color = textPrimary
+                            )
+                        }
+                    }
+                    Button(
+                        onClick = { showMissedStarsRecoveryDialog = true },
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 42.dp)
+                            .testTag("missed_quiz_stars_open_recovery_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Star,
+                            contentDescription = null,
+                            tint = Color(0xFFFDE68A),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (totalPendingMissingStars > 0) {
+                                "Listeyi İncele ve Eksik Yıldızları Ver (+$totalPendingMissingStars ⭐)"
+                            } else {
+                                "Telafi Kayıtlarını İncele ve Düzelt (${missedStarItems.size})"
+                            },
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White
+                        )
+                    }
+                }
+            }
+        }
+
         when (selectedTab) {
             0 -> TeacherQuizListSection(
                 quizzes = quizzes,
@@ -330,6 +451,10 @@ fun TeacherDailyQuizSubScreen(
                 quizzes = quizzes,
                 students = students,
                 submissions = submissions,
+                missedStarItemsBySubmissionId = missedStarItemsBySubmissionId,
+                onRecoverSingleSubmission = { recoveryItem ->
+                    executeMissedStarsRecovery(listOf(recoveryItem))
+                },
                 startDateOptions = startDateOptions,
                 selectedStartDateKey = selectedStartDateKey,
                 onSelectStartDateKey = { picked ->
@@ -422,6 +547,27 @@ fun TeacherDailyQuizSubScreen(
             summary = detailStudent,
             isDarkTheme = isDarkTheme,
             onDismiss = { selectedStudentMastery = null }
+        )
+    }
+
+    // Eksik Yıldız Kurtarma Onay Diyaloğu (Tüm etkilenen öğrencileri listeler)
+    if (showMissedStarsRecoveryDialog && missedStarItems.isNotEmpty()) {
+        MissedQuizStarsRecoveryDialog(
+            items = missedStarItems,
+            isDarkTheme = isDarkTheme,
+            onDismiss = { showMissedStarsRecoveryDialog = false },
+            onRecoverAll = { executeMissedStarsRecovery(missedStarItems) },
+            onRecoverSingle = { singleItem -> executeMissedStarsRecovery(listOf(singleItem)) }
+        )
+    }
+
+    // Yıldız Verilen Öğrencilerin Kesin Özet Listesi (Öğretmenin yıldız geçmişini kontrol edebilmesi için)
+    val completedRecovery = lastRecoveryResult
+    if (completedRecovery != null) {
+        MissedQuizStarsAwardedSummaryDialog(
+            result = completedRecovery,
+            isDarkTheme = isDarkTheme,
+            onDismiss = { lastRecoveryResult = null }
         )
     }
 }
@@ -806,6 +952,8 @@ private fun TeacherDailyReportSection(
     quizzes: List<DailyQuiz>,
     students: List<Student>,
     submissions: List<DailyQuizSubmission>,
+    missedStarItemsBySubmissionId: Map<String, DailyQuizAnalyticsHelper.MissedQuizStarRecoveryItem> = emptyMap(),
+    onRecoverSingleSubmission: (DailyQuizAnalyticsHelper.MissedQuizStarRecoveryItem) -> Unit = {},
     startDateOptions: List<DailyQuizAnalyticsHelper.QuizStartDateOption>,
     selectedStartDateKey: String?,
     onSelectStartDateKey: (String?) -> Unit,
@@ -1622,46 +1770,92 @@ private fun TeacherDailyReportSection(
             }
         } else {
             items(report.solvedSubmissions, key = { it.id }) { sub ->
+                val recoveryItem = missedStarItemsBySubmissionId[sub.id]
                 Card(
                     shape = RoundedCornerShape(14.dp),
                     colors = CardDefaults.cardColors(containerColor = cardBg),
-                    border = BorderStroke(1.dp, borderCol)
+                    border = BorderStroke(
+                        width = if (recoveryItem != null) 1.2.dp else 1.dp,
+                        color = if (recoveryItem != null) Color(0xFFEF4444).copy(alpha = 0.55f) else borderCol
+                    )
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "${sub.studentNumber.takeIf { it.isNotBlank() }?.let { "$it • " } ?: ""}${sub.studentName}",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = textPrimary
-                            )
-                            Text(
-                                text = "${sub.correctCount} Doğru • ${sub.wrongCount} Yanlış (%${sub.accuracyPercent})",
-                                fontSize = 12.sp,
-                                color = textSecondary
-                            )
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (sub.isLateSubmission) {
-                                Color(0xFF64748B).copy(alpha = 0.14f)
-                            } else {
-                                Color(0xFFF59E0B).copy(alpha = 0.15f)
-                            }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text(
-                                text = if (sub.isLateSubmission) "Telafi • 0 ⭐" else "+${sub.totalStarsEarned} ⭐",
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = if (sub.isLateSubmission) textSecondary else Color(0xFFD97706),
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${sub.studentNumber.takeIf { it.isNotBlank() }?.let { "$it • " } ?: ""}${sub.studentName}",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = textPrimary
+                                )
+                                Text(
+                                    text = "${sub.correctCount} Doğru • ${sub.wrongCount} Yanlış (%${sub.accuracyPercent})",
+                                    fontSize = 12.sp,
+                                    color = textSecondary
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (sub.isLateSubmission) {
+                                    Color(0xFF64748B).copy(alpha = 0.14f)
+                                } else {
+                                    Color(0xFFF59E0B).copy(alpha = 0.15f)
+                                }
+                            ) {
+                                Text(
+                                    text = if (sub.isLateSubmission) "Telafi • 0 ⭐" else "+${sub.totalStarsEarned} ⭐",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (sub.isLateSubmission) textSecondary else Color(0xFFD97706),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+
+                        if (recoveryItem != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "⚠️ ${recoveryItem.reason}",
+                                    fontSize = 11.sp,
+                                    color = if (isDarkTheme) Color(0xFFFCA5A5) else Color(0xFFB91C1C),
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Button(
+                                    onClick = { onRecoverSingleSubmission(recoveryItem) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 36.dp)
+                                        .testTag("recover_single_submission_${sub.studentId}")
+                                ) {
+                                    Text(
+                                        text = if (recoveryItem.totalMissingStars > 0) {
+                                            "⭐ +${recoveryItem.totalMissingStars} Ver"
+                                        } else {
+                                            "✓ Düzelt"
+                                        },
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color.White
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -2315,7 +2509,7 @@ private fun QuickQuizDateRangeDialog(
                                 .testTag("quick_extend_chip_$label")
                                 .clickable {
                                     endDateKey = targetEnd
-                                    if (endDateKey < startDateKey) {
+                                    if (!DailyQuizAnalyticsHelper.isUnlimitedEndDateKey(endDateKey) && endDateKey < startDateKey) {
                                         startDateKey = endDateKey
                                     }
                                 }
@@ -2341,12 +2535,12 @@ private fun QuickQuizDateRangeDialog(
                     isDarkTheme = isDarkTheme,
                     onDateSelected = { pickedStart ->
                         startDateKey = pickedStart
-                        if (endDateKey < pickedStart) {
+                        if (!DailyQuizAnalyticsHelper.isUnlimitedEndDateKey(endDateKey) && endDateKey < pickedStart) {
                             endDateKey = pickedStart
                         }
                     },
                     onEndDateSelected = { pickedEnd ->
-                        endDateKey = if (pickedEnd < startDateKey) startDateKey else pickedEnd
+                        endDateKey = DailyQuizAnalyticsHelper.resolveEffectiveEndDateKey(startDateKey, pickedEnd)
                     }
                 )
             }
@@ -2370,4 +2564,266 @@ private fun QuickQuizDateRangeDialog(
         }
     )
 }
+
+@Composable
+private fun MissedQuizStarsRecoveryDialog(
+    items: List<DailyQuizAnalyticsHelper.MissedQuizStarRecoveryItem>,
+    isDarkTheme: Boolean,
+    onDismiss: () -> Unit,
+    onRecoverAll: () -> Unit,
+    onRecoverSingle: (DailyQuizAnalyticsHelper.MissedQuizStarRecoveryItem) -> Unit
+) {
+    val cardBg = if (isDarkTheme) Color(0xFF0F172A) else Color(0xFFF8FAFC)
+    val borderCol = if (isDarkTheme) Color(0xFF334155) else Color(0xFFE2E8F0)
+    val textPrimary = if (isDarkTheme) Color.White else Color(0xFF0F172A)
+    val textSecondary = if (isDarkTheme) Color(0xFF94A3B8) else Color(0xFF64748B)
+    val totalMissingStars = items.sumOf { it.totalMissingStars }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Default.Star,
+                contentDescription = null,
+                tint = Color(0xFFF59E0B)
+            )
+        },
+        title = {
+            Text(
+                text = "Eksik Yıldız Kurtarma (${items.size} kayıt)",
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 17.sp,
+                color = textPrimary
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(0xFF0EA5E9).copy(alpha = if (isDarkTheme) 0.16f else 0.10f),
+                    border = BorderStroke(1.dp, Color(0xFF0EA5E9).copy(alpha = 0.35f))
+                ) {
+                    Text(
+                        text = "🛡️ Aşağıdaki öğrenciler süresiz veya aktif görevde (eski sürüm veli uygulaması nedeniyle) yanlışlıkla Telafi (0 ⭐) olarak işlendi. İşlem yalnızca eksik yıldızları tekil kimlikle ekler; mükerrer yıldız vermez.",
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp,
+                        color = textPrimary,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+
+                items.forEach { item ->
+                    val sub = item.repairedSubmission
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = cardBg,
+                        border = BorderStroke(1.dp, borderCol),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "${sub.studentNumber.takeIf { it.isNotBlank() }?.let { "$it • " } ?: ""}${sub.studentName}",
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = textPrimary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = Color(0xFFF59E0B).copy(alpha = 0.18f)
+                                ) {
+                                    Text(
+                                        text = if (item.totalMissingStars > 0) "+${item.totalMissingStars} ⭐" else "Etiket Düzelt",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color(0xFFD97706),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "${item.quiz.title} • ${DailyQuizAnalyticsHelper.formatDateRangeForDisplay(item.quiz.publishDateKey, item.quiz.effectiveEndDateKey)}",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = textSecondary
+                            )
+                            Text(
+                                text = "${sub.correctCount} Doğru • ${sub.wrongCount} Yanlış (%${sub.accuracyPercent})" +
+                                    if (sub.bonusStarsEarned > 0) " • Tam Puan Bonusu: +${sub.bonusStarsEarned} ⭐" else "",
+                                fontSize = 11.sp,
+                                color = textSecondary
+                            )
+                            if (items.size > 1) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End
+                                ) {
+                                    TextButton(
+                                        onClick = { onRecoverSingle(item) },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = "Sadece Bu Öğrenciye Ver",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFFD97706)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onRecoverAll,
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
+                modifier = Modifier.testTag("confirm_recover_all_missed_quiz_stars_button")
+            ) {
+                Text(
+                    text = if (totalMissingStars > 0) {
+                        "Tümünü Ver (+$totalMissingStars ⭐)"
+                    } else {
+                        "Tümünü Düzelt (${items.size})"
+                    },
+                    fontWeight = FontWeight.ExtraBold
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Kapat")
+            }
+        }
+    )
+}
+
+@Composable
+private fun MissedQuizStarsAwardedSummaryDialog(
+    result: DailyQuizPersistenceHelper.MissedQuizStarRecoveryResult,
+    isDarkTheme: Boolean,
+    onDismiss: () -> Unit
+) {
+    val cardBg = if (isDarkTheme) Color(0xFF0F172A) else Color(0xFFF8FAFC)
+    val borderCol = if (isDarkTheme) Color(0xFF334155) else Color(0xFFE2E8F0)
+    val textPrimary = if (isDarkTheme) Color.White else Color(0xFF0F172A)
+    val textSecondary = if (isDarkTheme) Color(0xFF94A3B8) else Color(0xFF64748B)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Default.CheckCircle,
+                contentDescription = null,
+                tint = Color(0xFF10B981)
+            )
+        },
+        title = {
+            Text(
+                text = "Yıldızlar Başarıyla Verildi",
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 17.sp,
+                color = textPrimary
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "${result.repairedSubmissionCount} kayıt düzeltildi ve toplam +${result.totalStarsAwarded} ⭐ ilgili öğrencilerin yıldız geçmişine işlendi. Aşağıdaki listeden kontrol edebilirsiniz:",
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    color = textSecondary
+                )
+
+                result.repairedItems.forEach { item ->
+                    val sub = item.repairedSubmission
+                    val categorySummary = item.missingStarRecords.joinToString(" • ") { rec ->
+                        "${rec.categoryName}: +${rec.starCount} ⭐"
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = cardBg,
+                        border = BorderStroke(1.dp, borderCol),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${sub.studentNumber.takeIf { it.isNotBlank() }?.let { "$it • " } ?: ""}${sub.studentName}",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = textPrimary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = if (item.totalMissingStars > 0) "+${item.totalMissingStars} ⭐" else "Düzeltildi",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color(0xFF10B981)
+                                )
+                            }
+                            Text(
+                                text = item.quiz.title,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = textSecondary
+                            )
+                            if (categorySummary.isNotBlank()) {
+                                Text(
+                                    text = categorySummary,
+                                    fontSize = 11.sp,
+                                    color = Color(0xFFD97706),
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
+                modifier = Modifier.testTag("close_recovered_quiz_stars_summary_button")
+            ) {
+                Text("Tamam", fontWeight = FontWeight.ExtraBold)
+            }
+        }
+    )
+}
+
 

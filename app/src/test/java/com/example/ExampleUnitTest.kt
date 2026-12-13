@@ -9928,4 +9928,198 @@ class ExampleUnitTest {
     assertEquals("Öğretmen onayladı", approvedRep.approvalNote)
     assertTrue(approvedRep.flagReasons.isEmpty())
   }
+
+  @Test
+  fun testDailyQuizUnlimitedNeverLateNextDayAwardsFullStars() {
+    val questions = (1..5).map { idx ->
+      com.example.data.model.DailyQuizQuestion(
+        id = "q_$idx",
+        type = com.example.data.model.DailyQuestionType.MULTIPLE_CHOICE,
+        prompt = "Soru $idx",
+        options = listOf(
+          com.example.data.model.DailyQuizOption(id = "a", text = "Doğru"),
+          com.example.data.model.DailyQuizOption(id = "b", text = "Yanlış")
+        ),
+        correctOptionId = "a",
+        categoryId = "sosyal_bilgiler",
+        starReward = 1
+      )
+    }
+    val unlimitedQuiz = com.example.data.model.DailyQuiz(
+      id = "dq_unlimited_dec12",
+      classId = "cls_4d",
+      title = "Milli Kültürümüz",
+      publishDateKey = "2026-12-12",
+      endDateKey = com.example.data.model.DailyQuiz.UNLIMITED_END_DATE_KEY,
+      questions = questions,
+      bonusEnabled = true,
+      bonusStars = 5,
+      bonusCategoryId = "ogretmen_ozel"
+    )
+
+    assertTrue(unlimitedQuiz.isUnlimited)
+    assertFalse(com.example.util.DailyQuizAnalyticsHelper.isQuizLate(unlimitedQuiz, "2026-12-13"))
+    assertFalse(com.example.util.DailyQuizAnalyticsHelper.isQuizLate(unlimitedQuiz, "2027-06-01"))
+
+    val student = com.example.data.model.Student(id = "st_441", studentNumber = "441", fullName = "KÜRŞAD ADEM CEBECİ", gender = "Erkek")
+    val answers = questions.map { q ->
+      com.example.data.model.DailyQuestionAnswerRecord(
+        questionId = q.id,
+        categoryId = q.categoryId,
+        selectedOptionId = "a",
+        isCorrect = true,
+        earnedStars = 1
+      )
+    }
+
+    val plan = com.example.util.DailyQuizAnalyticsHelper.buildSubmissionAndStarPlan(
+      quiz = unlimitedQuiz,
+      student = student,
+      answers = answers,
+      parentEmail = "veli@example.com",
+      parentName = "Veli",
+      referenceDateKey = "2026-12-13"
+    )
+
+    assertFalse(plan.submission.isLateSubmission)
+    assertEquals(5, plan.submission.questionStarsEarned)
+    assertEquals(5, plan.submission.bonusStarsEarned)
+    assertEquals(10, plan.submission.totalStarsEarned)
+    assertEquals(2, plan.starRecords.size)
+    assertEquals(10, plan.starRecords.sumOf { it.starCount })
+  }
+
+  @Test
+  fun testDailyQuizMissedStarRecoveryDetectsOldApkLateSubmissionAndIsIdempotent() {
+    val questions = (1..5).map { idx ->
+      com.example.data.model.DailyQuizQuestion(
+        id = "q_$idx",
+        type = com.example.data.model.DailyQuestionType.MULTIPLE_CHOICE,
+        prompt = "Soru $idx",
+        options = listOf(com.example.data.model.DailyQuizOption(id = "a", text = "A")),
+        correctOptionId = "a",
+        categoryId = "sosyal_bilgiler",
+        starReward = 1
+      )
+    }
+    val unlimitedQuiz = com.example.data.model.DailyQuiz(
+      id = "dq_unlimited_dec12",
+      classId = "cls_4d",
+      title = "Milli Kültürümüz",
+      publishDateKey = "2026-12-12",
+      endDateKey = com.example.data.model.DailyQuiz.UNLIMITED_END_DATE_KEY,
+      questions = questions,
+      bonusEnabled = true,
+      bonusStars = 5,
+      bonusCategoryId = "ogretmen_ozel"
+    )
+    val expiredSingleDayQuiz = com.example.data.model.DailyQuiz(
+      id = "dq_expired_dec10",
+      classId = "cls_4d",
+      title = "Eski Tek Günlük Görev",
+      publishDateKey = "2026-12-10",
+      endDateKey = "2026-12-10",
+      questions = questions,
+      bonusEnabled = true,
+      bonusStars = 5,
+      bonusCategoryId = "ogretmen_ozel"
+    )
+
+    val dec13NoonMs = java.util.Calendar.getInstance().apply {
+      set(2026, java.util.Calendar.DECEMBER, 13, 11, 30, 0)
+      set(java.util.Calendar.MILLISECOND, 0)
+    }.timeInMillis
+
+    val kursad = com.example.data.model.Student(id = "st_441", studentNumber = "441", fullName = "KÜRŞAD ADEM CEBECİ", gender = "Erkek")
+    val yigit = com.example.data.model.Student(id = "st_420", studentNumber = "420", fullName = "YİĞİT EFE ŞEN", gender = "Erkek")
+
+    val zeroStarAnswers = questions.map { q ->
+      com.example.data.model.DailyQuestionAnswerRecord(
+        questionId = q.id,
+        categoryId = q.categoryId,
+        selectedOptionId = "a",
+        isCorrect = true,
+        earnedStars = 0
+      )
+    }
+    val validAnswers = questions.map { q ->
+      com.example.data.model.DailyQuestionAnswerRecord(
+        questionId = q.id,
+        categoryId = q.categoryId,
+        selectedOptionId = "a",
+        isCorrect = true,
+        earnedStars = 1
+      )
+    }
+
+    val kursadMismarkedSub = com.example.data.model.DailyQuizSubmission(
+      id = "${unlimitedQuiz.id}_${kursad.id}",
+      quizId = unlimitedQuiz.id,
+      classId = "cls_4d",
+      publishDateKey = "2026-12-12",
+      studentId = kursad.id,
+      studentName = kursad.fullName,
+      studentNumber = kursad.studentNumber,
+      answers = zeroStarAnswers,
+      correctCount = 5,
+      wrongCount = 0,
+      totalQuestions = 5,
+      questionStarsEarned = 0,
+      bonusStarsEarned = 0,
+      totalStarsEarned = 0,
+      isLateSubmission = true,
+      completedAt = dec13NoonMs
+    )
+    val yigitNormalSub = com.example.data.model.DailyQuizSubmission(
+      id = "${unlimitedQuiz.id}_${yigit.id}",
+      quizId = unlimitedQuiz.id,
+      classId = "cls_4d",
+      publishDateKey = "2026-12-12",
+      studentId = yigit.id,
+      studentName = yigit.fullName,
+      studentNumber = yigit.studentNumber,
+      answers = validAnswers,
+      correctCount = 5,
+      wrongCount = 0,
+      totalQuestions = 5,
+      questionStarsEarned = 5,
+      bonusStarsEarned = 5,
+      totalStarsEarned = 10,
+      isLateSubmission = false,
+      completedAt = dec13NoonMs
+    )
+    val genuineLateSubOnExpiredQuiz = kursadMismarkedSub.copy(
+      id = "${expiredSingleDayQuiz.id}_${kursad.id}",
+      quizId = expiredSingleDayQuiz.id,
+      publishDateKey = "2026-12-10"
+    )
+
+    val detected = com.example.util.DailyQuizAnalyticsHelper.findMismarkedLateSubmissions(
+      quizzes = listOf(unlimitedQuiz, expiredSingleDayQuiz),
+      submissions = listOf(kursadMismarkedSub, yigitNormalSub, genuineLateSubOnExpiredQuiz),
+      students = listOf(kursad, yigit),
+      existingStarRecords = emptyList()
+    )
+
+    // Yalnızca Kürşad'ın süresiz görevdeki hatalı telafi kaydı yakalanmalı (Yiğit zaten aldı, eski tek günlük görev gerçekten geç)
+    assertEquals(1, detected.size)
+    val item = detected.first()
+    assertEquals(kursad.id, item.repairedSubmission.studentId)
+    assertFalse(item.repairedSubmission.isLateSubmission)
+    assertEquals(10, item.totalMissingStars)
+    assertEquals(10, item.repairedSubmission.totalStarsEarned)
+    assertEquals(2, item.missingStarRecords.size)
+    assertTrue(item.missingStarRecords.any { it.id == "dqstar_${unlimitedQuiz.id}_${kursad.id}_sosyal_bilgiler" && it.starCount == 5 })
+    assertTrue(item.missingStarRecords.any { it.id == "dqbonus_${unlimitedQuiz.id}_${kursad.id}" && it.starCount == 5 })
+
+    // Onarım sonrası (submission düzeltildi + deterministik starRecords eklendi) tekrar çalıştırıldığında 0 sonuç dönmeli (idempotent)
+    val afterRecovery = com.example.util.DailyQuizAnalyticsHelper.findMismarkedLateSubmissions(
+      quizzes = listOf(unlimitedQuiz, expiredSingleDayQuiz),
+      submissions = listOf(item.repairedSubmission, yigitNormalSub, genuineLateSubOnExpiredQuiz),
+      students = listOf(kursad, yigit),
+      existingStarRecords = item.missingStarRecords
+    )
+    assertTrue(afterRecovery.isEmpty())
+  }
 }
+

@@ -1225,6 +1225,169 @@ object DailyQuizAnalyticsHelper {
             questions = ordered
         )
     }
+
+    /**
+     * Süresiz veya süresi dolmamış bir görevde (örn. eski sürüm veli uygulaması veya
+     * sonradan uzatılan bitiş tarihi nedeniyle) yanlışlıkla "Telafi • 0 ⭐" olarak işlenen
+     * bir çözümü ve ona ait eksik yıldız kayıtlarını temsil eder.
+     */
+    data class MissedQuizStarRecoveryItem(
+        val quiz: DailyQuiz,
+        val originalSubmission: DailyQuizSubmission,
+        val repairedSubmission: DailyQuizSubmission,
+        val missingStarRecords: List<StarRewardRecord>,
+        val totalMissingStars: Int,
+        val expectedTotalStars: Int,
+        val reason: String
+    )
+
+    /**
+     * Tüm görevler ve çözümler içinde, görev süresiz olduğu halde veya çözüm anında görevin
+     * yıldızlı süresi henüz dolmamış olduğu halde yanlışlıkla telafi (0 ⭐) olarak kaydedilmiş
+     * öğrencileri tespit eder ve deterministik eksik StarRewardRecord kayıtlarını hesaplar.
+     *
+     * Idempotenttir: [existingStarRecords] içinde aynı deterministik kimlik (`dqstar_...` /
+     * `dqbonus_...`) zaten varsa mükerrer yıldız kaydı üretmez.
+     */
+    fun findMismarkedLateSubmissions(
+        quizzes: List<DailyQuiz>,
+        submissions: List<DailyQuizSubmission>,
+        students: List<Student>,
+        existingStarRecords: List<StarRewardRecord> = emptyList()
+    ): List<MissedQuizStarRecoveryItem> {
+        if (quizzes.isEmpty() || submissions.isEmpty()) return emptyList()
+
+        val quizById = quizzes.associateBy { it.id }
+        val studentById = students.associateBy { it.id }
+        val existingStarIds = existingStarRecords
+            .map { it.id.trim() }
+            .filter { it.isNotBlank() }
+            .toSet()
+
+        val results = mutableListOf<MissedQuizStarRecoveryItem>()
+
+        submissions.distinctBy { it.id }.forEach { sub ->
+            val quiz = quizById[sub.quizId] ?: return@forEach
+
+            // Gerçekten süresi geçmiş görevlerdeki telafilere DOKUNMA
+            val solvedDateKey = todayDateKey(sub.completedAt)
+            val wasEligibleForStars = quiz.isUnlimited || !isQuizLate(quiz, solvedDateKey)
+            if (!wasEligibleForStars) return@forEach
+
+            val needsRepairCandidate = sub.isLateSubmission ||
+                (sub.totalStarsEarned == 0 && sub.correctCount > 0)
+            if (!needsRepairCandidate) return@forEach
+
+            val studentObj = studentById[sub.studentId] ?: Student(
+                id = sub.studentId,
+                studentNumber = sub.studentNumber,
+                fullName = sub.studentName.ifBlank { "Öğrenci" },
+                gender = ""
+            )
+
+            val plan: SubmissionAwardPlan = if (sub.answers.isNotEmpty()) {
+                buildSubmissionAndStarPlan(
+                    quiz = quiz,
+                    student = studentObj,
+                    answers = sub.answers,
+                    parentEmail = sub.submittedByParentEmail,
+                    parentName = sub.submittedByParentName,
+                    completedAt = sub.completedAt,
+                    referenceDateKey = quiz.publishDateKey
+                )
+            } else {
+                // Cevap detayı eksik çok eski kayıtlar için güvenli yedek hesaplama
+                val totalQ = sub.totalQuestions.coerceAtLeast(quiz.questions.size)
+                val qStars = sub.correctCount.coerceAtLeast(0) * quiz.defaultStarReward.coerceAtLeast(1)
+                val earnedBonus = quiz.bonusEnabled &&
+                    quiz.bonusStars > 0 &&
+                    totalQ > 0 &&
+                    sub.correctCount >= totalQ
+                val bStars = if (earnedBonus) quiz.bonusStars else 0
+                val totalStars = qStars + bStars
+                val repairedSub = sub.copy(
+                    studentName = studentObj.fullName,
+                    studentNumber = studentObj.studentNumber,
+                    questionStarsEarned = qStars,
+                    bonusStarsEarned = bStars,
+                    totalStarsEarned = totalStars,
+                    isLateSubmission = false
+                )
+                val fallbackRecords = mutableListOf<StarRewardRecord>()
+                val displayDate = formatDateKeyForDisplay(quiz.publishDateKey)
+                if (qStars > 0) {
+                    val defCat = StarCategory.findById(quiz.defaultCategoryId)
+                    fallbackRecords.add(
+                        StarRewardRecord(
+                            id = "dqstar_${quiz.id}_${studentObj.id}_${defCat.id}",
+                            classId = quiz.classId,
+                            studentId = studentObj.id,
+                            studentName = studentObj.fullName,
+                            studentNumber = studentObj.studentNumber,
+                            categoryId = defCat.id,
+                            categoryName = defCat.name,
+                            starCount = qStars,
+                            note = "Günün Soruları ($displayDate • ${sub.correctCount} doğru)",
+                            isLuckyBonus = false,
+                            timestamp = sub.completedAt
+                        )
+                    )
+                }
+                if (bStars > 0) {
+                    val bonusCat = StarCategory.findById(quiz.bonusCategoryId)
+                    fallbackRecords.add(
+                        StarRewardRecord(
+                            id = "dqbonus_${quiz.id}_${studentObj.id}",
+                            classId = quiz.classId,
+                            studentId = studentObj.id,
+                            studentName = studentObj.fullName,
+                            studentNumber = studentObj.studentNumber,
+                            categoryId = bonusCat.id,
+                            categoryName = bonusCat.name,
+                            starCount = bStars,
+                            note = "Günün Soruları Tam Puan Bonusu ($displayDate • ${sub.correctCount}/$totalQ)",
+                            isLuckyBonus = true,
+                            timestamp = sub.completedAt + 1L
+                        )
+                    )
+                }
+                SubmissionAwardPlan(submission = repairedSub, starRecords = fallbackRecords)
+            }
+
+            val missingRecords = plan.starRecords.filter { it.id !in existingStarIds }
+            val totalMissingStars = missingRecords.sumOf { it.starCount }
+            val expectedTotalStars = plan.submission.totalStarsEarned
+
+            // Ne telafi etiketi ne de eksik yıldız varsa onarım gerekmez
+            if (!sub.isLateSubmission && missingRecords.isEmpty()) return@forEach
+
+            val reason = if (quiz.isUnlimited) {
+                "Süresiz görevde eski sürüm nedeniyle Telafi (0 ⭐) olarak işlenmiş"
+            } else {
+                "Aktif süre (${formatDateRangeForDisplay(quiz.publishDateKey, quiz.effectiveEndDateKey)}) içinde Telafi (0 ⭐) olarak işlenmiş"
+            }
+
+            results.add(
+                MissedQuizStarRecoveryItem(
+                    quiz = quiz,
+                    originalSubmission = sub,
+                    repairedSubmission = plan.submission,
+                    missingStarRecords = missingRecords,
+                    totalMissingStars = totalMissingStars,
+                    expectedTotalStars = expectedTotalStars,
+                    reason = reason
+                )
+            )
+        }
+
+        return results.sortedWith(
+            compareByDescending<MissedQuizStarRecoveryItem> { it.totalMissingStars > 0 }
+                .thenByDescending { it.quiz.publishDateKey }
+                .thenBy { it.repairedSubmission.studentNumber.toIntOrNull() ?: Int.MAX_VALUE }
+                .thenBy { it.repairedSubmission.studentName.lowercase(Locale.forLanguageTag("tr")) }
+        )
+    }
 }
+
 
 

@@ -703,6 +703,93 @@ object DailyQuizPersistenceHelper {
         )
     }
 
+    data class MissedQuizStarRecoveryResult(
+        val repairedItems: List<DailyQuizAnalyticsHelper.MissedQuizStarRecoveryItem>,
+        val updatedSubmissions: List<DailyQuizSubmission>,
+        val totalStarsAwarded: Int,
+        val repairedSubmissionCount: Int
+    )
+
+    /**
+     * Süresiz veya süresi dolmamış görevlerde yanlışlıkla "Telafi • 0 ⭐" olarak kaydedilmiş
+     * çözümleri onarır:
+     * 1) Her öğrencinin `DailyQuizSubmission` kaydını yerelde ve Firestore'da günceller (`isLateSubmission = false`).
+     * 2) Yalnızca mevcut olmayan deterministik `StarRewardRecord` kayıtlarını (`dqstar_...` / `dqbonus_...`)
+     *    `StarRewardPersistenceHelper.addStarRecords` ile hem yıldız geçmişine hem özet belgelere işler.
+     */
+    fun recoverMissedQuizStars(
+        context: Context,
+        classId: String,
+        items: List<DailyQuizAnalyticsHelper.MissedQuizStarRecoveryItem>
+    ): MissedQuizStarRecoveryResult {
+        if (classId.isBlank() || items.isEmpty()) {
+            return MissedQuizStarRecoveryResult(
+                repairedItems = emptyList(),
+                updatedSubmissions = loadSubmissions(context, classId),
+                totalStarsAwarded = 0,
+                repairedSubmissionCount = 0
+            )
+        }
+
+        // Yerelde mevcut yıldız kayıtlarıyla son bir kez deterministik tekilleştirme yap
+        val existingStarIds = StarRewardPersistenceHelper.loadStarRecords(context, classId)
+            .map { it.id.trim() }
+            .filter { it.isNotBlank() }
+            .toSet()
+
+        val repairedById = LinkedHashMap<String, DailyQuizSubmission>()
+        val recordsToAdd = mutableListOf<com.example.data.model.StarRewardRecord>()
+        val seenNewStarIds = HashSet<String>()
+        val appliedItems = mutableListOf<DailyQuizAnalyticsHelper.MissedQuizStarRecoveryItem>()
+
+        items.forEach { item ->
+            val freshMissing = item.missingStarRecords.filter { rec ->
+                rec.id.isNotBlank() &&
+                    rec.id !in existingStarIds &&
+                    seenNewStarIds.add(rec.id)
+            }
+            val repairedSub = item.repairedSubmission
+            repairedById[repairedSub.id] = repairedSub
+            recordsToAdd.addAll(freshMissing)
+            appliedItems.add(
+                item.copy(
+                    missingStarRecords = freshMissing,
+                    totalMissingStars = freshMissing.sumOf { it.starCount }
+                )
+            )
+        }
+
+        // 1) Submission kayıtlarını yerelde ve Firestore'da güncelle
+        val currentSubs = loadSubmissions(context, classId)
+        val mergedSubs = currentSubs.map { existing ->
+            repairedById[existing.id] ?: existing
+        }.toMutableList()
+        val mergedIds = mergedSubs.map { it.id }.toSet()
+        repairedById.values.forEach { repaired ->
+            if (repaired.id !in mergedIds) {
+                mergedSubs.add(0, repaired)
+            }
+        }
+        saveSubmissionsLocalOnly(context, classId, mergedSubs)
+
+        repairedById.values.forEach { repaired ->
+            uploadSubmissionToFirestore(context, classId, repaired)
+        }
+
+        // 2) Eksik yıldız kayıtlarını deterministik olarak işle (hem yıldız geçmişi hem özetler)
+        if (recordsToAdd.isNotEmpty()) {
+            StarRewardPersistenceHelper.addStarRecords(context, classId, recordsToAdd)
+        }
+
+        val totalStarsAwarded = recordsToAdd.sumOf { it.starCount }
+        return MissedQuizStarRecoveryResult(
+            repairedItems = appliedItems,
+            updatedSubmissions = loadSubmissions(context, classId),
+            totalStarsAwarded = totalStarsAwarded,
+            repairedSubmissionCount = appliedItems.size
+        )
+    }
+
     private fun uploadSubmissionToFirestore(context: Context, classId: String, submission: DailyQuizSubmission) {
         if (classId.isBlank() || classId == "default") return
         val appCtx = context.applicationContext ?: context
