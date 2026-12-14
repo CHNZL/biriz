@@ -101,6 +101,8 @@ import com.example.util.DailyQuizAnalyticsHelper
 import com.example.util.DailyQuizPersistenceHelper
 import com.example.util.LibraryPersistenceHelper
 import com.example.util.ScheduleHelper
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.util.SilenceBarometerService
 import com.example.util.SmartBoardHelper
 import com.example.util.TournamentPersistenceHelper
 import kotlinx.coroutines.delay
@@ -128,6 +130,7 @@ fun TeacherHomeSubScreen(
 
     var showDutyRotationDialog by remember { mutableStateOf(false) }
     var showSilenceBarometerDialog by remember { mutableStateOf(false) }
+    val barometerState by com.example.util.SilenceBarometerService.state.collectAsStateWithLifecycle()
     var dutyState by remember(classId, students.size) {
         mutableStateOf(
             ClassroomDutyRotationHelper.loadOrAutoRotateForCurrentWeek(
@@ -609,7 +612,17 @@ fun TeacherHomeSubScreen(
                 }
 
                 // 2) Sınıf Sessizlik Barometresi
-                val silenceAccent = Color(0xFF059669)
+                val isBarometerActive = barometerState.isListening
+                val silenceAccent = if (isBarometerActive) Color(0xFF10B981) else Color(0xFF059669)
+                val barometerSubtitle = if (isBarometerActive) {
+                    val m = barometerState.calmSeconds / 60
+                    val s = barometerState.calmSeconds % 60
+                    "🎙️ Ölçüyor • ${String.format("%02d:%02d", m, s)}"
+                } else if (!connectedBoardSessionCode.isNullOrBlank()) {
+                    "Tahtaya yansıt • +1 ⭐"
+                } else {
+                    "Odak ölçer • +1 Yıldız"
+                }
                 DistinctTeacherCard(
                     accentColor = silenceAccent,
                     isDark = isDarkTheme,
@@ -629,7 +642,10 @@ fun TeacherHomeSubScreen(
                             modifier = Modifier.size(30.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                Text(text = "🌿", fontSize = 15.sp)
+                                Text(
+                                    text = if (isBarometerActive) barometerState.currentZone.emoji else "🌿",
+                                    fontSize = 15.sp
+                                )
                             }
                         }
                         Column(modifier = Modifier.weight(1f)) {
@@ -642,14 +658,10 @@ fun TeacherHomeSubScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = if (!connectedBoardSessionCode.isNullOrBlank()) {
-                                    "Tahtaya yansıt • +1 ⭐"
-                                } else {
-                                    "Odak ölçer • +1 Yıldız"
-                                },
+                                text = barometerSubtitle,
                                 fontSize = 10.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary,
+                                fontWeight = if (isBarometerActive) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                color = if (isBarometerActive) silenceAccent else if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )

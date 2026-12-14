@@ -9415,6 +9415,32 @@ class ExampleUnitTest {
   }
 
   @Test
+  fun testSilenceBarometerEngine_accumulateCalmMillis() {
+    var totalSeconds = 0
+    var carry = 0L
+
+    // 550ms + 550ms sakin kalma -> 1 saniye, 100ms kalan
+    val (sec1, carry1) = com.example.util.SilenceBarometerEngine.accumulateCalmMillis(true, 550L, carry)
+    totalSeconds += sec1
+    carry = carry1
+    assertEquals(0, totalSeconds)
+    assertEquals(550L, carry)
+
+    val (sec2, carry2) = com.example.util.SilenceBarometerEngine.accumulateCalmMillis(true, 550L, carry)
+    totalSeconds += sec2
+    carry = carry2
+    assertEquals(1, totalSeconds)
+    assertEquals(100L, carry)
+
+    // Sesli bölgeye geçildiğinde saniye eklenmez ve artık ms sıfırlanır
+    val (sec3, carry3) = com.example.util.SilenceBarometerEngine.accumulateCalmMillis(false, 900L, carry)
+    totalSeconds += sec3
+    carry = carry3
+    assertEquals(1, totalSeconds)
+    assertEquals(0L, carry)
+  }
+
+  @Test
   fun testOverdueBookReminderHelper_detects14PlusDaysAndBuildsPoliteText() {
     val now = 1_750_000_000_000L
     val dayMs = 86_400_000L

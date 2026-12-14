@@ -12,10 +12,12 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,8 +26,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.Minimize
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Tv
@@ -41,15 +45,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,6 +68,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.ClassRoom
 import com.example.data.model.Student
 import com.example.ui.theme.BirizAmber
@@ -82,13 +84,12 @@ import com.example.ui.theme.BirizTextPrimary
 import com.example.ui.theme.BirizTextSecondary
 import com.example.ui.theme.BirizTurquoise
 import com.example.util.SilenceBarometerEngine
-import com.example.util.SmartBoardHelper
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import com.example.util.SilenceBarometerService
 
 /**
- * Sınıf Sessizlik Barometresi (Tamamen cihaz içi mikrofon ölçümü + Akıllı Tahta canlı göstergesi).
- * Belirlenen süre boyunca sınıf sakin kaldığında tek dokunuşla tüm sınıfa "+1 Sorumluluk Yıldızı" verir.
+ * Sınıf Sessizlik Barometresi (Ön Plan Mikrofon Servisi + Akıllı Tahta canlı göstergesi).
+ * Ekran kilitlendiğinde dahi [SilenceBarometerService] üzerinden ses düzeyini,
+ * sakin kalma sayacını ve Akıllı Tahta yayınını kesintisiz sürdürür.
  */
 @Composable
 fun SilenceBarometerDialog(
@@ -100,8 +101,7 @@ fun SilenceBarometerDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val liveSession = remember(scope) { SilenceBarometerEngine.LiveSession(scope) }
+    val serviceState by SilenceBarometerService.state.collectAsStateWithLifecycle()
 
     var hasAudioPermission by remember {
         mutableStateOf(
@@ -111,20 +111,25 @@ fun SilenceBarometerDialog(
     }
     var permissionDeniedOnce by remember { mutableStateOf(false) }
 
-    var isListening by remember { mutableStateOf(false) }
-    var noiseLevel by remember { mutableIntStateOf(16) }
-    var decibels by remember { mutableIntStateOf(38) }
-    var meterError by remember { mutableStateOf<String?>(null) }
-
-    var sensitivity by remember { mutableStateOf(SilenceBarometerEngine.SensitivityPreset.NORMAL) }
-    var targetMinutes by remember { mutableIntStateOf(10) }
-    var calmSeconds by remember { mutableIntStateOf(0) }
-    var starAwardedThisSession by remember { mutableStateOf(false) }
-
     val isSmartBoardConnected = !connectedBoardSessionCode.isNullOrBlank()
-    var castToBoard by remember { mutableStateOf(isSmartBoardConnected) }
-    var lastCastSentAtMs by remember { mutableLongStateOf(0L) }
-    var lastCastZoneId by remember { mutableStateOf("") }
+
+    LaunchedEffect(classRoom.id, connectedBoardSessionCode) {
+        SilenceBarometerService.syncBoardContext(
+            classId = classRoom.id,
+            sessionCode = connectedBoardSessionCode,
+            defaultCastToBoard = isSmartBoardConnected
+        )
+    }
+
+    val isListening = serviceState.isListening
+    val noiseLevel = serviceState.noiseLevel
+    val decibels = serviceState.decibels
+    val meterError = serviceState.meterError
+    val sensitivity = serviceState.sensitivity
+    val targetMinutes = serviceState.targetMinutes
+    val calmSeconds = serviceState.calmSeconds
+    val starAwardedThisSession = serviceState.starAwardedThisSession
+    val castToBoard = serviceState.castToBoard && isSmartBoardConnected
 
     val currentZone = remember(noiseLevel, sensitivity) {
         SilenceBarometerEngine.classifyZone(noiseLevel, sensitivity.calmThreshold)
@@ -139,79 +144,14 @@ fun SilenceBarometerDialog(
         hasAudioPermission = granted
         if (granted) {
             permissionDeniedOnce = false
-            meterError = null
-            isListening = true
-        } else {
-            permissionDeniedOnce = true
-        }
-    }
-
-    // Mikrofon başlat / durdur yaşam döngüsü
-    LaunchedEffect(isListening, hasAudioPermission) {
-        if (isListening && hasAudioPermission) {
-            meterError = null
-            liveSession.start(
-                onReading = { lvl, db ->
-                    noiseLevel = lvl
-                    decibels = db
-                },
-                onError = { err ->
-                    meterError = err
-                    isListening = false
-                }
-            )
-        } else {
-            liveSession.stop()
-        }
-    }
-
-    // Sakin kalma sayacı (her saniye)
-    LaunchedEffect(isListening, hasAudioPermission) {
-        while (isListening && hasAudioPermission) {
-            delay(1000L)
-            val zoneNow = SilenceBarometerEngine.classifyZone(noiseLevel, sensitivity.calmThreshold)
-            if (zoneNow == SilenceBarometerEngine.SilenceZone.CALM) {
-                calmSeconds += 1
-            }
-        }
-    }
-
-    // Akıllı Tahtaya hafif canlı durum yayını (kota dostu: ~1.8sn veya bölge değişiminde)
-    LaunchedEffect(castToBoard, isListening, noiseLevel, calmSeconds, goalReached, starAwardedThisSession, isSmartBoardConnected) {
-        if (!isSmartBoardConnected) return@LaunchedEffect
-        if (!castToBoard) {
-            if (lastCastSentAtMs > 0L) {
-                SmartBoardHelper.stopBoardCast(context, classRoom.id, connectedBoardSessionCode)
-                lastCastSentAtMs = 0L
-            }
-            return@LaunchedEffect
-        }
-        val now = System.currentTimeMillis()
-        val zoneChanged = currentZone.id != lastCastZoneId
-        if (zoneChanged || now - lastCastSentAtMs >= 1800L) {
-            lastCastSentAtMs = now
-            lastCastZoneId = currentZone.id
-            SmartBoardHelper.castSilenceBarometerToBoard(
+            SilenceBarometerService.startListening(
                 context = context,
                 classId = classRoom.id,
                 sessionCode = connectedBoardSessionCode,
-                levelPercent = noiseLevel,
-                decibels = decibels,
-                zone = currentZone,
-                calmSeconds = calmSeconds,
-                targetSeconds = targetSeconds,
-                isListening = isListening,
-                starAwarded = starAwardedThisSession
+                castToBoard = castToBoard || isSmartBoardConnected
             )
-        }
-    }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            liveSession.stop()
-            if (isSmartBoardConnected && lastCastSentAtMs > 0L) {
-                SmartBoardHelper.stopBoardCast(context, classRoom.id, connectedBoardSessionCode)
-            }
+        } else {
+            permissionDeniedOnce = true
         }
     }
 
@@ -236,8 +176,20 @@ fun SilenceBarometerDialog(
     val calmSecPart = calmSeconds % 60
     val calmTimeLabel = String.format("%02d:%02d", calmMinPart, calmSecPart)
 
+    fun stopAndClose() {
+        SilenceBarometerService.stopSession(context, stopBoardCast = true)
+        onDismiss()
+    }
+
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            if (isListening) {
+                // Dışarı dokunmada veya Geri tuşunda açık ölçümü yanlışlıkla kesmek yerine küçült
+                onDismiss()
+            } else {
+                stopAndClose()
+            }
+        },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
@@ -284,10 +236,25 @@ fun SilenceBarometerDialog(
                             color = secondaryText
                         )
                     }
-                    IconButton(onClick = onDismiss) {
+                    if (isListening) {
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.testTag("barometer_minimize_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Minimize,
+                                contentDescription = "Arka planda ölçmeye devam et ve pencereyi küçült",
+                                tint = BirizTurquoise
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = { stopAndClose() },
+                        modifier = Modifier.testTag("barometer_close_button")
+                    ) {
                         Icon(
                             imageVector = Icons.Default.Close,
-                            contentDescription = "Kapat",
+                            contentDescription = "Ölçümü bitir ve kapat",
                             tint = secondaryText
                         )
                     }
@@ -407,6 +374,38 @@ fun SilenceBarometerDialog(
                                 }
                             }
 
+                            // Kilitli Ekran / Arka Plan Koruması Bilgisi
+                            if (isListening) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = BirizSuccess.copy(alpha = if (isDarkTheme) 0.16f else 0.10f),
+                                    border = BorderStroke(1.dp, BirizSuccess.copy(alpha = 0.35f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("barometer_lockscreen_active_pill")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Lock,
+                                            contentDescription = null,
+                                            tint = BirizSuccess,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = "Telefon ekranı kilitlense de ölçüm ve Akıllı Tahta yayını kesintisiz devam eder.",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (isDarkTheme) Color(0xFFA7F3D0) else Color(0xFF065F46),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                            }
+
                             // Hedef Sakinlik İlerleme Çubuğu
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
@@ -441,7 +440,7 @@ fun SilenceBarometerDialog(
 
                             if (meterError != null) {
                                 Text(
-                                    text = meterError.orEmpty(),
+                                    text = meterError,
                                     fontSize = 11.5.sp,
                                     color = BirizError,
                                     textAlign = TextAlign.Center
@@ -456,7 +455,18 @@ fun SilenceBarometerDialog(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Button(
-                            onClick = { isListening = !isListening },
+                            onClick = {
+                                if (isListening) {
+                                    SilenceBarometerService.pauseListening(context)
+                                } else {
+                                    SilenceBarometerService.startListening(
+                                        context = context,
+                                        classId = classRoom.id,
+                                        sessionCode = connectedBoardSessionCode,
+                                        castToBoard = castToBoard
+                                    )
+                                }
+                            },
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = if (isListening) BirizError else BirizTurquoise
@@ -474,17 +484,14 @@ fun SilenceBarometerDialog(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = if (isListening) "Ölçümü Durdur" else "Ölçümü Başlat",
+                                text = if (isListening) "Ölçümü Duraklat" else "Ölçümü Başlat",
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Color.White
                             )
                         }
 
                         OutlinedButton(
-                            onClick = {
-                                calmSeconds = 0
-                                starAwardedThisSession = false
-                            },
+                            onClick = { SilenceBarometerService.resetCounter() },
                             shape = RoundedCornerShape(12.dp),
                             border = BorderStroke(1.dp, borderCol),
                             modifier = Modifier
@@ -527,7 +534,7 @@ fun SilenceBarometerDialog(
                                 listOf(5, 10, 15, 20).forEach { mins ->
                                     FilterChip(
                                         selected = targetMinutes == mins,
-                                        onClick = { targetMinutes = mins },
+                                        onClick = { SilenceBarometerService.updateTargetMinutes(mins) },
                                         label = { Text("$mins dk", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
                                         colors = FilterChipDefaults.filterChipColors(
                                             selectedContainerColor = BirizTurquoise.copy(alpha = 0.2f)
@@ -549,7 +556,7 @@ fun SilenceBarometerDialog(
                                 SilenceBarometerEngine.SensitivityPreset.entries.forEach { preset ->
                                     FilterChip(
                                         selected = sensitivity == preset,
-                                        onClick = { sensitivity = preset },
+                                        onClick = { SilenceBarometerService.updateSensitivity(preset) },
                                         label = { Text(preset.label, fontSize = 11.sp, fontWeight = FontWeight.Bold) },
                                         colors = FilterChipDefaults.filterChipColors(
                                             selectedContainerColor = BirizAmber.copy(alpha = 0.22f)
@@ -603,7 +610,9 @@ fun SilenceBarometerDialog(
                             Switch(
                                 checked = castToBoard && isSmartBoardConnected,
                                 enabled = isSmartBoardConnected,
-                                onCheckedChange = { castToBoard = it },
+                                onCheckedChange = { enabled ->
+                                    SilenceBarometerService.updateCastToBoard(context, enabled)
+                                },
                                 colors = SwitchDefaults.colors(checkedTrackColor = BirizTurquoise),
                                 modifier = Modifier.testTag("barometer_smartboard_switch")
                             )
@@ -619,7 +628,7 @@ fun SilenceBarometerDialog(
                             }
                             val mins = (calmSeconds / 60).coerceAtLeast(1)
                             onAwardWholeClassResponsibilityStar(mins)
-                            starAwardedThisSession = true
+                            SilenceBarometerService.markStarAwarded()
                             Toast.makeText(
                                 context,
                                 "⭐ Tüm sınıfa (${students.size} öğrenci) +1 Sorumluluk Yıldızı verildi!",
@@ -653,6 +662,39 @@ fun SilenceBarometerDialog(
                             fontWeight = FontWeight.ExtraBold,
                             color = Color.White
                         )
+                    }
+
+                    if (isListening) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TextButton(
+                                onClick = onDismiss,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier.heightIn(min = 36.dp)
+                            ) {
+                                Text(
+                                    text = "Arka Planda Sürdür",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = BirizTurquoise
+                                )
+                            }
+                            TextButton(
+                                onClick = { stopAndClose() },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier.heightIn(min = 36.dp)
+                            ) {
+                                Text(
+                                    text = "Ölçümü Bitir ve Kapat",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = BirizError
+                                )
+                            }
+                        }
                     }
                 }
             }

@@ -35,11 +35,16 @@ object AppDataWipeHelper {
     fun wipeAllLocalAppData(context: Context) {
         val appCtx = context.applicationContext ?: context
 
-        // 1. Akıllı Tahta ekran paylaşımı & canlı yansıtma önbelleğini durdur ve sıfırla
+        // 1. Akıllı Tahta ekran paylaşımı, sessizlik barometresi & canlı yansıtma önbelleğini durdur ve sıfırla
         try {
             SmartBoardScreenCastService.stopServiceOnly(appCtx)
         } catch (e: Exception) {
             Log.w(TAG, "Failed stopping SmartBoardScreenCastService", e)
+        }
+        try {
+            SilenceBarometerService.stopSession(appCtx, stopBoardCast = false)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed stopping SilenceBarometerService", e)
         }
         try {
             SmartBoardHelper.resetLocalState(appCtx)

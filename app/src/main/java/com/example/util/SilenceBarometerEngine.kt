@@ -81,9 +81,60 @@ object SilenceBarometerEngine {
         return (previous * (1f - alpha)) + (current.toFloat() * alpha)
     }
 
+    /**
+     * İki okuma tik'i arasında geçen süreyi (ms) kullanarak kesintisiz sakin saniye akümülatörü günceller.
+     * Ekran kilidi veya kısa CPU gecikmelerinde bile gerçek geçen süre kadar ilerleme sağlar.
+     * Döner: Pair(eklenecekTamSaniye, kalanMilisaniye)
+     */
+    fun accumulateCalmMillis(
+        isCalmZone: Boolean,
+        deltaMs: Long,
+        carryMs: Long
+    ): Pair<Int, Long> {
+        if (!isCalmZone || deltaMs <= 0L) return 0 to 0L
+        val safeDelta = deltaMs.coerceAtMost(5_000L)
+        val total = carryMs.coerceAtLeast(0L) + safeDelta
+        val wholeSeconds = (total / 1000L).toInt()
+        val remainingCarry = total % 1000L
+        return wholeSeconds to remainingCarry
+    }
+
     class LiveSession(private val scope: CoroutineScope) {
         private var job: Job? = null
         private var audioRecord: AudioRecord? = null
+
+        @SuppressLint("MissingPermission")
+        private fun openRecorderWithFallback(): AudioRecord? {
+            val channelConfig = AudioFormat.CHANNEL_IN_MONO
+            val audioFormat = AudioFormat.ENCODING_PCM_16BIT
+            val candidateRates = intArrayOf(8000, 16000, 44100)
+
+            for (rate in candidateRates) {
+                val minBuf = AudioRecord.getMinBufferSize(rate, channelConfig, audioFormat)
+                if (minBuf <= 0) continue
+                val bufferSize = maxOf(minBuf * 2, 2048)
+                val recorder = try {
+                    AudioRecord(
+                        MediaRecorder.AudioSource.MIC,
+                        rate,
+                        channelConfig,
+                        audioFormat,
+                        bufferSize
+                    )
+                } catch (se: SecurityException) {
+                    throw se
+                } catch (_: Exception) {
+                    null
+                }
+                if (recorder != null) {
+                    if (recorder.state == AudioRecord.STATE_INITIALIZED) {
+                        return recorder
+                    }
+                    runCatching { recorder.release() }
+                }
+            }
+            return null
+        }
 
         @SuppressLint("MissingPermission")
         fun start(
@@ -92,64 +143,88 @@ object SilenceBarometerEngine {
         ) {
             stop()
             job = scope.launch(Dispatchers.IO) {
-                val sampleRate = 8000
-                val channelConfig = AudioFormat.CHANNEL_IN_MONO
-                val audioFormat = AudioFormat.ENCODING_PCM_16BIT
-                val minBuf = AudioRecord.getMinBufferSize(sampleRate, channelConfig, audioFormat)
-                if (minBuf <= 0) {
-                    onError("Bu cihazda mikrofon ölçümü başlatılamadı.")
-                    return@launch
-                }
-                val bufferSize = maxOf(minBuf, 2048)
-                val recorder = try {
-                    AudioRecord(
-                        MediaRecorder.AudioSource.MIC,
-                        sampleRate,
-                        channelConfig,
-                        audioFormat,
-                        bufferSize
-                    )
-                } catch (se: SecurityException) {
-                    onError("Mikrofon izni gerekli.")
-                    return@launch
-                } catch (e: Exception) {
-                    onError("Mikrofon açılamadı: ${e.message ?: "Bilinmeyen hata"}")
-                    return@launch
-                }
-
-                if (recorder.state != AudioRecord.STATE_INITIALIZED) {
-                    runCatching { recorder.release() }
-                    onError("Mikrofon başka bir uygulama tarafından kullanılıyor olabilir.")
-                    return@launch
-                }
-
-                audioRecord = recorder
                 val buffer = ShortArray(1024)
                 var smoothed = 18f
+                var retryCount = 0
 
-                try {
-                    recorder.startRecording()
-                    while (isActive) {
-                        val read = recorder.read(buffer, 0, buffer.size)
-                        if (read > 0) {
-                            var sumSq = 0.0
-                            for (i in 0 until read) {
-                                val s = buffer[i].toDouble()
-                                sumSq += s * s
-                            }
-                            val rms = sqrt(sumSq / read.toDouble())
-                            val (rawPct, db) = computeLevelAndDb(rms)
-                            smoothed = smoothLevel(smoothed, rawPct)
-                            onReading(smoothed.roundToInt().coerceIn(0, 100), db)
+                while (isActive) {
+                    val recorder = try {
+                        openRecorderWithFallback()
+                    } catch (_: SecurityException) {
+                        onError("Mikrofon izni gerekli.")
+                        return@launch
+                    } catch (e: Exception) {
+                        if (retryCount < 2) {
+                            retryCount++
+                            kotlinx.coroutines.delay(450L)
+                            continue
                         }
+                        onError("Mikrofon açılamadı: ${e.message ?: "Bilinmeyen hata"}")
+                        return@launch
                     }
-                } catch (_: SecurityException) {
-                    onError("Mikrofon izni kaldırıldı.")
-                } catch (_: Exception) {
-                } finally {
-                    runCatching { recorder.stop() }
-                    runCatching { recorder.release() }
-                    if (audioRecord === recorder) audioRecord = null
+
+                    if (recorder == null) {
+                        if (retryCount < 2) {
+                            retryCount++
+                            kotlinx.coroutines.delay(450L)
+                            continue
+                        }
+                        onError("Mikrofon başlatılamadı veya başka bir uygulama tarafından kullanılıyor.")
+                        return@launch
+                    }
+
+                    audioRecord = recorder
+                    var shouldRestart = false
+                    var consecutiveBadReads = 0
+
+                    try {
+                        recorder.startRecording()
+                        while (isActive) {
+                            val read = recorder.read(buffer, 0, buffer.size)
+                            if (read > 0) {
+                                retryCount = 0
+                                consecutiveBadReads = 0
+                                var sumSq = 0.0
+                                for (i in 0 until read) {
+                                    val s = buffer[i].toDouble()
+                                    sumSq += s * s
+                                }
+                                val rms = sqrt(sumSq / read.toDouble())
+                                val (rawPct, db) = computeLevelAndDb(rms)
+                                smoothed = smoothLevel(smoothed, rawPct)
+                                onReading(smoothed.roundToInt().coerceIn(0, 100), db)
+                            } else {
+                                consecutiveBadReads++
+                                // Ekran kilidi geçişinde ses yönlendirmesi kısa süre kesilirse yeniden aç
+                                if (read == AudioRecord.ERROR_DEAD_OBJECT || consecutiveBadReads >= 8) {
+                                    shouldRestart = true
+                                    break
+                                }
+                                kotlinx.coroutines.delay(80L)
+                            }
+                        }
+                    } catch (_: SecurityException) {
+                        onError("Mikrofon izni kaldırıldı.")
+                        return@launch
+                    } catch (_: Exception) {
+                        if (isActive && retryCount < 3) {
+                            shouldRestart = true
+                        }
+                    } finally {
+                        runCatching { recorder.stop() }
+                        runCatching { recorder.release() }
+                        if (audioRecord === recorder) audioRecord = null
+                    }
+
+                    if (!isActive || !shouldRestart) {
+                        break
+                    }
+                    retryCount++
+                    if (retryCount > 4) {
+                        onError("Mikrofon bağlantısı kesildi. Lütfen tekrar başlatın.")
+                        return@launch
+                    }
+                    kotlinx.coroutines.delay(350L)
                 }
             }
         }
@@ -166,3 +241,4 @@ object SilenceBarometerEngine {
         }
     }
 }
+
