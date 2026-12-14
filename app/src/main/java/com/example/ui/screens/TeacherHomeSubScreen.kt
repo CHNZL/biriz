@@ -1280,12 +1280,12 @@ fun TeacherHomeSubScreen(
             students = students,
             isDarkTheme = isDarkTheme,
             connectedBoardSessionCode = connectedBoardSessionCode,
-            onAwardWholeClassResponsibilityStar = { calmMinutes, rewardStars ->
-                if (students.isNotEmpty()) {
+            onAwardWholeClassResponsibilityStar = { calmMinutes, rewardStars, selectedStudents ->
+                if (selectedStudents.isNotEmpty()) {
                     val safeStars = rewardStars.coerceIn(1, 50)
                     val sorumluluk = StarCategory.findById("sorumluluk")
                     val now = System.currentTimeMillis()
-                    val records = students.map { student ->
+                    val records = selectedStudents.map { student ->
                         StarRewardRecord(
                             id = "star_silence_${UUID.randomUUID().toString().take(8)}",
                             classId = classId,
@@ -1302,11 +1302,12 @@ fun TeacherHomeSubScreen(
                     allClassStars = StarRewardPersistenceHelper.addStarRecords(context, classId, records)
                     starTotalsSummary = StarRewardPersistenceHelper.loadClassStarTotalsSummary(context, classId)
                     SmartBoardHelper.triggerDeltaRefresh(context, classId, students)
-                    Toast.makeText(
-                        context,
-                        "⭐ Tüm sınıfa (${students.size} öğrenci) +$safeStars Sorumluluk Yıldızı verildi!",
-                        Toast.LENGTH_LONG
-                    ).show()
+                    val msg = if (selectedStudents.size == students.size) {
+                        "⭐ Tüm sınıfa (${selectedStudents.size} öğrenci) +$safeStars Sorumluluk Yıldızı verildi!"
+                    } else {
+                        "⭐ Seçilen ${selectedStudents.size} / ${students.size} öğrenciye +$safeStars Sorumluluk Yıldızı verildi!"
+                    }
+                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                 }
             },
             onDismiss = { showSilenceBarometerDialog = false }

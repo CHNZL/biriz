@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -42,6 +44,8 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -108,7 +112,7 @@ fun SilenceBarometerDialog(
     students: List<Student>,
     isDarkTheme: Boolean,
     connectedBoardSessionCode: String?,
-    onAwardWholeClassResponsibilityStar: (calmMinutes: Int, rewardStars: Int) -> Unit,
+    onAwardWholeClassResponsibilityStar: (calmMinutes: Int, rewardStars: Int, selectedStudents: List<Student>) -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -128,6 +132,7 @@ fun SilenceBarometerDialog(
 
     // 0 = Kademe & Ödül (ana konsol), 1 = İnce dB Ayarı
     var activeConsoleTab by remember { mutableIntStateOf(0) }
+    var showStudentSelectionDialog by remember { mutableStateOf(false) }
 
     val isSmartBoardConnected = !connectedBoardSessionCode.isNullOrBlank()
 
@@ -155,6 +160,7 @@ fun SilenceBarometerDialog(
     val rewardStarCount = serviceState.rewardStarCount
     val calmSeconds = serviceState.calmSeconds
     val starAwardedThisSession = serviceState.starAwardedThisSession
+    val awardedStudentCount = serviceState.awardedStudentCount
     val castToBoard = serviceState.castToBoard && isSmartBoardConnected
 
     val currentZone = remember(noiseLevel, calmThresholdPercent) {
@@ -1096,16 +1102,14 @@ fun SilenceBarometerDialog(
                         }
                     }
 
-                    // 5) ALT TEK TUŞLA ÖDÜL BUTONU (+5 / +10 / +15 / +20 Sorumluluk Yıldızı)
+                    // 5) ALT TEK TUŞLA ÖDÜL BUTONU (Öğrenci Seçim Listesini Açar — Varsayılan Tüm Sınıf Seçili)
                     Button(
                         onClick = {
                             if (students.isEmpty()) {
                                 Toast.makeText(context, "Sınıfta kayıtlı öğrenci bulunmuyor.", Toast.LENGTH_SHORT).show()
                                 return@Button
                             }
-                            val mins = (calmSeconds / 60).coerceAtLeast(1)
-                            onAwardWholeClassResponsibilityStar(mins, rewardStarCount)
-                            SilenceBarometerService.markStarAwarded()
+                            showStudentSelectionDialog = true
                         },
                         enabled = students.isNotEmpty() && !starAwardedThisSession,
                         shape = RoundedCornerShape(14.dp),
@@ -1125,12 +1129,362 @@ fun SilenceBarometerDialog(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(7.dp))
+                        val shownCount = awardedStudentCount ?: students.size
                         Text(
                             text = if (starAwardedThisSession) {
-                                "✅ +$rewardStarCount Yıldız Verildi (${students.size} Öğrenci)"
+                                "✅ +$rewardStarCount Yıldız Verildi ($shownCount Öğrenci)"
                             } else {
                                 "+$rewardStarCount Sorumluluk Yıldızı Ver (${students.size} Öğrenci)"
                             },
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showStudentSelectionDialog) {
+        SilenceBarometerAwardStudentsDialog(
+            students = students,
+            rewardStarCount = rewardStarCount,
+            isDarkTheme = isDarkTheme,
+            onConfirm = { chosenStudents ->
+                showStudentSelectionDialog = false
+                if (chosenStudents.isNotEmpty()) {
+                    val mins = (calmSeconds / 60).coerceAtLeast(1)
+                    onAwardWholeClassResponsibilityStar(mins, rewardStarCount, chosenStudents)
+                    SilenceBarometerService.markStarAwarded(chosenStudents.size)
+                }
+            },
+            onDismiss = { showStudentSelectionDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun SilenceBarometerAwardStudentsDialog(
+    students: List<Student>,
+    rewardStarCount: Int,
+    isDarkTheme: Boolean,
+    onConfirm: (List<Student>) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sortedStudents = remember(students) {
+        students.sortedWith(
+            compareBy<Student>(
+                { it.studentNumber.trim().toIntOrNull() ?: Int.MAX_VALUE },
+                { it.studentNumber.trim() },
+                { it.fullName.lowercase() }
+            )
+        )
+    }
+    var selectedIds by remember(sortedStudents) {
+        mutableStateOf(sortedStudents.map { it.id }.toSet())
+    }
+
+    val surfaceBg = if (isDarkTheme) BirizDarkSurfaceGlass else Color.White
+    val borderCol = if (isDarkTheme) BirizDarkCardBorder else BirizBorder
+    val primaryText = if (isDarkTheme) BirizDarkTextPrimary else BirizTextPrimary
+    val secondaryText = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
+    val innerBg = if (isDarkTheme) Color(0xFF0F172A) else Color(0xFFF8FAFC)
+
+    val allSelected = selectedIds.size == sortedStudents.size && sortedStudents.isNotEmpty()
+    val excludedCount = (sortedStudents.size - selectedIds.size).coerceAtLeast(0)
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = surfaceBg,
+            border = BorderStroke(1.dp, borderCol),
+            shadowElevation = 12.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 500.dp)
+                .padding(horizontal = 14.dp, vertical = 20.dp)
+                .testTag("barometer_student_picker_dialog")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // Başlık
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = BirizAmber.copy(alpha = 0.18f),
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.Star,
+                                contentDescription = null,
+                                tint = BirizAmber,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(9.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Ödül Verilecek Öğrenciler",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (isDarkTheme) BirizDarkTextPrimary else BirizNavyPrimary
+                        )
+                        Text(
+                            text = "Puan vermek istemediğiniz öğrencilerin tikini kaldırın",
+                            fontSize = 11.sp,
+                            color = secondaryText
+                        )
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Kapat",
+                            tint = secondaryText,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+
+                // Özet ve Hızlı Tümünü Seç / Temizle Şeridi
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val badgeColor = when {
+                            selectedIds.isEmpty() -> BirizError
+                            allSelected -> BirizSuccess
+                            else -> BirizTurquoise
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = badgeColor.copy(alpha = if (isDarkTheme) 0.22f else 0.13f)
+                        ) {
+                            Text(
+                                text = "${selectedIds.size} / ${sortedStudents.size} seçili",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = badgeColor,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                        if (excludedCount > 0) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = BirizAmber.copy(alpha = if (isDarkTheme) 0.22f else 0.14f)
+                            ) {
+                                Text(
+                                    text = "$excludedCount hariç",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = BirizAmber,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(9.dp),
+                        color = innerBg,
+                        border = BorderStroke(1.dp, borderCol),
+                        modifier = Modifier
+                            .heightIn(min = 34.dp)
+                            .clickable {
+                                selectedIds = if (allSelected) {
+                                    emptySet()
+                                } else {
+                                    sortedStudents.map { it.id }.toSet()
+                                }
+                            }
+                            .testTag("barometer_student_picker_toggle_all")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = if (allSelected) "Tümünü Kaldır" else "Tümünü Seç",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = BirizTurquoise
+                            )
+                        }
+                    }
+                }
+
+                // Tıklanabilir Öğrenci Listesi
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = innerBg,
+                    border = BorderStroke(1.dp, borderCol),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp)
+                ) {
+                    LazyColumn(
+                        contentPadding = PaddingValues(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        items(sortedStudents, key = { it.id }) { student ->
+                            val isChecked = selectedIds.contains(student.id)
+                            fun toggleStudent() {
+                                selectedIds = if (isChecked) {
+                                    selectedIds - student.id
+                                } else {
+                                    selectedIds + student.id
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(11.dp),
+                                color = if (isChecked) {
+                                    if (isDarkTheme) BirizSuccess.copy(alpha = 0.14f) else Color.White
+                                } else {
+                                    if (isDarkTheme) Color(0xFF0B1120) else Color(0xFFF1F5F9)
+                                },
+                                border = BorderStroke(
+                                    width = if (isChecked) 1.1.dp else 1.dp,
+                                    color = if (isChecked) BirizSuccess.copy(alpha = 0.45f) else borderCol.copy(alpha = 0.65f)
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clickable { toggleStudent() }
+                                    .testTag("barometer_student_row_${student.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Checkbox(
+                                        checked = isChecked,
+                                        onCheckedChange = { toggleStudent() },
+                                        colors = CheckboxDefaults.colors(
+                                            checkedColor = BirizSuccess,
+                                            uncheckedColor = secondaryText,
+                                            checkmarkColor = Color.White
+                                        )
+                                    )
+                                    if (student.studentNumber.isNotBlank()) {
+                                        Surface(
+                                            shape = RoundedCornerShape(7.dp),
+                                            color = if (isChecked) {
+                                                BirizTurquoise.copy(alpha = if (isDarkTheme) 0.22f else 0.12f)
+                                            } else {
+                                                borderCol.copy(alpha = 0.35f)
+                                            },
+                                            modifier = Modifier.widthIn(min = 38.dp)
+                                        ) {
+                                            Text(
+                                                text = student.studentNumber,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = if (isChecked) BirizTurquoise else secondaryText,
+                                                textAlign = TextAlign.Center,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                    }
+                                    Text(
+                                        text = student.fullName,
+                                        fontSize = 13.sp,
+                                        fontWeight = if (isChecked) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isChecked) primaryText else secondaryText,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (isChecked) {
+                                        Text(
+                                            text = "+$rewardStarCount ⭐",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = BirizAmber
+                                        )
+                                    } else {
+                                        Text(
+                                            text = "Hariç",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = BirizError.copy(alpha = 0.85f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Alt Onay / İptal Butonları
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, borderCol),
+                        modifier = Modifier
+                            .weight(0.75f)
+                            .height(48.dp)
+                            .testTag("barometer_student_picker_cancel")
+                    ) {
+                        Text(
+                            text = "İptal",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = primaryText
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            val chosen = sortedStudents.filter { selectedIds.contains(it.id) }
+                            onConfirm(chosen)
+                        },
+                        enabled = selectedIds.isNotEmpty(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = BirizSuccess),
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        modifier = Modifier
+                            .weight(1.45f)
+                            .height(48.dp)
+                            .testTag("barometer_student_picker_confirm")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Star,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "+$rewardStarCount ⭐ Ver (${selectedIds.size} Kişi)",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = Color.White,

@@ -56,6 +56,7 @@ class SilenceBarometerService : Service() {
         val rewardStarCount: Int = 5,
         val calmSeconds: Int = 0,
         val starAwardedThisSession: Boolean = false,
+        val awardedStudentCount: Int? = null,
         val castToBoard: Boolean = false,
         val classId: String = "",
         val sessionCode: String? = null
@@ -445,13 +446,19 @@ class SilenceBarometerService : Service() {
             _state.update {
                 it.copy(
                     calmSeconds = 0,
-                    starAwardedThisSession = false
+                    starAwardedThisSession = false,
+                    awardedStudentCount = null
                 )
             }
         }
 
-        fun markStarAwarded() {
-            _state.update { it.copy(starAwardedThisSession = true) }
+        fun markStarAwarded(awardedCount: Int? = null) {
+            _state.update {
+                it.copy(
+                    starAwardedThisSession = true,
+                    awardedStudentCount = awardedCount
+                )
+            }
         }
 
         fun formatSignedDb(offsetDb: Int): String {
