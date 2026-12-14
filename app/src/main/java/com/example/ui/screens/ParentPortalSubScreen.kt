@@ -523,9 +523,8 @@ fun ParentPortalSubScreen(
         }
     }
 
-    // 1) Açılışta yerel önbellekleri anında doldur (0 Firestore okuması) + Ana Sayfa için
-    // yalnızca en yeni 5 Günün Sorusunu hafifçe dinle (30 soru + tüm çözüm geçmişi yerine)
-    DisposableEffect(classRoom?.id, linkedStudentIdsKey) {
+    // 1) Açılışta yerel önbellekleri anında doldur (0 Firestore okuması)
+    LaunchedEffect(classRoom?.id, linkedStudentIdsKey) {
         val cid = classRoom?.id
         if (!cid.isNullOrBlank()) {
             val scopedSet = linkedStudentIds.toSet()
@@ -536,13 +535,6 @@ fun ParentPortalSubScreen(
             classDailyQuizzes = com.example.util.DailyQuizPersistenceHelper.loadQuizzes(context, cid)
             classDailyQuizSubmissions = com.example.util.DailyQuizPersistenceHelper.loadSubmissions(context, cid)
                 .let { all -> if (scopedSet.isNotEmpty()) all.filter { it.studentId in scopedSet } else all }
-
-            val homeQuizListener = com.example.util.DailyQuizPersistenceHelper.observeRecentFirestoreQuizzesForHome(context, cid) { updated ->
-                classDailyQuizzes = updated
-            }
-            onDispose {
-                homeQuizListener?.remove()
-            }
         } else {
             classBooks = emptyList()
             rawReadingRecords = emptyList()
@@ -550,31 +542,53 @@ fun ParentPortalSubScreen(
             classTournaments = emptyList()
             classDailyQuizzes = emptyList()
             classDailyQuizSubmissions = emptyList()
+        }
+    }
+
+    // 1a) Ana Sayfa için yalnızca en yeni 5 Günün Sorusunu hafifçe dinle (DAILY_QUIZ sekmesi açıkken
+    // çift dinleyici olmaması için yalnızca diğer sekmelerde aktif olur; tam kanal sıcaksa onu paylaşır).
+    DisposableEffect(classRoom?.id, activeTab == ParentPortalTab.DAILY_QUIZ) {
+        val cid = classRoom?.id
+        if (!cid.isNullOrBlank() && activeTab != ParentPortalTab.DAILY_QUIZ) {
+            val homeQuizListener = com.example.util.DailyQuizPersistenceHelper.observeRecentFirestoreQuizzesForHome(context, cid) { updated ->
+                classDailyQuizzes = updated
+            }
+            onDispose {
+                homeQuizListener?.remove()
+            }
+        } else {
             onDispose {}
         }
     }
 
-    // 1b) Tembel Yükleme (Lazy Loading): Tam Günün Soruları geçmişi ve öğrencinin tüm çözümleri
-    // yalnızca veli Günün Soruları sekmesine girdiğinde canlı dinlenir.
-    DisposableEffect(classRoom?.id, linkedStudentIdsKey, activeTab == ParentPortalTab.DAILY_QUIZ) {
+    // 1b) Tembel Yükleme (Lazy Loading): Tam Günün Soruları geçmişi yalnızca veli Günün Soruları
+    // sekmesine girdiğinde canlı dinlenir; öğrencinin kendi çözümleri kalıcı snapshot listener yerine
+    // 5 dk TTL önbellekli tek seferlik sorgu ile senkronize edilir (çözüm gönderildiğinde yerel anında güncellenir).
+    DisposableEffect(classRoom?.id, activeTab == ParentPortalTab.DAILY_QUIZ) {
         val cid = classRoom?.id
         if (!cid.isNullOrBlank() && activeTab == ParentPortalTab.DAILY_QUIZ) {
             val dailyQuizListener = com.example.util.DailyQuizPersistenceHelper.observeFirestoreQuizzes(context, cid) { updated ->
                 classDailyQuizzes = updated
             }
-            val dailySubListener = com.example.util.DailyQuizPersistenceHelper.observeFirestoreSubmissionsForStudents(
-                context = context,
-                classId = cid,
-                studentIds = linkedStudentIds
-            ) { updated ->
-                classDailyQuizSubmissions = updated
-            }
             onDispose {
                 dailyQuizListener?.remove()
-                dailySubListener?.remove()
             }
         } else {
             onDispose {}
+        }
+    }
+
+    LaunchedEffect(classRoom?.id, linkedStudentIdsKey, activeTab == ParentPortalTab.DAILY_QUIZ) {
+        val cid = classRoom?.id
+        if (!cid.isNullOrBlank() && activeTab == ParentPortalTab.DAILY_QUIZ && linkedStudentIds.isNotEmpty()) {
+            com.example.util.DailyQuizPersistenceHelper.fetchSubmissionsForStudentsIfStale(
+                context = context,
+                classId = cid,
+                studentIds = linkedStudentIds,
+                force = false
+            ).onSuccess { updated ->
+                classDailyQuizSubmissions = updated
+            }
         }
     }
 

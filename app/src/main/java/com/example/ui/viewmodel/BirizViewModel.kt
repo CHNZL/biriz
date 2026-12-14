@@ -1230,18 +1230,25 @@ class BirizViewModel(
         val viewerDocKey = ChatVisibilityHelper.viewerDocumentKey(viewerIsTeacher, state.currentUser.email)
         val cacheKey = "$classId|$viewerDocKey"
         val ctx = appContext
-        if (ctx != null && (forceReload || loadedClearStateKey != cacheKey || communicationClearStateListener == null)) {
+        if (ctx != null && (forceReload || loadedClearStateKey != cacheKey)) {
             loadedClearStateKey = cacheKey
             chatClearTimestamps = CommunicationPersistenceHelper.loadChatClearTimestamps(ctx, classId, viewerDocKey)
             communicationClearStateListener?.remove()
-            communicationClearStateListener = CommunicationPersistenceHelper.observeFirestoreChatClearTimestamps(
-                context = ctx,
-                classId = classId,
-                viewerDocKey = viewerDocKey
-            ) { mergedClearMap ->
-                chatClearTimestamps = mergedClearMap
-                val visible = filterMessagesForCurrentViewer(rawChatMessages, _uiState.value, mergedClearMap)
-                _uiState.value = _uiState.value.copy(chatMessages = visible)
+            communicationClearStateListener = null
+            viewModelScope.launch {
+                val mergedClearMap = CommunicationPersistenceHelper.fetchChatClearTimestampsFromFirestoreIfStale(
+                    context = ctx,
+                    classId = classId,
+                    viewerDocKey = viewerDocKey,
+                    force = forceReload
+                )
+                if (loadedClearStateKey == cacheKey) {
+                    chatClearTimestamps = mergedClearMap
+                    val visibleAfter = filterMessagesForCurrentViewer(rawChatMessages, _uiState.value, mergedClearMap)
+                    if (_uiState.value.chatMessages != visibleAfter) {
+                        _uiState.value = _uiState.value.copy(chatMessages = visibleAfter)
+                    }
+                }
             }
         }
         val visible = filterMessagesForCurrentViewer(rawChatMessages, _uiState.value, chatClearTimestamps)
@@ -1624,9 +1631,24 @@ class BirizViewModel(
             flushPendingMorningDigest(ctx, currentViewerKey(state), forceEvenIfWithinWindow = false)
             val fgClassId = resolveActiveClassId()
             if (fgClassId.isNotBlank() && fgClassId != "default") {
+                val fgViewerKey = currentViewerKey(state)
+                val fgViewerDocKey = ChatVisibilityHelper.viewerDocumentKey(
+                    state.currentRole == UserRole.TEACHER,
+                    state.currentUser.email
+                )
                 viewModelScope.launch {
                     LibraryRequestPersistenceHelper.syncPendingAndRecoverIfNeeded(ctx, fgClassId, force = false)
                     StarRewardPersistenceHelper.flushPendingSyncToFirestore(ctx, fgClassId, force = false)
+                    val (fetched, existsInCloud, mergedReadState) =
+                        CommunicationPersistenceHelper.fetchNotificationReadSyncStateIfStale(
+                            context = ctx,
+                            classId = fgClassId,
+                            viewerDocKey = fgViewerDocKey,
+                            force = false
+                        )
+                    if (fetched && existsInCloud && resolveActiveClassId() == fgClassId) {
+                        applyRemoteNotificationReadSyncState(ctx, fgClassId, fgViewerKey, mergedReadState)
+                    }
                 }
             }
         }
@@ -2201,7 +2223,8 @@ class BirizViewModel(
 
     fun loadScheduleFromStorage(
         classId: String = resolveActiveClassId(),
-        resetDayToToday: Boolean = false
+        resetDayToToday: Boolean = false,
+        attachCloudListener: Boolean = false
     ) {
         val ctx = appContext ?: return
         val savedConfig = SchedulePersistenceHelper.loadScheduleConfig(ctx, classId)
@@ -2220,8 +2243,41 @@ class BirizViewModel(
             )
         }
 
-        // Firestore üzerinden anlık canlı ders programı senkronizasyonu (SSOT)
-        // Aynı sınıf için aktif dinleyici zaten varsa gereksiz sök-tak yapma.
+        // Ders programı dönem boyunca nadiren değiştiği için:
+        // - Öğretmen Ders Programı ekranına girdiğinde veya Akıllı Tahta bağlıyken canlı dinleyici açılır.
+        // - Veli ve diğer ekranlarda kalıcı snapshot listener yerine 30 dk TTL önbellekli tek seferlik `.get()` kullanılır.
+        val stateSnapshot = _uiState.value
+        val isSmartBoardActive = stateSnapshot.currentRole != UserRole.PARENT &&
+            !SmartBoardHelper.getSavedSessionCode(ctx).isNullOrBlank()
+        val shouldAttachCloud = attachCloudListener ||
+            (stateSnapshot.currentRole != UserRole.PARENT && stateSnapshot.currentSubPage == DashboardSubPage.DERS_PROGRAMI) ||
+            isSmartBoardActive
+
+        if (!shouldAttachCloud) {
+            if (observedScheduleClassId != null && observedScheduleClassId != classId) {
+                scheduleListenerRegistration?.remove()
+                scheduleListenerRegistration = null
+                observedScheduleClassId = null
+            }
+            SchedulePersistenceHelper.syncScheduleFromFirestoreIfStale(
+                context = ctx,
+                classId = classId,
+                onUpdatedAtMillis = { updatedAtMs ->
+                    if (updatedAtMs > 0L) latestScheduleUpdatedAtMs = updatedAtMs
+                }
+            ) { cloudConfig, cloudLessons ->
+                if (cloudConfig != null || cloudLessons != null) {
+                    hasCloudSchedule = true
+                    _uiState.value = _uiState.value.copy(
+                        scheduleConfig = cloudConfig ?: _uiState.value.scheduleConfig,
+                        scheduleLessons = cloudLessons ?: _uiState.value.scheduleLessons
+                    )
+                    evaluateActivityNotifications(classId)
+                }
+            }
+            return
+        }
+
         if (scheduleListenerRegistration != null && observedScheduleClassId == classId) {
             return
         }
@@ -2262,14 +2318,14 @@ class BirizViewModel(
             )
         }
 
-        // Veli ana sayfasında öğrencinin oturma sırası gösterildiği için Veli rolünde her zaman,
-        // Öğretmen rolünde ise yalnızca Oturma Planı ekranı açıldığında veya Akıllı Tahta bağlıyken
-        // canlı Firestore dinleyicisi bağlanır (açılışta gereksiz snapshot listener açılmaz).
+        // Oturma planı haftada/ayda bir değiştiğinden:
+        // - Öğretmen Oturma Planı sayfasını açtığında veya Akıllı Tahta bağlıyken canlı dinleyici açılır.
+        // - Veli rolünde kalıcı snapshot listener açmak yerine 30 dk TTL önbellekli tek seferlik `.get()` kullanılır.
         val stateSnapshot = _uiState.value
-        val isSmartBoardActive = !SmartBoardHelper.getSavedSessionCode(ctx).isNullOrBlank()
+        val isSmartBoardActive = stateSnapshot.currentRole != UserRole.PARENT &&
+            !SmartBoardHelper.getSavedSessionCode(ctx).isNullOrBlank()
         val shouldAttachCloud = attachCloudListener ||
-            stateSnapshot.currentRole == UserRole.PARENT ||
-            stateSnapshot.currentSubPage == DashboardSubPage.OTURMA_PLANI ||
+            (stateSnapshot.currentRole != UserRole.PARENT && stateSnapshot.currentSubPage == DashboardSubPage.OTURMA_PLANI) ||
             isSmartBoardActive
 
         if (!shouldAttachCloud) {
@@ -2277,6 +2333,18 @@ class BirizViewModel(
                 seatingPlanListenerRegistration?.remove()
                 seatingPlanListenerRegistration = null
                 observedSeatingClassId = null
+            }
+            SeatingPlanPersistenceHelper.syncActivePlanFromFirestoreIfStale(
+                context = ctx,
+                classId = classId,
+                onUpdatedAtMillis = { updatedAtMs ->
+                    if (updatedAtMs > 0L) latestSeatingUpdatedAtMs = updatedAtMs
+                }
+            ) { cloudPlan ->
+                hasCloudSeating = true
+                val reconciledCloud = SeatingPlanHelper.reconcileAndSanitizePlan(cloudPlan, repository.students.value)
+                _uiState.value = _uiState.value.copy(seatingPlanState = reconciledCloud)
+                evaluateActivityNotifications(classId)
             }
             return
         }
@@ -2468,7 +2536,7 @@ class BirizViewModel(
         evaluateActivityNotifications(classId, forceReloadViewerNotifications = true)
 
         val readStateKey = "$classId|$viewerDocKey"
-        if (classChanged || loadedReadStateKey != readStateKey || notificationReadStateListener == null) {
+        if (classChanged || loadedReadStateKey != readStateKey || !hasCloudNotificationReadState) {
             notificationReadStateListener?.remove()
             notificationReadStateListener = null
             notificationReadStateGateJob?.cancel()
@@ -2492,11 +2560,17 @@ class BirizViewModel(
                         }
                     }
                 }
-                notificationReadStateListener = CommunicationPersistenceHelper.observeFirestoreNotificationReadSyncState(
-                    context = ctx,
-                    classId = classId,
-                    viewerDocKey = viewerDocKey
-                ) { existsInCloud, mergedFromCloud ->
+                // Kalıcı snapshot listener açmak yerine tek seferlik TTL önbellekli `.get()` ile eşitle
+                // (aynı cihazdaki bildirim okundu işaretlemelerinde yankı okuması üretmez).
+                viewModelScope.launch {
+                    val (_, existsInCloud, mergedFromCloud) =
+                        CommunicationPersistenceHelper.fetchNotificationReadSyncStateIfStale(
+                            context = ctx,
+                            classId = classId,
+                            viewerDocKey = viewerDocKey,
+                            force = classChanged || loadedReadStateKey == readStateKey
+                        )
+                    if (loadedReadStateKey != readStateKey) return@launch
                     notificationReadStateGateJob?.cancel()
                     notificationReadStateGateJob = null
                     val now = System.currentTimeMillis()
@@ -2558,17 +2632,24 @@ class BirizViewModel(
         }
 
         val clearCacheKey = "$classId|$viewerDocKey"
-        if (classChanged || loadedClearStateKey != clearCacheKey || communicationClearStateListener == null) {
+        if (classChanged || loadedClearStateKey != clearCacheKey) {
             loadedClearStateKey = clearCacheKey
             communicationClearStateListener?.remove()
-            communicationClearStateListener = CommunicationPersistenceHelper.observeFirestoreChatClearTimestamps(
-                context = ctx,
-                classId = classId,
-                viewerDocKey = viewerDocKey
-            ) { mergedClearMap ->
-                chatClearTimestamps = mergedClearMap
-                val visible = filterMessagesForCurrentViewer(rawChatMessages, _uiState.value, mergedClearMap)
-                _uiState.value = _uiState.value.copy(chatMessages = visible)
+            communicationClearStateListener = null
+            viewModelScope.launch {
+                val mergedClearMap = CommunicationPersistenceHelper.fetchChatClearTimestampsFromFirestoreIfStale(
+                    context = ctx,
+                    classId = classId,
+                    viewerDocKey = viewerDocKey,
+                    force = classChanged
+                )
+                if (loadedClearStateKey == clearCacheKey) {
+                    chatClearTimestamps = mergedClearMap
+                    val visible = filterMessagesForCurrentViewer(rawChatMessages, _uiState.value, mergedClearMap)
+                    if (_uiState.value.chatMessages != visible) {
+                        _uiState.value = _uiState.value.copy(chatMessages = visible)
+                    }
+                }
             }
         }
 
@@ -5860,7 +5941,11 @@ class BirizViewModel(
         val isEnteringSchedule = subPage == DashboardSubPage.DERS_PROGRAMI &&
             _uiState.value.currentSubPage != DashboardSubPage.DERS_PROGRAMI
         if (subPage == DashboardSubPage.ANA_SAYFA || subPage == DashboardSubPage.DERS_PROGRAMI) {
-            loadScheduleFromStorage(activeClassId, resetDayToToday = isEnteringSchedule)
+            loadScheduleFromStorage(
+                classId = activeClassId,
+                resetDayToToday = isEnteringSchedule,
+                attachCloudListener = subPage == DashboardSubPage.DERS_PROGRAMI
+            )
         }
         if (subPage == DashboardSubPage.OTURMA_PLANI) {
             loadSeatingPlanFromStorage(activeClassId, attachCloudListener = true)

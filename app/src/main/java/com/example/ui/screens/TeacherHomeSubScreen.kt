@@ -221,22 +221,18 @@ fun TeacherHomeSubScreen(
         val recordsReg = LibraryPersistenceHelper.observeFirestoreReadingSummaryCount(context, classId) { count ->
             readingRecordsCount = count
         }
-        val tourneysReg = TournamentPersistenceHelper.observeFirestoreTournaments(context, classId) { updated ->
+        // Turnuva özeti Ana Sayfada nadiren değişir: kalıcı dinleyici yerine 15 dk TTL tek seferlik çekim
+        TournamentPersistenceHelper.syncTournamentsFromFirestoreIfStale(context, classId) { updated ->
             classTournaments = updated
         }
         val quizzesReg = DailyQuizPersistenceHelper.observeRecentFirestoreQuizzesForHome(context, classId) { updated ->
             dailyQuizzes = updated
         }
-        val quizSubsReg = DailyQuizPersistenceHelper.observeRecentFirestoreSubmissionsForHome(context, classId) { updated ->
-            dailyQuizSubmissions = updated
-        }
         onDispose {
             starsReg?.remove()
             booksReg?.remove()
             recordsReg?.remove()
-            tourneysReg?.remove()
             quizzesReg?.remove()
-            quizSubsReg?.remove()
         }
     }
 
@@ -269,6 +265,26 @@ fun TeacherHomeSubScreen(
     val todayDateKey = remember(nowMillis / 60_000L) { DailyQuizAnalyticsHelper.todayDateKey() }
     val todayActiveQuizzes = remember(dailyQuizzes, todayDateKey) {
         DailyQuizAnalyticsHelper.findActiveTodayQuizzes(dailyQuizzes, todayDateKey)
+    }
+    val todayActiveQuizIds = remember(todayActiveQuizzes) {
+        todayActiveQuizzes.map { it.id }.distinct().sorted()
+    }
+    // Yalnızca bugün aktif görev varsa o görevlerin çözümlerini dinle (0 aktif görev = 0 okuma & 0 dinleyici)
+    DisposableEffect(classId, todayActiveQuizIds) {
+        val activeSubsReg = if (todayActiveQuizIds.isNotEmpty()) {
+            DailyQuizPersistenceHelper.observeSubmissionsForActiveQuizIds(
+                context = context,
+                classId = classId,
+                activeQuizIds = todayActiveQuizIds
+            ) { updated ->
+                dailyQuizSubmissions = updated
+            }
+        } else {
+            null
+        }
+        onDispose {
+            activeSubsReg?.remove()
+        }
     }
     val scheduledQuizCount = remember(dailyQuizzes, todayDateKey) {
         dailyQuizzes.count { it.publishDateKey > todayDateKey }

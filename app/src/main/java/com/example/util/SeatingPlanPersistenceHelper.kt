@@ -23,6 +23,7 @@ import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Akıllı Sınıf Oturma Planı ve Arşivlenen Planlar için Yerel Kalıcı Depolama ve Bulut Senkronizasyon Yardımcısı.
@@ -35,7 +36,9 @@ object SeatingPlanPersistenceHelper {
     private const val PREFS_NAME = "biriz_seating_storage"
     private const val KEY_ACTIVE_PREFIX = "active_plan_"
     private const val KEY_ARCHIVE_PREFIX = "archived_plans_"
+    const val STATIC_SYNC_TTL_MS = 30L * 60_000L
     private val syncScope = CoroutineScope(Dispatchers.IO)
+    private val lastOneShotSyncAtMs = ConcurrentHashMap<String, Long>()
 
     private fun getFirestore(context: Context): FirebaseFirestore? {
         return try {
@@ -247,30 +250,60 @@ object SeatingPlanPersistenceHelper {
         }
     }
 
-    fun syncActivePlanFromFirestore(context: Context, classId: String, onLoaded: (SeatingPlanState) -> Unit) {
+    fun syncActivePlanFromFirestoreIfStale(
+        context: Context,
+        classId: String,
+        ttlMs: Long = STATIC_SYNC_TTL_MS,
+        force: Boolean = false,
+        onUpdatedAtMillis: (Long) -> Unit = {},
+        onLoaded: (SeatingPlanState) -> Unit
+    ) {
         if (classId.isBlank() || classId == "default") return
-        val db = getFirestore(context) ?: return
+        val now = System.currentTimeMillis()
+        val lastAt = lastOneShotSyncAtMs[classId] ?: 0L
+        if (!force && lastAt > 0L && (now - lastAt) < ttlMs) return
+        if (FirestoreQuotaGuard.isForegroundCoolingDown()) return
+        val appCtx = context.applicationContext ?: context
+        val db = getFirestore(appCtx) ?: return
+
         db.collection("classrooms").document(classId).collection("seating").document("current")
             .get()
             .addOnSuccessListener { snapshot ->
+                lastOneShotSyncAtMs[classId] = System.currentTimeMillis()
                 if (snapshot != null && snapshot.exists()) {
                     val seatsJson = snapshot.getString("seatsJson")
                     if (!seatsJson.isNullOrBlank()) {
                         try {
                             val state = deserializePlanState(JSONObject(seatsJson))
                             val configStr = serializeConfig(state.config).toString()
-                            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                            val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                             prefs.edit()
                                 .putString(KEY_ACTIVE_PREFIX + classId, seatsJson)
                                 .putString(KEY_ACTIVE_PREFIX + "default", seatsJson)
                                 .putString("config_" + classId, configStr)
                                 .putString("config_default", configStr)
                                 .apply()
+                            val updatedAtMs = snapshot.getTimestamp("updatedAt")?.toDate()?.time ?: 0L
+                            if (updatedAtMs > 0L) onUpdatedAtMillis(updatedAtMs)
                             onLoaded(state)
                         } catch (_: Exception) {}
                     }
                 }
             }
+            .addOnFailureListener { error ->
+                if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
+                    FirestoreQuotaGuard.recordQuotaExceeded("Seating.oneShotSync")
+                }
+            }
+    }
+
+    fun syncActivePlanFromFirestore(context: Context, classId: String, onLoaded: (SeatingPlanState) -> Unit) {
+        syncActivePlanFromFirestoreIfStale(
+            context = context,
+            classId = classId,
+            force = true,
+            onLoaded = onLoaded
+        )
     }
 
     /**

@@ -10206,5 +10206,126 @@ class ExampleUnitTest {
     )
     assertTrue(afterRecovery.isEmpty())
   }
+
+  @Test
+  fun testFirestoreListenerHubCloseChannelIfIdleAndByPrefix() {
+    val hub = com.example.util.FirestoreListenerHub
+    hub.clearAll()
+    hub.onAppForegroundChanged(true)
+    try {
+      var closedHome = 0
+      var closedActive1 = 0
+      var closedActive2 = 0
+      var closedOther = 0
+
+      val homeReg = hub.subscribe<String>(
+        key = "daily_quizzes_home:cls1",
+        createUpstream = { emit ->
+          emit("home")
+          com.google.firebase.firestore.ListenerRegistration { closedHome++ }
+        },
+        onUpdate = {},
+        keepAliveMs = 15L * 60_000L
+      )
+      val active1Reg = hub.subscribe<String>(
+        key = "daily_quiz_submissions_active:cls1:q1",
+        createUpstream = { emit ->
+          emit("a1")
+          com.google.firebase.firestore.ListenerRegistration { closedActive1++ }
+        },
+        onUpdate = {},
+        keepAliveMs = 15L * 60_000L
+      )
+      val active2Reg = hub.subscribe<String>(
+        key = "daily_quiz_submissions_active:cls1:q2",
+        createUpstream = { emit ->
+          emit("a2")
+          com.google.firebase.firestore.ListenerRegistration { closedActive2++ }
+        },
+        onUpdate = {},
+        keepAliveMs = 15L * 60_000L
+      )
+      val otherReg = hub.subscribe<String>(
+        key = "stars:cls1",
+        createUpstream = { emit ->
+          emit("s")
+          com.google.firebase.firestore.ListenerRegistration { closedOther++ }
+        },
+        onUpdate = {},
+        keepAliveMs = 15L * 60_000L
+      )
+
+      // Active subscribers must never be evicted
+      assertFalse(hub.closeChannelIfIdle("daily_quizzes_home:cls1"))
+      assertEquals(0, closedHome)
+
+      // Once unsubscribed (sitting in keep-alive warm pool), closeChannelIfIdle closes immediately even in foreground
+      homeReg?.remove()
+      assertEquals(0, closedHome)
+      assertTrue(hub.closeChannelIfIdle("daily_quizzes_home:cls1"))
+      assertEquals(1, closedHome)
+      assertFalse(hub.closeChannelIfIdle("daily_quizzes_home:cls1"))
+
+      // Unsubscribe active1 and other; keep active2 subscribed
+      active1Reg?.remove()
+      otherReg?.remove()
+      val closedByPrefix = hub.closeIdleChannelsByPrefix("daily_quiz_submissions_active:cls1:")
+      assertEquals(1, closedByPrefix)
+      assertEquals(1, closedActive1)
+      assertEquals(0, closedActive2) // still has active subscriber
+      assertEquals(0, closedOther)   // different prefix
+
+      active2Reg?.remove()
+    } finally {
+      hub.clearAll()
+    }
+  }
+
+  @Test
+  fun testDailyQuizIncrementalSubmissionWatermark() {
+    val helper = com.example.util.DailyQuizPersistenceHelper
+    assertNull(helper.computeIncrementalSubmissionWatermarkMs(emptyList()))
+
+    val zeroSub = com.example.data.model.DailyQuizSubmission(
+      id = "q1_s1",
+      quizId = "q1",
+      classId = "cls1",
+      publishDateKey = "2026-12-14",
+      studentId = "s1",
+      studentName = "Ali",
+      studentNumber = "1",
+      completedAt = 0L
+    )
+    assertNull(helper.computeIncrementalSubmissionWatermarkMs(listOf(zeroSub)))
+
+    val older = zeroSub.copy(id = "q1_s2", studentId = "s2", completedAt = 1_000_000L)
+    val newer = zeroSub.copy(id = "q1_s3", studentId = "s3", completedAt = 1_500_000L)
+    assertEquals(
+      1_500_000L - helper.INCREMENTAL_WATERMARK_OVERLAP_MS,
+      helper.computeIncrementalSubmissionWatermarkMs(listOf(older, newer))
+    )
+
+    // Clamps to >= 1L when overlap exceeds timestamp
+    val tiny = zeroSub.copy(id = "q1_s4", studentId = "s4", completedAt = 2_000L)
+    assertEquals(1L, helper.computeIncrementalSubmissionWatermarkMs(listOf(tiny), overlapMs = 5_000L))
+  }
+
+  @Test
+  fun testStaticScheduleTtlSyncDecision() {
+    val helper = com.example.util.SchedulePersistenceHelper
+    val ttl = helper.STATIC_SYNC_TTL_MS
+    val base = 10_000_000L
+
+    // Never synced -> always sync
+    assertTrue(helper.shouldRunTtlSync(lastSyncAtMs = 0L, nowMs = base, ttlMs = ttl))
+    // Within TTL -> skip sync
+    assertFalse(helper.shouldRunTtlSync(lastSyncAtMs = base, nowMs = base + ttl - 1L, ttlMs = ttl))
+    // Exactly at or past TTL -> sync
+    assertTrue(helper.shouldRunTtlSync(lastSyncAtMs = base, nowMs = base + ttl, ttlMs = ttl))
+    assertTrue(helper.shouldRunTtlSync(lastSyncAtMs = base, nowMs = base + ttl + 5_000L, ttlMs = ttl))
+    // Backward clock skew -> sync safely
+    assertTrue(helper.shouldRunTtlSync(lastSyncAtMs = base, nowMs = base - 1_000L, ttlMs = ttl))
+  }
 }
+
 

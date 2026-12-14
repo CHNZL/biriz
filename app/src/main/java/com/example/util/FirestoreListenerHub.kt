@@ -443,6 +443,55 @@ object FirestoreListenerHub {
     }
 
     /**
+     * Belirli bir kanala artık aktif abone kalmadıysa (ör. dar `_home` kanalı yerine
+     * tam koleksiyon kanalı açıldığında) ön planda bile beklemeden üst akışı hemen kapatır.
+     */
+    fun closeChannelIfIdle(key: String): Boolean {
+        if (key.isBlank()) return false
+        val toClose: ListenerRegistration? = synchronized(lock) {
+            val channel = channels[key] ?: return false
+            if (channel.subscribers.isNotEmpty() || channel.isCreatingUpstream) {
+                return false
+            }
+            channel.pendingClose?.cancel(false)
+            channel.pendingClose = null
+            channels.remove(key)
+            channel.upstream.also { channel.upstream = null }
+        }
+        if (toClose != null) {
+            try {
+                toClose.remove()
+            } catch (_: Exception) {
+            }
+        }
+        return true
+    }
+
+    fun closeIdleChannelsByPrefix(prefix: String): Int {
+        if (prefix.isBlank()) return 0
+        val toClose = mutableListOf<ListenerRegistration>()
+        synchronized(lock) {
+            val idleKeys = channels.entries
+                .filter { (k, ch) -> k.startsWith(prefix) && ch.subscribers.isEmpty() && !ch.isCreatingUpstream }
+                .map { it.key }
+            idleKeys.forEach { k ->
+                val ch = channels.remove(k)
+                ch?.pendingClose?.cancel(false)
+                ch?.pendingClose = null
+                ch?.upstream?.let { toClose.add(it) }
+                ch?.upstream = null
+            }
+        }
+        toClose.forEach {
+            try {
+                it.remove()
+            } catch (_: Exception) {
+            }
+        }
+        return toClose.size
+    }
+
+    /**
      * Uygulama arka planda bekleme süresini doldurup uyku moduna geçtiğinde abonesi kalmamış
      * tüm sıcak kanalları ek gecikme olmadan anında kapatır.
      */

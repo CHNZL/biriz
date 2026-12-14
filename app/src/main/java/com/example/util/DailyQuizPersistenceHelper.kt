@@ -56,6 +56,7 @@ object DailyQuizPersistenceHelper {
     private const val PREFS_NAME = "biriz_daily_quiz_prefs"
     private const val KEY_QUIZZES_PREFIX = "dq_quizzes_"
     private const val KEY_SUBMISSIONS_PREFIX = "dq_submissions_"
+    private const val KEY_SUB_FULL_SYNC_DONE_PREFIX = "dq_sub_full_sync_done_"
     private const val KEY_DRAFT_PREFIX = "dq_draft_"
 
     private const val COLL_QUIZZES = "daily_quizzes"
@@ -63,6 +64,8 @@ object DailyQuizPersistenceHelper {
     private const val COLL_MEDIA = "daily_quiz_media"
 
     private const val MIN_CLOUD_REFRESH_COOLDOWN_MS = 60_000L
+    const val PARENT_SUBMISSIONS_TTL_MS = 5L * 60_000L
+    const val INCREMENTAL_WATERMARK_OVERLAP_MS = 5_000L
     private const val GRPC_FALLBACK_WAIT_MS = 30_000L
     private const val MISSING_MEDIA_CACHE_MS = 2 * 60_000L
     private const val LIVE_QUIZZES_WINDOW_LIMIT = 30L
@@ -80,6 +83,33 @@ object DailyQuizPersistenceHelper {
     private val lastQuizCloudRefreshAtMs = ConcurrentHashMap<String, Long>()
     private val lastSubCloudRefreshAtMs = ConcurrentHashMap<String, Long>()
     private val lastQuizSpecificSubFetchAtMs = ConcurrentHashMap<String, Long>()
+
+    fun computeIncrementalSubmissionWatermarkMs(
+        cachedSubmissions: List<DailyQuizSubmission>,
+        overlapMs: Long = INCREMENTAL_WATERMARK_OVERLAP_MS
+    ): Long? {
+        val maxCompleted = cachedSubmissions.maxOfOrNull { it.completedAt } ?: 0L
+        if (maxCompleted <= 0L) return null
+        return (maxCompleted - overlapMs.coerceAtLeast(0L)).coerceAtLeast(1L)
+    }
+
+    private fun hasCompletedInitialSubmissionSync(context: Context, classId: String): Boolean {
+        if (classId.isBlank()) return false
+        return synchronized(prefsLock) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean("$KEY_SUB_FULL_SYNC_DONE_PREFIX$classId", false)
+        }
+    }
+
+    private fun markInitialSubmissionSyncDone(context: Context, classId: String) {
+        if (classId.isBlank()) return
+        synchronized(prefsLock) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean("$KEY_SUB_FULL_SYNC_DONE_PREFIX$classId", true)
+                .apply()
+        }
+    }
 
     private fun getFirestore(context: Context): FirebaseFirestore? {
         return try {
@@ -461,6 +491,9 @@ object DailyQuizPersistenceHelper {
         if (classId.isBlank() || classId == "default") return null
         val appCtx = context.applicationContext ?: context
         val db = getFirestore(appCtx) ?: return null
+
+        // Tam soru kanalı açılırken boştaki dar Ana Sayfa kanalını hemen kapat (çift dinleyici olmasın)
+        FirestoreListenerHub.closeChannelIfIdle("daily_quizzes_home:$classId")
 
         return FirestoreListenerHub.subscribe<List<DailyQuiz>>(
             key = "daily_quizzes:$classId",
@@ -885,6 +918,47 @@ object DailyQuizPersistenceHelper {
         if (!force && (now - lastAt) < MIN_CLOUD_REFRESH_COOLDOWN_MS) {
             return@withContext Result.success(loadSubmissions(appCtx, classId))
         }
+
+        val cachedLocal = loadSubmissions(appCtx, classId)
+        val incrementalWatermark = if (!force && hasCompletedInitialSubmissionSync(appCtx, classId)) {
+            computeIncrementalSubmissionWatermarkMs(cachedLocal)
+        } else {
+            null
+        }
+
+        // İlk tam eşitleme zaten yapılmışsa zorunlu yenileme dışında yalnızca yeni gelen delta çözümleri çek
+        if (incrementalWatermark != null) {
+            try {
+                val db = getFirestore(appCtx)
+                if (db != null) {
+                    val snap = withTimeoutOrNull(6000L) {
+                        db.collection("classrooms").document(classId)
+                            .collection(COLL_SUBMISSIONS)
+                            .whereGreaterThan("completedAt", incrementalWatermark)
+                            .orderBy("completedAt", Query.Direction.DESCENDING)
+                            .limit(LIVE_SUBMISSIONS_WINDOW_LIMIT)
+                            .get(Source.SERVER)
+                            .await()
+                    }
+                    if (snap != null) {
+                        val delta = snap.documents.mapNotNull { parseSubmissionDocument(it, classId) }
+                        val merged = mergeSubmissionsPreservingHistory(delta, loadSubmissions(appCtx, classId))
+                        if (delta.isNotEmpty()) {
+                            saveSubmissionsLocalOnly(appCtx, classId, merged)
+                        }
+                        lastSubCloudRefreshAtMs[classId] = System.currentTimeMillis()
+                        return@withContext Result.success(merged)
+                    }
+                }
+            } catch (e: Exception) {
+                if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                    FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "DailyQuiz.refreshSubmissionsDeltaSDK")
+                    return@withContext Result.failure(IllegalStateException(FirestoreQuotaGuard.QUOTA_USER_MESSAGE))
+                }
+                Log.w(TAG, "SDK incremental submissions fetch error: ${e.message}")
+            }
+        }
+
         val token = getQuickBearerToken()
 
         when (
@@ -902,11 +976,13 @@ object DailyQuizPersistenceHelper {
                 val parsed = restRes.data.mapNotNull { parseSubmissionRestDocument(it, classId) }
                 val merged = mergeSubmissionsPreservingHistory(parsed, loadSubmissions(appCtx, classId))
                 saveSubmissionsLocalOnly(appCtx, classId, merged)
+                markInitialSubmissionSyncDone(appCtx, classId)
                 lastSubCloudRefreshAtMs[classId] = System.currentTimeMillis()
                 return@withContext Result.success(merged)
             }
             is FirestoreAuthRestHelper.RestFetchResult.NotFound -> {
                 saveSubmissionsLocalOnly(appCtx, classId, emptyList())
+                markInitialSubmissionSyncDone(appCtx, classId)
                 lastSubCloudRefreshAtMs[classId] = System.currentTimeMillis()
                 return@withContext Result.success(emptyList())
             }
@@ -937,6 +1013,7 @@ object DailyQuizPersistenceHelper {
                 val list = snap.documents.mapNotNull { parseSubmissionDocument(it, classId) }
                 val merged = mergeSubmissionsPreservingHistory(list, loadSubmissions(appCtx, classId))
                 saveSubmissionsLocalOnly(appCtx, classId, merged)
+                markInitialSubmissionSyncDone(appCtx, classId)
                 lastSubCloudRefreshAtMs[classId] = System.currentTimeMillis()
                 return@withContext Result.success(merged)
             }
@@ -1019,10 +1096,24 @@ object DailyQuizPersistenceHelper {
         val appCtx = context.applicationContext ?: context
         val db = getFirestore(appCtx) ?: return null
 
+        // Tam çözüm kanalı açılırken boştaki dar Ana Sayfa çözüm kanallarını hemen kapat
+        FirestoreListenerHub.closeChannelIfIdle("daily_quiz_submissions_home:$classId")
+        FirestoreListenerHub.closeIdleChannelsByPrefix("daily_quiz_submissions_active:$classId:")
+
         return FirestoreListenerHub.subscribe<List<DailyQuizSubmission>>(
             key = "daily_quiz_submissions:$classId",
             keepAliveMs = FirestoreListenerHub.DEFAULT_SCREEN_KEEP_ALIVE_MS,
             createUpstream = { emit ->
+                val cachedAtStart = loadSubmissions(appCtx, classId)
+                val deltaWatermark = if (hasCompletedInitialSubmissionSync(appCtx, classId)) {
+                    computeIncrementalSubmissionWatermarkMs(cachedAtStart)
+                } else {
+                    null
+                }
+                if (cachedAtStart.isNotEmpty() && deltaWatermark != null) {
+                    emit(cachedAtStart)
+                }
+
                 val receivedServerSnapshot = AtomicBoolean(false)
                 val fallbackJob = syncScope.launch {
                     delay(GRPC_FALLBACK_WAIT_MS)
@@ -1036,10 +1127,22 @@ object DailyQuizPersistenceHelper {
                     }
                 }
 
-                val upstream = db.collection("classrooms").document(classId)
+                // İlk tam senkronizasyon tamamlandıysa her açılışta 90 belgeyi baştan taramak yerine
+                // yalnızca son bilinen çözüm zamanından sonra gelen yeni (delta) teslimleri canlı dinle!
+                val baseQuery = db.collection("classrooms").document(classId)
                     .collection(COLL_SUBMISSIONS)
-                    .orderBy("completedAt", Query.Direction.DESCENDING)
-                    .limit(LIVE_SUBMISSIONS_WINDOW_LIMIT)
+                val effectiveQuery = if (deltaWatermark != null) {
+                    baseQuery
+                        .whereGreaterThan("completedAt", deltaWatermark)
+                        .orderBy("completedAt", Query.Direction.DESCENDING)
+                        .limit(LIVE_SUBMISSIONS_WINDOW_LIMIT)
+                } else {
+                    baseQuery
+                        .orderBy("completedAt", Query.Direction.DESCENDING)
+                        .limit(LIVE_SUBMISSIONS_WINDOW_LIMIT)
+                }
+
+                val upstream = effectiveQuery
                     .addSnapshotListener { snapshot, error ->
                         if (error != null || snapshot == null) {
                             if (error != null) {
@@ -1065,6 +1168,9 @@ object DailyQuizPersistenceHelper {
                             receivedServerSnapshot.set(true)
                             fallbackJob.cancel()
                             lastSubCloudRefreshAtMs[classId] = System.currentTimeMillis()
+                            if (deltaWatermark == null) {
+                                markInitialSubmissionSyncDone(appCtx, classId)
+                            }
                         }
                         if (snapshot.metadata.isFromCache && snapshot.documents.isEmpty()) {
                             val cached = loadSubmissions(appCtx, classId)
@@ -1090,6 +1196,103 @@ object DailyQuizPersistenceHelper {
                 }
             },
             onUpdate = onUpdate
+        )
+    }
+
+    /**
+     * Öğretmen Ana Sayfa kartı ("Bugün X/Y Çözdü") için YALNIZCA bugünün aktif görev ID'lerini
+     * dinleyen hedefe odaklı canlı çözüm dinleyicisi:
+     * - Bugün aktif görev yoksa hiç Firestore dinleyicisi açmaz (0 okuma!).
+     * - Tam rapor kanalı (`daily_quiz_submissions:$classId`) zaten sıcaksa ek okuma yapmadan paylaşır.
+     * - Aksi halde 60-90 geçmiş teslimi taramak yerine yalnızca bugünün 1-2 görevindeki teslimleri okur.
+     */
+    fun observeSubmissionsForActiveQuizIds(
+        context: Context,
+        classId: String,
+        activeQuizIds: Collection<String>,
+        onUpdate: (List<DailyQuizSubmission>) -> Unit
+    ): ListenerRegistration? {
+        if (classId.isBlank() || classId == "default") return null
+        val cleanQuizIds = activeQuizIds.map { it.trim() }.filter { it.isNotBlank() }.distinct().sorted().take(10)
+        if (cleanQuizIds.isEmpty()) return null
+        if (FirestoreListenerHub.hasWarmCachedValue("daily_quiz_submissions:$classId")) {
+            return observeFirestoreSubmissions(context, classId, onUpdate)
+        }
+        val appCtx = context.applicationContext ?: context
+        val db = getFirestore(appCtx) ?: return null
+        val activeKey = "daily_quiz_submissions_active:$classId:${cleanQuizIds.joinToString(",")}"
+
+        return FirestoreListenerHub.subscribe<List<DailyQuizSubmission>>(
+            key = activeKey,
+            keepAliveMs = FirestoreListenerHub.DEFAULT_SCREEN_KEEP_ALIVE_MS,
+            createUpstream = { emit ->
+                val upstream = db.collection("classrooms").document(classId)
+                    .collection(COLL_SUBMISSIONS)
+                    .whereIn("quizId", cleanQuizIds)
+                    .addSnapshotListener { snapshot, error ->
+                        if (error != null || snapshot == null) {
+                            if (error != null) {
+                                if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
+                                    FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "DailyQuiz.observeActiveQuizSubmissions")
+                                }
+                                FirestoreListenerHub.reportUpstreamError(activeKey, error)
+                            }
+                            return@addSnapshotListener
+                        }
+                        if (snapshot.metadata.isFromCache && snapshot.documents.isEmpty()) {
+                            val cached = loadSubmissions(appCtx, classId)
+                            if (cached.isNotEmpty()) {
+                                return@addSnapshotListener
+                            }
+                        }
+                        try {
+                            val activeSubs = snapshot.documents.mapNotNull { parseSubmissionDocument(it, classId) }
+                            val merged = mergeSubmissionsPreservingHistory(activeSubs, loadSubmissions(appCtx, classId))
+                            if (!snapshot.metadata.isFromCache || activeSubs.isNotEmpty()) {
+                                saveSubmissionsLocalOnly(appCtx, classId, merged)
+                            }
+                            emit(merged)
+                        } catch (e: Exception) {
+                            Log.e(TAG, "Aktif günün sorusu çözümleri okunamadı: ${e.message}")
+                        }
+                    }
+                ListenerRegistration {
+                    upstream.remove()
+                }
+            },
+            onUpdate = onUpdate
+        )
+    }
+
+    /**
+     * Veli Günün Soruları sekmesi için kalıcı snapshot listener açmak yerine
+     * TTL önbellekli (varsayılan 5 dk) tek seferlik öğrenci bazlı çözüm çekimi.
+     * Veli soruyu aynı cihazda çözdüğünde yerel önbellek zaten anında güncellenir.
+     */
+    suspend fun fetchSubmissionsForStudentsIfStale(
+        context: Context,
+        classId: String,
+        studentIds: Collection<String>,
+        ttlMs: Long = PARENT_SUBMISSIONS_TTL_MS,
+        force: Boolean = false
+    ): Result<List<DailyQuizSubmission>> {
+        if (classId.isBlank() || classId == "default") {
+            return Result.success(loadSubmissions(context, classId))
+        }
+        val cleanIds = studentIds.map { it.trim() }.filter { it.isNotBlank() }.distinct().sorted()
+        val scopedSet = cleanIds.toSet()
+        val cacheKey = "$classId:${cleanIds.joinToString(",")}"
+        val now = System.currentTimeMillis()
+        val lastAt = lastSubCloudRefreshAtMs[cacheKey] ?: 0L
+        if (!force && lastAt > 0L && (now - lastAt) < ttlMs) {
+            val cached = loadSubmissions(context, classId)
+            return Result.success(if (scopedSet.isNotEmpty()) cached.filter { it.studentId in scopedSet } else cached)
+        }
+        return refreshSubmissionsForStudentsFromCloud(
+            context = context,
+            classId = classId,
+            studentIds = cleanIds,
+            force = true
         )
     }
 

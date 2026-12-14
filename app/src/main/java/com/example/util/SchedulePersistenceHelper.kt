@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Esnek Ders Programı Ayarları ve Haftalık Ders Listesi için
@@ -32,7 +33,19 @@ object SchedulePersistenceHelper {
     private const val KEY_CONFIG_PREFIX = "config_"
     private const val KEY_LESSONS_PREFIX = "lessons_"
     private const val KEY_ACTIVE_DAY_PREFIX = "active_day_"
+    const val STATIC_SYNC_TTL_MS = 30L * 60_000L
     private val syncScope = CoroutineScope(Dispatchers.IO)
+    private val lastOneShotSyncAtMs = ConcurrentHashMap<String, Long>()
+
+    fun shouldRunTtlSync(
+        lastSyncAtMs: Long,
+        nowMs: Long = System.currentTimeMillis(),
+        ttlMs: Long = STATIC_SYNC_TTL_MS
+    ): Boolean {
+        if (lastSyncAtMs <= 0L) return true
+        if (nowMs < lastSyncAtMs) return true
+        return (nowMs - lastSyncAtMs) >= ttlMs.coerceAtLeast(0L)
+    }
 
     private fun getFirestore(context: Context): FirebaseFirestore? {
         return try {
@@ -390,9 +403,88 @@ object SchedulePersistenceHelper {
                 }
             },
             onUpdate = { (cfg, lessons, updatedAtMs) ->
+                lastOneShotSyncAtMs[classId] = System.currentTimeMillis()
                 onUpdatedAtMillis(updatedAtMs)
                 onUpdate(cfg, lessons)
             }
         )
+    }
+
+    /**
+     * Ders programı nadiren değiştiğinden (haftada/dönemde birkaç kez) kalıcı snapshot listener
+     * açmak yerine 30 dakikalık TTL önbellekli tek seferlik `.get()` ile eşitler.
+     */
+    fun syncScheduleFromFirestoreIfStale(
+        context: Context,
+        classId: String,
+        ttlMs: Long = STATIC_SYNC_TTL_MS,
+        force: Boolean = false,
+        onUpdatedAtMillis: (Long) -> Unit = {},
+        onLoaded: (ScheduleConfig?, List<ScheduleLesson>?) -> Unit
+    ) {
+        if (classId.isBlank() || classId == "default") return
+        val now = System.currentTimeMillis()
+        val lastAt = lastOneShotSyncAtMs[classId] ?: 0L
+        if (!force && !shouldRunTtlSync(lastAt, now, ttlMs)) return
+        if (FirestoreQuotaGuard.isForegroundCoolingDown()) return
+        val appCtx = context.applicationContext ?: context
+        val db = getFirestore(appCtx) ?: return
+
+        db.collection("classrooms").document(classId).collection("schedule").document("current")
+            .get()
+            .addOnSuccessListener { snapshot ->
+                lastOneShotSyncAtMs[classId] = System.currentTimeMillis()
+                if (snapshot == null || !snapshot.exists()) return@addOnSuccessListener
+                try {
+                    val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    var parsedConfig: ScheduleConfig? = null
+                    val configJsonStr = snapshot.getString("configJson")
+                    if (!configJsonStr.isNullOrBlank()) {
+                        parsedConfig = decodeScheduleConfigFromJson(JSONObject(configJsonStr))
+                        prefs.edit()
+                            .putString(KEY_CONFIG_PREFIX + classId, configJsonStr)
+                            .putString(KEY_CONFIG_PREFIX + "default", configJsonStr)
+                            .apply()
+                    }
+                    var parsedLessons: List<ScheduleLesson>? = null
+                    val lessonsJsonStr = snapshot.getString("lessonsJson")
+                    if (!lessonsJsonStr.isNullOrBlank()) {
+                        val array = JSONArray(lessonsJsonStr)
+                        val list = mutableListOf<ScheduleLesson>()
+                        for (i in 0 until array.length()) {
+                            val obj = array.getJSONObject(i)
+                            list.add(
+                                ScheduleLesson(
+                                    dayOfWeek = obj.getString("dayOfWeek"),
+                                    lessonIndex = obj.getInt("lessonIndex"),
+                                    subjectName = obj.getString("subjectName"),
+                                    topicOrNotes = obj.optString("topicOrNotes", ""),
+                                    teacherName = obj.optString("teacherName", ""),
+                                    colorTheme = obj.optString("colorTheme", "NAVY")
+                                )
+                            )
+                        }
+                        if (list.isNotEmpty()) {
+                            parsedLessons = list
+                            prefs.edit()
+                                .putString(KEY_LESSONS_PREFIX + classId, lessonsJsonStr)
+                                .putString(KEY_LESSONS_PREFIX + "default", lessonsJsonStr)
+                                .apply()
+                        }
+                    }
+                    val updatedAtMs = snapshot.getTimestamp("updatedAt")?.toDate()?.time ?: 0L
+                    if (updatedAtMs > 0L) onUpdatedAtMillis(updatedAtMs)
+                    if (parsedConfig != null || parsedLessons != null) {
+                        onLoaded(parsedConfig, parsedLessons)
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to parse one-shot schedule snapshot", e)
+                }
+            }
+            .addOnFailureListener { error ->
+                if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
+                    FirestoreQuotaGuard.recordQuotaExceeded("Schedule.oneShotSync")
+                }
+            }
     }
 }

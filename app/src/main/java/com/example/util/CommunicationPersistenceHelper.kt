@@ -54,7 +54,11 @@ object CommunicationPersistenceHelper {
         java.util.Collections.synchronizedSet(mutableSetOf())
     private val notificationReadSyncDebounceJobs = ConcurrentHashMap<String, Job>()
     private val lastSyncedNotificationReadState = ConcurrentHashMap<String, NotificationReadSyncState>()
+    private val lastChatClearFetchAtMs = ConcurrentHashMap<String, Long>()
+    private val lastNotifReadStateFetchAtMs = ConcurrentHashMap<String, Long>()
     private const val NOTIFICATION_READ_SYNC_DEBOUNCE_MS = 2_500L
+    const val CHAT_CLEAR_SYNC_TTL_MS = 15L * 60_000L
+    const val NOTIF_READ_SYNC_TTL_MS = 5L * 60_000L
     private const val LIVE_CHAT_WINDOW_LIMIT = 120L
     const val LIVE_PARENT_CHAT_WINDOW_LIMIT = 40L
     const val LIVE_ANNOUNCEMENTS_WINDOW_LIMIT = 5L
@@ -1824,6 +1828,56 @@ object CommunicationPersistenceHelper {
         }
     }
 
+    /**
+     * Sohbet temizleme zaman damgalarını kalıcı snapshot listener açmadan tek seferlik
+     * TTL önbellekli `.get()` ile eşitler (aynı cihazdaki temizlemeler zaten anında yerelde saklanır).
+     */
+    suspend fun fetchChatClearTimestampsFromFirestoreIfStale(
+        context: Context,
+        classId: String,
+        viewerDocKey: String,
+        ttlMs: Long = CHAT_CLEAR_SYNC_TTL_MS,
+        force: Boolean = false
+    ): Map<String, Long> {
+        val appCtx = context.applicationContext ?: context
+        val local = loadChatClearTimestamps(appCtx, classId, viewerDocKey)
+        if (classId.isBlank() || classId == "default") return local
+        val cacheKey = "$classId|$viewerDocKey"
+        val now = System.currentTimeMillis()
+        val lastAt = lastChatClearFetchAtMs[cacheKey] ?: 0L
+        if (!force && lastAt > 0L && (now - lastAt) < ttlMs) return local
+        if (FirestoreQuotaGuard.isForegroundCoolingDown()) return local
+        val db = getFirestore(appCtx) ?: return local
+        return try {
+            val snapshot = db.collection("classrooms").document(classId)
+                .collection("chat_clear_state").document(viewerDocKey)
+                .get()
+                .await()
+            lastChatClearFetchAtMs[cacheKey] = System.currentTimeMillis()
+            if (snapshot == null || !snapshot.exists()) return local
+            @Suppress("UNCHECKED_CAST")
+            val remoteRaw = snapshot.get("clearedBeforeByKey") as? Map<*, *> ?: emptyMap<Any?, Any?>()
+            val merged = local.toMutableMap()
+            remoteRaw.forEach { (k, v) ->
+                val keyStr = k?.toString()
+                val ts = (v as? Number)?.toLong()
+                if (!keyStr.isNullOrBlank() && ts != null) {
+                    merged[keyStr] = maxOf(merged[keyStr] ?: 0L, ts)
+                }
+            }
+            saveChatClearTimestampsLocal(appCtx, classId, viewerDocKey, merged)
+            merged
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "chat_clear_state:$cacheKey")
+            } else {
+                Log.w(TAG, "Failed one-shot fetching chat clear state", e)
+            }
+            local
+        }
+    }
+
     fun observeFirestoreChatClearTimestamps(
         context: Context,
         classId: String,
@@ -2081,6 +2135,39 @@ object CommunicationPersistenceHelper {
             Log.w(TAG, "Failed fetching notification read sync state from Firestore", e)
             false to local
         }
+    }
+
+    /**
+     * Bildirim okundu eşitleme durumunu kalıcı snapshot listener açmadan tek seferlik
+     * TTL önbellekli `.get()` ile eşitler (aynı cihazdaki okundu işaretlemelerinde yankı okuması üretmez).
+     */
+    suspend fun fetchNotificationReadSyncStateIfStale(
+        context: Context,
+        classId: String,
+        viewerDocKey: String,
+        ttlMs: Long = NOTIF_READ_SYNC_TTL_MS,
+        force: Boolean = false
+    ): Triple<Boolean, Boolean, NotificationReadSyncState> {
+        val safeViewer = viewerDocKey.ifBlank { "default" }
+        val appCtx = context.applicationContext ?: context
+        val local = loadNotificationReadSyncState(appCtx, classId, safeViewer)
+        if (classId.isBlank() || classId == "default") {
+            return Triple(false, false, local)
+        }
+        val cacheKey = "$classId|$safeViewer"
+        val now = System.currentTimeMillis()
+        val lastAt = lastNotifReadStateFetchAtMs[cacheKey] ?: 0L
+        if (!force && lastAt > 0L && (now - lastAt) < ttlMs) {
+            val cachedRemoteExists = lastSyncedNotificationReadState.containsKey(cacheKey)
+            return Triple(false, cachedRemoteExists, local)
+        }
+        if (FirestoreQuotaGuard.isForegroundCoolingDown()) {
+            return Triple(false, lastSyncedNotificationReadState.containsKey(cacheKey), local)
+        }
+        val db = getFirestore(appCtx) ?: return Triple(false, false, local)
+        val (existsInCloud, merged) = fetchNotificationReadSyncStateFromFirestore(db, appCtx, classId, safeViewer)
+        lastNotifReadStateFetchAtMs[cacheKey] = System.currentTimeMillis()
+        return Triple(true, existsInCloud, merged)
     }
 
     fun observeFirestoreNotificationReadSyncState(

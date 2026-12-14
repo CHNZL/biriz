@@ -24,6 +24,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Turnuva ve Maç Kalıcı Veri Yöneticisi (Persistence & Firestore Sync)
@@ -36,7 +37,9 @@ object TournamentPersistenceHelper {
     private const val PREFS_NAME = "biriz_tournaments_prefs"
     private const val KEY_TOURNAMENTS_PREFIX = "tournaments_"
     private const val KEY_MATCHES_PREFIX = "matches_"
+    const val HOME_SYNC_TTL_MS = 15L * 60_000L
     private val syncScope = CoroutineScope(Dispatchers.IO)
+    private val lastOneShotSyncAtMs = ConcurrentHashMap<String, Long>()
 
     private fun getFirestore(context: Context): FirebaseFirestore? {
         return try {
@@ -936,6 +939,64 @@ object TournamentPersistenceHelper {
                 Log.e(TAG, "Failed uploading matches to Firestore", e)
             }
         }
+    }
+
+    /**
+     * Öğretmen Ana Sayfa özet kartı için kalıcı koleksiyon dinleyicisi açmak yerine
+     * 15 dk TTL önbellekli tek seferlik turnuva sorgusu çalıştırır.
+     */
+    fun syncTournamentsFromFirestoreIfStale(
+        context: Context,
+        classId: String,
+        ttlMs: Long = HOME_SYNC_TTL_MS,
+        force: Boolean = false,
+        onLoaded: (List<Tournament>) -> Unit
+    ) {
+        if (classId.isBlank() || classId == "default") return
+        val appCtx = context.applicationContext ?: context
+        if (FirestoreListenerHub.hasWarmCachedValue("tournaments:$classId")) {
+            onLoaded(loadTournaments(appCtx, classId))
+            return
+        }
+        val now = System.currentTimeMillis()
+        val lastAt = lastOneShotSyncAtMs[classId] ?: 0L
+        if (!force && lastAt > 0L && (now - lastAt) < ttlMs) return
+        if (FirestoreQuotaGuard.isForegroundCoolingDown()) return
+        val db = getFirestore(appCtx) ?: return
+
+        db.collection("classrooms").document(classId).collection("tournaments")
+            .orderBy("updatedAt", com.google.firebase.firestore.Query.Direction.DESCENDING)
+            .limit(15L)
+            .get()
+            .addOnSuccessListener { snapshot ->
+                lastOneShotSyncAtMs[classId] = System.currentTimeMillis()
+                if (snapshot == null) return@addOnSuccessListener
+                try {
+                    val list = mutableListOf<Tournament>()
+                    for (doc in snapshot.documents) {
+                        val jsonStr = doc.getString("json")
+                        if (!jsonStr.isNullOrBlank()) {
+                            try {
+                                val t = deserializeTournament(JSONObject(jsonStr), classId)
+                                if (t.id.isNotBlank() && t.name.isNotBlank() && t.participants.isNotEmpty()) {
+                                    list.add(t)
+                                }
+                            } catch (_: Exception) {
+                            }
+                        }
+                    }
+                    val sorted = list.distinctBy { it.id }.sortedByDescending { it.createdAt }
+                    saveTournamentsToLocalPrefsOnly(appCtx, classId, sorted)
+                    onLoaded(sorted)
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed parsing one-shot tournaments", e)
+                }
+            }
+            .addOnFailureListener { error ->
+                if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
+                    FirestoreQuotaGuard.recordQuotaExceeded("tournaments_home:$classId")
+                }
+            }
     }
 
     fun observeFirestoreTournaments(
