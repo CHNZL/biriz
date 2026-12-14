@@ -48,37 +48,125 @@ object SilenceBarometerEngine {
 
     enum class SensitivityPreset(
         val label: String,
-        val calmThreshold: Int
+        val calmThreshold: Int,
+        val description: String
     ) {
-        STRICT("Hassas", 36),
-        NORMAL("Normal", 48),
-        RELAXED("Esnek", 60)
+        STRICT("Hassas", 36, "Sınav ve tam sessizlik (≤ 49 dB)"),
+        NORMAL("Normal", 48, "Bireysel çalışma (≤ 55 dB)"),
+        LECTURE("Ders Anlatımı", 64, "Öğretmen anlatımına uyumlu (≤ 63 dB)"),
+        RELAXED("Esnek", 76, "Grup etkinliği (≤ 70 dB)")
+    }
+
+    const val MIN_OFFSET_DB = -25
+    const val MAX_OFFSET_DB = 15
+    const val MIN_CALM_THRESHOLD = 25
+    const val MAX_CALM_THRESHOLD = 86
+    const val TEACHER_VOICE_TARGET_DB = 54.0
+
+    data class TeacherVoiceCalibrationResult(
+        val offsetDb: Int,
+        val recommendedThresholdPercent: Int,
+        val measuredRawDb: Int,
+        val calibratedVoiceDb: Int
+    )
+
+    /**
+     * 16-bit PCM RMS değerinden kalibre edilmemiş ham dB üretir.
+     * Geniş aralık (10..115 dB) korunur ki negatif dB kalibrasyonlarında dinamik aralık kaybolmasın.
+     */
+    fun computeRawDb(rms: Double): Double {
+        val safeRms = rms.coerceAtLeast(1.0)
+        // Normal konuşma ~ 1500-4500 RMS, sakin sınıf ~ 120-500 RMS, yüksek ses ~ 7000+ RMS
+        return (20.0 * log10(safeRms / 32768.0) + 96.0).coerceIn(10.0, 115.0)
+    }
+
+    /**
+     * Ham dB üzerine öğretmenin mikrofon/ortam kalibrasyon ofsetini uygular ve
+     * 0..100 arası okunaklı barometre yüzdesi ile son dB değerini üretir.
+     */
+    fun applyDbCalibration(rawDb: Double, calibrationOffsetDb: Int = 0): Pair<Int, Int> {
+        val offset = calibrationOffsetDb.coerceIn(MIN_OFFSET_DB, MAX_OFFSET_DB)
+        val db = (rawDb + offset).coerceIn(20.0, 95.0)
+        // 30 dB -> 0%, 82 dB -> 100%
+        val pct = (((db - 30.0) / 52.0) * 100.0).roundToInt().coerceIn(0, 100)
+        return pct to db.roundToInt()
     }
 
     /**
      * 16-bit PCM RMS değerinden 0..100 arası okunaklı ses düzeyi ve yaklaşık dB üretir.
      * Saf Kotlin — JVM birim testleriyle doğrudan doğrulanabilir.
      */
-    fun computeLevelAndDb(rms: Double): Pair<Int, Int> {
-        val safeRms = rms.coerceAtLeast(1.0)
-        // Normal konuşma ~ 1500-4500 RMS, sakin sınıf ~ 120-500 RMS, gürültülü sınıf ~ 7000+ RMS
-        val db = (20.0 * log10(safeRms / 32768.0) + 96.0).coerceIn(20.0, 95.0)
-        // 30 dB -> 0%, 82 dB -> 100%
-        val pct = (((db - 30.0) / 52.0) * 100.0).roundToInt().coerceIn(0, 100)
-        return pct to db.roundToInt()
+    fun computeLevelAndDb(rms: Double, calibrationOffsetDb: Int = 0): Pair<Int, Int> {
+        return applyDbCalibration(computeRawDb(rms), calibrationOffsetDb)
+    }
+
+    fun thresholdPercentToDb(thresholdPercent: Int): Int {
+        val clamped = thresholdPercent.coerceIn(MIN_CALM_THRESHOLD, MAX_CALM_THRESHOLD)
+        return (30.0 + (clamped / 100.0) * 52.0).roundToInt()
+    }
+
+    fun whisperCeilingPercent(calmThreshold: Int): Int {
+        val threshold = calmThreshold.coerceIn(MIN_CALM_THRESHOLD, MAX_CALM_THRESHOLD)
+        return (threshold + 16).coerceAtMost(96)
     }
 
     fun classifyZone(levelPercent: Int, calmThreshold: Int): SilenceZone {
-        val threshold = calmThreshold.coerceIn(20, 80)
+        val threshold = calmThreshold.coerceIn(MIN_CALM_THRESHOLD, MAX_CALM_THRESHOLD)
         return when {
             levelPercent <= threshold -> SilenceZone.CALM
-            levelPercent <= (threshold + 20).coerceAtMost(92) -> SilenceZone.WHISPER
+            levelPercent <= whisperCeilingPercent(threshold) -> SilenceZone.WHISPER
             else -> SilenceZone.LOUD
         }
     }
 
-    fun smoothLevel(previous: Float, current: Int, alpha: Float = 0.32f): Float {
+    fun smoothLevel(previous: Float, current: Int, alpha: Float = 0.26f): Float {
         return (previous * (1f - alpha)) + (current.toFloat() * alpha)
+    }
+
+    /**
+     * Akustik asimetrik yumuşatma (SPL Fast/Slow dengesi):
+     * Ani tekil tıkırtılarda ibrenin sıçramasını ve düşüşlerde titreşimi azaltır.
+     */
+    fun smoothDb(previousDb: Float, currentDb: Double): Float {
+        val alpha = if (currentDb >= previousDb) 0.28f else 0.20f
+        return (previousDb * (1f - alpha)) + (currentDb.toFloat() * alpha)
+    }
+
+    /**
+     * Öğretmen kendi ders anlatım sesiyle 3 saniye konuştuğunda toplanan ham dB örneklerinden
+     * 70. yüzdelik değeri bularak mikrofon ofsetini ve önerilen sakinlik eşiğini hesaplar.
+     */
+    fun calibrateFromTeacherVoiceSamples(
+        rawDbSamples: List<Double>,
+        currentThresholdPercent: Int
+    ): TeacherVoiceCalibrationResult {
+        val valid = rawDbSamples.filter { it.isFinite() && it >= 15.0 }.sorted()
+        if (valid.isEmpty()) {
+            val fallbackThreshold = maxOf(currentThresholdPercent, SensitivityPreset.LECTURE.calmThreshold)
+                .coerceIn(MIN_CALM_THRESHOLD, MAX_CALM_THRESHOLD)
+            return TeacherVoiceCalibrationResult(
+                offsetDb = 0,
+                recommendedThresholdPercent = fallbackThreshold,
+                measuredRawDb = 54,
+                calibratedVoiceDb = 54
+            )
+        }
+        val p70Idx = ((valid.size - 1) * 70) / 100
+        val p70RawDb = valid[p70Idx]
+        val offsetDb = (TEACHER_VOICE_TARGET_DB - p70RawDb).roundToInt()
+            .coerceIn(MIN_OFFSET_DB, MAX_OFFSET_DB)
+        val (voicePct, voiceDb) = applyDbCalibration(p70RawDb, offsetDb)
+        val recommendedThreshold = maxOf(
+            SensitivityPreset.LECTURE.calmThreshold,
+            voicePct + 14
+        ).coerceIn(55, MAX_CALM_THRESHOLD)
+
+        return TeacherVoiceCalibrationResult(
+            offsetDb = offsetDb,
+            recommendedThresholdPercent = recommendedThreshold,
+            measuredRawDb = p70RawDb.roundToInt(),
+            calibratedVoiceDb = voiceDb
+        )
     }
 
     /**
@@ -139,12 +227,13 @@ object SilenceBarometerEngine {
         @SuppressLint("MissingPermission")
         fun start(
             onReading: (levelPercent: Int, decibels: Int) -> Unit,
-            onError: (String) -> Unit
+            onError: (String) -> Unit,
+            onRawSample: ((rawDb: Double, smoothedRawDb: Double) -> Unit)? = null
         ) {
             stop()
             job = scope.launch(Dispatchers.IO) {
                 val buffer = ShortArray(1024)
-                var smoothed = 18f
+                var smoothedRawDb = 40f
                 var retryCount = 0
 
                 while (isActive) {
@@ -190,9 +279,11 @@ object SilenceBarometerEngine {
                                     sumSq += s * s
                                 }
                                 val rms = sqrt(sumSq / read.toDouble())
-                                val (rawPct, db) = computeLevelAndDb(rms)
-                                smoothed = smoothLevel(smoothed, rawPct)
-                                onReading(smoothed.roundToInt().coerceIn(0, 100), db)
+                                val rawDb = computeRawDb(rms)
+                                smoothedRawDb = smoothDb(smoothedRawDb, rawDb)
+                                val (pct, db) = applyDbCalibration(smoothedRawDb.toDouble(), 0)
+                                onReading(pct, db)
+                                onRawSample?.invoke(rawDb, smoothedRawDb.toDouble())
                             } else {
                                 consecutiveBadReads++
                                 // Ekran kilidi geçişinde ses yönlendirmesi kısa süre kesilirse yeniden aç

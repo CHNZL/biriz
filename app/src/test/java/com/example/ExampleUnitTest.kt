@@ -9441,6 +9441,33 @@ class ExampleUnitTest {
   }
 
   @Test
+  fun testSilenceBarometerEngine_dbCalibrationAndTeacherVoice() {
+    // 1) Negatif dB kalibrasyon ofseti yüksek mikrofon girişini düşürmeli
+    val (uncalPct, uncalDb) = com.example.util.SilenceBarometerEngine.computeLevelAndDb(6000.0, 0)
+    val (calPct, calDb) = com.example.util.SilenceBarometerEngine.computeLevelAndDb(6000.0, -16)
+    assertTrue(calDb < uncalDb)
+    assertTrue(calPct < uncalPct)
+    assertEquals(uncalDb - 16, calDb)
+
+    // 2) Öğretmen ders sesi ~74 dB ölçülürse otomatik kalibrasyon -20 dB ofset önermeli
+    //    ve öğretmen sesi yeni eşikle CALM (yeşil) bölgede kalmalı
+    val voiceSamples = listOf(66.0, 70.0, 72.0, 73.0, 74.0, 75.0, 76.0)
+    val res = com.example.util.SilenceBarometerEngine.calibrateFromTeacherVoiceSamples(
+      rawDbSamples = voiceSamples,
+      currentThresholdPercent = 48
+    )
+    assertEquals(-20, res.offsetDb)
+    assertTrue(res.calibratedVoiceDb in 52..56)
+    assertTrue(res.recommendedThresholdPercent >= com.example.util.SilenceBarometerEngine.SensitivityPreset.LECTURE.calmThreshold)
+
+    val (postVoicePct, _) = com.example.util.SilenceBarometerEngine.applyDbCalibration(74.0, res.offsetDb)
+    assertEquals(
+      com.example.util.SilenceBarometerEngine.SilenceZone.CALM,
+      com.example.util.SilenceBarometerEngine.classifyZone(postVoicePct, res.recommendedThresholdPercent)
+    )
+  }
+
+  @Test
   fun testOverdueBookReminderHelper_detects14PlusDaysAndBuildsPoliteText() {
     val now = 1_750_000_000_000L
     val dayMs = 86_400_000L

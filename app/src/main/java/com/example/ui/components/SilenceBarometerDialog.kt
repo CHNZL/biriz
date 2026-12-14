@@ -5,13 +5,17 @@ import android.content.pm.PackageManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -26,12 +30,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Minimize
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -41,6 +49,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -85,12 +95,16 @@ import com.example.ui.theme.BirizTextSecondary
 import com.example.ui.theme.BirizTurquoise
 import com.example.util.SilenceBarometerEngine
 import com.example.util.SilenceBarometerService
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
- * Sınıf Sessizlik Barometresi (Ön Plan Mikrofon Servisi + Akıllı Tahta canlı göstergesi).
+ * Sınıf Sessizlik Barometresi (Ön Plan Mikrofon Servisi + Öğretmen Ses Kalibrasyonu + Akıllı Tahta).
  * Ekran kilitlendiğinde dahi [SilenceBarometerService] üzerinden ses düzeyini,
  * sakin kalma sayacını ve Akıllı Tahta yayınını kesintisiz sürdürür.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SilenceBarometerDialog(
     classRoom: ClassRoom,
@@ -113,6 +127,10 @@ fun SilenceBarometerDialog(
 
     val isSmartBoardConnected = !connectedBoardSessionCode.isNullOrBlank()
 
+    LaunchedEffect(Unit) {
+        SilenceBarometerService.ensurePreferencesLoaded(context)
+    }
+
     LaunchedEffect(classRoom.id, connectedBoardSessionCode) {
         SilenceBarometerService.syncBoardContext(
             classId = classRoom.id,
@@ -125,14 +143,27 @@ fun SilenceBarometerDialog(
     val noiseLevel = serviceState.noiseLevel
     val decibels = serviceState.decibels
     val meterError = serviceState.meterError
-    val sensitivity = serviceState.sensitivity
+    val calmThresholdPercent = serviceState.calmThresholdPercent
+    val calmThresholdDb = serviceState.calmThresholdDb
+    val calibrationOffsetDb = serviceState.calibrationOffsetDb
+    val activePreset = serviceState.activePreset
+    val isCalibratingVoice = serviceState.isCalibratingVoice
+    val calibrationProgress = serviceState.calibrationProgress
+    val lastCalibrationNote = serviceState.lastCalibrationNote
     val targetMinutes = serviceState.targetMinutes
     val calmSeconds = serviceState.calmSeconds
     val starAwardedThisSession = serviceState.starAwardedThisSession
     val castToBoard = serviceState.castToBoard && isSmartBoardConnected
 
-    val currentZone = remember(noiseLevel, sensitivity) {
-        SilenceBarometerEngine.classifyZone(noiseLevel, sensitivity.calmThreshold)
+    var showFineTunePanel by remember {
+        mutableStateOf(calibrationOffsetDb != 0 || activePreset == null)
+    }
+
+    val currentZone = remember(noiseLevel, calmThresholdPercent) {
+        SilenceBarometerEngine.classifyZone(noiseLevel, calmThresholdPercent)
+    }
+    val whisperCeilingPercent = remember(calmThresholdPercent) {
+        SilenceBarometerEngine.whisperCeilingPercent(calmThresholdPercent)
     }
     val targetSeconds = (targetMinutes * 60).coerceAtLeast(60)
     val calmProgress = (calmSeconds.toFloat() / targetSeconds.toFloat()).coerceIn(0f, 1f)
@@ -161,10 +192,11 @@ fun SilenceBarometerDialog(
     val secondaryText = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
     val innerBg = if (isDarkTheme) Color(0xFF0F172A) else Color(0xFFF8FAFC)
 
-    val zoneColor = when (currentZone) {
-        SilenceBarometerEngine.SilenceZone.CALM -> BirizSuccess
-        SilenceBarometerEngine.SilenceZone.WHISPER -> BirizAmber
-        SilenceBarometerEngine.SilenceZone.LOUD -> BirizError
+    val zoneColor = when {
+        isCalibratingVoice -> BirizTurquoise
+        currentZone == SilenceBarometerEngine.SilenceZone.CALM -> BirizSuccess
+        currentZone == SilenceBarometerEngine.SilenceZone.WHISPER -> BirizAmber
+        else -> BirizError
     }
     val animatedLevel by animateFloatAsState(
         targetValue = (noiseLevel / 100f).coerceIn(0f, 1f),
@@ -219,7 +251,7 @@ fun SilenceBarometerDialog(
                         modifier = Modifier.size(40.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Text(currentZone.emoji, fontSize = 20.sp)
+                            Text(if (isCalibratingVoice) "🎙️" else currentZone.emoji, fontSize = 20.sp)
                         }
                     }
                     Spacer(modifier = Modifier.width(10.dp))
@@ -301,7 +333,7 @@ fun SilenceBarometerDialog(
                                 colors = ButtonDefaults.buttonColors(containerColor = BirizTurquoise),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(46.dp)
+                                    .height(48.dp)
                                     .testTag("barometer_request_mic_permission")
                             ) {
                                 Text("Mikrofon İznini Onayla ve Başlat", fontWeight = FontWeight.Bold, color = Color.White)
@@ -327,14 +359,18 @@ fun SilenceBarometerDialog(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(145.dp)
+                                    .height(152.dp)
                             ) {
-                                Canvas(modifier = Modifier.size(210.dp, 130.dp)) {
+                                Canvas(modifier = Modifier.size(216.dp, 134.dp)) {
                                     val strokeWidth = 18.dp.toPx()
-                                    val arcSize = Size(size.width - strokeWidth, (size.width - strokeWidth))
+                                    val arcDiameter = size.width - strokeWidth
+                                    val arcSize = Size(arcDiameter, arcDiameter)
                                     val topLeft = Offset(strokeWidth / 2f, strokeWidth / 2f)
+                                    val center = Offset(size.width / 2f, size.width / 2f)
+                                    val radius = arcDiameter / 2f
+
                                     drawArc(
-                                        color = borderCol.copy(alpha = 0.45f),
+                                        color = borderCol.copy(alpha = 0.42f),
                                         startAngle = 180f,
                                         sweepAngle = 180f,
                                         useCenter = false,
@@ -351,31 +387,120 @@ fun SilenceBarometerDialog(
                                         size = arcSize,
                                         style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
                                     )
+
+                                    // Sakinlik sınırı ve fısıltı sınırı referans çizgileri
+                                    val markers = listOf(
+                                        calmThresholdPercent to BirizSuccess,
+                                        whisperCeilingPercent to BirizAmber
+                                    )
+                                    markers.forEach { (pct, tickColor) ->
+                                        val angleRad = Math.toRadians(180.0 + (pct.coerceIn(5, 95) / 100.0) * 180.0)
+                                        val cosA = cos(angleRad).toFloat()
+                                        val sinA = sin(angleRad).toFloat()
+                                        val rInner = radius - strokeWidth * 0.62f
+                                        val rOuter = radius + strokeWidth * 0.62f
+                                        drawLine(
+                                            color = tickColor,
+                                            start = Offset(center.x + rInner * cosA, center.y + rInner * sinA),
+                                            end = Offset(center.x + rOuter * cosA, center.y + rOuter * sinA),
+                                            strokeWidth = 3.dp.toPx(),
+                                            cap = StrokeCap.Round
+                                        )
+                                    }
                                 }
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     modifier = Modifier.padding(top = 34.dp)
                                 ) {
                                     Text(
-                                        text = if (isListening) currentZone.emoji else "⏸️",
+                                        text = when {
+                                            isCalibratingVoice -> "🎙️"
+                                            isListening -> currentZone.emoji
+                                            else -> "⏸️"
+                                        },
                                         fontSize = 30.sp
                                     )
                                     Text(
-                                        text = if (isListening) currentZone.label else "Duraklatıldı",
+                                        text = when {
+                                            isCalibratingVoice -> "Sesiniz Ölçülüyor…"
+                                            isListening -> currentZone.label
+                                            else -> "Duraklatıldı"
+                                        },
                                         fontSize = 15.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = if (isListening) zoneColor else secondaryText
                                     )
                                     Text(
-                                        text = if (isListening) "Ses Düzeyi: %$noiseLevel • ~$decibels dB" else "Ölçümü başlatmak için aşağıya dokunun",
-                                        fontSize = 11.5.sp,
+                                        text = if (isListening) {
+                                            "~$decibels dB • %$noiseLevel"
+                                        } else {
+                                            "Ölçümü başlatmak için aşağıya dokunun"
+                                        },
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = primaryText
+                                    )
+                                    Text(
+                                        text = buildString {
+                                            append("Sakin sınırı: ≤ $calmThresholdDb dB (%$calmThresholdPercent)")
+                                            if (calibrationOffsetDb != 0) {
+                                                append(" • Ofset: ${SilenceBarometerService.formatSignedDb(calibrationOffsetDb)}")
+                                            }
+                                        },
+                                        fontSize = 10.5.sp,
                                         color = secondaryText
                                     )
                                 }
                             }
 
+                            // 3 Saniyelik Aktif Ses Kalibrasyonu Göstergesi
+                            AnimatedVisibility(visible = isCalibratingVoice) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = BirizTurquoise.copy(alpha = if (isDarkTheme) 0.18f else 0.10f),
+                                    border = BorderStroke(1.dp, BirizTurquoise.copy(alpha = 0.5f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("barometer_calibrating_banner")
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = "Normal ders anlatım sesinizle 3 sn konuşun…",
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = BirizTurquoise,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            TextButton(
+                                                onClick = { SilenceBarometerService.cancelVoiceCalibration(context) },
+                                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                                modifier = Modifier.heightIn(min = 32.dp)
+                                            ) {
+                                                Text("İptal", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = BirizError)
+                                            }
+                                        }
+                                        LinearProgressIndicator(
+                                            progress = { calibrationProgress.coerceIn(0f, 1f) },
+                                            color = BirizTurquoise,
+                                            trackColor = borderCol.copy(alpha = 0.35f),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(7.dp)
+                                        )
+                                    }
+                                }
+                            }
+
                             // Kilitli Ekran / Arka Plan Koruması Bilgisi
-                            if (isListening) {
+                            if (isListening && !isCalibratingVoice) {
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
                                     color = BirizSuccess.copy(alpha = if (isDarkTheme) 0.16f else 0.10f),
@@ -473,7 +598,7 @@ fun SilenceBarometerDialog(
                             ),
                             modifier = Modifier
                                 .weight(1.35f)
-                                .height(46.dp)
+                                .height(48.dp)
                                 .testTag("barometer_toggle_listening_button")
                         ) {
                             Icon(
@@ -496,7 +621,8 @@ fun SilenceBarometerDialog(
                             border = BorderStroke(1.dp, borderCol),
                             modifier = Modifier
                                 .weight(0.65f)
-                                .height(46.dp)
+                                .height(48.dp)
+                                .testTag("barometer_reset_counter_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Refresh,
@@ -509,17 +635,18 @@ fun SilenceBarometerDialog(
                         }
                     }
 
-                    // Hedef Süre ve Hassasiyet Seçenekleri
+                    // Hedef Süre, Ortam Modu ve Öğretmen Ses Kalibrasyonu
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         color = innerBg,
                         border = BorderStroke(1.dp, borderCol),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
-                            modifier = Modifier.padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            // Hedef Süre
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -534,7 +661,7 @@ fun SilenceBarometerDialog(
                                 listOf(5, 10, 15, 20).forEach { mins ->
                                     FilterChip(
                                         selected = targetMinutes == mins,
-                                        onClick = { SilenceBarometerService.updateTargetMinutes(mins) },
+                                        onClick = { SilenceBarometerService.updateTargetMinutes(mins, context) },
                                         label = { Text("$mins dk", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
                                         colors = FilterChipDefaults.filterChipColors(
                                             selectedContainerColor = BirizTurquoise.copy(alpha = 0.2f)
@@ -542,26 +669,240 @@ fun SilenceBarometerDialog(
                                     )
                                 }
                             }
-                            Row(
+
+                            // Ortam Modu (4 Hazır Profil)
+                            Text(
+                                text = "Ortam Modu:",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = secondaryText
+                            )
+                            FlowRow(
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Text(
-                                    text = "Duyarlılık:",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = secondaryText
-                                )
                                 SilenceBarometerEngine.SensitivityPreset.entries.forEach { preset ->
                                     FilterChip(
-                                        selected = sensitivity == preset,
-                                        onClick = { SilenceBarometerService.updateSensitivity(preset) },
+                                        selected = activePreset == preset,
+                                        onClick = { SilenceBarometerService.selectPreset(context, preset) },
                                         label = { Text(preset.label, fontSize = 11.sp, fontWeight = FontWeight.Bold) },
                                         colors = FilterChipDefaults.filterChipColors(
                                             selectedContainerColor = BirizAmber.copy(alpha = 0.22f)
-                                        )
+                                        ),
+                                        modifier = Modifier.testTag("barometer_preset_${preset.name.lowercase()}")
                                     )
+                                }
+                            }
+                            Text(
+                                text = activePreset?.description
+                                    ?: "Özel eşik aktif: ≤ $calmThresholdDb dB (%$calmThresholdPercent)",
+                                fontSize = 11.sp,
+                                color = secondaryText
+                            )
+
+                            // Tek Dokunuşla Öğretmen Sesine Göre Kalibre Et
+                            OutlinedButton(
+                                onClick = {
+                                    SilenceBarometerService.startVoiceCalibration(
+                                        context = context,
+                                        classId = classRoom.id,
+                                        sessionCode = connectedBoardSessionCode,
+                                        castToBoard = castToBoard
+                                    )
+                                },
+                                enabled = !isCalibratingVoice,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, BirizTurquoise.copy(alpha = 0.65f)),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("barometer_voice_calibration_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.GraphicEq,
+                                    contentDescription = null,
+                                    tint = BirizTurquoise,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = if (isCalibratingVoice) {
+                                        "Sesiniz Kalibre Ediliyor…"
+                                    } else {
+                                        "Ders Sesime Göre Otomatik Kalibre Et (3 sn)"
+                                    },
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = BirizTurquoise
+                                )
+                            }
+                            Text(
+                                text = "Ders anlatırken ibre yüksek görünüyorsa dokunun ve normal sesinizle 3 saniye konuşun; mikrofon kazancı ve sakinlik sınırı sesinize göre ayarlanır.",
+                                fontSize = 10.5.sp,
+                                color = secondaryText
+                            )
+
+                            if (!lastCalibrationNote.isNullOrBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(9.dp),
+                                    color = BirizSuccess.copy(alpha = if (isDarkTheme) 0.16f else 0.10f),
+                                    border = BorderStroke(1.dp, BirizSuccess.copy(alpha = 0.35f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "✅ $lastCalibrationNote",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (isDarkTheme) Color(0xFFA7F3D0) else Color(0xFF065F46),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+
+                            // İnce Desibel & Eşik Ayarı Açılır Paneli
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clickable { showFineTunePanel = !showFineTunePanel }
+                                    .padding(vertical = 6.dp)
+                                    .testTag("barometer_finetune_toggle"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Tune,
+                                        contentDescription = null,
+                                        tint = BirizTurquoise,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "İnce Desibel & Eşik Ayarı",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = primaryText
+                                    )
+                                }
+                                Icon(
+                                    imageVector = if (showFineTunePanel) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    contentDescription = if (showFineTunePanel) "Gizle" else "Göster",
+                                    tint = secondaryText,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+
+                            AnimatedVisibility(visible = showFineTunePanel) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    // 1) Sakinlik Eşiği Kaydırıcısı
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "Sakinlik Sınırı (Yeşil Bölge)",
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = primaryText
+                                            )
+                                            Text(
+                                                text = "≤ $calmThresholdDb dB (%$calmThresholdPercent)",
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = BirizSuccess
+                                            )
+                                        }
+                                        Slider(
+                                            value = calmThresholdPercent.toFloat(),
+                                            onValueChange = { value ->
+                                                SilenceBarometerService.updateCalmThreshold(
+                                                    context = context,
+                                                    thresholdPercent = value.roundToInt()
+                                                )
+                                            },
+                                            valueRange = SilenceBarometerEngine.MIN_CALM_THRESHOLD.toFloat()..SilenceBarometerEngine.MAX_CALM_THRESHOLD.toFloat(),
+                                            colors = SliderDefaults.colors(
+                                                thumbColor = BirizSuccess,
+                                                activeTrackColor = BirizSuccess
+                                            ),
+                                            modifier = Modifier.testTag("barometer_threshold_slider")
+                                        )
+                                        Text(
+                                            text = "Sağa kaydırdıkça öğretmen konuşması ve hafif sınıf sesi 'Harika Sessizlik' içinde kalır.",
+                                            fontSize = 10.sp,
+                                            color = secondaryText
+                                        )
+                                    }
+
+                                    // 2) Mikrofon dB Dengesi (Ofset) Kaydırıcısı
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "Mikrofon Hassasiyeti (dB Ofset)",
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = primaryText
+                                            )
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = SilenceBarometerService.formatSignedDb(calibrationOffsetDb),
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = BirizTurquoise
+                                                )
+                                                if (calibrationOffsetDb != 0) {
+                                                    Text(
+                                                        text = "Sıfırla",
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = BirizError,
+                                                        modifier = Modifier
+                                                            .clickable {
+                                                                SilenceBarometerService.resetCalibration(context)
+                                                            }
+                                                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Slider(
+                                            value = calibrationOffsetDb.toFloat(),
+                                            onValueChange = { value ->
+                                                SilenceBarometerService.updateCalibrationOffset(
+                                                    context = context,
+                                                    offsetDb = value.roundToInt()
+                                                )
+                                            },
+                                            valueRange = SilenceBarometerEngine.MIN_OFFSET_DB.toFloat()..SilenceBarometerEngine.MAX_OFFSET_DB.toFloat(),
+                                            colors = SliderDefaults.colors(
+                                                thumbColor = BirizTurquoise,
+                                                activeTrackColor = BirizTurquoise
+                                            ),
+                                            modifier = Modifier.testTag("barometer_offset_slider")
+                                        )
+                                        Text(
+                                            text = "Telefon masanızda size yakınsa eksi (-) yönde düşürün; uzak noktadaysa artı (+) yönde artırın.",
+                                            fontSize = 10.sp,
+                                            color = secondaryText
+                                        )
+                                    }
                                 }
                             }
                         }
