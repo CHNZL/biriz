@@ -57,6 +57,7 @@ class SilenceBarometerService : Service() {
         val calmSeconds: Int = 0,
         val starAwardedThisSession: Boolean = false,
         val awardedStudentCount: Int? = null,
+        val awardedStarCount: Int? = null,
         val castToBoard: Boolean = false,
         val classId: String = "",
         val sessionCode: String? = null
@@ -75,6 +76,24 @@ class SilenceBarometerService : Service() {
 
         val targetSeconds: Int
             get() = (targetMinutes * 60).coerceAtLeast(60)
+
+        val isGoalConfigLocked: Boolean
+            get() = isListening || calmSeconds > 0 || starAwardedThisSession
+
+        val goalReached: Boolean
+            get() = calmSeconds >= targetSeconds
+
+        val earnedProgress: SilenceBarometerEngine.EarnedStarProgress
+            get() = SilenceBarometerEngine.computeEarnedStarProgress(
+                calmSeconds = calmSeconds,
+                targetSeconds = targetSeconds,
+                maxRewardStars = rewardStarCount
+            )
+
+        val canAwardStars: Boolean
+            get() = (!isListening || goalReached) &&
+                earnedProgress.earnedStars > 0 &&
+                !starAwardedThisSession
     }
 
     companion object {
@@ -223,10 +242,15 @@ class SilenceBarometerService : Service() {
             }
 
             _state.update {
+                val shouldReset = it.goalReached || it.starAwardedThisSession
                 it.copy(
                     classId = classId,
                     sessionCode = sessionCode,
                     castToBoard = castToBoard && !sessionCode.isNullOrBlank(),
+                    calmSeconds = if (shouldReset) 0 else it.calmSeconds,
+                    starAwardedThisSession = if (shouldReset) false else it.starAwardedThisSession,
+                    awardedStudentCount = if (shouldReset) null else it.awardedStudentCount,
+                    awardedStarCount = if (shouldReset) null else it.awardedStarCount,
                     meterError = null
                 )
             }
@@ -414,19 +438,23 @@ class SilenceBarometerService : Service() {
             savePreferences(context)
         }
 
-        fun updateTargetMinutes(minutes: Int, context: Context? = null) {
+        fun updateTargetMinutes(minutes: Int, context: Context? = null): Boolean {
+            if (_state.value.isGoalConfigLocked) return false
             _state.update { it.copy(targetMinutes = minutes.coerceIn(1, 60)) }
             if (context != null) {
                 savePreferences(context)
             }
+            return true
         }
 
-        fun updateRewardStarCount(stars: Int, context: Context? = null) {
+        fun updateRewardStarCount(stars: Int, context: Context? = null): Boolean {
+            if (_state.value.isGoalConfigLocked) return false
             val validStars = if (stars in REWARD_STAR_OPTIONS) stars else 5
             _state.update { it.copy(rewardStarCount = validStars) }
             if (context != null) {
                 savePreferences(context)
             }
+            return true
         }
 
         fun updateCastToBoard(context: Context, enabled: Boolean) {
@@ -447,17 +475,47 @@ class SilenceBarometerService : Service() {
                 it.copy(
                     calmSeconds = 0,
                     starAwardedThisSession = false,
-                    awardedStudentCount = null
+                    awardedStudentCount = null,
+                    awardedStarCount = null
                 )
             }
         }
 
-        fun markStarAwarded(awardedCount: Int? = null) {
+        fun markStarAwarded(
+            context: Context? = null,
+            awardedCount: Int? = null,
+            awardedStars: Int? = null
+        ) {
             _state.update {
+                val resolvedStars = awardedStars ?: it.earnedProgress.earnedStars
                 it.copy(
                     starAwardedThisSession = true,
-                    awardedStudentCount = awardedCount
+                    awardedStudentCount = awardedCount,
+                    awardedStarCount = resolvedStars
                 )
+            }
+            val appCtx = context?.applicationContext ?: context
+            val cur = _state.value
+            if (appCtx != null && cur.castToBoard && !cur.sessionCode.isNullOrBlank() && cur.classId.isNotBlank()) {
+                CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                    val prog = cur.earnedProgress
+                    SmartBoardHelper.castSilenceBarometerToBoard(
+                        context = appCtx,
+                        classId = cur.classId,
+                        sessionCode = cur.sessionCode,
+                        levelPercent = cur.noiseLevel,
+                        decibels = cur.decibels,
+                        zone = cur.currentZone,
+                        calmSeconds = cur.calmSeconds,
+                        targetSeconds = cur.targetSeconds,
+                        isListening = cur.isListening,
+                        starAwarded = true,
+                        rewardStars = cur.rewardStarCount,
+                        earnedStars = prog.earnedStars,
+                        litSegments = prog.litSegments,
+                        awardedStars = cur.awardedStarCount ?: prog.earnedStars
+                    )
+                }
             }
         }
 
@@ -688,11 +746,17 @@ class SilenceBarometerService : Service() {
 
                 if (addSeconds > 0) {
                     _state.update { cur ->
-                        cur.copy(calmSeconds = cur.calmSeconds + addSeconds)
+                        val nextCalm = (cur.calmSeconds + addSeconds).coerceAtMost(cur.targetSeconds)
+                        cur.copy(calmSeconds = nextCalm)
                     }
                 }
 
                 val updated = _state.value
+                if (updated.calmSeconds >= updated.targetSeconds) {
+                    completeGoalAndPause()
+                    break
+                }
+
                 val nowWall = System.currentTimeMillis()
                 if (updated.currentZone.id != lastNotificationZoneId || nowWall - lastNotificationUpdateMs >= 2000L) {
                     lastNotificationZoneId = updated.currentZone.id
@@ -710,6 +774,7 @@ class SilenceBarometerService : Service() {
                 if (boardConnected && cur.castToBoard && !cur.isCalibratingVoice) {
                     val now = System.currentTimeMillis()
                     val zone = cur.currentZone
+                    val prog = cur.earnedProgress
                     val shouldSend = zone.id != lastCastZoneId ||
                         lastCastListening != cur.isListening ||
                         lastCastStarAwarded != cur.starAwardedThisSession ||
@@ -730,13 +795,61 @@ class SilenceBarometerService : Service() {
                             targetSeconds = cur.targetSeconds,
                             isListening = cur.isListening,
                             starAwarded = cur.starAwardedThisSession,
-                            rewardStars = cur.rewardStarCount
+                            rewardStars = cur.rewardStarCount,
+                            earnedStars = prog.earnedStars,
+                            litSegments = prog.litSegments,
+                            awardedStars = cur.awardedStarCount
                         )
                     }
                 }
                 delay(450L)
             }
         }
+    }
+
+    private fun completeGoalAndPause() {
+        calibrationJob?.cancel()
+        calibrationJob = null
+        calibrationSamples.clear()
+        castJob?.cancel()
+        castJob = null
+        liveSession?.stop()
+        liveSession = null
+        releaseWakeLock()
+
+        _state.update {
+            it.copy(
+                calmSeconds = it.targetSeconds,
+                isListening = false,
+                isServiceRunning = false,
+                isCalibratingVoice = false,
+                calibrationProgress = 0f
+            )
+        }
+        val cur = _state.value
+        val prog = cur.earnedProgress
+        if (cur.castToBoard && !cur.sessionCode.isNullOrBlank() && cur.classId.isNotBlank()) {
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                SmartBoardHelper.castSilenceBarometerToBoard(
+                    context = applicationContext,
+                    classId = cur.classId,
+                    sessionCode = cur.sessionCode,
+                    levelPercent = cur.noiseLevel,
+                    decibels = cur.decibels,
+                    zone = SilenceBarometerEngine.SilenceZone.CALM,
+                    calmSeconds = cur.calmSeconds,
+                    targetSeconds = cur.targetSeconds,
+                    isListening = false,
+                    starAwarded = cur.starAwardedThisSession,
+                    rewardStars = cur.rewardStarCount,
+                    earnedStars = prog.earnedStars,
+                    litSegments = prog.litSegments,
+                    awardedStars = cur.awardedStarCount
+                )
+            }
+        }
+        stopForegroundCompat()
+        stopSelf()
     }
 
     private fun beginVoiceCalibrationWindow() {
@@ -804,8 +917,9 @@ class SilenceBarometerService : Service() {
             )
         }
         val cur = _state.value
+        val prog = cur.earnedProgress
         if (cur.castToBoard && !cur.sessionCode.isNullOrBlank() && cur.classId.isNotBlank()) {
-            serviceScope.launch {
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
                 SmartBoardHelper.castSilenceBarometerToBoard(
                     context = applicationContext,
                     classId = cur.classId,
@@ -817,7 +931,10 @@ class SilenceBarometerService : Service() {
                     targetSeconds = cur.targetSeconds,
                     isListening = false,
                     starAwarded = cur.starAwardedThisSession,
-                    rewardStars = cur.rewardStarCount
+                    rewardStars = cur.rewardStarCount,
+                    earnedStars = prog.earnedStars,
+                    litSegments = prog.litSegments,
+                    awardedStars = cur.awardedStarCount
                 )
             }
         }

@@ -63,6 +63,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -161,6 +162,11 @@ fun SilenceBarometerDialog(
     val calmSeconds = serviceState.calmSeconds
     val starAwardedThisSession = serviceState.starAwardedThisSession
     val awardedStudentCount = serviceState.awardedStudentCount
+    val awardedStarCount = serviceState.awardedStarCount
+    val isGoalConfigLocked = serviceState.isGoalConfigLocked
+    val goalReached = serviceState.goalReached
+    val earnedProgress = serviceState.earnedProgress
+    val canAwardStars = serviceState.canAwardStars
     val castToBoard = serviceState.castToBoard && isSmartBoardConnected
 
     val currentZone = remember(noiseLevel, calmThresholdPercent) {
@@ -169,9 +175,8 @@ fun SilenceBarometerDialog(
     val whisperCeilingPercent = remember(calmThresholdPercent) {
         SilenceBarometerEngine.whisperCeilingPercent(calmThresholdPercent)
     }
-    val targetSeconds = (targetMinutes * 60).coerceAtLeast(60)
+    val targetSeconds = serviceState.targetSeconds
     val calmProgress = (calmSeconds.toFloat() / targetSeconds.toFloat()).coerceIn(0f, 1f)
-    val goalReached = calmSeconds >= targetSeconds
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -199,6 +204,7 @@ fun SilenceBarometerDialog(
 
     val targetZoneColor = when {
         isCalibratingVoice -> BirizTurquoise
+        !isListening && goalReached -> BirizSuccess
         !isListening -> secondaryText
         currentZone == SilenceBarometerEngine.SilenceZone.CALM -> BirizSuccess
         currentZone == SilenceBarometerEngine.SilenceZone.WHISPER -> BirizAmber
@@ -559,6 +565,7 @@ fun SilenceBarometerDialog(
                                         Text(
                                             text = when {
                                                 isCalibratingVoice -> "🎙️ Sesiniz Ölçülüyor…"
+                                                !isListening && goalReached -> "🎉 Hedef Tamamlandı!"
                                                 isListening -> "${currentZone.emoji} ${currentZone.label}"
                                                 else -> "⏸️ Ölçüm Duraklatıldı"
                                             },
@@ -632,10 +639,15 @@ fun SilenceBarometerDialog(
                                                 )
                                             }
                                             Text(
-                                                text = if (goalReached) "🎉 Tamam!" else "+$rewardStarCount ⭐",
+                                                text = "+${earnedProgress.earnedStars}/$rewardStarCount ⭐",
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.ExtraBold,
-                                                color = if (goalReached) BirizSuccess else BirizAmber
+                                                color = when {
+                                                    goalReached -> BirizSuccess
+                                                    earnedProgress.earnedStars > 0 -> BirizAmber
+                                                    else -> secondaryText
+                                                },
+                                                modifier = Modifier.testTag("barometer_earned_stars_badge")
                                             )
                                         }
                                         LinearProgressIndicator(
@@ -649,20 +661,46 @@ fun SilenceBarometerDialog(
                                         )
                                     }
 
-                                    // Aktif Sınır ve Ofset Özeti
-                                    Text(
-                                        text = buildString {
-                                            append("Sakin ≤ $calmThresholdDb dB")
-                                            if (calibrationOffsetDb != 0) {
-                                                append(" • Ofset ${SilenceBarometerService.formatSignedDb(calibrationOffsetDb)}")
+                                    // 5 Dilimli Yıldız Şeridi + Aktif Sınır Özeti (tek satır)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(1.dp),
+                                            modifier = Modifier.testTag("barometer_five_star_strip")
+                                        ) {
+                                            for (seg in 1..5) {
+                                                Text(
+                                                    text = "⭐",
+                                                    fontSize = 10.sp,
+                                                    modifier = Modifier.alpha(if (seg <= earnedProgress.litSegments) 1f else 0.22f)
+                                                )
                                             }
-                                        },
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = secondaryText,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                            Spacer(modifier = Modifier.width(3.dp))
+                                            Text(
+                                                text = "${earnedProgress.litSegments}/5",
+                                                fontSize = 9.5.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = if (earnedProgress.litSegments > 0) BirizAmber else secondaryText
+                                            )
+                                        }
+                                        Text(
+                                            text = buildString {
+                                                append("≤$calmThresholdDb dB")
+                                                if (calibrationOffsetDb != 0) {
+                                                    append(" (${SilenceBarometerService.formatSignedDb(calibrationOffsetDb)})")
+                                                }
+                                            },
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = secondaryText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                             }
 
@@ -716,7 +754,12 @@ fun SilenceBarometerDialog(
                             )
                             Spacer(modifier = Modifier.width(5.dp))
                             Text(
-                                text = if (isListening) "Duraklat" else "Başlat",
+                                text = when {
+                                    isListening -> "Duraklat"
+                                    goalReached || starAwardedThisSession -> "Yeni Tur"
+                                    calmSeconds > 0 -> "Devam Et"
+                                    else -> "Başlat"
+                                },
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Color.White,
@@ -919,7 +962,7 @@ fun SilenceBarometerDialog(
                                     }
                                 }
 
-                                // Hedef Süre Satırı (5-10-15-20 dk)
+                                // Hedef Süre Satırı (5-10-15-20 dk) — Başlamadan önce belirlenir, sayaç başladıktan sonra kilitlenir
                                 CompactOptionRow(
                                     label = "Hedef Süre",
                                     options = listOf(5, 10, 15, 20),
@@ -932,12 +975,20 @@ fun SilenceBarometerDialog(
                                     primaryText = primaryText,
                                     secondaryText = secondaryText,
                                     tagPrefix = "barometer_target",
+                                    locked = isGoalConfigLocked,
+                                    onLockedTap = {
+                                        Toast.makeText(
+                                            context,
+                                            "Hedef süre ve ödülü değiştirmek için önce sayacı sıfırlayın.",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    },
                                     onSelect = { mins ->
                                         SilenceBarometerService.updateTargetMinutes(mins, context)
                                     }
                                 )
 
-                                // Ödül Yıldız Miktarı Satırı (5-10-15-20 ⭐)
+                                // Ödül Yıldız Miktarı Satırı (5-10-15-20 ⭐) — Başlamadan önce belirlenir, sayaç başladıktan sonra kilitlenir
                                 CompactOptionRow(
                                     label = "Ödül Yıldızı",
                                     options = SilenceBarometerService.REWARD_STAR_OPTIONS,
@@ -950,6 +1001,14 @@ fun SilenceBarometerDialog(
                                     primaryText = primaryText,
                                     secondaryText = secondaryText,
                                     tagPrefix = "barometer_reward",
+                                    locked = isGoalConfigLocked,
+                                    onLockedTap = {
+                                        Toast.makeText(
+                                            context,
+                                            "Hedef süre ve ödülü değiştirmek için önce sayacı sıfırlayın.",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    },
                                     onSelect = { stars ->
                                         SilenceBarometerService.updateRewardStarCount(stars, context)
                                     }
@@ -1102,19 +1161,50 @@ fun SilenceBarometerDialog(
                         }
                     }
 
-                    // 5) ALT TEK TUŞLA ÖDÜL BUTONU (Öğrenci Seçim Listesini Açar — Varsayılan Tüm Sınıf Seçili)
+                    // 5) ALT TEK TUŞLA ÖDÜL BUTONU:
+                    // Sayaç çalışırken pasif; süre tamamlanınca veya duraklatıldığında hak edilen 1/5..5/5 dilime göre aktif.
+                    val awardEnabled = students.isNotEmpty() && canAwardStars
+                    val shownCount = awardedStudentCount ?: students.size
+                    val awardButtonLabel = when {
+                        starAwardedThisSession -> {
+                            val given = awardedStarCount ?: earnedProgress.earnedStars
+                            "✅ +$given Yıldız Verildi ($shownCount Öğrenci)"
+                        }
+                        isListening && !goalReached -> {
+                            "⏳ Ölçüm Sürüyor (${earnedProgress.litSegments}/5 ⭐ • Durdurunca açılır)"
+                        }
+                        canAwardStars -> {
+                            "+${earnedProgress.earnedStars} Sorumluluk Yıldızı Ver (${earnedProgress.litSegments}/5 ⭐)"
+                        }
+                        calmSeconds > 0 && earnedProgress.earnedStars == 0 -> {
+                            "İlk 1/5 ⭐ dilimi dolmadı (0/5 • +0 ⭐)"
+                        }
+                        else -> {
+                            "Önce ölçümü başlatın (Hedef: +$rewardStarCount ⭐)"
+                        }
+                    }
                     Button(
                         onClick = {
                             if (students.isEmpty()) {
                                 Toast.makeText(context, "Sınıfta kayıtlı öğrenci bulunmuyor.", Toast.LENGTH_SHORT).show()
                                 return@Button
                             }
+                            if (!canAwardStars) return@Button
                             showStudentSelectionDialog = true
                         },
-                        enabled = students.isNotEmpty() && !starAwardedThisSession,
+                        enabled = awardEnabled,
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (goalReached) BirizSuccess else BirizAmber
+                            containerColor = if (goalReached) BirizSuccess else BirizAmber,
+                            contentColor = Color.White,
+                            disabledContainerColor = when {
+                                starAwardedThisSession -> BirizSuccess.copy(alpha = if (isDarkTheme) 0.28f else 0.18f)
+                                else -> if (isDarkTheme) Color(0xFF1E293B) else Color(0xFFE2E8F0)
+                            },
+                            disabledContentColor = when {
+                                starAwardedThisSession -> if (isDarkTheme) Color(0xFF6EE7B7) else Color(0xFF047857)
+                                else -> secondaryText
+                            }
                         ),
                         contentPadding = PaddingValues(horizontal = 12.dp),
                         modifier = Modifier
@@ -1125,20 +1215,13 @@ fun SilenceBarometerDialog(
                         Icon(
                             imageVector = Icons.Default.Star,
                             contentDescription = null,
-                            tint = Color.White,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(7.dp))
-                        val shownCount = awardedStudentCount ?: students.size
                         Text(
-                            text = if (starAwardedThisSession) {
-                                "✅ +$rewardStarCount Yıldız Verildi ($shownCount Öğrenci)"
-                            } else {
-                                "+$rewardStarCount Sorumluluk Yıldızı Ver (${students.size} Öğrenci)"
-                            },
-                            fontSize = 13.sp,
+                            text = awardButtonLabel,
+                            fontSize = 12.5.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            color = Color.White,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1148,17 +1231,24 @@ fun SilenceBarometerDialog(
         }
     }
 
-    if (showStudentSelectionDialog) {
+    if (showStudentSelectionDialog && canAwardStars) {
+        val currentEarnedStars = earnedProgress.earnedStars
         SilenceBarometerAwardStudentsDialog(
             students = students,
-            rewardStarCount = rewardStarCount,
+            earnedStars = currentEarnedStars,
+            litSegments = earnedProgress.litSegments,
+            maxRewardStars = rewardStarCount,
             isDarkTheme = isDarkTheme,
             onConfirm = { chosenStudents ->
                 showStudentSelectionDialog = false
-                if (chosenStudents.isNotEmpty()) {
+                if (chosenStudents.isNotEmpty() && currentEarnedStars > 0) {
                     val mins = (calmSeconds / 60).coerceAtLeast(1)
-                    onAwardWholeClassResponsibilityStar(mins, rewardStarCount, chosenStudents)
-                    SilenceBarometerService.markStarAwarded(chosenStudents.size)
+                    onAwardWholeClassResponsibilityStar(mins, currentEarnedStars, chosenStudents)
+                    SilenceBarometerService.markStarAwarded(
+                        context = context,
+                        awardedCount = chosenStudents.size,
+                        awardedStars = currentEarnedStars
+                    )
                 }
             },
             onDismiss = { showStudentSelectionDialog = false }
@@ -1169,7 +1259,9 @@ fun SilenceBarometerDialog(
 @Composable
 private fun SilenceBarometerAwardStudentsDialog(
     students: List<Student>,
-    rewardStarCount: Int,
+    earnedStars: Int,
+    litSegments: Int,
+    maxRewardStars: Int,
     isDarkTheme: Boolean,
     onConfirm: (List<Student>) -> Unit,
     onDismiss: () -> Unit
@@ -1245,7 +1337,7 @@ private fun SilenceBarometerAwardStudentsDialog(
                             color = if (isDarkTheme) BirizDarkTextPrimary else BirizNavyPrimary
                         )
                         Text(
-                            text = "Puan vermek istemediğiniz öğrencilerin tikini kaldırın",
+                            text = "Hak edilen: $litSegments/5 ⭐ (+$earnedStars / +$maxRewardStars) • İstemeyenlerin tikini kaldırın",
                             fontSize = 11.sp,
                             color = secondaryText
                         )
@@ -1422,7 +1514,7 @@ private fun SilenceBarometerAwardStudentsDialog(
                                     )
                                     if (isChecked) {
                                         Text(
-                                            text = "+$rewardStarCount ⭐",
+                                            text = "+$earnedStars ⭐",
                                             fontSize = 11.5.sp,
                                             fontWeight = FontWeight.ExtraBold,
                                             color = BirizAmber
@@ -1484,7 +1576,7 @@ private fun SilenceBarometerAwardStudentsDialog(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "+$rewardStarCount ⭐ Ver (${selectedIds.size} Kişi)",
+                            text = "+$earnedStars ⭐ Ver (${selectedIds.size} Kişi)",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = Color.White,
@@ -1560,6 +1652,8 @@ private fun CompactOptionRow(
     primaryText: Color,
     secondaryText: Color,
     tagPrefix: String,
+    locked: Boolean = false,
+    onLockedTap: () -> Unit = {},
     onSelect: (Int) -> Unit
 ) {
     Row(
@@ -1567,14 +1661,28 @@ private fun CompactOptionRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        Text(
-            text = label,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
-            color = secondaryText,
-            modifier = Modifier.width(68.dp),
-            maxLines = 1
-        )
+        Row(
+            modifier = Modifier.width(74.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            if (locked) {
+                Icon(
+                    imageVector = Icons.Default.Lock,
+                    contentDescription = "Süre başladıktan sonra kilitli",
+                    tint = secondaryText,
+                    modifier = Modifier.size(11.dp)
+                )
+            }
+            Text(
+                text = label,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = secondaryText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
         options.forEach { opt ->
             val isSelected = selectedValue == opt
             Surface(
@@ -1591,7 +1699,14 @@ private fun CompactOptionRow(
                 modifier = Modifier
                     .weight(1f)
                     .height(34.dp)
-                    .clickable { onSelect(opt) }
+                    .alpha(if (locked && !isSelected) 0.42f else 1f)
+                    .clickable {
+                        if (locked) {
+                            onLockedTap()
+                        } else {
+                            onSelect(opt)
+                        }
+                    }
                     .testTag("${tagPrefix}_$opt")
             ) {
                 Box(contentAlignment = Alignment.Center) {

@@ -202,6 +202,35 @@ object SilenceBarometerEngine {
     }
 
     /**
+     * Akıllı Tahta ve telefon göstergesindeki 5 yıldız dilimine (1/5 .. 5/5) göre
+     * hak edilen oransal yıldız miktarını hesaplar.
+     */
+    data class EarnedStarProgress(
+        val litSegments: Int,
+        val earnedStars: Int,
+        val maxRewardStars: Int,
+        val starsPerSegment: Int
+    )
+
+    fun computeEarnedStarProgress(
+        calmSeconds: Int,
+        targetSeconds: Int,
+        maxRewardStars: Int
+    ): EarnedStarProgress {
+        val safeTarget = targetSeconds.coerceAtLeast(60)
+        val safeCalm = calmSeconds.coerceAtLeast(0)
+        val safeMax = maxRewardStars.coerceIn(5, 50)
+        val litSegments = ((safeCalm.toLong() * 5L) / safeTarget.toLong()).toInt().coerceIn(0, 5)
+        val earnedStars = ((safeMax * litSegments) / 5).coerceIn(0, safeMax)
+        return EarnedStarProgress(
+            litSegments = litSegments,
+            earnedStars = earnedStars,
+            maxRewardStars = safeMax,
+            starsPerSegment = (safeMax / 5).coerceAtLeast(1)
+        )
+    }
+
+    /**
      * İki okuma tik'i arasında geçen süreyi (ms) kullanarak kesintisiz sakin saniye akümülatörü günceller.
      * Ekran kilidi veya kısa CPU gecikmelerinde bile gerçek geçen süre kadar ilerleme sağlar.
      * Döner: Pair(eklenecekTamSaniye, kalanMilisaniye)

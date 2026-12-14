@@ -2430,7 +2430,10 @@ object SmartBoardHelper {
         targetSeconds: Int,
         isListening: Boolean,
         starAwarded: Boolean,
-        rewardStars: Int = 5
+        rewardStars: Int = 5,
+        earnedStars: Int = 0,
+        litSegments: Int = 0,
+        awardedStars: Int? = null
     ): Result<Unit> {
         return try {
             val rawCode = sessionCode?.takeIf { it.isNotBlank() } ?: activeSessionCode ?: getSavedSessionCode(context).orEmpty()
@@ -2450,7 +2453,10 @@ object SmartBoardHelper {
                 "targetSeconds" to targetSeconds.coerceAtLeast(60),
                 "isListening" to isListening,
                 "starAwarded" to starAwarded,
-                "rewardStars" to rewardStars.coerceIn(1, 50)
+                "rewardStars" to rewardStars.coerceIn(1, 50),
+                "earnedStars" to earnedStars.coerceIn(0, 50),
+                "litSegments" to litSegments.coerceIn(0, 5),
+                "awardedStars" to (awardedStars ?: earnedStars).coerceIn(0, 50)
             )
             val castMap = hashMapOf<String, Any?>(
                 "active" to true,

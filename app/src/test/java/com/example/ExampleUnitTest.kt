@@ -9476,6 +9476,30 @@ class ExampleUnitTest {
   }
 
   @Test
+  fun testSilenceBarometerEngine_proportionalFiveStarReward() {
+    // 10 dk (600 sn) hedef, 15 yıldız ödülü -> her 120 sn = 1/5 dilim = +3 yıldız
+    val beforeFirst = com.example.util.SilenceBarometerEngine.computeEarnedStarProgress(119, 600, 15)
+    assertEquals(0, beforeFirst.litSegments)
+    assertEquals(0, beforeFirst.earnedStars)
+
+    val oneFifth = com.example.util.SilenceBarometerEngine.computeEarnedStarProgress(120, 600, 15)
+    assertEquals(1, oneFifth.litSegments)
+    assertEquals(3, oneFifth.earnedStars)
+
+    val threeFifths = com.example.util.SilenceBarometerEngine.computeEarnedStarProgress(390, 600, 20)
+    assertEquals(3, threeFifths.litSegments)
+    assertEquals(12, threeFifths.earnedStars)
+
+    val fourFifths = com.example.util.SilenceBarometerEngine.computeEarnedStarProgress(240, 300, 10)
+    assertEquals(4, fourFifths.litSegments)
+    assertEquals(8, fourFifths.earnedStars)
+
+    val fullDone = com.example.util.SilenceBarometerEngine.computeEarnedStarProgress(650, 600, 5)
+    assertEquals(5, fullDone.litSegments)
+    assertEquals(5, fullDone.earnedStars)
+  }
+
+  @Test
   fun testOverdueBookReminderHelper_detects14PlusDaysAndBuildsPoliteText() {
     val now = 1_750_000_000_000L
     val dayMs = 86_400_000L
