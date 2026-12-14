@@ -9442,25 +9442,33 @@ class ExampleUnitTest {
 
   @Test
   fun testSilenceBarometerEngine_dbCalibrationAndTeacherVoice() {
-    // 1) Negatif dB kalibrasyon ofseti yüksek mikrofon girişini düşürmeli
-    val (uncalPct, uncalDb) = com.example.util.SilenceBarometerEngine.computeLevelAndDb(6000.0, 0)
-    val (calPct, calDb) = com.example.util.SilenceBarometerEngine.computeLevelAndDb(6000.0, -16)
+    // 1) 10 kademeli ölçek geniş aralıkta (Kademe 1 -> 10) monotonik artmalı
+    assertEquals(10, com.example.util.SilenceBarometerEngine.SENSITIVITY_LEVELS.size)
+    val step1 = com.example.util.SilenceBarometerEngine.levelForStep(1)
+    val step10 = com.example.util.SilenceBarometerEngine.levelForStep(10)
+    assertTrue(step1.calmThreshold < step10.calmThreshold)
+    assertTrue(step10.calmThreshold >= 90)
+
+    // 2) Geniş aralıklı negatif dB kalibrasyon ofseti (-35 dB gibi) yüksek mikrofon girişini düşürmeli
+    val (uncalPct, uncalDb) = com.example.util.SilenceBarometerEngine.computeLevelAndDb(12000.0, 0)
+    val (calPct, calDb) = com.example.util.SilenceBarometerEngine.computeLevelAndDb(12000.0, -35)
     assertTrue(calDb < uncalDb)
     assertTrue(calPct < uncalPct)
-    assertEquals(uncalDb - 16, calDb)
+    assertEquals(uncalDb - 35, calDb)
 
-    // 2) Öğretmen ders sesi ~74 dB ölçülürse otomatik kalibrasyon -20 dB ofset önermeli
-    //    ve öğretmen sesi yeni eşikle CALM (yeşil) bölgede kalmalı
-    val voiceSamples = listOf(66.0, 70.0, 72.0, 73.0, 74.0, 75.0, 76.0)
+    // 3) Öğretmen ders sesi ~82 dB ölçülürse otomatik kalibrasyon -22 dB ofset önermeli
+    //    ve öğretmen sesi önerilen kademe ile CALM (yeşil) bölgede kalmalı
+    val voiceSamples = listOf(74.0, 78.0, 80.0, 81.0, 82.0, 83.0, 84.0)
     val res = com.example.util.SilenceBarometerEngine.calibrateFromTeacherVoiceSamples(
       rawDbSamples = voiceSamples,
-      currentThresholdPercent = 48
+      currentThresholdPercent = 54
     )
-    assertEquals(-20, res.offsetDb)
-    assertTrue(res.calibratedVoiceDb in 52..56)
-    assertTrue(res.recommendedThresholdPercent >= com.example.util.SilenceBarometerEngine.SensitivityPreset.LECTURE.calmThreshold)
+    assertEquals(-22, res.offsetDb)
+    assertTrue(res.calibratedVoiceDb in 58..62)
+    assertTrue(res.recommendedStep >= 7)
+    assertTrue(res.recommendedThresholdPercent >= com.example.util.SilenceBarometerEngine.levelForStep(7).calmThreshold)
 
-    val (postVoicePct, _) = com.example.util.SilenceBarometerEngine.applyDbCalibration(74.0, res.offsetDb)
+    val (postVoicePct, _) = com.example.util.SilenceBarometerEngine.applyDbCalibration(82.0, res.offsetDb)
     assertEquals(
       com.example.util.SilenceBarometerEngine.SilenceZone.CALM,
       com.example.util.SilenceBarometerEngine.classifyZone(postVoicePct, res.recommendedThresholdPercent)

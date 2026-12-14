@@ -130,6 +130,10 @@ fun TeacherHomeSubScreen(
 
     var showDutyRotationDialog by remember { mutableStateOf(false) }
     var showSilenceBarometerDialog by remember { mutableStateOf(false) }
+    remember(context) {
+        com.example.util.SilenceBarometerService.ensurePreferencesLoaded(context)
+        true
+    }
     val barometerState by com.example.util.SilenceBarometerService.state.collectAsStateWithLifecycle()
     var dutyState by remember(classId, students.size) {
         mutableStateOf(

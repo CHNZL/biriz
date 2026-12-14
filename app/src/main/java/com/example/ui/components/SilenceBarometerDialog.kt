@@ -115,6 +115,10 @@ fun SilenceBarometerDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    remember(context) {
+        SilenceBarometerService.ensurePreferencesLoaded(context)
+        true
+    }
     val serviceState by SilenceBarometerService.state.collectAsStateWithLifecycle()
 
     var hasAudioPermission by remember {
@@ -126,10 +130,6 @@ fun SilenceBarometerDialog(
     var permissionDeniedOnce by remember { mutableStateOf(false) }
 
     val isSmartBoardConnected = !connectedBoardSessionCode.isNullOrBlank()
-
-    LaunchedEffect(Unit) {
-        SilenceBarometerService.ensurePreferencesLoaded(context)
-    }
 
     LaunchedEffect(classRoom.id, connectedBoardSessionCode) {
         SilenceBarometerService.syncBoardContext(
@@ -146,7 +146,8 @@ fun SilenceBarometerDialog(
     val calmThresholdPercent = serviceState.calmThresholdPercent
     val calmThresholdDb = serviceState.calmThresholdDb
     val calibrationOffsetDb = serviceState.calibrationOffsetDb
-    val activePreset = serviceState.activePreset
+    val activeLevel = serviceState.activeLevel
+    val nearestStep = serviceState.nearestStep
     val isCalibratingVoice = serviceState.isCalibratingVoice
     val calibrationProgress = serviceState.calibrationProgress
     val lastCalibrationNote = serviceState.lastCalibrationNote
@@ -156,7 +157,7 @@ fun SilenceBarometerDialog(
     val castToBoard = serviceState.castToBoard && isSmartBoardConnected
 
     var showFineTunePanel by remember {
-        mutableStateOf(calibrationOffsetDb != 0 || activePreset == null)
+        mutableStateOf(calibrationOffsetDb != 0 || activeLevel == null)
     }
 
     val currentZone = remember(noiseLevel, calmThresholdPercent) {
@@ -670,35 +671,105 @@ fun SilenceBarometerDialog(
                                 }
                             }
 
-                            // Ortam Modu (4 Hazır Profil)
-                            Text(
-                                text = "Ortam Modu:",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = secondaryText
-                            )
-                            FlowRow(
+                            // 10 Kademeli Geniş Ölçüm Ayarı (1..10)
+                            Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                SilenceBarometerEngine.SensitivityPreset.entries.forEach { preset ->
-                                    FilterChip(
-                                        selected = activePreset == preset,
-                                        onClick = { SilenceBarometerService.selectPreset(context, preset) },
-                                        label = { Text(preset.label, fontSize = 11.sp, fontWeight = FontWeight.Bold) },
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = BirizAmber.copy(alpha = 0.22f)
-                                        ),
-                                        modifier = Modifier.testTag("barometer_preset_${preset.name.lowercase()}")
+                                Text(
+                                    text = "Sessizlik Kademesi (1–10):",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = secondaryText
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = BirizTurquoise.copy(alpha = if (isDarkTheme) 0.22f else 0.12f)
+                                ) {
+                                    Text(
+                                        text = if (activeLevel != null) {
+                                            "Kademe ${activeLevel.step} • ≤ $calmThresholdDb dB"
+                                        } else {
+                                            "Özel (≈$nearestStep) • ≤ $calmThresholdDb dB"
+                                        },
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = BirizTurquoise,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                     )
                                 }
                             }
+
+                            val firstRowLevels = SilenceBarometerEngine.SENSITIVITY_LEVELS.take(5)
+                            val secondRowLevels = SilenceBarometerEngine.SENSITIVITY_LEVELS.drop(5)
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf(firstRowLevels, secondRowLevels).forEach { rowLevels ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        rowLevels.forEach { lvl ->
+                                            val isSelected = activeLevel?.step == lvl.step
+                                            val stepColor = when {
+                                                lvl.step <= 3 -> BirizSuccess
+                                                lvl.step <= 6 -> BirizTurquoise
+                                                else -> BirizAmber
+                                            }
+                                            val stepDb = SilenceBarometerEngine.thresholdPercentToDb(lvl.calmThreshold)
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = if (isSelected) {
+                                                    stepColor.copy(alpha = if (isDarkTheme) 0.28f else 0.16f)
+                                                } else {
+                                                    surfaceBg
+                                                },
+                                                border = BorderStroke(
+                                                    width = if (isSelected) 1.6.dp else 1.dp,
+                                                    color = if (isSelected) stepColor else borderCol
+                                                ),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 48.dp)
+                                                    .clickable {
+                                                        SilenceBarometerService.selectStep(context, lvl.step)
+                                                    }
+                                                    .testTag("barometer_step_${lvl.step}")
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier.padding(vertical = 5.dp, horizontal = 2.dp),
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.Center
+                                                ) {
+                                                    Text(
+                                                        text = "${lvl.step}",
+                                                        fontSize = 13.5.sp,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        color = if (isSelected) stepColor else primaryText
+                                                    )
+                                                    Text(
+                                                        text = "${stepDb}dB",
+                                                        fontSize = 9.5.sp,
+                                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                        color = if (isSelected) stepColor else secondaryText
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
                             Text(
-                                text = activePreset?.description
-                                    ?: "Özel eşik aktif: ≤ $calmThresholdDb dB (%$calmThresholdPercent)",
+                                text = activeLevel?.let {
+                                    "Kademe ${it.step} (${it.label}): ${it.description} • Sınır ≤ $calmThresholdDb dB (%${it.calmThreshold})"
+                                } ?: "Özel eşik aktif: ≤ $calmThresholdDb dB (%$calmThresholdPercent)",
                                 fontSize = 11.sp,
-                                color = secondaryText
+                                fontWeight = FontWeight.SemiBold,
+                                color = primaryText
                             )
 
                             // Tek Dokunuşla Öğretmen Sesine Göre Kalibre Et
@@ -898,7 +969,7 @@ fun SilenceBarometerDialog(
                                             modifier = Modifier.testTag("barometer_offset_slider")
                                         )
                                         Text(
-                                            text = "Telefon masanızda size yakınsa eksi (-) yönde düşürün; uzak noktadaysa artı (+) yönde artırın.",
+                                            text = "Geniş aralık (-45 dB / +20 dB): Telefon size yakınsa veya mikrofon çok yüksek ölçüyorsa eksi (-) yönde düşürün. Son ayar otomatik kaydedilir.",
                                             fontSize = 10.sp,
                                             color = secondaryText
                                         )

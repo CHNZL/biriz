@@ -47,7 +47,7 @@ class SilenceBarometerService : Service() {
         val noiseLevel: Int = 16,
         val decibels: Int = 38,
         val meterError: String? = null,
-        val calmThresholdPercent: Int = SilenceBarometerEngine.SensitivityPreset.NORMAL.calmThreshold,
+        val calmThresholdPercent: Int = SilenceBarometerEngine.levelForStep(SilenceBarometerEngine.DEFAULT_STEP).calmThreshold,
         val calibrationOffsetDb: Int = 0,
         val isCalibratingVoice: Boolean = false,
         val calibrationProgress: Float = 0f,
@@ -59,10 +59,11 @@ class SilenceBarometerService : Service() {
         val classId: String = "",
         val sessionCode: String? = null
     ) {
-        val activePreset: SilenceBarometerEngine.SensitivityPreset?
-            get() = SilenceBarometerEngine.SensitivityPreset.entries.firstOrNull {
-                it.calmThreshold == calmThresholdPercent
-            }
+        val activeLevel: SilenceBarometerEngine.SensitivityLevel?
+            get() = SilenceBarometerEngine.findLevelForThreshold(calmThresholdPercent)
+
+        val nearestStep: Int
+            get() = SilenceBarometerEngine.nearestStepForThreshold(calmThresholdPercent)
 
         val calmThresholdDb: Int
             get() = SilenceBarometerEngine.thresholdPercentToDb(calmThresholdPercent)
@@ -85,6 +86,8 @@ class SilenceBarometerService : Service() {
         private const val KEY_CALM_THRESHOLD = "calm_threshold_percent"
         private const val KEY_OFFSET_DB = "calibration_offset_db"
         private const val KEY_TARGET_MINUTES = "target_minutes"
+        private const val KEY_CALIBRATION_NOTE = "calibration_note"
+        private const val KEY_CAST_PREF = "cast_to_board_pref"
 
         private const val ACTION_START_LISTENING = "com.example.action.SILENCE_BAROMETER_START"
         private const val ACTION_PAUSE_LISTENING = "com.example.action.SILENCE_BAROMETER_PAUSE"
@@ -101,6 +104,9 @@ class SilenceBarometerService : Service() {
         private var prefsLoaded = false
 
         @Volatile
+        private var savedCastPref: Boolean? = null
+
+        @Volatile
         private var lastSmoothedRawDb: Double = 38.0
 
         private val _state = MutableStateFlow(BarometerState())
@@ -111,10 +117,8 @@ class SilenceBarometerService : Service() {
             val appCtx = context.applicationContext ?: context
             runCatching {
                 val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                val savedThreshold = prefs.getInt(
-                    KEY_CALM_THRESHOLD,
-                    SilenceBarometerEngine.SensitivityPreset.NORMAL.calmThreshold
-                ).coerceIn(
+                val defaultThreshold = SilenceBarometerEngine.levelForStep(SilenceBarometerEngine.DEFAULT_STEP).calmThreshold
+                val savedThreshold = prefs.getInt(KEY_CALM_THRESHOLD, defaultThreshold).coerceIn(
                     SilenceBarometerEngine.MIN_CALM_THRESHOLD,
                     SilenceBarometerEngine.MAX_CALM_THRESHOLD
                 )
@@ -123,13 +127,24 @@ class SilenceBarometerService : Service() {
                     SilenceBarometerEngine.MAX_OFFSET_DB
                 )
                 val savedTarget = prefs.getInt(KEY_TARGET_MINUTES, 10).coerceIn(1, 60)
+                val savedNote = prefs.getString(KEY_CALIBRATION_NOTE, null)?.takeIf { it.isNotBlank() }
+                if (prefs.contains(KEY_CAST_PREF)) {
+                    savedCastPref = prefs.getBoolean(KEY_CAST_PREF, true)
+                }
                 prefsLoaded = true
                 _state.update { cur ->
                     val (pct, db) = SilenceBarometerEngine.applyDbCalibration(lastSmoothedRawDb, savedOffset)
+                    val nextCast = if (!cur.sessionCode.isNullOrBlank() && savedCastPref != null && !cur.isServiceRunning) {
+                        savedCastPref!!
+                    } else {
+                        cur.castToBoard
+                    }
                     cur.copy(
                         calmThresholdPercent = savedThreshold,
                         calibrationOffsetDb = savedOffset,
                         targetMinutes = savedTarget,
+                        lastCalibrationNote = cur.lastCalibrationNote ?: savedNote,
+                        castToBoard = nextCast,
                         noiseLevel = if (cur.isListening) cur.noiseLevel else pct,
                         decibels = if (cur.isListening) cur.decibels else db
                     )
@@ -141,12 +156,18 @@ class SilenceBarometerService : Service() {
             val appCtx = context.applicationContext ?: context
             val cur = _state.value
             runCatching {
-                appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val editor = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                     .edit()
                     .putInt(KEY_CALM_THRESHOLD, cur.calmThresholdPercent)
                     .putInt(KEY_OFFSET_DB, cur.calibrationOffsetDb)
                     .putInt(KEY_TARGET_MINUTES, cur.targetMinutes)
-                    .apply()
+                if (cur.lastCalibrationNote.isNullOrBlank()) {
+                    editor.remove(KEY_CALIBRATION_NOTE)
+                } else {
+                    editor.putString(KEY_CALIBRATION_NOTE, cur.lastCalibrationNote)
+                }
+                savedCastPref?.let { editor.putBoolean(KEY_CAST_PREF, it) }
+                editor.apply()
             }
         }
 
@@ -159,6 +180,7 @@ class SilenceBarometerService : Service() {
                 val boardConnected = !sessionCode.isNullOrBlank()
                 val nextCast = when {
                     !boardConnected -> false
+                    !cur.isServiceRunning && !cur.isListening && savedCastPref != null -> savedCastPref!!
                     defaultCastToBoard != null && !cur.isServiceRunning && !cur.isListening -> defaultCastToBoard
                     else -> cur.castToBoard
                 }
@@ -318,6 +340,7 @@ class SilenceBarometerService : Service() {
                     calibrationOffsetDb = it.calibrationOffsetDb,
                     lastCalibrationNote = it.lastCalibrationNote,
                     targetMinutes = it.targetMinutes,
+                    castToBoard = savedCastPref ?: it.castToBoard,
                     classId = it.classId,
                     sessionCode = it.sessionCode
                 )
@@ -336,8 +359,9 @@ class SilenceBarometerService : Service() {
             }
         }
 
-        fun selectPreset(context: Context, preset: SilenceBarometerEngine.SensitivityPreset) {
-            updateCalmThreshold(context, preset.calmThreshold)
+        fun selectStep(context: Context, step: Int) {
+            val level = SilenceBarometerEngine.levelForStep(step)
+            updateCalmThreshold(context, level.calmThreshold)
         }
 
         fun updateCalmThreshold(context: Context, thresholdPercent: Int) {
@@ -391,7 +415,9 @@ class SilenceBarometerService : Service() {
             val cur = _state.value
             val boardConnected = !cur.sessionCode.isNullOrBlank()
             val nextEnabled = enabled && boardConnected
+            savedCastPref = enabled
             _state.update { it.copy(castToBoard = nextEnabled) }
+            savePreferences(appCtx)
             if (!nextEnabled && boardConnected && cur.classId.isNotBlank()) {
                 SmartBoardHelper.stopBoardCast(appCtx, cur.classId, cur.sessionCode)
             }
@@ -788,6 +814,7 @@ class SilenceBarometerService : Service() {
                 calibrationOffsetDb = it.calibrationOffsetDb,
                 lastCalibrationNote = it.lastCalibrationNote,
                 targetMinutes = it.targetMinutes,
+                castToBoard = savedCastPref ?: it.castToBoard,
                 classId = it.classId,
                 sessionCode = it.sessionCode
             )
