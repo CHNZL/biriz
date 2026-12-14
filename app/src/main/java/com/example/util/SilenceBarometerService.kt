@@ -53,6 +53,7 @@ class SilenceBarometerService : Service() {
         val calibrationProgress: Float = 0f,
         val lastCalibrationNote: String? = null,
         val targetMinutes: Int = 10,
+        val rewardStarCount: Int = 5,
         val calmSeconds: Int = 0,
         val starAwardedThisSession: Boolean = false,
         val castToBoard: Boolean = false,
@@ -86,8 +87,11 @@ class SilenceBarometerService : Service() {
         private const val KEY_CALM_THRESHOLD = "calm_threshold_percent"
         private const val KEY_OFFSET_DB = "calibration_offset_db"
         private const val KEY_TARGET_MINUTES = "target_minutes"
+        private const val KEY_REWARD_STARS = "reward_star_count"
         private const val KEY_CALIBRATION_NOTE = "calibration_note"
         private const val KEY_CAST_PREF = "cast_to_board_pref"
+
+        val REWARD_STAR_OPTIONS: List<Int> = listOf(5, 10, 15, 20)
 
         private const val ACTION_START_LISTENING = "com.example.action.SILENCE_BAROMETER_START"
         private const val ACTION_PAUSE_LISTENING = "com.example.action.SILENCE_BAROMETER_PAUSE"
@@ -127,6 +131,9 @@ class SilenceBarometerService : Service() {
                     SilenceBarometerEngine.MAX_OFFSET_DB
                 )
                 val savedTarget = prefs.getInt(KEY_TARGET_MINUTES, 10).coerceIn(1, 60)
+                val savedRewardStars = prefs.getInt(KEY_REWARD_STARS, 5).let {
+                    if (it in REWARD_STAR_OPTIONS) it else 5
+                }
                 val savedNote = prefs.getString(KEY_CALIBRATION_NOTE, null)?.takeIf { it.isNotBlank() }
                 if (prefs.contains(KEY_CAST_PREF)) {
                     savedCastPref = prefs.getBoolean(KEY_CAST_PREF, true)
@@ -143,6 +150,7 @@ class SilenceBarometerService : Service() {
                         calmThresholdPercent = savedThreshold,
                         calibrationOffsetDb = savedOffset,
                         targetMinutes = savedTarget,
+                        rewardStarCount = savedRewardStars,
                         lastCalibrationNote = cur.lastCalibrationNote ?: savedNote,
                         castToBoard = nextCast,
                         noiseLevel = if (cur.isListening) cur.noiseLevel else pct,
@@ -161,6 +169,7 @@ class SilenceBarometerService : Service() {
                     .putInt(KEY_CALM_THRESHOLD, cur.calmThresholdPercent)
                     .putInt(KEY_OFFSET_DB, cur.calibrationOffsetDb)
                     .putInt(KEY_TARGET_MINUTES, cur.targetMinutes)
+                    .putInt(KEY_REWARD_STARS, cur.rewardStarCount)
                 if (cur.lastCalibrationNote.isNullOrBlank()) {
                     editor.remove(KEY_CALIBRATION_NOTE)
                 } else {
@@ -340,6 +349,7 @@ class SilenceBarometerService : Service() {
                     calibrationOffsetDb = it.calibrationOffsetDb,
                     lastCalibrationNote = it.lastCalibrationNote,
                     targetMinutes = it.targetMinutes,
+                    rewardStarCount = it.rewardStarCount,
                     castToBoard = savedCastPref ?: it.castToBoard,
                     classId = it.classId,
                     sessionCode = it.sessionCode
@@ -405,6 +415,14 @@ class SilenceBarometerService : Service() {
 
         fun updateTargetMinutes(minutes: Int, context: Context? = null) {
             _state.update { it.copy(targetMinutes = minutes.coerceIn(1, 60)) }
+            if (context != null) {
+                savePreferences(context)
+            }
+        }
+
+        fun updateRewardStarCount(stars: Int, context: Context? = null) {
+            val validStars = if (stars in REWARD_STAR_OPTIONS) stars else 5
+            _state.update { it.copy(rewardStarCount = validStars) }
             if (context != null) {
                 savePreferences(context)
             }
@@ -704,7 +722,8 @@ class SilenceBarometerService : Service() {
                             calmSeconds = cur.calmSeconds,
                             targetSeconds = cur.targetSeconds,
                             isListening = cur.isListening,
-                            starAwarded = cur.starAwardedThisSession
+                            starAwarded = cur.starAwardedThisSession,
+                            rewardStars = cur.rewardStarCount
                         )
                     }
                 }
@@ -790,7 +809,8 @@ class SilenceBarometerService : Service() {
                     calmSeconds = cur.calmSeconds,
                     targetSeconds = cur.targetSeconds,
                     isListening = false,
-                    starAwarded = cur.starAwardedThisSession
+                    starAwarded = cur.starAwardedThisSession,
+                    rewardStars = cur.rewardStarCount
                 )
             }
         }
@@ -814,6 +834,7 @@ class SilenceBarometerService : Service() {
                 calibrationOffsetDb = it.calibrationOffsetDb,
                 lastCalibrationNote = it.lastCalibrationNote,
                 targetMinutes = it.targetMinutes,
+                rewardStarCount = it.rewardStarCount,
                 castToBoard = savedCastPref ?: it.castToBoard,
                 classId = it.classId,
                 sessionCode = it.sessionCode

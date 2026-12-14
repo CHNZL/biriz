@@ -623,9 +623,9 @@ fun TeacherHomeSubScreen(
                     val s = barometerState.calmSeconds % 60
                     "🎙️ Ölçüyor • ${String.format("%02d:%02d", m, s)}"
                 } else if (!connectedBoardSessionCode.isNullOrBlank()) {
-                    "Tahtaya yansıt • +1 ⭐"
+                    "Tahtaya yansıt • +${barometerState.rewardStarCount} ⭐"
                 } else {
-                    "Odak ölçer • +1 Yıldız"
+                    "Odak ölçer • +${barometerState.rewardStarCount} ⭐"
                 }
                 DistinctTeacherCard(
                     accentColor = silenceAccent,
@@ -1280,8 +1280,9 @@ fun TeacherHomeSubScreen(
             students = students,
             isDarkTheme = isDarkTheme,
             connectedBoardSessionCode = connectedBoardSessionCode,
-            onAwardWholeClassResponsibilityStar = { calmMinutes ->
+            onAwardWholeClassResponsibilityStar = { calmMinutes, rewardStars ->
                 if (students.isNotEmpty()) {
+                    val safeStars = rewardStars.coerceIn(1, 50)
                     val sorumluluk = StarCategory.findById("sorumluluk")
                     val now = System.currentTimeMillis()
                     val records = students.map { student ->
@@ -1293,8 +1294,8 @@ fun TeacherHomeSubScreen(
                             studentNumber = student.studentNumber,
                             categoryId = sorumluluk.id,
                             categoryName = sorumluluk.name,
-                            starCount = 1,
-                            note = "Sessizlik Barometresi ($calmMinutes dk odaklanma)",
+                            starCount = safeStars,
+                            note = "Sessizlik Barometresi ($calmMinutes dk odaklanma • +$safeStars ⭐)",
                             timestamp = now
                         )
                     }
@@ -1303,7 +1304,7 @@ fun TeacherHomeSubScreen(
                     SmartBoardHelper.triggerDeltaRefresh(context, classId, students)
                     Toast.makeText(
                         context,
-                        "⭐ Tüm sınıfa (${students.size} öğrenci) +1 Sorumluluk Yıldızı verildi!",
+                        "⭐ Tüm sınıfa (${students.size} öğrenci) +$safeStars Sorumluluk Yıldızı verildi!",
                         Toast.LENGTH_LONG
                     ).show()
                 }
