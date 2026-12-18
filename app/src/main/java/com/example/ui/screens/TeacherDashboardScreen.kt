@@ -328,6 +328,7 @@ fun TeacherDashboardScreen(
         DashboardSubPage.SANSLI_OGRENCI,
         DashboardSubPage.YILDIZLAR_SINIFI,
         DashboardSubPage.GUNUN_SORULARI,
+        DashboardSubPage.SURPRIZ_HEDIYE,
         DashboardSubPage.ZAMANLAYICI -> "DERS"
 
         DashboardSubPage.ILETISIM_DUYURULAR,
@@ -640,6 +641,7 @@ fun TeacherDashboardScreen(
                     DashboardSubPage.SANSLI_OGRENCI,
                     DashboardSubPage.YILDIZLAR_SINIFI,
                     DashboardSubPage.GUNUN_SORULARI,
+                    DashboardSubPage.SURPRIZ_HEDIYE,
                     DashboardSubPage.ZAMANLAYICI
                 )
                 "ILETISIM" -> listOf(
@@ -1219,6 +1221,15 @@ fun TeacherDashboardScreen(
                     DashboardSubPage.GUNUN_SORULARI -> {
                         TeacherDailyQuizSubScreen(
                             classId = classRoom.id,
+                            teacherName = classRoom.teacherName.ifBlank { currentUser.fullName },
+                            students = students,
+                            isDarkTheme = isDarkTheme
+                        )
+                    }
+
+                    DashboardSubPage.SURPRIZ_HEDIYE -> {
+                        TeacherGiftEventSubScreen(
+                            classRoom = classRoom,
                             teacherName = classRoom.teacherName.ifBlank { currentUser.fullName },
                             students = students,
                             isDarkTheme = isDarkTheme

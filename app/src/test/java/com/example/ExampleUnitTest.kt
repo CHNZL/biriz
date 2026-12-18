@@ -10326,6 +10326,128 @@ class ExampleUnitTest {
     // Backward clock skew -> sync safely
     assertTrue(helper.shouldRunTtlSync(lastSyncAtMs = base, nowMs = base - 1_000L, ttlMs = ttl))
   }
+
+  @Test
+  fun testGiftEventShuffleDeterminismAndPerStudentUniqueness() {
+    val engine = com.example.data.model.GiftEventEngine
+    val baseBoxes = listOf(30, 35, 40, 45)
+
+    val s1First = engine.shuffleBoxesForStudent(baseBoxes, "ny_2026", "stu_1")
+    val s1Second = engine.shuffleBoxesForStudent(baseBoxes, "ny_2026", "stu_1")
+    assertEquals(s1First, s1Second)
+    assertEquals(baseBoxes.sorted(), s1First.sorted())
+
+    // Across 20 distinct students, shuffled orders should produce multiple distinct permutations
+    val distinctOrders = (1..20).map { idx ->
+      engine.shuffleBoxesForStudent(baseBoxes, "ny_2026", "stu_$idx")
+    }.toSet()
+    assertTrue("Expected distinct box permutations across students, got $distinctOrders", distinctOrders.size >= 4)
+  }
+
+  @Test
+  fun testGiftEventMultiSessionPeerSharingFairnessAndGuardrails() {
+    val engine = com.example.data.model.GiftEventEngine
+    val everyoneRule = com.example.data.model.GiftSharingRule.EVERYONE_AT_LEAST_ONE
+    val freeRule = com.example.data.model.GiftSharingRule.FREE_CHOICE_MAX_TEN
+
+    // 1) Config box guardrail: 25 students -> 24 classmates -> box value 20 must fail in EVERYONE mode
+    assertNotNull(engine.validateConfigBoxes(listOf(20, 25, 30, 35), everyoneRule, studentCount = 25))
+    assertNull(engine.validateConfigBoxes(listOf(25, 30, 35, 40), everyoneRule, studentCount = 25))
+    // In FREE_CHOICE mode, 15/20/25/30 is completely valid
+    assertNull(engine.validateConfigBoxes(listOf(15, 20, 25, 30), freeRule, studentCount = 25))
+
+    // 2) Multi-session fairness: 5 classmates, won 15 stars, EVERYONE_AT_LEAST_ONE, max 10 per friend
+    val classmates = listOf("f1", "f2", "f3", "f4", "f5")
+    // Session 1: f1 can get at most 15 - 4 (reserved for f2..f5) = 11 -> capped at 10
+    assertEquals(
+      10,
+      engine.maxAddableStarsForFriend("f1", classmates, wonStars = 15, alreadySentMap = emptyMap(), draftDeltaMap = emptyMap(), sharingRule = everyoneRule)
+    )
+    // Partial send: send 6 to f1 and 2 to f2 (total 8 used, 7 left, 3 classmates still ungifted -> valid!)
+    assertNull(
+      engine.validateSendBatch("me", classmates, wonStars = 15, alreadySentMap = emptyMap(), draftDeltaMap = mapOf("f1" to 6, "f2" to 2), sharingRule = everyoneRule)
+    )
+    // Trapping send: trying to send 10 to f1 and 4 to f2 (14 used, 1 left, 3 ungifted -> blocked!)
+    assertNotNull(
+      engine.validateSendBatch("me", classmates, wonStars = 15, alreadySentMap = emptyMap(), draftDeltaMap = mapOf("f1" to 10, "f2" to 4), sharingRule = everyoneRule)
+    )
+
+    // Session 2: resuming with alreadySent = {f1: 6, f2: 2}, remaining = 7, ungifted = {f3, f4, f5} (3 friends)
+    val alreadySent = mapOf("f1" to 6, "f2" to 2)
+    // f1 headroom is 10-6=4, safe pool is 7-3=4 -> max 4 more
+    assertEquals(
+      4,
+      engine.maxAddableStarsForFriend("f1", classmates, wonStars = 15, alreadySentMap = alreadySent, draftDeltaMap = emptyMap(), sharingRule = everyoneRule)
+    )
+    // Trying to send +5 to f1 (6+5=11 > 10) must be rejected
+    assertNotNull(
+      engine.validateSendBatch("me", classmates, wonStars = 15, alreadySentMap = alreadySent, draftDeltaMap = mapOf("f1" to 5), sharingRule = everyoneRule)
+    )
+    // 1-tap pre-fill assigns 1 star only to f3, f4, f5
+    val prefilled = engine.buildPreFillEveryoneOneStarDraft(classmates, wonStars = 15, alreadySentMap = alreadySent)
+    assertEquals(mapOf("f3" to 1, "f4" to 1, "f5" to 1), prefilled)
+
+    // Self-gifting is always rejected
+    assertNotNull(
+      engine.validateSendBatch("me", classmates, wonStars = 15, alreadySentMap = emptyMap(), draftDeltaMap = mapOf("me" to 1), sharingRule = freeRule)
+    )
+  }
+
+  @Test
+  fun testGiftEventThemesCountdownVisibilityAndDeterministicStarRecords() {
+    val engine = com.example.data.model.GiftEventEngine
+    val now = 1_767_200_000_000L
+
+    // All 7 themes must have 4 box colors, 4 ribbon colors, and non-empty wish tags
+    assertEquals(7, com.example.data.model.GiftEventTheme.entries.size)
+    com.example.data.model.GiftEventTheme.entries.forEach { t ->
+      assertEquals(4, t.boxPaletteHex.size)
+      assertEquals(4, t.ribbonPaletteHex.size)
+      assertTrue(t.wishTags.isNotEmpty())
+      assertTrue(t.defaultGreetingTemplate.contains("[Öğrenci Adı]"))
+    }
+
+    // Window statuses
+    val baseCfg = com.example.data.model.GiftEventConfig(
+      campaignId = "ny_2026",
+      isEnabled = false,
+      openImmediately = false,
+      scheduledRevealAtMs = now + 3_600_000L,
+      hasEndTime = true,
+      endAtMs = now + 7_200_000L,
+      theme = com.example.data.model.GiftEventTheme.YILBASI
+    )
+    assertEquals(com.example.data.model.GiftEventWindowStatus.DISABLED, engine.resolveWindowStatus(baseCfg, now))
+    assertEquals(com.example.data.model.GiftEventWindowStatus.SCHEDULED_LOCKED, engine.resolveWindowStatus(baseCfg.copy(isEnabled = true), now))
+    assertEquals(com.example.data.model.GiftEventWindowStatus.ACTIVE, engine.resolveWindowStatus(baseCfg.copy(isEnabled = true, openImmediately = true), now))
+    assertEquals(com.example.data.model.GiftEventWindowStatus.ENDED, engine.resolveWindowStatus(baseCfg.copy(isEnabled = true, openImmediately = true), now + 7_200_001L))
+
+    // Silent test student isolation
+    val silentCfg = baseCfg.copy(isEnabled = true, testOnlyStudentId = "stu_test")
+    assertTrue(engine.isVisibleForStudent(silentCfg, "stu_test"))
+    assertFalse(engine.isVisibleForStudent(silentCfg, "stu_real_parent"))
+
+    // Greeting personalization & deterministic peer gift star records
+    assertTrue(engine.formatTeacherGreeting("Merhaba [Öğrenci Adı]!", "Zeynep").contains("Zeynep"))
+    val sender = com.example.data.model.Student(id = "s1", fullName = "Ali Yılmaz", gender = "Erkek", studentNumber = "1")
+    val recipient = com.example.data.model.Student(id = "s2", fullName = "Ayşe Demir", gender = "Kız", studentNumber = "2")
+    val records = engine.buildPeerGiftStarRecords(
+      classId = "cls_1",
+      config = baseCfg.copy(isEnabled = true),
+      sender = sender,
+      recipientsById = mapOf("s2" to recipient),
+      deltaAllocations = mapOf("s2" to 5),
+      wishTag = "Yeni yılda hep gülümse!",
+      batchSeq = 2,
+      timestampMs = now
+    )
+    assertEquals(1, records.size)
+    assertEquals("giftshare_ny_2026_s1_to_s2_b2", records.first().id)
+    assertEquals(5, records.first().starCount)
+    assertTrue(records.first().note.contains("Ali Yılmaz'dan sana Yılbaşı Hediyesi"))
+    assertTrue(records.first().note.contains("Yeni yılda hep gülümse!"))
+  }
 }
+
 
 

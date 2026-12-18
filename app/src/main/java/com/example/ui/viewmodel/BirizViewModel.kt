@@ -123,6 +123,7 @@ enum class DashboardSubPage(val title: String, val category: String) {
     SANSLI_OGRENCI("Şanslı Öğrenci", "DERS YÖNETİMİ"),
     YILDIZLAR_SINIFI("Yıldızlar Sınıfı", "DERS YÖNETİMİ"),
     GUNUN_SORULARI("Günün Soruları", "DERS YÖNETİMİ"),
+    SURPRIZ_HEDIYE("Sürpriz Hediye", "DERS YÖNETİMİ"),
     ZAMANLAYICI("Zamanlayıcı", "DERS YÖNETİMİ"),
 
     // 3. İLETİŞİM (DUYURULAR & BİREYSEL MESAJLAR)
@@ -4826,7 +4827,9 @@ class BirizViewModel(
             } else {
                 state.activeParentStudentId
             }
-            val (tabName, isChatSubTab) = when (parsedType) {
+            val (tabName, isChatSubTab) = if (targetSubPageName.equals("GIFT_EVENT", ignoreCase = true)) {
+                "GIFT_EVENT" to null
+            } else when (parsedType) {
                 NotificationType.STAR_REWARD -> "STARS" to null
                 NotificationType.LIBRARY -> "READING" to null
                 NotificationType.TOURNAMENT -> "TOURNAMENT" to null

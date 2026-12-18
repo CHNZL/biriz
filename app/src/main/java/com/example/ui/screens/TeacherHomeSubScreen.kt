@@ -993,6 +993,66 @@ fun TeacherHomeSubScreen(
             }
         }
 
+        // --- 3b. SÜRPRİZ HEDİYE & PAYLAŞIM ETKİNLİĞİ HIZLI KARTI ---
+        item {
+            val giftAccent = Color(0xFFD97706)
+            DistinctTeacherCard(
+                accentColor = giftAccent,
+                isDark = isDarkTheme,
+                onClick = { onSelectSubPage(DashboardSubPage.SURPRIZ_HEDIYE) },
+                testTag = "teacher_home_gift_event_card",
+                contentPadding = PaddingValues(horizontal = 11.dp, vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = giftAccent.copy(alpha = if (isDarkTheme) 0.28f else 0.14f),
+                        border = BorderStroke(1.dp, giftAccent.copy(alpha = 0.45f)),
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(text = "🎁", fontSize = 17.sp)
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Sürpriz Hediye & Paylaşım",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Black,
+                            color = if (isDarkTheme) Color.White else BirizNavyPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Yılbaşı, bayram ve özel gün kutuları • Canlı takip",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isDarkTheme) BirizDarkTextSecondary else Color(0xFF475569),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = giftAccent.copy(alpha = if (isDarkTheme) 0.28f else 0.15f)
+                    ) {
+                        Text(
+                            text = "Yönet →",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFFB45309),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+        }
+
         // --- 4. SINIF & DERS YÖNETİM MODÜLLERİ (2x3 KOMPAKT BENTO KUTULARI) ---
         item {
             Column(

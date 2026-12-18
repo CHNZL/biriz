@@ -46,6 +46,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
@@ -216,6 +217,7 @@ enum class ParentPortalTab(
     HOME("Ana Sayfa", Icons.Default.Home, "🏠"),
     STARS("Yıldızlar", Icons.Default.Star, "⭐"),
     DAILY_QUIZ("Günün Soruları", Icons.Default.Quiz, "🎯", showInBottomBar = false),
+    GIFT_EVENT("Sürpriz Hediye", Icons.Default.CardGiftcard, "🎁", showInBottomBar = false),
     READING("Kitaplık", Icons.Default.MenuBook, "📚"),
     SCHEDULE("Dersler", Icons.Default.Schedule, "📅"),
     SEATING("Sıra Düzeni", Icons.Default.EventSeat, "🪑", showInBottomBar = false),
@@ -542,6 +544,59 @@ fun ParentPortalSubScreen(
             classTournaments = emptyList()
             classDailyQuizzes = emptyList()
             classDailyQuizSubmissions = emptyList()
+        }
+    }
+
+    // 1g) Sürpriz Hediye & Paylaşım Etkinliği: Sıfır kalıcı dinleyici; 30 dk TTL önbellekli 1 belgelik ayar
+    // + yalnızca aktifse çocuğun kendi 1 belgelik katılım kaydı + WorkManager açılış bildirimi zamanlayıcısı.
+    var giftEventConfig by remember(classRoomId) {
+        mutableStateOf(com.example.data.repository.GiftEventPersistenceHelper.loadConfigLocal(context, classRoomId))
+    }
+    var activeGiftEventClaim by remember(classRoomId, activeStudent?.id, giftEventConfig?.campaignId) {
+        val cfg = giftEventConfig
+        val sid = activeStudent?.id
+        mutableStateOf(
+            if (cfg != null && !sid.isNullOrBlank()) {
+                com.example.data.repository.GiftEventPersistenceHelper.loadStudentClaimLocal(context, classRoomId, cfg.campaignId, sid)
+            } else null
+        )
+    }
+
+    LaunchedEffect(classRoomId, linkedStudentIdsKey) {
+        if (classRoomId.isNotBlank()) {
+            val freshCfg = com.example.data.repository.GiftEventPersistenceHelper.fetchConfigIfStale(
+                context = context,
+                classId = classRoomId,
+                force = false
+            )
+            giftEventConfig = freshCfg
+            com.example.util.GiftEventNotificationScheduler.syncScheduledNotification(
+                context = context,
+                classId = classRoomId,
+                config = freshCfg,
+                linkedStudentIds = linkedStudentIds.toList()
+            )
+        } else {
+            giftEventConfig = null
+        }
+    }
+
+    LaunchedEffect(classRoomId, activeStudent?.id, giftEventConfig?.campaignId, giftEventConfig?.isEnabled) {
+        val cfg = giftEventConfig
+        val sid = activeStudent?.id
+        if (classRoomId.isNotBlank() && cfg != null && !sid.isNullOrBlank() &&
+            com.example.data.model.GiftEventEngine.isVisibleForStudent(cfg, sid)
+        ) {
+            val freshClaim = com.example.data.repository.GiftEventPersistenceHelper.fetchStudentClaimIfStale(
+                context = context,
+                classId = classRoomId,
+                campaignId = cfg.campaignId,
+                studentId = sid,
+                force = false
+            )
+            if (freshClaim != null) {
+                activeGiftEventClaim = freshClaim
+            }
         }
     }
 
@@ -979,6 +1034,8 @@ fun ParentPortalSubScreen(
                                 lastChatMessage = chatMessages.filter { it.studentId == activeStudent.id }.lastOrNull(),
                                 dailyQuizzes = classDailyQuizzes,
                                 dailyQuizSubmissions = classDailyQuizSubmissions,
+                                giftEventConfig = giftEventConfig,
+                                giftEventClaim = activeGiftEventClaim,
                                 isDarkTheme = isDarkTheme,
                                 onSelectActiveStudent = onSelectActiveStudent,
                                 onOpenLinkCodeDialog = { showLinkCodeDialog = true },
@@ -988,11 +1045,45 @@ fun ParentPortalSubScreen(
                                     dailyQuizInitialTab = tabIdx
                                     activeTab = ParentPortalTab.DAILY_QUIZ
                                 },
+                                onOpenGiftEvent = { activeTab = ParentPortalTab.GIFT_EVENT },
                                 onNavigateToCommunication = { openChat ->
                                     isCommChatSubTabActive = openChat
                                     activeTab = ParentPortalTab.COMMUNICATION
                                 }
                             )
+                        }
+
+                        ParentPortalTab.GIFT_EVENT -> {
+                            val cfg = giftEventConfig
+                            if (cfg != null && com.example.data.model.GiftEventEngine.isVisibleForStudent(cfg, activeStudent.id)) {
+                                ParentGiftEventSubScreen(
+                                    classId = classRoomId,
+                                    teacherName = classRoom?.teacherName.orEmpty(),
+                                    student = activeStudent,
+                                    allStudents = allStudents,
+                                    config = cfg,
+                                    initialClaim = activeGiftEventClaim,
+                                    incomingStarRecords = activeStudentStars,
+                                    isPreviewSandbox = false,
+                                    onClaimUpdated = { updated -> activeGiftEventClaim = updated },
+                                    onStarsAwardedLocally = {
+                                        if (classRoomId.isNotBlank()) {
+                                            allClassStars = StarRewardPersistenceHelper.loadStarRecords(context, classRoomId)
+                                            val refreshedSummaries = linkedStudentIds.mapNotNull { sid ->
+                                                StarRewardPersistenceHelper.loadStudentStarSummary(context, classRoomId, sid)?.let { sid to it }
+                                            }.toMap()
+                                            if (refreshedSummaries.isNotEmpty()) {
+                                                studentStarSummaries = studentStarSummaries + refreshedSummaries
+                                            }
+                                        }
+                                    },
+                                    onBack = { activeTab = ParentPortalTab.HOME }
+                                )
+                            } else {
+                                LaunchedEffect(Unit) {
+                                    activeTab = ParentPortalTab.HOME
+                                }
+                            }
                         }
 
                         ParentPortalTab.DAILY_QUIZ -> {
@@ -1172,7 +1263,7 @@ fun ParentPortalSubScreen(
             val isImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
             val activeStudentUnreadChatCount = parentCommBadges.unreadMessages
             val totalUnreadCommunicationCount = parentCommBadges.total
-            if (!isImeVisible && !isQuizFullscreenActive) {
+            if (!isImeVisible && !isQuizFullscreenActive && activeTab != ParentPortalTab.GIFT_EVENT) {
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()

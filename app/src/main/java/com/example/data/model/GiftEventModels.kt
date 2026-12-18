@@ -1,0 +1,662 @@
+package com.example.data.model
+
+import java.security.MessageDigest
+import java.util.Calendar
+import java.util.Locale
+import kotlin.random.Random
+
+/**
+ * Sürpriz Hediye & Paylaşım Etkinliği Temaları.
+ * Türkiye okul takvimindeki tüm özel günler, bayramlar ve standart sürprizler için
+ * renk paleti, animasyon parçacıkları, tebrik şablonu, bildirim dili ve iyi dilek etiketleri.
+ */
+enum class GiftEventTheme(
+    val displayName: String,
+    val shortLabel: String,
+    val emoji: String,
+    val defaultTitle: String,
+    val starCategoryLabel: String,
+    val peerStarCategoryLabel: String,
+    val peerGiftNoun: String,
+    val defaultGreetingTemplate: String,
+    val notificationOpenTitle: String,
+    val notificationOpenBody: String,
+    val reminderUnopenedBody: String,
+    val reminderUnsharedBody: String,
+    val wishTags: List<String>,
+    val particleStyle: GiftParticleStyle,
+    val bgTopHex: Long,
+    val bgBottomHex: Long,
+    val accentHex: Long,
+    val secondaryAccentHex: Long,
+    val boxPaletteHex: List<Long>,
+    val ribbonPaletteHex: List<Long>
+) {
+    YILBASI(
+        displayName = "Yılbaşı Sürprizi",
+        shortLabel = "Yılbaşı",
+        emoji = "🎄",
+        defaultTitle = "Yılbaşı Sürpriz Hediyesi",
+        starCategoryLabel = "🎄 Yılbaşı Hediyesi",
+        peerStarCategoryLabel = "🎁 Arkadaştan Yılbaşı Hediyesi",
+        peerGiftNoun = "Yılbaşı Hediyesi",
+        defaultGreetingTemplate = "Sevgili [Öğrenci Adı], harika bir yılı geride bırakırken yeni yılda da başarılarının, neşenin ve güzel arkadaşlıklarının katlanarak artmasını diliyorum. Sürpriz hediye kutunu aç ve paylaşmanın mutluluğunu arkadaşlarınla birlikte yaşa!",
+        notificationOpenTitle = "🎄 Yılbaşı Sürpriz Hediyen Hazır!",
+        notificationOpenBody = "Sürpriz hediye kutunu seçip yıldızlarını kazan ve arkadaşlarınla paylaş!",
+        reminderUnopenedBody = "🎄 Yılbaşı sürpriz kutun hâlâ seni bekliyor! Kutunu açıp hediye yıldızlarını almayı unutma.",
+        reminderUnsharedBody = "🎁 Arkadaşlarına gönderebileceğin yılbaşı hediye yıldızların seni bekliyor!",
+        wishTags = listOf(
+            "Yeni yılda hep gülümse!",
+            "İyi ki arkadaşımsın!",
+            "Başarıların daim olsun!",
+            "Mutlu ve sağlıklı yıllar!",
+            "Birlikte nice güzel günlere!"
+        ),
+        particleStyle = GiftParticleStyle.SNOW,
+        bgTopHex = 0xFF0D1B3E,
+        bgBottomHex = 0xFF1B2E5E,
+        accentHex = 0xFFF59E0B,
+        secondaryAccentHex = 0xFFE11D48,
+        boxPaletteHex = listOf(0xFFDC2626, 0xFF059669, 0xFFD97706, 0xFF2563EB),
+        ribbonPaletteHex = listOf(0xFFFDE047, 0xFFFCA5A5, 0xFFFEF3C7, 0xFF93C5FD)
+    ),
+    MILLI_BAYRAM(
+        displayName = "Milli Bayram Hediyesi",
+        shortLabel = "Milli Bayram",
+        emoji = "🇹🇷",
+        defaultTitle = "Milli Bayram Sürpriz Hediyesi",
+        starCategoryLabel = "🇹🇷 Milli Bayram Hediyesi",
+        peerStarCategoryLabel = "🎁 Arkadaştan Bayram Hediyesi",
+        peerGiftNoun = "Milli Bayram Hediyesi",
+        defaultGreetingTemplate = "Sevgili [Öğrenci Adı], bayramımızın coşkusunu ve birlik ruhunu hep birlikte kutluyoruz! Sürpriz hediye kutunu aç, kazandığın yıldızları arkadaşlarınla paylaşarak bayram sevincini büyüt!",
+        notificationOpenTitle = "🇹🇷 Milli Bayram Sürpriz Hediyen Hazır!",
+        notificationOpenBody = "Bayram coşkusuna özel sürpriz kutunu seç ve yıldızlarını arkadaşlarınla paylaş!",
+        reminderUnopenedBody = "🇹🇷 Milli bayram sürpriz kutun seni bekliyor! Kutunu seçip açmayı unutma.",
+        reminderUnsharedBody = "⭐ Bayram sevincini arkadaşlarına hediye yıldız göndererek paylaşabilirsin!",
+        wishTags = listOf(
+            "Bayramımız kutlu olsun!",
+            "Yaşasın arkadaşlığımız!",
+            "Hep birlikte daha güçlüyüz!",
+            "Gözlerin hep parlasın!",
+            "Nice coşkulu bayramlara!"
+        ),
+        particleStyle = GiftParticleStyle.STARS,
+        bgTopHex = 0xFF7F1D1D,
+        bgBottomHex = 0xFFB91C1C,
+        accentHex = 0xFFFBBF24,
+        secondaryAccentHex = 0xFFFFFFFF,
+        boxPaletteHex = listOf(0xFFDC2626, 0xFF991B1B, 0xFFD97706, 0xFF1D4ED8),
+        ribbonPaletteHex = listOf(0xFFFFFFFF, 0xFFFDE047, 0xFFFFFFFF, 0xFFFDE047)
+    ),
+    DINI_BAYRAM(
+        displayName = "Bayram Hediyesi (Ramazan/Kurban)",
+        shortLabel = "Dini Bayram",
+        emoji = "🌙",
+        defaultTitle = "Bayram Sürpriz Hediyesi",
+        starCategoryLabel = "🌙 Bayram Hediyesi",
+        peerStarCategoryLabel = "🎁 Arkadaştan Bayram Hediyesi",
+        peerGiftNoun = "Bayram Hediyesi",
+        defaultGreetingTemplate = "Sevgili [Öğrenci Adı], sevdiklerinle sağlık, huzur ve neşe dolu bir bayram geçirmeni diliyorum. Paylaşmak bayramın en güzel yanıdır; sürpriz kutunu aç ve arkadaşlarını da sevindir!",
+        notificationOpenTitle = "🌙 Bayram Sürpriz Hediyen Hazır!",
+        notificationOpenBody = "İyi bayramlar! Hediye kutunu açıp bayram yıldızlarını arkadaşlarınla paylaş!",
+        reminderUnopenedBody = "🌙 Bayram sürpriz hediye kutun seni bekliyor! Hemen açıp hediyeni alabilirsin.",
+        reminderUnsharedBody = "🎁 Arkadaşlarına bayram hediyesi yıldızlarını göndermeyi unutma!",
+        wishTags = listOf(
+            "İyi bayramlar arkadaşım!",
+            "Şeker gibi bir bayram olsun!",
+            "Sevgi ve huzurla kal!",
+            "İyi ki sınıf arkadaşım oldun!",
+            "Nice güzel bayramlara!"
+        ),
+        particleStyle = GiftParticleStyle.SPARKLES,
+        bgTopHex = 0xFF064E3B,
+        bgBottomHex = 0xFF0F766E,
+        accentHex = 0xFFFBBF24,
+        secondaryAccentHex = 0xFF34D399,
+        boxPaletteHex = listOf(0xFF059669, 0xFFD97706, 0xFF0D9488, 0xFF4F46E5),
+        ribbonPaletteHex = listOf(0xFFFDE68A, 0xFFFEF3C7, 0xFFFDE047, 0xFFC7D2FE)
+    ),
+    OKUL_ACILIS(
+        displayName = "Okula Hoş Geldin",
+        shortLabel = "Okul Açılış",
+        emoji = "🎒",
+        defaultTitle = "Okula Hoş Geldin Sürprizi",
+        starCategoryLabel = "🎒 Okula Hoş Geldin Hediyesi",
+        peerStarCategoryLabel = "🎁 Arkadaştan Hoş Geldin Hediyesi",
+        peerGiftNoun = "Hoş Geldin Hediyesi",
+        defaultGreetingTemplate = "Sevgili [Öğrenci Adı], yeni eğitim dönemine harika bir enerjiyle hoş geldin! Bu dönem birlikte çok öğrenecek, çok eğleneceğiz. İlk sürpriz hediyeni aç ve arkadaşlarına güzel dileklerini gönder!",
+        notificationOpenTitle = "🎒 Okula Hoş Geldin Sürprizin Hazır!",
+        notificationOpenBody = "Yeni döneme yıldızlı bir başlangıç! Hediye kutunu seç ve arkadaşlarınla paylaş!",
+        reminderUnopenedBody = "🎒 Okula hoş geldin hediye kutun seni bekliyor!",
+        reminderUnsharedBody = "⭐ Arkadaşlarına hoş geldin yıldızı göndermeyi unutma!",
+        wishTags = listOf(
+            "Yeni dönemde başarılar!",
+            "Seni çok özlemiştim!",
+            "Harika bir yıl olsun!",
+            "Birlikte çok eğleneceğiz!",
+            "Okula hoş geldin!"
+        ),
+        particleStyle = GiftParticleStyle.CONFETTI,
+        bgTopHex = 0xFF1E3A8A,
+        bgBottomHex = 0xFF0369A1,
+        accentHex = 0xFFFACC15,
+        secondaryAccentHex = 0xFF38BDF8,
+        boxPaletteHex = listOf(0xFF2563EB, 0xFFF59E0B, 0xFF10B981, 0xFFEC4899),
+        ribbonPaletteHex = listOf(0xFFFEF08A, 0xFFFFFFFF, 0xFFFEF3C7, 0xFFFCE7F3)
+    ),
+    KARNE_KAPANIS(
+        displayName = "Karne & Tatil Kutlaması",
+        shortLabel = "Karne/Tatil",
+        emoji = "☀️",
+        defaultTitle = "Karne & Tatil Sürprizi",
+        starCategoryLabel = "☀️ Karne Kutlama Hediyesi",
+        peerStarCategoryLabel = "🎁 Arkadaştan Tatil Hediyesi",
+        peerGiftNoun = "Karne Hediyesi",
+        defaultGreetingTemplate = "Sevgili [Öğrenci Adı], dönem boyunca gösterdiğin tüm emek, gayret ve güzel kalbin için seni gönülden tebrik ediyorum! Harika bir tatil seni bekliyor. Karne sürprizini aç ve arkadaşlarına güzel tatil dileklerini gönder!",
+        notificationOpenTitle = "☀️ Karne & Tatil Sürpriz Hediyen Hazır!",
+        notificationOpenBody = "Tüm emeklerin için sürpriz kutun hazır! Aç ve arkadaşlarına tatil yıldızı gönder!",
+        reminderUnopenedBody = "☀️ Karne sürpriz kutun seni bekliyor! Hemen açıp hediyeni al.",
+        reminderUnsharedBody = "🌟 Arkadaşlarına iyi tatiller yıldızı göndermek için zamanın var!",
+        wishTags = listOf(
+            "İyi tatiller arkadaşım!",
+            "Harika bir dönemdi!",
+            "Bol bol dinlen ve eğlen!",
+            "Tebrikler, çok başarılısın!",
+            "Yeni dönemde görüşürüz!"
+        ),
+        particleStyle = GiftParticleStyle.STARS,
+        bgTopHex = 0xFF0F766E,
+        bgBottomHex = 0xFF0284C7,
+        accentHex = 0xFFFBBF24,
+        secondaryAccentHex = 0xFFFB7185,
+        boxPaletteHex = listOf(0xFFF97316, 0xFF0EA5E9, 0xFF10B981, 0xFFE11D48),
+        ribbonPaletteHex = listOf(0xFFFEF08A, 0xFFFFFFFF, 0xFFFEF3C7, 0xFFFDE047)
+    ),
+    OGRETMENLER_GUNU(
+        displayName = "Özel Gün Hatırası",
+        shortLabel = "Özel Gün",
+        emoji = "💐",
+        defaultTitle = "Özel Gün Sürpriz Hediyesi",
+        starCategoryLabel = "💐 Özel Gün Hediyesi",
+        peerStarCategoryLabel = "🎁 Arkadaştan Özel Gün Hediyesi",
+        peerGiftNoun = "Özel Gün Hediyesi",
+        defaultGreetingTemplate = "Sevgili [Öğrenci Adı], bu anlamlı günde sınıfımızın bir parçası olduğun için çok mutluyum. Sürpriz hediye kutunu aç ve sevgi dolu yıldızlarını arkadaşlarınla paylaş!",
+        notificationOpenTitle = "💐 Özel Gün Sürpriz Hediyen Hazır!",
+        notificationOpenBody = "Bugüne özel sürpriz hediye kutunu açıp arkadaşlarınla paylaşabilirsin!",
+        reminderUnopenedBody = "💐 Özel gün sürpriz kutun seni bekliyor! Açmayı unutma.",
+        reminderUnsharedBody = "🎁 Arkadaşlarına gönderebileceğin özel gün yıldızların seni bekliyor!",
+        wishTags = listOf(
+            "İyi ki varsın arkadaşım!",
+            "Günün çok güzel geçsin!",
+            "Kalbin hep ışık saçsın!",
+            "Seni çok seviyoruz!",
+            "Birlikte çok güzeliz!"
+        ),
+        particleStyle = GiftParticleStyle.SPARKLES,
+        bgTopHex = 0xFF581C87,
+        bgBottomHex = 0xFF9D174D,
+        accentHex = 0xFFFDE047,
+        secondaryAccentHex = 0xFFF9A8D4,
+        boxPaletteHex = listOf(0xFFDB2777, 0xFF7C3AED, 0xFFD97706, 0xFF0D9488),
+        ribbonPaletteHex = listOf(0xFFFEF08A, 0xFFFBCFE8, 0xFFFFFFFF, 0xFFFEF08A)
+    ),
+    STANDART(
+        displayName = "Sürpriz Sınıf Hediyesi",
+        shortLabel = "Standart",
+        emoji = "🎁",
+        defaultTitle = "Sürpriz Sınıf Hediyesi",
+        starCategoryLabel = "🎁 Sürpriz Sınıf Hediyesi",
+        peerStarCategoryLabel = "🎁 Arkadaştan Sürpriz Hediye",
+        peerGiftNoun = "Sürpriz Hediye",
+        defaultGreetingTemplate = "Sevgili [Öğrenci Adı], sınıfımıza kattığın güzellikler için sana küçük bir sürprizim var! Hediye kutunu aç, kazandığın yıldızları arkadaşlarınla paylaşmanın keyfini yaşa!",
+        notificationOpenTitle = "🎁 Sürpriz Sınıf Hediyen Hazır!",
+        notificationOpenBody = "Öğretmeninden sürpriz hediye kutun geldi! Kutunu aç ve arkadaşlarınla paylaş!",
+        reminderUnopenedBody = "🎁 Öğretmeninin hazırladığı sürpriz hediye kutusu seni bekliyor!",
+        reminderUnsharedBody = "⭐ Arkadaşlarına paylaşabileceğin hediye yıldızların hâlâ seni bekliyor!",
+        wishTags = listOf(
+            "İyi ki arkadaşımsın!",
+            "Harika bir arkadaşsın!",
+            "Başarılar dilerim!",
+            "Hep gülümse!",
+            "Sınıfımızın yıldızısın!"
+        ),
+        particleStyle = GiftParticleStyle.CONFETTI,
+        bgTopHex = 0xFF1E3A5F,
+        bgBottomHex = 0xFF0F2942,
+        accentHex = 0xFFF59E0B,
+        secondaryAccentHex = 0xFF14B8A6,
+        boxPaletteHex = listOf(0xFF0EA5E9, 0xFFF59E0B, 0xFF10B981, 0xFF8B5CF6),
+        ribbonPaletteHex = listOf(0xFFFEF08A, 0xFFFFFFFF, 0xFFFEF3C7, 0xFFEDE9FE)
+    );
+
+    companion object {
+        fun fromNameSafe(raw: String?): GiftEventTheme {
+            if (raw.isNullOrBlank()) return YILBASI
+            return entries.firstOrNull { it.name.equals(raw.trim(), ignoreCase = true) } ?: YILBASI
+        }
+    }
+}
+
+enum class GiftParticleStyle {
+    SNOW,
+    STARS,
+    SPARKLES,
+    CONFETTI
+}
+
+enum class GiftSharingRule(val title: String, val subtitle: String) {
+    EVERYONE_AT_LEAST_ONE(
+        title = "Herkese En Az 1 Yıldız (1–10)",
+        subtitle = "Öğrenci her sınıf arkadaşına en az 1, en çok 10 yıldız gönderir; kimse dışarıda kalmaz."
+    ),
+    FREE_CHOICE_MAX_TEN(
+        title = "Özgür Seçim (Kişi Başı 1–10)",
+        subtitle = "Öğrenci seçtiği arkadaşlarına kişi başı en az 1, en çok 10 yıldız gönderir."
+    );
+
+    companion object {
+        fun fromNameSafe(raw: String?): GiftSharingRule {
+            if (raw.isNullOrBlank()) return EVERYONE_AT_LEAST_ONE
+            return entries.firstOrNull { it.name.equals(raw.trim(), ignoreCase = true) }
+                ?: EVERYONE_AT_LEAST_ONE
+        }
+    }
+}
+
+enum class GiftEventWindowStatus {
+    DISABLED,
+    SCHEDULED_LOCKED,
+    ACTIVE,
+    ENDED
+}
+
+data class GiftEventConfig(
+    val campaignId: String = "",
+    val isEnabled: Boolean = false,
+    val openImmediately: Boolean = false,
+    val scheduledRevealAtMs: Long = defaultNewYearRevealAtMs(),
+    val hasEndTime: Boolean = false,
+    val endAtMs: Long = 0L,
+    val theme: GiftEventTheme = GiftEventTheme.YILBASI,
+    val customTitle: String = "",
+    val boxStarValues: List<Int> = listOf(30, 35, 40, 45),
+    val sharingRule: GiftSharingRule = GiftSharingRule.EVERYONE_AT_LEAST_ONE,
+    val maxStarsPerFriend: Int = 10,
+    val teacherGreetingMessage: String = GiftEventTheme.YILBASI.defaultGreetingTemplate,
+    val testOnlyStudentId: String = "",
+    val updatedAt: Long = 0L
+) {
+    val effectiveTitle: String
+        get() = customTitle.trim().ifBlank { theme.defaultTitle }
+
+    val effectiveGreeting: String
+        get() = teacherGreetingMessage.trim().ifBlank { theme.defaultGreetingTemplate }
+
+    val safeBoxValues: List<Int>
+        get() {
+            val cleaned = boxStarValues.filter { it > 0 }.take(4)
+            return if (cleaned.size == 4) cleaned else listOf(30, 35, 40, 45)
+        }
+
+    companion object {
+        fun defaultNewYearRevealAtMs(nowMs: Long = System.currentTimeMillis()): Long {
+            val cal = Calendar.getInstance().apply {
+                timeInMillis = nowMs
+                set(Calendar.MONTH, Calendar.DECEMBER)
+                set(Calendar.DAY_OF_MONTH, 31)
+                set(Calendar.HOUR_OF_DAY, 18)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            return cal.timeInMillis
+        }
+
+        fun defaultEndTimeAfter(revealAtMs: Long): Long {
+            return revealAtMs + 3L * 24L * 60L * 60_000L
+        }
+
+        fun createInitial(studentCount: Int, nowMs: Long = System.currentTimeMillis()): GiftEventConfig {
+            val revealAt = defaultNewYearRevealAtMs(nowMs)
+            return GiftEventConfig(
+                campaignId = "gift_${Calendar.getInstance().apply { timeInMillis = nowMs }.get(Calendar.YEAR)}_1",
+                isEnabled = false,
+                openImmediately = false,
+                scheduledRevealAtMs = revealAt,
+                hasEndTime = true,
+                endAtMs = defaultEndTimeAfter(revealAt),
+                theme = GiftEventTheme.YILBASI,
+                customTitle = GiftEventTheme.YILBASI.defaultTitle,
+                boxStarValues = GiftEventEngine.recommendedBoxValuesForClassSize(studentCount),
+                sharingRule = GiftSharingRule.EVERYONE_AT_LEAST_ONE,
+                maxStarsPerFriend = 10,
+                teacherGreetingMessage = GiftEventTheme.YILBASI.defaultGreetingTemplate,
+                testOnlyStudentId = "",
+                updatedAt = 0L
+            )
+        }
+    }
+}
+
+data class GiftEventClaim(
+    val id: String = "",
+    val campaignId: String = "",
+    val studentId: String = "",
+    val studentName: String = "",
+    val selectedBoxIndex: Int = -1,
+    val shuffledBoxValues: List<Int> = emptyList(),
+    val wonStars: Int = 0,
+    val openedAt: Long = 0L,
+    val sharedAllocations: Map<String, Int> = emptyMap(),
+    val sharedWishTags: Map<String, String> = emptyMap(),
+    val sendBatchCount: Int = 0,
+    val lastSharedAt: Long = 0L
+) {
+    val isOpened: Boolean
+        get() = selectedBoxIndex in 0..3 && wonStars > 0
+
+    val totalSharedStars: Int
+        get() = sharedAllocations.values.sumOf { it.coerceAtLeast(0) }
+
+    val remainingShareStars: Int
+        get() = (wonStars - totalSharedStars).coerceAtLeast(0)
+
+    val isFullyShared: Boolean
+        get() = isOpened && remainingShareStars == 0
+
+    val sharedRecipientCount: Int
+        get() = sharedAllocations.count { it.value > 0 }
+}
+
+/**
+ * Saf (UI/Android bağımsız) Sürpriz Hediye kuralları, karıştırma, doğrulama,
+ * geri sayım ve idempotent yıldız kaydı motoru.
+ */
+object GiftEventEngine {
+
+    const val GIFT_CATEGORY_ID = "cat_surpriz_hediye"
+    const val DEFAULT_MAX_PER_FRIEND = 10
+    const val BOX_COUNT = 4
+
+    fun resolveWindowStatus(config: GiftEventConfig, nowMs: Long = System.currentTimeMillis()): GiftEventWindowStatus {
+        if (!config.isEnabled || config.campaignId.isBlank()) return GiftEventWindowStatus.DISABLED
+        if (config.hasEndTime && config.endAtMs > 0L && nowMs >= config.endAtMs) {
+            return GiftEventWindowStatus.ENDED
+        }
+        if (config.openImmediately) return GiftEventWindowStatus.ACTIVE
+        return if (nowMs >= config.scheduledRevealAtMs) {
+            GiftEventWindowStatus.ACTIVE
+        } else {
+            GiftEventWindowStatus.SCHEDULED_LOCKED
+        }
+    }
+
+    fun isVisibleForStudent(config: GiftEventConfig, studentId: String?): Boolean {
+        if (!config.isEnabled || config.campaignId.isBlank()) return false
+        val cleanTestId = config.testOnlyStudentId.trim()
+        if (cleanTestId.isBlank()) return true
+        return !studentId.isNullOrBlank() && studentId.trim() == cleanTestId
+    }
+
+    fun recommendedBoxValuesForClassSize(studentCount: Int): List<Int> {
+        val classmates = (studentCount - 1).coerceAtLeast(1)
+        // Herkese 1 yıldız verdikten sonra öğrencinin arkadaşlarına ekstra dağıtacak yıldızı kalsın
+        val minBase = ((classmates + 5) / 5) * 5
+        val first = minBase.coerceAtLeast(15)
+        return listOf(first, first + 5, first + 10, first + 15)
+    }
+
+    fun validateConfigBoxes(
+        boxValues: List<Int>,
+        sharingRule: GiftSharingRule,
+        studentCount: Int
+    ): String? {
+        if (boxValues.size != BOX_COUNT) {
+            return "Tam olarak 4 hediye kutusu değeri tanımlanmalıdır."
+        }
+        if (boxValues.any { it < 1 || it > 500 }) {
+            return "Her kutunun yıldız değeri 1 ile 500 arasında olmalıdır."
+        }
+        if (sharingRule == GiftSharingRule.EVERYONE_AT_LEAST_ONE && studentCount > 1) {
+            val classmates = studentCount - 1
+            val minBox = boxValues.minOrNull() ?: 0
+            if (minBox < classmates) {
+                return "'Herkese En Az 1 Yıldız' modunda her kutu en az $classmates yıldız olmalıdır (sınıf mevcudu: $studentCount)."
+            }
+        }
+        return null
+    }
+
+    /**
+     * Her öğrenci ve kampanya için deterministik fakat öğrenciler arasında öngörülemez
+     * 4 kutuluk karıştırma sırası üretir.
+     */
+    fun shuffleBoxesForStudent(
+        boxValues: List<Int>,
+        campaignId: String,
+        studentId: String
+    ): List<Int> {
+        val base = if (boxValues.size == BOX_COUNT) boxValues.toMutableList() else mutableListOf(30, 35, 40, 45)
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest("${campaignId.trim()}|${studentId.trim()}|biriz_gift_v1".toByteArray())
+        var seed = 0L
+        for (i in 0 until 8) {
+            seed = (seed shl 8) or (digest[i].toLong() and 0xFFL)
+        }
+        val rng = Random(seed)
+        for (i in base.lastIndex downTo 1) {
+            val j = rng.nextInt(i + 1)
+            val tmp = base[i]
+            base[i] = base[j]
+            base[j] = tmp
+        }
+        return base
+    }
+
+    /**
+     * Çoklu oturum / kısmi gönderim dahil, bir arkadaşa bu oturumda en fazla kaç yıldız daha
+     * eklenebileceğini hesaplar.
+     * - Kişi başı kümülatif üst sınır: [maxPerFriend] (10)
+     * - Toplam dağıtım üst sınırı: [wonStars]
+     * - EVERYONE_AT_LEAST_ONE modunda henüz 0 yıldız alan diğer arkadaşların her biri için 1 yıldız rezerve edilir.
+     */
+    fun maxAddableStarsForFriend(
+        friendId: String,
+        classmateIds: List<String>,
+        wonStars: Int,
+        alreadySentMap: Map<String, Int>,
+        draftDeltaMap: Map<String, Int>,
+        sharingRule: GiftSharingRule,
+        maxPerFriend: Int = DEFAULT_MAX_PER_FRIEND
+    ): Int {
+        if (friendId.isBlank() || wonStars <= 0) return 0
+        val cleanClassmates = classmateIds.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (friendId !in cleanClassmates) return 0
+
+        val alreadyToFriend = (alreadySentMap[friendId] ?: 0).coerceAtLeast(0)
+        val draftToFriend = (draftDeltaMap[friendId] ?: 0).coerceAtLeast(0)
+        val friendHeadroom = (maxPerFriend - alreadyToFriend - draftToFriend).coerceAtLeast(0)
+
+        val totalUsed = alreadySentMap.values.sumOf { it.coerceAtLeast(0) } +
+            draftDeltaMap.values.sumOf { it.coerceAtLeast(0) }
+        val remaining = (wonStars - totalUsed).coerceAtLeast(0)
+        if (remaining <= 0 || friendHeadroom <= 0) return 0
+
+        if (sharingRule == GiftSharingRule.EVERYONE_AT_LEAST_ONE) {
+            val ungiftedOthers = cleanClassmates.count { cid ->
+                cid != friendId &&
+                    ((alreadySentMap[cid] ?: 0).coerceAtLeast(0) + (draftDeltaMap[cid] ?: 0).coerceAtLeast(0)) == 0
+            }
+            val safePool = (remaining - ungiftedOthers).coerceAtLeast(0)
+            return minOf(friendHeadroom, safePool)
+        }
+        return minOf(friendHeadroom, remaining)
+    }
+
+    /**
+     * "Herkese En Az 1 Yıldız" modunda henüz hiç yıldız gönderilmemiş tüm arkadaşlara tek tıkla +1 hazırlar.
+     */
+    fun buildPreFillEveryoneOneStarDraft(
+        classmateIds: List<String>,
+        wonStars: Int,
+        alreadySentMap: Map<String, Int>,
+        currentDraftMap: Map<String, Int> = emptyMap(),
+        maxPerFriend: Int = DEFAULT_MAX_PER_FRIEND
+    ): Map<String, Int> {
+        val result = currentDraftMap.filterValues { it > 0 }.toMutableMap()
+        val totalAlready = alreadySentMap.values.sumOf { it.coerceAtLeast(0) }
+        var remaining = (wonStars - totalAlready - result.values.sum()).coerceAtLeast(0)
+        for (cid in classmateIds.map { it.trim() }.filter { it.isNotBlank() }.distinct()) {
+            if (remaining <= 0) break
+            val existing = (alreadySentMap[cid] ?: 0).coerceAtLeast(0) + (result[cid] ?: 0).coerceAtLeast(0)
+            if (existing == 0 && maxPerFriend >= 1) {
+                result[cid] = 1
+                remaining -= 1
+            }
+        }
+        return result
+    }
+
+    /**
+     * Bir gönderim (tam veya kısmi) öncesi tüm kuralları doğrular. Geçerliyse null döner.
+     */
+    fun validateSendBatch(
+        senderId: String,
+        classmateIds: List<String>,
+        wonStars: Int,
+        alreadySentMap: Map<String, Int>,
+        draftDeltaMap: Map<String, Int>,
+        sharingRule: GiftSharingRule,
+        maxPerFriend: Int = DEFAULT_MAX_PER_FRIEND
+    ): String? {
+        val nonZeroDraft = draftDeltaMap.filterValues { it > 0 }
+        if (nonZeroDraft.isEmpty()) {
+            return "Göndermek için en az 1 arkadaşına yıldız seçmelisin."
+        }
+        if (nonZeroDraft.containsKey(senderId)) {
+            return "Kendine hediye yıldız gönderemezsin."
+        }
+        val cleanClassmates = classmateIds.map { it.trim() }.filter { it.isNotBlank() && it != senderId }.toSet()
+        for ((cid, delta) in nonZeroDraft) {
+            if (cid !in cleanClassmates) {
+                return "Geçersiz öğrenci seçimi tespit edildi."
+            }
+            val already = (alreadySentMap[cid] ?: 0).coerceAtLeast(0)
+            if (already + delta > maxPerFriend) {
+                return "Bir arkadaşına toplamda en fazla $maxPerFriend yıldız gönderebilirsin."
+            }
+        }
+        val totalAlready = alreadySentMap.values.sumOf { it.coerceAtLeast(0) }
+        val totalDraft = nonZeroDraft.values.sum()
+        if (totalAlready + totalDraft > wonStars) {
+            return "Kalan paylaşım hakkından fazla yıldız gönderemezsin."
+        }
+        if (sharingRule == GiftSharingRule.EVERYONE_AT_LEAST_ONE) {
+            val remainingAfter = wonStars - (totalAlready + totalDraft)
+            val ungiftedAfter = cleanClassmates.count { cid ->
+                ((alreadySentMap[cid] ?: 0).coerceAtLeast(0) + (nonZeroDraft[cid] ?: 0)) == 0
+            }
+            if (remainingAfter < ungiftedAfter) {
+                return "Henüz yıldız almayan $ungiftedAfter arkadaşın için en az $ungiftedAfter yıldız ayırmalısın."
+            }
+        }
+        return null
+    }
+
+    fun formatTeacherGreeting(template: String, studentName: String): String {
+        val cleanName = studentName.trim().ifBlank { "Sevgili Öğrencim" }
+        return template
+            .replace("[Öğrenci Adı]", cleanName, ignoreCase = true)
+            .replace("{ogrenci}", cleanName, ignoreCase = true)
+    }
+
+    fun teacherGiftStarRecordId(campaignId: String, studentId: String): String {
+        return "giftbox_${campaignId.trim()}_${studentId.trim()}"
+    }
+
+    fun peerGiftStarRecordId(
+        campaignId: String,
+        senderId: String,
+        recipientId: String,
+        batchSeq: Int
+    ): String {
+        return "giftshare_${campaignId.trim()}_${senderId.trim()}_to_${recipientId.trim()}_b$batchSeq"
+    }
+
+    fun buildTeacherGiftStarRecord(
+        classId: String,
+        config: GiftEventConfig,
+        student: Student,
+        wonStars: Int,
+        timestampMs: Long = System.currentTimeMillis()
+    ): StarRewardRecord {
+        return StarRewardRecord(
+            id = teacherGiftStarRecordId(config.campaignId, student.id),
+            classId = classId,
+            studentId = student.id,
+            studentName = student.fullName,
+            studentNumber = student.studentNumber,
+            categoryId = GIFT_CATEGORY_ID,
+            categoryName = config.theme.starCategoryLabel,
+            starCount = wonStars,
+            note = "${config.theme.emoji} ${config.effectiveTitle} (Öğretmen Sürpriz Kutusu)",
+            isLuckyBonus = true,
+            timestamp = timestampMs
+        )
+    }
+
+    fun buildPeerGiftStarRecords(
+        classId: String,
+        config: GiftEventConfig,
+        sender: Student,
+        recipientsById: Map<String, Student>,
+        deltaAllocations: Map<String, Int>,
+        wishTag: String,
+        batchSeq: Int,
+        timestampMs: Long = System.currentTimeMillis()
+    ): List<StarRewardRecord> {
+        val cleanSenderName = sender.fullName.trim().ifBlank { "Sınıf Arkadaşın" }
+        val cleanWish = wishTag.trim()
+        val wishSuffix = if (cleanWish.isNotBlank()) " • $cleanWish" else ""
+        return deltaAllocations.entries
+            .filter { it.value > 0 && it.key != sender.id }
+            .mapNotNull { (recipientId, stars) ->
+                val recipient = recipientsById[recipientId] ?: return@mapNotNull null
+                StarRewardRecord(
+                    id = peerGiftStarRecordId(config.campaignId, sender.id, recipientId, batchSeq),
+                    classId = classId,
+                    studentId = recipient.id,
+                    studentName = recipient.fullName,
+                    studentNumber = recipient.studentNumber,
+                    categoryId = GIFT_CATEGORY_ID,
+                    categoryName = config.theme.peerStarCategoryLabel,
+                    starCount = stars,
+                    note = "🎁 $cleanSenderName'dan sana ${config.theme.peerGiftNoun}$wishSuffix",
+                    isLuckyBonus = false,
+                    timestamp = timestampMs
+                )
+            }
+    }
+
+    fun formatRemainingCountdown(targetMs: Long, nowMs: Long = System.currentTimeMillis()): String {
+        val diff = targetMs - nowMs
+        if (diff <= 0L) return "Süre doldu"
+        val totalMinutes = (diff / 60_000L).coerceAtLeast(1L)
+        val days = totalMinutes / (24L * 60L)
+        val hours = (totalMinutes % (24L * 60L)) / 60L
+        val minutes = totalMinutes % 60L
+        return when {
+            days > 0L && hours > 0L -> "$days gün $hours saat"
+            days > 0L -> "$days gün"
+            hours > 0L && minutes > 0L -> "$hours saat $minutes dk"
+            hours > 0L -> "$hours saat"
+            else -> "$minutes dk"
+        }
+    }
+
+    fun formatShortDateTimeTr(timestampMs: Long): String {
+        if (timestampMs <= 0L) return "Belirlenmedi"
+        val sdf = java.text.SimpleDateFormat("d MMMM yyyy, HH:mm", Locale.forLanguageTag("tr-TR"))
+        return sdf.format(java.util.Date(timestampMs))
+    }
+}

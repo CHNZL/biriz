@@ -210,6 +210,17 @@ service cloud.firestore {
           allow write: if isClassroomTeacher(classId);
         }
       }
+
+      // Sürpriz Hediye & Paylaşım Etkinliği (Yılbaşı, Bayram, Özel Günler)
+      // Ayarları yalnızca sınıf öğretmeni düzenleyebilir; katılım kayıtlarını veliler oluşturur/günceller
+      match /gift_event_config/{docId} {
+        allow read: if isSignedIn();
+        allow write: if isClassroomTeacher(classId);
+      }
+      match /gift_event_claims/{claimId} {
+        allow read, create, update: if isSignedIn();
+        allow delete: if isClassroomTeacher(classId);
+      }
     }
 
     // =========================================================================

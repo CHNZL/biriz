@@ -64,6 +64,9 @@ import com.example.data.model.ChatMessage
 import com.example.data.model.ClassRoom
 import com.example.data.model.DailyQuiz
 import com.example.data.model.DailyQuizSubmission
+import com.example.data.model.GiftEventClaim
+import com.example.data.model.GiftEventConfig
+import com.example.data.model.GiftEventEngine
 import com.example.data.model.ReadingRecord
 import com.example.data.model.ScheduleConfig
 import com.example.data.model.ScheduleLesson
@@ -116,12 +119,15 @@ fun ParentDashboardHomeView(
     lastChatMessage: ChatMessage?,
     dailyQuizzes: List<DailyQuiz> = emptyList(),
     dailyQuizSubmissions: List<DailyQuizSubmission> = emptyList(),
+    giftEventConfig: GiftEventConfig? = null,
+    giftEventClaim: GiftEventClaim? = null,
     isDarkTheme: Boolean,
     onSelectActiveStudent: (String) -> Unit,
     onOpenLinkCodeDialog: () -> Unit,
     onUnlinkStudent: (Student) -> Unit,
     onNavigate: (ParentPortalTab) -> Unit,
     onOpenDailyQuiz: (Int) -> Unit = { onNavigate(ParentPortalTab.DAILY_QUIZ) },
+    onOpenGiftEvent: () -> Unit = { onNavigate(ParentPortalTab.GIFT_EVENT) },
     onNavigateToCommunication: (Boolean) -> Unit = { onNavigate(ParentPortalTab.COMMUNICATION) }
 ) {
     val canvasBackground = if (isDarkTheme) Color(0xFF070E1B) else Color(0xFFEAF0F6)
@@ -576,6 +582,20 @@ fun ParentDashboardHomeView(
                         }
                     }
                 }
+            }
+        }
+
+        // =========================================================================
+        // 1a. SÜRPRİZ HEDİYE & PAYLAŞIM ETKİNLİĞİ BANNERI (AKTİF VEYA GERİ SAYIMDA)
+        // =========================================================================
+        if (giftEventConfig != null && GiftEventEngine.isVisibleForStudent(giftEventConfig, student.id)) {
+            item(key = "parent_gift_event_banner_${giftEventConfig.campaignId}_${student.id}") {
+                ParentGiftEventHomeBanner(
+                    config = giftEventConfig,
+                    claim = giftEventClaim,
+                    studentId = student.id,
+                    onOpenGiftEvent = onOpenGiftEvent
+                )
             }
         }
 
