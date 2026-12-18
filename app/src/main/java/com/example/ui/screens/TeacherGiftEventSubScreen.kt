@@ -82,6 +82,7 @@ import com.example.data.model.GiftEventWindowStatus
 import com.example.data.model.GiftSharingRule
 import com.example.data.model.Student
 import com.example.data.repository.GiftEventPersistenceHelper
+import com.example.ui.components.ThemedGiftBoxArtwork
 import kotlinx.coroutines.launch
 import java.util.Calendar
 
@@ -629,6 +630,7 @@ fun TeacherGiftEventSubScreen(
 
                             val boxes = config.safeBoxValues
                             val boxColors = theme.boxPaletteHex.map { Color(it) }
+                            val ribbonColors = theme.ribbonPaletteHex.map { Color(it) }
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 boxes.forEachIndexed { idx, value ->
                                     Surface(
@@ -643,23 +645,26 @@ fun TeacherGiftEventSubScreen(
                                         ) {
                                             Box(
                                                 modifier = Modifier
-                                                    .size(34.dp)
+                                                    .size(40.dp)
                                                     .clip(RoundedCornerShape(10.dp))
-                                                    .background(boxColors[idx % boxColors.size]),
+                                                    .background(Color(theme.bgTopHex)),
                                                 contentAlignment = Alignment.Center
                                             ) {
-                                                Icon(
-                                                    Icons.Default.CardGiftcard,
-                                                    contentDescription = null,
-                                                    tint = Color.White,
-                                                    modifier = Modifier.size(18.dp)
+                                                ThemedGiftBoxArtwork(
+                                                    theme = theme,
+                                                    boxIndex = idx,
+                                                    boxColor = boxColors[idx % boxColors.size],
+                                                    ribbonColor = ribbonColors[idx % ribbonColors.size],
+                                                    modifier = Modifier.size(34.dp)
                                                 )
                                             }
                                             Spacer(modifier = Modifier.width(10.dp))
                                             Text(
-                                                text = "${idx + 1}. Hediye Kutusu",
+                                                text = "${idx + 1}. ${theme.boxLabels.getOrElse(idx) { "Hediye Kutusu" }}",
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.weight(1f)
                                             )
                                             IconButton(

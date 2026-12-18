@@ -102,6 +102,7 @@ import com.example.data.model.GiftSharingRule
 import com.example.data.model.StarRewardRecord
 import com.example.data.model.Student
 import com.example.data.repository.GiftEventPersistenceHelper
+import com.example.ui.components.ThemedGiftBoxArtwork
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.PI
@@ -1229,7 +1230,7 @@ private fun GiftBoxSelectionStage(
     onSelectBox: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val boxNames = listOf("1. Kutu", "2. Kutu", "3. Kutu", "4. Kutu")
+    val boxNames = config.theme.boxLabels
     val boxColors = config.theme.boxPaletteHex.map { Color(it) }
     val ribbonColors = config.theme.ribbonPaletteHex.map { Color(it) }
 
@@ -1240,14 +1241,18 @@ private fun GiftBoxSelectionStage(
     ) {
         Spacer(modifier = Modifier.height(6.dp))
         Text(
-            text = "Bir Hediye Kutusu Seç, ${studentName.substringBefore(" ")}!",
+            text = "${config.theme.boxSelectionHeadline}, ${studentName.substringBefore(" ")}!",
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.ExtraBold,
             color = Color.White,
             textAlign = TextAlign.Center
         )
         Text(
-            text = "Her kutuda farklı bir sürpriz yıldız saklı! Çıkan yıldızlar tamamen senin olur; ayrıca bir o kadar da arkadaşlarına dağıtacağın ekstra hediye yıldızın olur!",
+            text = if (config.theme == GiftEventTheme.DINI_BAYRAM) {
+                "Her ikramın içinde farklı bir sürpriz yıldız saklı! Çıkan yıldızlar tamamen senin olur; ayrıca bir o kadar da arkadaşlarına dağıtacağın ekstra hediye yıldızın olur!"
+            } else {
+                "Her kutuda farklı bir sürpriz yıldız saklı! Çıkan yıldızlar tamamen senin olur; ayrıca bir o kadar da arkadaşlarına dağıtacağın ekstra hediye yıldızın olur!"
+            },
             style = MaterialTheme.typography.bodyMedium,
             color = Color.White.copy(alpha = 0.88f),
             textAlign = TextAlign.Center,
@@ -1256,7 +1261,7 @@ private fun GiftBoxSelectionStage(
 
         Spacer(modifier = Modifier.height(4.dp))
 
-        // 2x2 Farklı Renk & Tasarımlı Animasyonlu Hediye Kutuları
+        // 2x2 Temaya Özgü Animasyonlu Sürpriz Kutuları / İkramları
         Column(
             verticalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier.fillMaxWidth()
@@ -1269,8 +1274,9 @@ private fun GiftBoxSelectionStage(
                     for (col in 0..1) {
                         val idx = row * 2 + col
                         AnimatedThemedGiftBoxCard(
+                            theme = config.theme,
                             boxIndex = idx,
-                            label = boxNames[idx],
+                            label = boxNames.getOrElse(idx) { "${idx + 1}. Kutu" },
                             boxColor = boxColors[idx % boxColors.size],
                             ribbonColor = ribbonColors[idx % ribbonColors.size],
                             accentColor = accentColor,
@@ -1279,7 +1285,7 @@ private fun GiftBoxSelectionStage(
                             onClick = { onSelectBox(idx) },
                             modifier = Modifier
                                 .weight(1f)
-                                .height(178.dp)
+                                .height(180.dp)
                                 .testTag("gift_mystery_box_$idx")
                         )
                     }
@@ -1290,11 +1296,12 @@ private fun GiftBoxSelectionStage(
 }
 
 /**
- * 4 farklı desen (çapraz şerit, yıldızlı puantiye, kraliyet baklava, klasik kurdele) ve
- * birbirinden farklı fazda salınım + parlama animasyonuna sahip özel Canvas hediye kutusu.
+ * Her tema için özel Canvas çizimine (Türk Bayraklı kutular, Bayram ikramları, yılbaşı/okul/tatil sürprizleri)
+ * ve birbirinden farklı fazda salınım + süzülme animasyonuna sahip sürpriz kartı.
  */
 @Composable
 private fun AnimatedThemedGiftBoxCard(
+    theme: GiftEventTheme,
     boxIndex: Int,
     label: String,
     boxColor: Color,
@@ -1339,7 +1346,11 @@ private fun AnimatedThemedGiftBoxCard(
         enabled = enabled,
         shape = RoundedCornerShape(24.dp),
         color = Color.White.copy(alpha = 0.13f),
-        border = BorderStroke(1.5.dp, ribbonColor.copy(alpha = 0.65f)),
+        border = BorderStroke(
+            1.5.dp,
+            if (theme == GiftEventTheme.MILLI_BAYRAM) Color.White.copy(alpha = 0.72f)
+            else ribbonColor.copy(alpha = 0.65f)
+        ),
         shadowElevation = 6.dp,
         modifier = modifier
     ) {
@@ -1362,126 +1373,13 @@ private fun AnimatedThemedGiftBoxCard(
                     },
                 contentAlignment = Alignment.Center
             ) {
-                Canvas(modifier = Modifier.size(104.dp)) {
-                    val w = size.width
-                    val h = size.height
-                    val bodyTop = h * 0.34f
-                    val bodyH = h * 0.58f
-                    val bodyLeft = w * 0.12f
-                    val bodyW = w * 0.76f
-
-                    // Yumuşak gölge
-                    drawOval(
-                        color = Color.Black.copy(alpha = 0.25f),
-                        topLeft = Offset(w * 0.14f, h * 0.88f),
-                        size = Size(w * 0.72f, h * 0.1f)
-                    )
-
-                    // Kutu Gövdesi
-                    drawRoundRect(
-                        color = boxColor,
-                        topLeft = Offset(bodyLeft, bodyTop),
-                        size = Size(bodyW, bodyH),
-                        cornerRadius = CornerRadius(14f, 14f)
-                    )
-
-                    // 4 farklı kutu deseni (her kutu kendine özgü!)
-                    when (boxIndex % 4) {
-                        0 -> {
-                            // Yıldızlı Işıltı Deseni
-                            val dotColor = Color.White.copy(alpha = 0.25f)
-                            listOf(
-                                Offset(bodyLeft + bodyW * 0.22f, bodyTop + bodyH * 0.28f),
-                                Offset(bodyLeft + bodyW * 0.78f, bodyTop + bodyH * 0.28f),
-                                Offset(bodyLeft + bodyW * 0.24f, bodyTop + bodyH * 0.72f),
-                                Offset(bodyLeft + bodyW * 0.76f, bodyTop + bodyH * 0.72f)
-                            ).forEach { pt ->
-                                drawCircle(dotColor, radius = 6f, center = pt)
-                            }
-                        }
-                        1 -> {
-                            // Çapraz Şeker Şeritleri
-                            val stripeColor = Color.White.copy(alpha = 0.2f)
-                            for (i in 0..3) {
-                                val startX = bodyLeft + (bodyW * 0.22f * i)
-                                drawLine(
-                                    color = stripeColor,
-                                    start = Offset(startX, bodyTop + 6f),
-                                    end = Offset((startX + 24f).coerceAtMost(bodyLeft + bodyW - 4f), bodyTop + bodyH - 6f),
-                                    strokeWidth = 7f,
-                                    cap = StrokeCap.Round
-                                )
-                            }
-                        }
-                        2 -> {
-                            // Altın Çerçeveli Kraliyet Deseni
-                            drawRoundRect(
-                                color = ribbonColor.copy(alpha = 0.45f),
-                                topLeft = Offset(bodyLeft + 8f, bodyTop + 8f),
-                                size = Size(bodyW - 16f, bodyH - 16f),
-                                cornerRadius = CornerRadius(10f, 10f),
-                                style = Stroke(width = 3f)
-                            )
-                        }
-                        else -> {
-                            // Kar Tanesi / Baklava Çizgileri
-                            val p = Path().apply {
-                                moveTo(w * 0.5f, bodyTop + 10f)
-                                lineTo(bodyLeft + bodyW - 10f, bodyTop + bodyH * 0.5f)
-                                lineTo(w * 0.5f, bodyTop + bodyH - 10f)
-                                lineTo(bodyLeft + 10f, bodyTop + bodyH * 0.5f)
-                                close()
-                            }
-                            drawPath(p, color = Color.White.copy(alpha = 0.22f), style = Stroke(width = 3.5f))
-                        }
-                    }
-
-                    // Dikey & Yatay Kurdele
-                    drawRect(
-                        color = ribbonColor,
-                        topLeft = Offset(w * 0.43f, bodyTop),
-                        size = Size(w * 0.14f, bodyH)
-                    )
-                    drawRect(
-                        color = ribbonColor.copy(alpha = 0.9f),
-                        topLeft = Offset(bodyLeft, bodyTop + bodyH * 0.42f),
-                        size = Size(bodyW, h * 0.1f)
-                    )
-
-                    // Kutu Kapağı
-                    val lidTop = h * 0.20f
-                    val lidH = h * 0.17f
-                    drawRoundRect(
-                        color = boxColor.copy(alpha = 0.95f),
-                        topLeft = Offset(w * 0.07f, lidTop),
-                        size = Size(w * 0.86f, lidH),
-                        cornerRadius = CornerRadius(10f, 10f)
-                    )
-                    drawRect(
-                        color = ribbonColor,
-                        topLeft = Offset(w * 0.43f, lidTop),
-                        size = Size(w * 0.14f, lidH)
-                    )
-
-                    // Fiyonk (Sol ve Sağ halka + Orta düğüm)
-                    drawOval(
-                        color = ribbonColor,
-                        topLeft = Offset(w * 0.24f, h * 0.05f),
-                        size = Size(w * 0.25f, h * 0.17f),
-                        style = Stroke(width = 7f)
-                    )
-                    drawOval(
-                        color = ribbonColor,
-                        topLeft = Offset(w * 0.51f, h * 0.05f),
-                        size = Size(w * 0.25f, h * 0.17f),
-                        style = Stroke(width = 7f)
-                    )
-                    drawCircle(
-                        color = ribbonColor,
-                        radius = w * 0.08f,
-                        center = Offset(w * 0.5f, h * 0.18f)
-                    )
-                }
+                ThemedGiftBoxArtwork(
+                    theme = theme,
+                    boxIndex = boxIndex,
+                    boxColor = boxColor,
+                    ribbonColor = ribbonColor,
+                    modifier = Modifier.size(106.dp)
+                )
 
                 if (isOpeningThis) {
                     CircularProgressIndicator(
@@ -1493,14 +1391,20 @@ private fun AnimatedThemedGiftBoxCard(
             }
 
             Surface(
-                color = ribbonColor.copy(alpha = 0.22f),
+                color = if (theme == GiftEventTheme.MILLI_BAYRAM) {
+                    Color.White.copy(alpha = 0.22f)
+                } else {
+                    ribbonColor.copy(alpha = 0.22f)
+                },
                 shape = RoundedCornerShape(10.dp)
             ) {
                 Text(
-                    text = if (isOpeningThis) "Açılıyor..." else "$label • Seç",
+                    text = if (isOpeningThis) "Açılıyor..." else label,
                     color = Color.White,
                     fontWeight = FontWeight.ExtraBold,
                     fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
                 )
             }
@@ -1583,10 +1487,12 @@ private fun GiftRevealedSummaryCard(
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 Text(
-                                    text = if (isChosen) "Seçimin" else "${idx + 1}. Kutu",
-                                    fontSize = 10.sp,
+                                    text = if (isChosen) "Seçimin" else config.theme.boxLabels.getOrElse(idx) { "${idx + 1}. Kutu" },
+                                    fontSize = 9.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (isChosen) Color(0xFF1E1B18) else Color.White.copy(alpha = 0.7f)
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = if (isChosen) Color(0xFF1E1B18) else Color.White.copy(alpha = 0.78f)
                                 )
                                 Text(
                                     text = "$value ⭐",

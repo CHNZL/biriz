@@ -30,7 +30,9 @@ enum class GiftEventTheme(
     val accentHex: Long,
     val secondaryAccentHex: Long,
     val boxPaletteHex: List<Long>,
-    val ribbonPaletteHex: List<Long>
+    val ribbonPaletteHex: List<Long>,
+    val boxLabels: List<String>,
+    val boxSelectionHeadline: String
 ) {
     YILBASI(
         displayName = "Yılbaşı Sürprizi",
@@ -58,7 +60,9 @@ enum class GiftEventTheme(
         accentHex = 0xFFF59E0B,
         secondaryAccentHex = 0xFFE11D48,
         boxPaletteHex = listOf(0xFFDC2626, 0xFF059669, 0xFFD97706, 0xFF2563EB),
-        ribbonPaletteHex = listOf(0xFFFDE047, 0xFFFCA5A5, 0xFFFEF3C7, 0xFF93C5FD)
+        ribbonPaletteHex = listOf(0xFFFDE047, 0xFFFCA5A5, 0xFFFEF3C7, 0xFF93C5FD),
+        boxLabels = listOf("Kar Tanesi", "Çam Ağacı", "Altın Yıldız", "Kardan Adam"),
+        boxSelectionHeadline = "Bir Yılbaşı Kutusu Seç"
     ),
     MILLI_BAYRAM(
         displayName = "Milli Bayram Hediyesi",
@@ -85,8 +89,10 @@ enum class GiftEventTheme(
         bgBottomHex = 0xFFB91C1C,
         accentHex = 0xFFFBBF24,
         secondaryAccentHex = 0xFFFFFFFF,
-        boxPaletteHex = listOf(0xFFDC2626, 0xFF991B1B, 0xFFD97706, 0xFF1D4ED8),
-        ribbonPaletteHex = listOf(0xFFFFFFFF, 0xFFFDE047, 0xFFFFFFFF, 0xFFFDE047)
+        boxPaletteHex = listOf(0xFFE30A17, 0xFFFFFFFF, 0xFFC8102E, 0xFFF8FAFC),
+        ribbonPaletteHex = listOf(0xFFFFFFFF, 0xFFE30A17, 0xFFFFFFFF, 0xFFDC2626),
+        boxLabels = listOf("Al Bayrak", "Ay Yıldız", "Cumhuriyet", "Zafer Kutusu"),
+        boxSelectionHeadline = "Bir Bayraklı Kutu Seç"
     ),
     DINI_BAYRAM(
         displayName = "Bayram Hediyesi (Ramazan/Kurban)",
@@ -96,10 +102,10 @@ enum class GiftEventTheme(
         starCategoryLabel = "🌙 Bayram Hediyesi",
         peerStarCategoryLabel = "🎁 Arkadaştan Bayram Hediyesi",
         peerGiftNoun = "Bayram Hediyesi",
-        defaultGreetingTemplate = "Sevgili [Öğrenci Adı], sevdiklerinle sağlık, huzur ve neşe dolu bir bayram geçirmeni diliyorum. Paylaşmak bayramın en güzel yanıdır; sürpriz kutunu aç ve arkadaşlarını da sevindir!",
+        defaultGreetingTemplate = "Sevgili [Öğrenci Adı], sevdiklerinle sağlık, huzur ve neşe dolu bir bayram geçirmeni diliyorum. Paylaşmak bayramın en güzel yanıdır; sürpriz ikramını seç ve arkadaşlarını da sevindir!",
         notificationOpenTitle = "🌙 Bayram Sürpriz Hediyen Hazır!",
-        notificationOpenBody = "İyi bayramlar! Hediye kutunu açıp bayram yıldızlarını arkadaşlarınla paylaş!",
-        reminderUnopenedBody = "🌙 Bayram sürpriz hediye kutun seni bekliyor! Hemen açıp hediyeni alabilirsin.",
+        notificationOpenBody = "İyi bayramlar! Bayram ikramını seçip yıldızlarını arkadaşlarınla paylaş!",
+        reminderUnopenedBody = "🌙 Bayram sürpriz ikramın seni bekliyor! Hemen seçip hediyeni alabilirsin.",
         reminderUnsharedBody = "🎁 Arkadaşlarına bayram hediyesi yıldızlarını göndermeyi unutma!",
         wishTags = listOf(
             "İyi bayramlar arkadaşım!",
@@ -113,8 +119,10 @@ enum class GiftEventTheme(
         bgBottomHex = 0xFF0F766E,
         accentHex = 0xFFFBBF24,
         secondaryAccentHex = 0xFF34D399,
-        boxPaletteHex = listOf(0xFF059669, 0xFFD97706, 0xFF0D9488, 0xFF4F46E5),
-        ribbonPaletteHex = listOf(0xFFFDE68A, 0xFFFEF3C7, 0xFFFDE047, 0xFFC7D2FE)
+        boxPaletteHex = listOf(0xFFD97706, 0xFF15803D, 0xFF991B1B, 0xFFDB2777),
+        ribbonPaletteHex = listOf(0xFFFDE68A, 0xFFBBF7D0, 0xFFFBBF24, 0xFFFBCFE8),
+        boxLabels = listOf("Baklava", "Sarma", "Çikolata", "Bayram Şekeri"),
+        boxSelectionHeadline = "Bir Bayram İkramı Seç"
     ),
     OKUL_ACILIS(
         displayName = "Okula Hoş Geldin",
@@ -141,8 +149,10 @@ enum class GiftEventTheme(
         bgBottomHex = 0xFF0369A1,
         accentHex = 0xFFFACC15,
         secondaryAccentHex = 0xFF38BDF8,
-        boxPaletteHex = listOf(0xFF2563EB, 0xFFF59E0B, 0xFF10B981, 0xFFEC4899),
-        ribbonPaletteHex = listOf(0xFFFEF08A, 0xFFFFFFFF, 0xFFFEF3C7, 0xFFFCE7F3)
+        boxPaletteHex = listOf(0xFF2563EB, 0xFF0EA5E9, 0xFF10B981, 0xFFEC4899),
+        ribbonPaletteHex = listOf(0xFFFEF08A, 0xFFFFFFFF, 0xFFFEF3C7, 0xFFFCE7F3),
+        boxLabels = listOf("Okul Çantası", "Kalemlik", "Hikaye Kitabı", "Boya Paleti"),
+        boxSelectionHeadline = "Bir Okul Sürprizi Seç"
     ),
     KARNE_KAPANIS(
         displayName = "Karne & Tatil Kutlaması",
@@ -169,8 +179,10 @@ enum class GiftEventTheme(
         bgBottomHex = 0xFF0284C7,
         accentHex = 0xFFFBBF24,
         secondaryAccentHex = 0xFFFB7185,
-        boxPaletteHex = listOf(0xFFF97316, 0xFF0EA5E9, 0xFF10B981, 0xFFE11D48),
-        ribbonPaletteHex = listOf(0xFFFEF08A, 0xFFFFFFFF, 0xFFFEF3C7, 0xFFFDE047)
+        boxPaletteHex = listOf(0xFFF59E0B, 0xFFFB7185, 0xFF0EA5E9, 0xFFF97316),
+        ribbonPaletteHex = listOf(0xFFFEF08A, 0xFFFFFFFF, 0xFFFEF3C7, 0xFFFDE047),
+        boxLabels = listOf("Başarı Belgesi", "Dondurma", "Yaz Güneşi", "Tatil Bavulu"),
+        boxSelectionHeadline = "Bir Tatil Sürprizi Seç"
     ),
     OGRETMENLER_GUNU(
         displayName = "Özel Gün Hatırası",
@@ -197,8 +209,10 @@ enum class GiftEventTheme(
         bgBottomHex = 0xFF9D174D,
         accentHex = 0xFFFDE047,
         secondaryAccentHex = 0xFFF9A8D4,
-        boxPaletteHex = listOf(0xFFDB2777, 0xFF7C3AED, 0xFFD97706, 0xFF0D9488),
-        ribbonPaletteHex = listOf(0xFFFEF08A, 0xFFFBCFE8, 0xFFFFFFFF, 0xFFFEF08A)
+        boxPaletteHex = listOf(0xFFDB2777, 0xFFE11D48, 0xFFD97706, 0xFF7C3AED),
+        ribbonPaletteHex = listOf(0xFFFEF08A, 0xFFFBCFE8, 0xFFFFFFFF, 0xFFFEF08A),
+        boxLabels = listOf("Çiçek Buketi", "Sevgi Kalbi", "Teşekkür Zarfı", "Hatıra Kupası"),
+        boxSelectionHeadline = "Bir Özel Gün Hediyesi Seç"
     ),
     STANDART(
         displayName = "Sürpriz Sınıf Hediyesi",
@@ -226,7 +240,9 @@ enum class GiftEventTheme(
         accentHex = 0xFFF59E0B,
         secondaryAccentHex = 0xFF14B8A6,
         boxPaletteHex = listOf(0xFF0EA5E9, 0xFFF59E0B, 0xFF10B981, 0xFF8B5CF6),
-        ribbonPaletteHex = listOf(0xFFFEF08A, 0xFFFFFFFF, 0xFFFEF3C7, 0xFFEDE9FE)
+        ribbonPaletteHex = listOf(0xFFFEF08A, 0xFFFFFFFF, 0xFFFEF3C7, 0xFFEDE9FE),
+        boxLabels = listOf("Yıldız Kutusu", "Hazine Sandığı", "Uçan Balonlar", "Konfeti Kutusu"),
+        boxSelectionHeadline = "Bir Sürpriz Hediye Seç"
     );
 
     companion object {
