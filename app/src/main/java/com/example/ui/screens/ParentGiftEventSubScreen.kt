@@ -17,6 +17,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -30,7 +31,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -51,8 +51,8 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -60,11 +60,9 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -169,7 +167,7 @@ fun ParentGiftEventHomeBanner(
                 claim == null || !claim.isOpened ->
                     "4 sürpriz kutudan birini seç, yıldız kazan ve arkadaşlarınla paylaş!"
                 claim.remainingShareStars > 0 ->
-                    "+${claim.wonStars} ⭐ kazandın! Arkadaşlarınla paylaşılacak ${claim.remainingShareStars} ⭐ hakkın var."
+                    "+${claim.wonStars} ⭐ senin oldu! Ayrıca arkadaşlarına dağıtacağın ekstra ${claim.remainingShareStars} ⭐ hediye hakkın var."
                 else ->
                     "Harikasın! +${claim.wonStars} ⭐ kazandın ve tüm hediyelerini paylaştın."
             }
@@ -329,6 +327,7 @@ fun ParentGiftEventHomeBanner(
  * Tam ekran Sürpriz Hediye & Arkadaş Paylaşımı deneyimi.
  * Hem gerçek veli/öğrenci akışında hem de öğretmenin "Veli Gözüyle Canlı Önizle" (sandbox) modunda çalışır.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ParentGiftEventSubScreen(
     classId: String,
@@ -381,7 +380,6 @@ fun ParentGiftEventSubScreen(
     var selectedWishTag by remember(config.theme) {
         mutableStateOf(config.theme.wishTags.firstOrNull().orEmpty())
     }
-    var classmateSearch by remember { mutableStateOf("") }
     var isSendingBatch by remember { mutableStateOf(false) }
     var lastBatchBannerMsg by remember { mutableStateOf<String?>(null) }
 
@@ -422,9 +420,51 @@ fun ParentGiftEventSubScreen(
         }.sortedByDescending { it.timestamp }
     }
 
+    // "Herkese En Az 1 Yıldız" modunda henüz hiç yıldız almayan her arkadaş otomatik 1 ⭐ ile başlar (0 gösterilmez)
+    val baselineDraftMap = remember(
+        claim?.sharedAllocations,
+        claim?.wonStars,
+        claim?.isOpened,
+        config.sharingRule,
+        config.maxStarsPerFriend,
+        classmateIds,
+        effectiveStatus
+    ) {
+        val c = claim
+        if (effectiveStatus == GiftEventWindowStatus.ACTIVE &&
+            c != null &&
+            c.isOpened &&
+            c.remainingShareStars > 0 &&
+            config.sharingRule == GiftSharingRule.EVERYONE_AT_LEAST_ONE
+        ) {
+            GiftEventEngine.buildPreFillEveryoneOneStarDraft(
+                classmateIds = classmateIds,
+                wonStars = c.wonStars,
+                alreadySentMap = c.sharedAllocations,
+                currentDraftMap = emptyMap(),
+                maxPerFriend = config.maxStarsPerFriend
+            )
+        } else {
+            emptyMap()
+        }
+    }
+
+    LaunchedEffect(
+        claim?.id,
+        claim?.isOpened,
+        claim?.sendBatchCount,
+        config.sharingRule,
+        classmateIds
+    ) {
+        draftDeltaMap = baselineDraftMap
+    }
+
     val totalDraftStars = remember(draftDeltaMap) { draftDeltaMap.values.sum() }
     val remainingAfterDraft = remember(claim, totalDraftStars) {
         ((claim?.remainingShareStars ?: 0) - totalDraftStars).coerceAtLeast(0)
+    }
+    val hasResettableDraft = remember(draftDeltaMap, baselineDraftMap) {
+        draftDeltaMap != baselineDraftMap
     }
 
     Box(
@@ -638,7 +678,7 @@ fun ParentGiftEventSubScreen(
                     )
                 }
 
-                // ADIM 3 & 4: KAZANILAN HEDİYE + KADEMELİ ARKADAŞ PAYLAŞIMI + GELEN HEDİYELER
+                // ADIM 3 & 4: KAZANILAN HEDİYE + SABİT KALAN HAK BAŞLIĞI + KADEMELİ ARKADAŞ PAYLAŞIMI + GELEN HEDİYELER
                 else -> {
                     val activeClaim = claim
                     val canShareMore = effectiveStatus == GiftEventWindowStatus.ACTIVE &&
@@ -647,24 +687,17 @@ fun ParentGiftEventSubScreen(
                         activeClaim.remainingShareStars > 0 &&
                         classmates.isNotEmpty()
 
-                    val filteredClassmates = remember(classmates, classmateSearch) {
-                        val q = classmateSearch.trim().lowercase()
-                        if (q.isBlank()) classmates
-                        else classmates.filter {
-                            it.fullName.lowercase().contains(q) || it.studentNumber.contains(q)
-                        }
-                    }
-
-                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    ) {
                         LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(
-                                start = 16.dp,
-                                end = 16.dp,
-                                top = 8.dp,
-                                bottom = if (canShareMore && totalDraftStars > 0) 108.dp else 28.dp
-                            ),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            contentPadding = PaddingValues(top = 6.dp, bottom = 20.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             // 1. Açılan Kutu & Diğer 3 Kutunun Sürpriz Özeti
                             if (activeClaim != null && activeClaim.isOpened) {
@@ -673,7 +706,8 @@ fun ParentGiftEventSubScreen(
                                         config = config,
                                         claim = activeClaim,
                                         accentColor = accent,
-                                        isEnded = effectiveStatus == GiftEventWindowStatus.ENDED
+                                        isEnded = effectiveStatus == GiftEventWindowStatus.ENDED,
+                                        modifier = Modifier.padding(horizontal = 16.dp)
                                     )
                                 }
                             } else if (effectiveStatus == GiftEventWindowStatus.ENDED) {
@@ -681,7 +715,8 @@ fun ParentGiftEventSubScreen(
                                     Surface(
                                         color = Color.White.copy(alpha = 0.12f),
                                         shape = RoundedCornerShape(18.dp),
-                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f))
+                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)),
+                                        modifier = Modifier.padding(horizontal = 16.dp)
                                     ) {
                                         Column(
                                             modifier = Modifier.fillMaxWidth().padding(18.dp),
@@ -711,7 +746,8 @@ fun ParentGiftEventSubScreen(
                                 item(key = "last_batch_success") {
                                     Surface(
                                         color = Color(0xFF059669),
-                                        shape = RoundedCornerShape(14.dp)
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier.padding(horizontal = 16.dp)
                                     ) {
                                         Row(
                                             modifier = Modifier
@@ -746,39 +782,37 @@ fun ParentGiftEventSubScreen(
                                 }
                             }
 
-                            // 2. Paylaşmak Güzeldir — Çoklu Oturumlu Yıldız Dağıtım Bölümü
+                            // 2. Paylaşmak Güzeldir — SABİT (Sticky) Kalan Hak & Sıfırlama Kartı
                             if (activeClaim != null && activeClaim.isOpened) {
-                                item(key = "sharing_header") {
-                                    GiftSharingBudgetCard(
-                                        config = config,
-                                        claim = activeClaim,
-                                        remainingAfterDraft = remainingAfterDraft,
-                                        totalDraftStars = totalDraftStars,
-                                        canShareMore = canShareMore,
-                                        accentColor = accent,
-                                        nowMs = nowMs,
-                                        onPreFillEveryoneOne = {
-                                            val filled = GiftEventEngine.buildPreFillEveryoneOneStarDraft(
-                                                classmateIds = classmateIds,
-                                                wonStars = activeClaim.wonStars,
-                                                alreadySentMap = activeClaim.sharedAllocations,
-                                                currentDraftMap = draftDeltaMap,
-                                                maxPerFriend = config.maxStarsPerFriend
-                                            )
-                                            draftDeltaMap = filled
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        },
-                                        onClearDraft = {
-                                            draftDeltaMap = emptyMap()
-                                        }
-                                    )
+                                stickyHeader(key = "sharing_header") {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(bgTop.copy(alpha = 0.96f))
+                                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                                    ) {
+                                        GiftSharingBudgetCard(
+                                            config = config,
+                                            claim = activeClaim,
+                                            remainingAfterDraft = remainingAfterDraft,
+                                            canShareMore = canShareMore,
+                                            hasResettableDraft = hasResettableDraft,
+                                            onResetDraft = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                draftDeltaMap = baselineDraftMap
+                                            }
+                                        )
+                                    }
                                 }
                             }
 
                             if (canShareMore && activeClaim != null) {
                                 // İyi Dilek Etiketi Seçici
                                 item(key = "wish_chips") {
-                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
                                         Text(
                                             text = "💬 Hediye İyi Dilek Notun",
                                             color = Color.White,
@@ -821,57 +855,11 @@ fun ParentGiftEventSubScreen(
                                     }
                                 }
 
-                                // Arkadaş Arama Kutusu (kalabalık sınıflarda kolaylık)
-                                if (classmates.size >= 8) {
-                                    item(key = "search_classmates") {
-                                        OutlinedTextField(
-                                            value = classmateSearch,
-                                            onValueChange = { classmateSearch = it },
-                                            placeholder = {
-                                                Text(
-                                                    "Arkadaş ara...",
-                                                    color = Color.White.copy(alpha = 0.65f)
-                                                )
-                                            },
-                                            leadingIcon = {
-                                                Icon(
-                                                    Icons.Default.Search,
-                                                    contentDescription = null,
-                                                    tint = accent
-                                                )
-                                            },
-                                            trailingIcon = if (classmateSearch.isNotBlank()) {
-                                                {
-                                                    IconButton(onClick = { classmateSearch = "" }) {
-                                                        Icon(
-                                                            Icons.Default.Close,
-                                                            contentDescription = "Temizle",
-                                                            tint = Color.White
-                                                        )
-                                                    }
-                                                }
-                                            } else null,
-                                            singleLine = true,
-                                            shape = RoundedCornerShape(14.dp),
-                                            colors = OutlinedTextFieldDefaults.colors(
-                                                focusedTextColor = Color.White,
-                                                unfocusedTextColor = Color.White,
-                                                focusedBorderColor = accent,
-                                                unfocusedBorderColor = Color.White.copy(alpha = 0.3f),
-                                                focusedContainerColor = Color.White.copy(alpha = 0.1f),
-                                                unfocusedContainerColor = Color.White.copy(alpha = 0.08f)
-                                            ),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .testTag("gift_classmate_search_input")
-                                        )
-                                    }
-                                }
-
                                 // Sınıf Arkadaşları Listesi
-                                items(filteredClassmates, key = { "friend_${it.id}" }) { friend ->
+                                items(classmates, key = { "friend_${it.id}" }) { friend ->
                                     val alreadySent = activeClaim.sharedAllocations[friend.id] ?: 0
                                     val draftAdded = draftDeltaMap[friend.id] ?: 0
+                                    val minDraftForFriend = baselineDraftMap[friend.id] ?: 0
                                     val maxMore = GiftEventEngine.maxAddableStarsForFriend(
                                         friendId = friend.id,
                                         classmateIds = classmateIds,
@@ -886,7 +874,7 @@ fun ParentGiftEventSubScreen(
                                         alreadySent = alreadySent,
                                         draftAdded = draftAdded,
                                         canIncrement = maxMore > 0 && !isSendingBatch,
-                                        canDecrement = draftAdded > 0 && !isSendingBatch,
+                                        canDecrement = draftAdded > minDraftForFriend && !isSendingBatch,
                                         maxPerFriend = config.maxStarsPerFriend,
                                         accentColor = accent,
                                         onIncrement = {
@@ -895,50 +883,48 @@ fun ParentGiftEventSubScreen(
                                         },
                                         onDecrement = {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            val next = draftAdded - 1
+                                            val next = (draftAdded - 1).coerceAtLeast(minDraftForFriend)
                                             draftDeltaMap = if (next <= 0) {
                                                 draftDeltaMap - friend.id
                                             } else {
                                                 draftDeltaMap + (friend.id to next)
                                             }
-                                        }
+                                        },
+                                        modifier = Modifier.padding(horizontal = 16.dp)
                                     )
                                 }
                             } else if (activeClaim != null && activeClaim.isOpened && activeClaim.sharedAllocations.isNotEmpty()) {
                                 // Gönderilen Hediyeler Hatıra Özeti (paylaşım bitti veya süre doldu)
                                 item(key = "sent_gifts_recap") {
-                                    GiftSentRecapCard(
-                                        claim = activeClaim,
-                                        allStudents = allStudents,
-                                        accentColor = accent
-                                    )
+                                    Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                                        GiftSentRecapCard(
+                                            claim = activeClaim,
+                                            allStudents = allStudents,
+                                            accentColor = accent
+                                        )
+                                    }
                                 }
                             }
 
                             // 3. Arkadaşlarından Sana Gelen Hediyeler
                             item(key = "incoming_gifts_section") {
-                                GiftIncomingGiftsCard(
-                                    incomingRecords = incomingPeerGifts,
-                                    theme = theme,
-                                    accentColor = accent
-                                )
+                                Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                                    GiftIncomingGiftsCard(
+                                        incomingRecords = incomingPeerGifts,
+                                        theme = theme,
+                                        accentColor = accent
+                                    )
+                                }
                             }
                         }
 
-                        // --- ALT SABİT GÖNDER BUTONU (Kısmi veya Tam Gönderim) ---
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = canShareMore && totalDraftStars > 0,
-                            enter = fadeIn() + scaleIn(initialScale = 0.95f),
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .navigationBarsPadding()
-                                .padding(horizontal = 16.dp, vertical = 12.dp)
-                        ) {
+                        // --- ALT SABİT GÖNDER ÇUBUĞU (Çakışmasız, Her Zaman Görünür) ---
+                        if (canShareMore && totalDraftStars > 0) {
                             Surface(
-                                shape = RoundedCornerShape(18.dp),
-                                shadowElevation = 10.dp,
-                                color = accent
+                                color = bgBottom.copy(alpha = 0.98f),
+                                shadowElevation = 12.dp,
+                                border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
                                 Button(
                                     onClick = {
@@ -1016,9 +1002,11 @@ fun ParentGiftEventSubScreen(
                                         containerColor = accent,
                                         contentColor = Color(0xFF1E1B18)
                                     ),
-                                    contentPadding = PaddingValues(vertical = 15.dp, horizontal = 18.dp),
+                                    shape = RoundedCornerShape(16.dp),
+                                    contentPadding = PaddingValues(vertical = 14.dp, horizontal = 18.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 10.dp)
                                         .testTag("gift_send_peer_stars_button")
                                 ) {
                                     if (isSendingBatch) {
@@ -1259,9 +1247,9 @@ private fun GiftBoxSelectionStage(
             textAlign = TextAlign.Center
         )
         Text(
-            text = "Her kutunun içinde farklı bir sürpriz yıldız saklı! Kazandığın yıldız kadarını arkadaşlarınla da paylaşabileceksin.",
+            text = "Her kutuda farklı bir sürpriz yıldız saklı! Çıkan yıldızlar tamamen senin olur; ayrıca bir o kadar da arkadaşlarına dağıtacağın ekstra hediye yıldızın olur!",
             style = MaterialTheme.typography.bodyMedium,
-            color = Color.White.copy(alpha = 0.86f),
+            color = Color.White.copy(alpha = 0.88f),
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(horizontal = 8.dp)
         )
@@ -1525,9 +1513,11 @@ private fun GiftRevealedSummaryCard(
     config: GiftEventConfig,
     claim: GiftEventClaim,
     accentColor: Color,
-    isEnded: Boolean
+    isEnded: Boolean,
+    modifier: Modifier = Modifier
 ) {
     Surface(
+        modifier = modifier,
         color = Color.White.copy(alpha = 0.14f),
         shape = RoundedCornerShape(22.dp),
         border = BorderStroke(1.5.dp, accentColor.copy(alpha = 0.75f))
@@ -1564,12 +1554,13 @@ private fun GiftRevealedSummaryCard(
             }
             Text(
                 text = if (isEnded) {
-                    "Kendi yıldız hanene işlendi. Etkinlik süresi tamamlandı."
+                    "Bu ${claim.wonStars} ⭐ tamamen senin oldu ve yıldız hanene eklendi. Etkinlik süresi tamamlandı."
                 } else {
-                    "Kendi yıldız hanene eklendi! Şimdi kazandığın ${claim.wonStars} yıldız kadarını arkadaşlarına hediye edebilirsin."
+                    "Bu ${claim.wonStars} ⭐ tamamen senin oldu, hiç eksilmez! Ayrıca arkadaşlarına hediye etmen için ekstra ${claim.wonStars} ⭐ paylaşım hakkın daha var."
                 },
-                color = Color.White.copy(alpha = 0.86f),
+                color = Color.White.copy(alpha = 0.92f),
                 style = MaterialTheme.typography.bodySmall,
+                lineHeight = 18.sp,
                 textAlign = TextAlign.Center
             )
 
@@ -1617,47 +1608,79 @@ private fun GiftSharingBudgetCard(
     config: GiftEventConfig,
     claim: GiftEventClaim,
     remainingAfterDraft: Int,
-    totalDraftStars: Int,
     canShareMore: Boolean,
-    accentColor: Color,
-    nowMs: Long,
-    onPreFillEveryoneOne: () -> Unit,
-    onClearDraft: () -> Unit
+    hasResettableDraft: Boolean,
+    onResetDraft: () -> Unit
 ) {
     Surface(
-        color = Color.White.copy(alpha = 0.96f),
-        shape = RoundedCornerShape(20.dp),
+        color = Color.White.copy(alpha = 0.97f),
+        shape = RoundedCornerShape(18.dp),
         shadowElevation = 6.dp
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "🤝 Paylaşmak Güzeldir!",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Color(0xFF0F172A)
-                    )
-                    Text(
-                        text = if (config.sharingRule == GiftSharingRule.EVERYONE_AT_LEAST_ONE) {
-                            "Her arkadaşına en az 1, en çok ${config.maxStarsPerFriend} ⭐ verebilirsin. İster tek seferde, ister parça parça gönder!"
-                        } else {
-                            "Dilediğin arkadaşlarına kişi başı en az 1, en çok ${config.maxStarsPerFriend} ⭐ gönderebilirsin. Kaldığın yerden devam edebilirsin!"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFF475569)
-                    )
+                Text(
+                    text = "🤝 Paylaşmak Güzeldir!",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color(0xFF0F172A),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+
+                if (canShareMore) {
+                    Surface(
+                        onClick = onResetDraft,
+                        enabled = hasResettableDraft,
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (hasResettableDraft) Color(0xFFF1F5F9) else Color.Transparent,
+                        border = if (hasResettableDraft) BorderStroke(1.dp, Color(0xFFCBD5E1)) else null,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("gift_reset_draft_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.RestartAlt,
+                                contentDescription = "Seçimi Sıfırla",
+                                tint = if (hasResettableDraft) Color(0xFF334155) else Color(0xFF94A3B8),
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "Seçimi Sıfırla",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (hasResettableDraft) Color(0xFF334155) else Color(0xFF94A3B8)
+                            )
+                        }
+                    }
                 }
             }
+
+            Text(
+                text = if (config.sharingRule == GiftSharingRule.EVERYONE_AT_LEAST_ONE) {
+                    "Her arkadaşına en az 1, en çok ${config.maxStarsPerFriend} ⭐ hediye et. İster tek seferde, ister parça parça gönder!"
+                } else {
+                    "Dilediğin arkadaşlarına kişi başı 1–${config.maxStarsPerFriend} ⭐ gönder. Kaldığın yerden devam edebilirsin!"
+                },
+                fontSize = 11.5.sp,
+                lineHeight = 15.sp,
+                color = Color(0xFF475569)
+            )
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1669,13 +1692,13 @@ private fun GiftSharingBudgetCard(
                     shape = RoundedCornerShape(12.dp)
                 ) {
                     Column(
-                        modifier = Modifier.padding(10.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Text("Kalan Hakkın", fontSize = 11.sp, color = Color(0xFF92400E), fontWeight = FontWeight.Bold)
+                        Text("Kalan Hakkın", fontSize = 10.5.sp, color = Color(0xFF92400E), fontWeight = FontWeight.Bold)
                         Text(
                             text = "$remainingAfterDraft / ${claim.wonStars} ⭐",
-                            fontSize = 17.sp,
+                            fontSize = 16.sp,
                             fontWeight = FontWeight.Black,
                             color = Color(0xFF78350F)
                         )
@@ -1687,13 +1710,13 @@ private fun GiftSharingBudgetCard(
                     shape = RoundedCornerShape(12.dp)
                 ) {
                     Column(
-                        modifier = Modifier.padding(10.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Text("Gönderilen", fontSize = 11.sp, color = Color(0xFF065F46), fontWeight = FontWeight.Bold)
+                        Text("Gönderilen", fontSize = 10.5.sp, color = Color(0xFF065F46), fontWeight = FontWeight.Bold)
                         Text(
                             text = "${claim.totalSharedStars} ⭐ (${claim.sharedRecipientCount} kişi)",
-                            fontSize = 15.sp,
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = Color(0xFF064E3B)
                         )
@@ -1701,46 +1724,7 @@ private fun GiftSharingBudgetCard(
                 }
             }
 
-            if (config.hasEndTime && config.endAtMs > nowMs && canShareMore) {
-                Text(
-                    text = "⏳ Paylaşım bitişine kalan: ${GiftEventEngine.formatRemainingCountdown(config.endAtMs, nowMs)}",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = Color(0xFFB45309)
-                )
-            }
-
-            if (canShareMore) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (config.sharingRule == GiftSharingRule.EVERYONE_AT_LEAST_ONE) {
-                        Button(
-                            onClick = onPreFillEveryoneOne,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(config.theme.bgTopHex),
-                                contentColor = Color.White
-                            ),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("gift_prefill_everyone_button")
-                        ) {
-                            Text("✨ Herkese 1 ⭐ Hazırla", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                        }
-                    }
-                    if (totalDraftStars > 0) {
-                        OutlinedButton(
-                            onClick = onClearDraft,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, Color(0xFFCBD5E1))
-                        ) {
-                            Text("Seçimi Sıfırla", fontSize = 12.sp, color = Color(0xFF475569))
-                        }
-                    }
-                }
-            } else if (claim.isFullyShared) {
+            if (!canShareMore && claim.isFullyShared) {
                 Surface(
                     color = Color(0xFFECFDF5),
                     shape = RoundedCornerShape(12.dp),
@@ -1751,7 +1735,7 @@ private fun GiftSharingBudgetCard(
                         color = Color(0xFF065F46),
                         fontWeight = FontWeight.Bold,
                         style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(12.dp)
+                        modifier = Modifier.padding(10.dp)
                     )
                 }
             }
@@ -1769,10 +1753,12 @@ private fun GiftClassmateRow(
     maxPerFriend: Int,
     accentColor: Color,
     onIncrement: () -> Unit,
-    onDecrement: () -> Unit
+    onDecrement: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val totalForFriend = alreadySent + draftAdded
     Surface(
+        modifier = modifier,
         color = if (draftAdded > 0) Color.White else Color.White.copy(alpha = 0.93f),
         shape = RoundedCornerShape(16.dp),
         border = if (draftAdded > 0) BorderStroke(2.dp, accentColor) else null
