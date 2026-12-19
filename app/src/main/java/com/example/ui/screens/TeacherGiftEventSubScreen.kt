@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -147,7 +148,7 @@ fun TeacherGiftEventSubScreen(
 
     // Canlı Takip sekmesine geçildiğinde tek seferlik (cooldown korumalı) katılım listesini çek
     LaunchedEffect(activeTab, classRoom.id, savedConfig.campaignId) {
-        if (activeTab == 1 && savedConfig.campaignId.isNotBlank()) {
+        if (activeTab == 2 && savedConfig.campaignId.isNotBlank()) {
             isLoadingClaims = true
             claims = GiftEventPersistenceHelper.fetchClassClaimsForTeacher(
                 context = context,
@@ -307,31 +308,33 @@ fun TeacherGiftEventSubScreen(
                         }
                     }
 
-                    // 2 Sekmeli Geçiş Barı
+                    // 3 Sekmeli Geçiş Barı: Etkinlik | Doğum Günü | Takip
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        listOf("⚙️ Ayarlar & Kontrol", "📊 Canlı Takip").forEachIndexed { idx, label ->
+                        listOf("🎁 Etkinlik", "🎂 Doğum Günü", "📊 Takip").forEachIndexed { idx, label ->
                             val selected = activeTab == idx
                             Surface(
                                 onClick = { activeTab = idx },
                                 modifier = Modifier
                                     .weight(1f)
+                                    .heightIn(min = 48.dp)
                                     .testTag("teacher_gift_tab_$idx"),
                                 shape = RoundedCornerShape(12.dp),
                                 color = if (selected) accentColor else Color.White.copy(alpha = 0.14f)
                             ) {
                                 Box(
-                                    modifier = Modifier.padding(vertical = 12.dp, horizontal = 8.dp),
+                                    modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
                                         text = label,
                                         color = if (selected) Color(0xFF1E1B18) else Color.White,
                                         fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 13.sp,
-                                        maxLines = 1
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
@@ -969,9 +972,19 @@ fun TeacherGiftEventSubScreen(
                     }
                 }
             }
+        } else if (activeTab == 1) {
+            // =====================================================================
+            // SEKME 2: GİZLİ PLANLAMALI DOĞUM GÜNÜ HEDİYELERİ
+            // =====================================================================
+            TeacherBirthdayGiftTab(
+                classRoom = classRoom,
+                teacherName = teacherName,
+                sortedStudents = sortedStudents,
+                modifier = Modifier.fillMaxSize()
+            )
         } else {
             // =====================================================================
-            // SEKME 2: CANLI TAKİP & HEDEFLİ HATIRLATMA
+            // SEKME 3: CANLI TAKİP & HEDEFLİ HATIRLATMA
             // =====================================================================
             val claimsByStudentId = remember(claims) { claims.associateBy { it.studentId } }
             val openedList = remember(sortedStudents, claimsByStudentId) {

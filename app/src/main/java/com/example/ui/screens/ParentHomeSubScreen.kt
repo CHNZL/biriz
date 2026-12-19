@@ -59,6 +59,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.Announcement
+import com.example.data.model.BirthdayGiftClaim
+import com.example.data.model.BirthdayGiftEntry
 import com.example.data.model.Book
 import com.example.data.model.ChatMessage
 import com.example.data.model.ClassRoom
@@ -121,6 +123,8 @@ fun ParentDashboardHomeView(
     dailyQuizSubmissions: List<DailyQuizSubmission> = emptyList(),
     giftEventConfig: GiftEventConfig? = null,
     giftEventClaim: GiftEventClaim? = null,
+    birthdayGiftEntry: BirthdayGiftEntry? = null,
+    birthdayGiftClaim: BirthdayGiftClaim? = null,
     isDarkTheme: Boolean,
     onSelectActiveStudent: (String) -> Unit,
     onOpenLinkCodeDialog: () -> Unit,
@@ -128,6 +132,7 @@ fun ParentDashboardHomeView(
     onNavigate: (ParentPortalTab) -> Unit,
     onOpenDailyQuiz: (Int) -> Unit = { onNavigate(ParentPortalTab.DAILY_QUIZ) },
     onOpenGiftEvent: () -> Unit = { onNavigate(ParentPortalTab.GIFT_EVENT) },
+    onOpenBirthdayGift: () -> Unit = { onNavigate(ParentPortalTab.BIRTHDAY_GIFT) },
     onNavigateToCommunication: (Boolean) -> Unit = { onNavigate(ParentPortalTab.COMMUNICATION) }
 ) {
     val canvasBackground = if (isDarkTheme) Color(0xFF070E1B) else Color(0xFFEAF0F6)
@@ -582,6 +587,23 @@ fun ParentDashboardHomeView(
                         }
                     }
                 }
+            }
+        }
+
+        // =========================================================================
+        // 1a-0. SÜRPRİZ DOĞUM GÜNÜ HEDİYESİ BANNERI (GÜNÜ GELMEDEN KESİNLİKLE GÖRÜNMEZ)
+        // =========================================================================
+        if (birthdayGiftEntry != null &&
+            GiftEventEngine.isBirthdayGiftRevealedToday(birthdayGiftEntry) &&
+            birthdayGiftClaim?.isOpened != true
+        ) {
+            item(key = "parent_birthday_gift_banner_${birthdayGiftEntry.scheduledDateYmd}_${student.id}") {
+                ParentBirthdayGiftHomeBanner(
+                    student = student,
+                    entry = birthdayGiftEntry,
+                    claim = birthdayGiftClaim,
+                    onOpenBirthdayGift = onOpenBirthdayGift
+                )
             }
         }
 

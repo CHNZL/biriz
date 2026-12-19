@@ -10447,6 +10447,102 @@ class ExampleUnitTest {
     assertTrue(records.first().note.contains("Ali Yılmaz'dan sana Yılbaşı Hediyesi"))
     assertTrue(records.first().note.contains("Yeni yılda hep gülümse!"))
   }
+
+  @Test
+  fun testBirthdayGiftSecrecyAndParentGiftHistoryParsing() {
+    val engine = com.example.data.model.GiftEventEngine
+    val futureEntry = com.example.data.model.BirthdayGiftEntry(
+      studentId = "s_bday",
+      scheduledDateYmd = "2026-12-25",
+      starCount = 100
+    )
+
+    fun epochForYmd(year: Int, monthOneBased: Int, day: Int): Long {
+      val cal = java.util.Calendar.getInstance()
+      cal.set(year, monthOneBased - 1, day, 12, 0, 0)
+      cal.set(java.util.Calendar.MILLISECOND, 0)
+      return cal.timeInMillis
+    }
+
+    // 1) Total secrecy before scheduled date; reveal on and after date
+    assertFalse(engine.isBirthdayGiftRevealedToday(futureEntry, nowMs = epochForYmd(2026, 12, 24)))
+    assertTrue(engine.isBirthdayGiftRevealedToday(futureEntry, nowMs = epochForYmd(2026, 12, 25)))
+    assertTrue(engine.isBirthdayGiftRevealedToday(futureEntry, nowMs = epochForYmd(2026, 12, 26)))
+    assertFalse(engine.isBirthdayGiftRevealedToday(futureEntry.copy(scheduledDateYmd = ""), nowMs = epochForYmd(2026, 12, 25)))
+
+    // 2) Deterministic Birthday Star Record & Received Gift History Parsing
+    val student = com.example.data.model.Student(id = "s_bday", fullName = "Elif Kaya", gender = "Kız", studentNumber = "12")
+    val bdayStar = engine.buildBirthdayGiftStarRecord(
+      classId = "cls_1",
+      student = student,
+      entry = futureEntry,
+      timestampMs = 1_766_650_000_000L
+    )
+    assertEquals("giftbday_2026-12-25_s_bday", bdayStar.id)
+    assertEquals(100, bdayStar.starCount)
+    assertEquals(com.example.data.model.GiftEventEngine.GIFT_CATEGORY_ID, bdayStar.categoryId)
+
+    val parsedBday = engine.parseReceivedGiftHistoryRow(bdayStar)
+    assertEquals("Öğretmenin", parsedBday.personName)
+    assertTrue(parsedBday.occasionText.contains("Doğum Günü"))
+    assertEquals(100, parsedBday.stars)
+
+    // Peer gift received row
+    val peerStar = com.example.data.model.StarRewardRecord(
+      id = "giftshare_ny2026_s2_to_s_bday_b1",
+      classId = "cls_1",
+      studentId = "s_bday",
+      studentName = "Elif Kaya",
+      studentNumber = "12",
+      categoryId = com.example.data.model.GiftEventEngine.GIFT_CATEGORY_ID,
+      categoryName = "🎁 Arkadaştan Yılbaşı Hediyesi",
+      starCount = 8,
+      note = "🎁 Ali Yılmaz'dan sana Yılbaşı Hediyesi • Yeni yılda hep gülümse!",
+      timestamp = 1_766_700_000_000L
+    )
+    val parsedPeer = engine.parseReceivedGiftHistoryRow(peerStar)
+    assertEquals("Ali Yılmaz", parsedPeer.personName)
+    assertTrue(parsedPeer.occasionText.contains("Yılbaşı Hediyesi"))
+    assertEquals(8, parsedPeer.stars)
+
+    // 3) Sent gift history rows ordered newest-first
+    val claimOlder = com.example.data.model.GiftEventClaim(
+      campaignId = "c_old",
+      studentId = "s_bday",
+      eventLabel = "23 Nisan Hediyesi",
+      sharedAllocations = mapOf("s2" to 6),
+      lastSharedAt = 1_700_000_000_000L
+    )
+    val claimNewer = com.example.data.model.GiftEventClaim(
+      campaignId = "c_new",
+      studentId = "s_bday",
+      eventLabel = "Yılbaşı Hediyesi",
+      sharedAllocations = mapOf("s3" to 10),
+      lastSharedAt = 1_766_700_000_000L
+    )
+    val sentRows = engine.buildSentGiftHistoryRows(
+      claims = listOf(claimOlder, claimNewer),
+      studentsById = mapOf(
+        "s2" to com.example.data.model.Student(id = "s2", fullName = "Ali Yılmaz", gender = "Erkek", studentNumber = "1"),
+        "s3" to com.example.data.model.Student(id = "s3", fullName = "Zeynep Ak", gender = "Kız", studentNumber = "3")
+      )
+    )
+    assertEquals(2, sentRows.size)
+    assertEquals("Zeynep Ak", sentRows[0].personName)
+    assertEquals("Yılbaşı Hediyesi", sentRows[0].occasionText)
+    assertEquals(10, sentRows[0].stars)
+    assertEquals("Ali Yılmaz", sentRows[1].personName)
+    assertEquals("23 Nisan Hediyesi", sentRows[1].occasionText)
+    assertEquals(6, sentRows[1].stars)
+
+    // 4) User Guide reflects Gift Events & Birthday updates
+    assertEquals("19 Aralık 2026", com.example.util.AppUserGuideContent.LAST_UPDATED_DATE)
+    assertTrue(com.example.util.AppUserGuideContent.sections.any { it.id == "gift_events" })
+    assertEquals(
+      (1..com.example.util.AppUserGuideContent.sections.size).toList(),
+      com.example.util.AppUserGuideContent.sections.map { it.order }
+    )
+  }
 }
 
 

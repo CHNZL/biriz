@@ -438,7 +438,8 @@ object GiftEventPersistenceHelper {
                         sharedAllocations = emptyMap(),
                         sharedWishTags = emptyMap(),
                         sendBatchCount = 0,
-                        lastSharedAt = 0L
+                        lastSharedAt = 0L,
+                        eventLabel = "${config.theme.emoji} ${config.theme.peerGiftNoun}"
                     )
                     tx.set(claimRef, claimToFirestoreMap(created))
                     created to false
@@ -538,7 +539,8 @@ object GiftEventPersistenceHelper {
                     sharedAllocations = mergedAllocations,
                     sharedWishTags = mergedWishes,
                     sendBatchCount = nextBatchSeq,
-                    lastSharedAt = nowMs
+                    lastSharedAt = nowMs,
+                    eventLabel = current.eventLabel.ifBlank { "${config.theme.emoji} ${config.theme.peerGiftNoun}" }
                 )
                 tx.set(claimRef, claimToFirestoreMap(updated))
                 Triple(true, updated, "")
@@ -745,6 +747,10 @@ object GiftEventPersistenceHelper {
         )
     }
 
+    fun claimToJsonPublic(c: GiftEventClaim): JSONObject = claimToJson(c)
+    fun parseClaimJsonPublic(obj: JSONObject): GiftEventClaim? = parseClaimFromJson(obj)
+    fun parseClaimSnapshotPublic(snap: DocumentSnapshot): GiftEventClaim? = parseClaimFromSnapshot(snap)
+
     private fun claimToJson(c: GiftEventClaim): JSONObject {
         return JSONObject().apply {
             put("id", c.id)
@@ -757,6 +763,7 @@ object GiftEventPersistenceHelper {
             put("openedAt", c.openedAt)
             put("sendBatchCount", c.sendBatchCount)
             put("lastSharedAt", c.lastSharedAt)
+            put("eventLabel", c.eventLabel)
             val allocObj = JSONObject()
             c.sharedAllocations.forEach { (k, v) -> allocObj.put(k, v) }
             put("sharedAllocations", allocObj)
@@ -810,7 +817,8 @@ object GiftEventPersistenceHelper {
             sharedAllocations = allocs,
             sharedWishTags = wishes,
             sendBatchCount = obj.optInt("sendBatchCount", 0),
-            lastSharedAt = obj.optLong("lastSharedAt", 0L)
+            lastSharedAt = obj.optLong("lastSharedAt", 0L),
+            eventLabel = obj.optString("eventLabel", "")
         )
     }
 
@@ -827,7 +835,8 @@ object GiftEventPersistenceHelper {
             "sharedAllocations" to c.sharedAllocations,
             "sharedWishTags" to c.sharedWishTags,
             "sendBatchCount" to c.sendBatchCount,
-            "lastSharedAt" to c.lastSharedAt
+            "lastSharedAt" to c.lastSharedAt,
+            "eventLabel" to c.eventLabel
         )
     }
 
@@ -865,7 +874,8 @@ object GiftEventPersistenceHelper {
             sharedAllocations = allocs,
             sharedWishTags = wishes,
             sendBatchCount = snap.getLong("sendBatchCount")?.toInt() ?: 0,
-            lastSharedAt = snap.getLong("lastSharedAt") ?: 0L
+            lastSharedAt = snap.getLong("lastSharedAt") ?: 0L,
+            eventLabel = snap.getString("eventLabel").orEmpty()
         )
     }
 }

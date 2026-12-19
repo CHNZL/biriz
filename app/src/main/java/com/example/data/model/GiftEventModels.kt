@@ -366,7 +366,8 @@ data class GiftEventClaim(
     val sharedAllocations: Map<String, Int> = emptyMap(),
     val sharedWishTags: Map<String, String> = emptyMap(),
     val sendBatchCount: Int = 0,
-    val lastSharedAt: Long = 0L
+    val lastSharedAt: Long = 0L,
+    val eventLabel: String = ""
 ) {
     val isOpened: Boolean
         get() = selectedBoxIndex in 0..3 && wonStars > 0
@@ -385,6 +386,61 @@ data class GiftEventClaim(
 }
 
 /**
+ * Tek bir öğrencinin öğretmen tarafından gizlice planlanan Doğum Günü Hediye kaydı.
+ * Belirlenen tarih (`scheduledDateYmd`) gelene kadar öğrenci/veli ekranda hiçbir ipucu görmez;
+ * o gün geldiğinde sürpriz olarak açılır.
+ */
+data class BirthdayGiftEntry(
+    val studentId: String = "",
+    val scheduledDateYmd: String = "", // "yyyy-MM-dd"
+    val starCount: Int = GiftEventEngine.DEFAULT_BIRTHDAY_STARS,
+    val customMessage: String = "",
+    val updatedAt: Long = 0L
+) {
+    val isScheduled: Boolean
+        get() = scheduledDateYmd.trim().length == 10
+}
+
+/**
+ * Tüm sınıfın Doğum Günü Hediye planını TEK Firestore belgesinde (`gift_event_config/birthdays`) saklar.
+ */
+data class BirthdayGiftScheduleConfig(
+    val defaultStarCount: Int = GiftEventEngine.DEFAULT_BIRTHDAY_STARS,
+    val defaultMessageTemplate: String =
+        "Sevgili [Öğrenci Adı], doğum günün kutlu olsun! Yeni yaşında sağlık, mutluluk ve başarı hep seninle olsun. Öğretmeninden sana özel doğum günü sürprizi! 🎂✨",
+    val entries: Map<String, BirthdayGiftEntry> = emptyMap(),
+    val updatedAt: Long = 0L
+)
+
+/**
+ * Bir öğrencinin belirli bir tarih için açtığı Doğum Günü Hediye kaydı (`gift_event_claims/bday_{studentId}_{ymd}`).
+ */
+data class BirthdayGiftClaim(
+    val id: String = "",
+    val studentId: String = "",
+    val studentName: String = "",
+    val scheduledDateYmd: String = "",
+    val awardedStars: Int = 0,
+    val openedAt: Long = 0L
+) {
+    val isOpened: Boolean
+        get() = awardedStars > 0 && openedAt > 0L
+}
+
+/**
+ * Veli Yıldızlar -> Hediyelerim sekmesinde Gelen veya Gönderdiğim Hediyeler listesi için sade satır modeli.
+ */
+data class ParentGiftHistoryRow(
+    val id: String,
+    val personName: String,
+    val occasionText: String,
+    val stars: Int,
+    val timestamp: Long,
+    val emoji: String = "🎁",
+    val isFromTeacher: Boolean = false
+)
+
+/**
  * Saf (UI/Android bağımsız) Sürpriz Hediye kuralları, karıştırma, doğrulama,
  * geri sayım ve idempotent yıldız kaydı motoru.
  */
@@ -393,6 +449,7 @@ object GiftEventEngine {
     const val GIFT_CATEGORY_ID = "cat_surpriz_hediye"
     const val DEFAULT_MAX_PER_FRIEND = 10
     const val BOX_COUNT = 4
+    const val DEFAULT_BIRTHDAY_STARS = 100
 
     fun resolveWindowStatus(config: GiftEventConfig, nowMs: Long = System.currentTimeMillis()): GiftEventWindowStatus {
         if (!config.isEnabled || config.campaignId.isBlank()) return GiftEventWindowStatus.DISABLED
@@ -674,5 +731,186 @@ object GiftEventEngine {
         if (timestampMs <= 0L) return "Belirlenmedi"
         val sdf = java.text.SimpleDateFormat("d MMMM yyyy, HH:mm", Locale.forLanguageTag("tr-TR"))
         return sdf.format(java.util.Date(timestampMs))
+    }
+
+    fun todayYmd(nowMs: Long = System.currentTimeMillis()): String {
+        val cal = Calendar.getInstance().apply { timeInMillis = nowMs }
+        return String.format(
+            Locale.US,
+            "%04d-%02d-%02d",
+            cal.get(Calendar.YEAR),
+            cal.get(Calendar.MONTH) + 1,
+            cal.get(Calendar.DAY_OF_MONTH)
+        )
+    }
+
+    fun formatYmdTr(ymd: String): String {
+        val parts = ymd.trim().split("-")
+        if (parts.size != 3) return ymd
+        val year = parts[0].toIntOrNull() ?: return ymd
+        val monthIdx = (parts[1].toIntOrNull() ?: return ymd) - 1
+        val day = parts[2].toIntOrNull() ?: return ymd
+        val months = listOf(
+            "Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran",
+            "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"
+        )
+        val monthName = months.getOrElse(monthIdx) { return ymd }
+        return "$day $monthName $year"
+    }
+
+    fun formatShortDayMonthTr(epochMs: Long): String {
+        if (epochMs <= 0L) return ""
+        val cal = Calendar.getInstance().apply { timeInMillis = epochMs }
+        val months = listOf("Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara")
+        val day = cal.get(Calendar.DAY_OF_MONTH)
+        val month = months[cal.get(Calendar.MONTH).coerceIn(0, 11)]
+        return "$day $month"
+    }
+
+    /**
+     * Doğum günü hediyesi gizli planlanır; öğrencinin belirlenen tarihi gelene kadar KESİNLİKLE görünmez.
+     * Tarih geldiğinde veya geçtiğinde (henüz açılmamışsa) sürpriz olarak görünür olur.
+     */
+    fun isBirthdayGiftRevealedToday(
+        entry: BirthdayGiftEntry?,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (entry == null || !entry.isScheduled) return false
+        return todayYmd(nowMs) >= entry.scheduledDateYmd.trim()
+    }
+
+    fun birthdayClaimDocId(studentId: String, scheduledDateYmd: String): String {
+        return "bday_${studentId.trim()}_${scheduledDateYmd.trim()}"
+    }
+
+    fun birthdayStarRecordId(studentId: String, scheduledDateYmd: String): String {
+        return "giftbday_${scheduledDateYmd.trim()}_${studentId.trim()}"
+    }
+
+    fun buildBirthdayGiftStarRecord(
+        classId: String,
+        student: Student,
+        entry: BirthdayGiftEntry,
+        timestampMs: Long = System.currentTimeMillis()
+    ): StarRewardRecord {
+        val safeStars = entry.starCount.coerceIn(1, 500)
+        return StarRewardRecord(
+            id = birthdayStarRecordId(student.id, entry.scheduledDateYmd),
+            classId = classId,
+            studentId = student.id,
+            studentName = student.fullName,
+            studentNumber = student.studentNumber,
+            categoryId = GIFT_CATEGORY_ID,
+            categoryName = "🎂 Doğum Günü Hediyesi",
+            starCount = safeStars,
+            note = "🎂 Doğum Günü Hediyesi (Öğretmen Sürprizi)",
+            isLuckyBonus = true,
+            timestamp = timestampMs
+        )
+    }
+
+    /**
+     * Bir hediye yıldız kaydını (doğum günü, öğretmen sürpriz kutusu veya arkadaş hediyesi)
+     * Veli -> Gelen Hediyeler satırına (Gönderen - Açıklama - Yıldız) dönüştürür.
+     */
+    fun parseReceivedGiftHistoryRow(record: StarRewardRecord): ParentGiftHistoryRow {
+        val cleanNote = record.note.trim()
+        val cleanCat = record.categoryName.trim()
+        return when {
+            record.id.startsWith("giftbday_") -> ParentGiftHistoryRow(
+                id = record.id,
+                personName = "Öğretmenin",
+                occasionText = "Doğum Günü Hediyesi",
+                stars = record.starCount,
+                timestamp = record.timestamp,
+                emoji = "🎂",
+                isFromTeacher = true
+            )
+            record.id.startsWith("giftbox_") -> {
+                val occasion = cleanCat
+                    .replace(Regex("^[^\\p{L}\\p{N}]+"), "")
+                    .trim()
+                    .ifBlank { "Sürpriz Hediye" }
+                val emoji = cleanCat.takeIf { it.isNotBlank() && !it.first().isLetterOrDigit() }
+                    ?.substringBefore(" ")
+                    ?.ifBlank { "🎁" }
+                    ?: "🎁"
+                ParentGiftHistoryRow(
+                    id = record.id,
+                    personName = "Öğretmenin",
+                    occasionText = occasion,
+                    stars = record.starCount,
+                    timestamp = record.timestamp,
+                    emoji = emoji,
+                    isFromTeacher = true
+                )
+            }
+            else -> {
+                // Arkadaştan gelen hediye formatı: "🎁 Ayşe Demir'dan sana Yılbaşı Hediyesi • İyi dilek"
+                val stripped = cleanNote.removePrefix("🎁").trim()
+                val marker = "'dan sana "
+                val idx = stripped.indexOf(marker)
+                val senderName = if (idx > 0) stripped.substring(0, idx).trim() else "Sınıf Arkadaşın"
+                val afterMarker = if (idx > 0) stripped.substring(idx + marker.length).trim() else stripped
+                val occasion = afterMarker.ifBlank {
+                    cleanCat.replace("🎁", "").replace("Arkadaştan", "").trim().ifBlank { "Arkadaş Hediyesi" }
+                }
+                ParentGiftHistoryRow(
+                    id = record.id,
+                    personName = senderName,
+                    occasionText = occasion,
+                    stars = record.starCount,
+                    timestamp = record.timestamp,
+                    emoji = "🎁",
+                    isFromTeacher = false
+                )
+            }
+        }
+    }
+
+    /**
+     * Öğrencinin tüm kampanyalarda arkadaşlarına gönderdiği hediyeleri
+     * en yeniden en eskiye sıralı (Gönderdiğim Kişi - Açıklama - Yıldız) listesine dönüştürür.
+     */
+    fun buildSentGiftHistoryRows(
+        claims: List<GiftEventClaim>,
+        studentsById: Map<String, Student>,
+        fallbackOccasion: String = "Sürpriz Hediye"
+    ): List<ParentGiftHistoryRow> {
+        val rows = mutableListOf<ParentGiftHistoryRow>()
+        claims.forEach { claim ->
+            val ts = claim.lastSharedAt.takeIf { it > 0L } ?: claim.openedAt
+            val rawEvent = claim.eventLabel.trim().ifBlank { fallbackOccasion }
+            val emoji = rawEvent.takeIf { it.isNotBlank() && !it.first().isLetterOrDigit() }
+                ?.substringBefore(" ")
+                ?.ifBlank { "🎁" }
+                ?: "🎁"
+            val occasionBase = rawEvent.replace(Regex("^[^\\p{L}\\p{N}]+"), "").trim().ifBlank { fallbackOccasion }
+
+            claim.sharedAllocations.entries
+                .filter { it.value > 0 }
+                .forEach { (recipientId, stars) ->
+                    val recipientName = studentsById[recipientId]?.fullName?.trim()
+                        ?.ifBlank { "Sınıf Arkadaşın" }
+                        ?: "Sınıf Arkadaşın"
+                    val wish = claim.sharedWishTags[recipientId]?.trim().orEmpty()
+                    val occasion = if (wish.isNotBlank()) "$occasionBase • $wish" else occasionBase
+                    rows.add(
+                        ParentGiftHistoryRow(
+                            id = "${claim.campaignId}_sent_$recipientId",
+                            personName = recipientName,
+                            occasionText = occasion,
+                            stars = stars,
+                            timestamp = ts,
+                            emoji = emoji,
+                            isFromTeacher = false
+                        )
+                    )
+                }
+        }
+        return rows.sortedWith(
+            compareByDescending<ParentGiftHistoryRow> { it.timestamp }
+                .thenBy { it.personName.lowercase() }
+        )
     }
 }

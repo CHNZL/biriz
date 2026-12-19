@@ -218,6 +218,7 @@ enum class ParentPortalTab(
     STARS("Yıldızlar", Icons.Default.Star, "⭐"),
     DAILY_QUIZ("Günün Soruları", Icons.Default.Quiz, "🎯", showInBottomBar = false),
     GIFT_EVENT("Sürpriz Hediye", Icons.Default.CardGiftcard, "🎁", showInBottomBar = false),
+    BIRTHDAY_GIFT("Doğum Günü", Icons.Default.CardGiftcard, "🎂", showInBottomBar = false),
     READING("Kitaplık", Icons.Default.MenuBook, "📚"),
     SCHEDULE("Dersler", Icons.Default.Schedule, "📅"),
     SEATING("Sıra Düzeni", Icons.Default.EventSeat, "🪑", showInBottomBar = false),
@@ -596,6 +597,60 @@ fun ParentPortalSubScreen(
             )
             if (freshClaim != null) {
                 activeGiftEventClaim = freshClaim
+            }
+        }
+    }
+
+    // 1h) Gizli Planlamalı Doğum Günü Hediyesi: Tek belgelik sınıf planı (30 dk TTL, 0 dinleyici).
+    // Öğrencinin planlanan günü gelmeden önce claim belgesi dahi okunmaz (kota dostu & tam sürpriz).
+    var birthdayGiftConfig by remember(classRoomId) {
+        mutableStateOf(
+            if (classRoomId.isNotBlank()) {
+                com.example.data.repository.BirthdayGiftPersistenceHelper.loadBirthdayConfigLocal(context, classRoomId)
+            } else null
+        )
+    }
+    val activeBirthdayEntry = remember(birthdayGiftConfig, activeStudent?.id) {
+        val sid = activeStudent?.id
+        if (sid.isNullOrBlank()) null else birthdayGiftConfig?.entries?.get(sid)
+    }
+    var activeBirthdayGiftClaim by remember(classRoomId, activeStudent?.id, activeBirthdayEntry?.scheduledDateYmd) {
+        val sid = activeStudent?.id
+        val ymd = activeBirthdayEntry?.scheduledDateYmd
+        mutableStateOf(
+            if (classRoomId.isNotBlank() && !sid.isNullOrBlank() && !ymd.isNullOrBlank()) {
+                com.example.data.repository.BirthdayGiftPersistenceHelper.loadBirthdayClaimLocal(context, classRoomId, sid, ymd)
+            } else null
+        )
+    }
+
+    LaunchedEffect(classRoomId) {
+        if (classRoomId.isNotBlank()) {
+            birthdayGiftConfig = com.example.data.repository.BirthdayGiftPersistenceHelper.fetchBirthdayConfigIfStale(
+                context = context,
+                classId = classRoomId,
+                force = false
+            )
+        } else {
+            birthdayGiftConfig = null
+        }
+    }
+
+    LaunchedEffect(classRoomId, activeStudent?.id, activeBirthdayEntry?.scheduledDateYmd, activeBirthdayEntry?.isScheduled) {
+        val sid = activeStudent?.id
+        val entry = activeBirthdayEntry
+        if (classRoomId.isNotBlank() && !sid.isNullOrBlank() && entry != null &&
+            com.example.data.model.GiftEventEngine.isBirthdayGiftRevealedToday(entry)
+        ) {
+            val freshClaim = com.example.data.repository.BirthdayGiftPersistenceHelper.fetchBirthdayClaimIfStale(
+                context = context,
+                classId = classRoomId,
+                studentId = sid,
+                scheduledDateYmd = entry.scheduledDateYmd,
+                force = false
+            )
+            if (freshClaim != null) {
+                activeBirthdayGiftClaim = freshClaim
             }
         }
     }
@@ -1036,6 +1091,8 @@ fun ParentPortalSubScreen(
                                 dailyQuizSubmissions = classDailyQuizSubmissions,
                                 giftEventConfig = giftEventConfig,
                                 giftEventClaim = activeGiftEventClaim,
+                                birthdayGiftEntry = activeBirthdayEntry,
+                                birthdayGiftClaim = activeBirthdayGiftClaim,
                                 isDarkTheme = isDarkTheme,
                                 onSelectActiveStudent = onSelectActiveStudent,
                                 onOpenLinkCodeDialog = { showLinkCodeDialog = true },
@@ -1046,6 +1103,7 @@ fun ParentPortalSubScreen(
                                     activeTab = ParentPortalTab.DAILY_QUIZ
                                 },
                                 onOpenGiftEvent = { activeTab = ParentPortalTab.GIFT_EVENT },
+                                onOpenBirthdayGift = { activeTab = ParentPortalTab.BIRTHDAY_GIFT },
                                 onNavigateToCommunication = { openChat ->
                                     isCommChatSubTabActive = openChat
                                     activeTab = ParentPortalTab.COMMUNICATION
@@ -1066,6 +1124,41 @@ fun ParentPortalSubScreen(
                                     incomingStarRecords = activeStudentStars,
                                     isPreviewSandbox = false,
                                     onClaimUpdated = { updated -> activeGiftEventClaim = updated },
+                                    onStarsAwardedLocally = {
+                                        if (classRoomId.isNotBlank()) {
+                                            allClassStars = StarRewardPersistenceHelper.loadStarRecords(context, classRoomId)
+                                            val refreshedSummaries = linkedStudentIds.mapNotNull { sid ->
+                                                StarRewardPersistenceHelper.loadStudentStarSummary(context, classRoomId, sid)?.let { sid to it }
+                                            }.toMap()
+                                            if (refreshedSummaries.isNotEmpty()) {
+                                                studentStarSummaries = studentStarSummaries + refreshedSummaries
+                                            }
+                                        }
+                                    },
+                                    onBack = { activeTab = ParentPortalTab.HOME }
+                                )
+                            } else {
+                                LaunchedEffect(Unit) {
+                                    activeTab = ParentPortalTab.HOME
+                                }
+                            }
+                        }
+
+                        ParentPortalTab.BIRTHDAY_GIFT -> {
+                            val cfg = birthdayGiftConfig
+                            val entry = activeBirthdayEntry
+                            if (cfg != null && entry != null &&
+                                com.example.data.model.GiftEventEngine.isBirthdayGiftRevealedToday(entry)
+                            ) {
+                                ParentBirthdayGiftSubScreen(
+                                    classId = classRoomId,
+                                    teacherName = classRoom?.teacherName.orEmpty(),
+                                    student = activeStudent,
+                                    scheduleConfig = cfg,
+                                    entry = entry,
+                                    initialClaim = activeBirthdayGiftClaim,
+                                    isPreviewSandbox = false,
+                                    onClaimOpened = { updated -> activeBirthdayGiftClaim = updated },
                                     onStarsAwardedLocally = {
                                         if (classRoomId.isNotBlank()) {
                                             allClassStars = StarRewardPersistenceHelper.loadStarRecords(context, classRoomId)
@@ -1122,6 +1215,7 @@ fun ParentPortalSubScreen(
 
                         ParentPortalTab.STARS -> {
                             ParentStarsDetailView(
+                                classId = classRoomId,
                                 student = activeStudent,
                                 studentStarSummary = activeStudentStarSummary,
                                 linkedStudentSummaryTotals = studentStarSummaries.mapValues { it.value.totalStars },
@@ -1131,6 +1225,7 @@ fun ParentPortalSubScreen(
                                 allStudents = allStudents,
                                 classRoom = classRoom,
                                 linkedStudentIds = linkedStudentIds,
+                                activeGiftClaim = activeGiftEventClaim,
                                 isDarkTheme = isDarkTheme
                             )
                         }
@@ -1263,7 +1358,10 @@ fun ParentPortalSubScreen(
             val isImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
             val activeStudentUnreadChatCount = parentCommBadges.unreadMessages
             val totalUnreadCommunicationCount = parentCommBadges.total
-            if (!isImeVisible && !isQuizFullscreenActive && activeTab != ParentPortalTab.GIFT_EVENT) {
+            if (!isImeVisible && !isQuizFullscreenActive &&
+                activeTab != ParentPortalTab.GIFT_EVENT &&
+                activeTab != ParentPortalTab.BIRTHDAY_GIFT
+            ) {
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1640,6 +1738,7 @@ private fun ParentEmptyStateView(
 // =========================================================================
 @Composable
 private fun ParentStarsDetailView(
+    classId: String,
     student: Student,
     studentStarSummary: com.example.data.repository.StudentStarSummary?,
     linkedStudentSummaryTotals: Map<String, Int>,
@@ -1649,11 +1748,12 @@ private fun ParentStarsDetailView(
     allStudents: List<Student>,
     classRoom: ClassRoom?,
     linkedStudentIds: Set<String>,
+    activeGiftClaim: com.example.data.model.GiftEventClaim? = null,
     isDarkTheme: Boolean
 ) {
     val primaryText = if (isDarkTheme) BirizDarkTextPrimary else BirizTextPrimary
     val secondaryText = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
-    var selectedSubTab by remember { mutableIntStateOf(0) } // 0 = Yıldız Özeti, 1 = Sınıf Sıralaması
+    var selectedSubTab by remember { mutableIntStateOf(0) } // 0 = Yıldız Özeti, 1 = İlk 10 Sıralaması, 2 = 🎁 Hediyelerim
 
     // Sınıf sıralamasında yalnızca İLK 10 öğrenci gösterilir (Kendi çocuğu ilk 10'daysa ismiyle, diğerleri 'Öğrenci' olarak maskelenir)
     val rankedStudents = remember(
@@ -1807,7 +1907,7 @@ private fun ParentStarsDetailView(
                 }
             }
 
-            // İki Sekmeli Geçiş Çubuğu: 1. Yıldız Özeti | 2. Sınıf Sıralaması (İlk 10)
+            // Sekme Geçiş Çubuğu: 1. Yıldız Özeti | 2. İlk 10 Sıralaması | 3. 🎁 Hediyelerim (Kompakt İkon)
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = if (isDarkTheme) Color(0x301E293B) else Color(0xFFF1F5F9),
@@ -1818,7 +1918,8 @@ private fun ParentStarsDetailView(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     val tabs = listOf(
                         "⭐ Yıldız Özeti" to "tab_star_history",
@@ -1856,6 +1957,41 @@ private fun ParentStarsDetailView(
                                     textAlign = TextAlign.Center
                                 )
                             }
+                        }
+                    }
+
+                    // 3. Sekme: Kompakt 🎁 Hediye Paketi İkonu (Sekme satırında yer kaplamaz, en az 48.dp dokunma alanı)
+                    val isGiftsSelected = selectedSubTab == 2
+                    Surface(
+                        onClick = { selectedSubTab = 2 },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isGiftsSelected) {
+                            if (isDarkTheme) BirizAmber else Color(0xFFDB2777)
+                        } else {
+                            if (isDarkTheme) Color(0x28F59E0B) else Color(0xFFFDF2F8)
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (isGiftsSelected) Color.Transparent
+                            else if (isDarkTheme) BirizAmber.copy(alpha = 0.45f) else Color(0xFFFBCFE8)
+                        ),
+                        shadowElevation = if (isGiftsSelected) 2.dp else 0.dp,
+                        modifier = Modifier
+                            .width(52.dp)
+                            .heightIn(min = 48.dp)
+                            .testTag("tab_my_gifts")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.CardGiftcard,
+                                contentDescription = "Hediyelerim",
+                                tint = if (isGiftsSelected) {
+                                    if (isDarkTheme) BirizNavyDark else Color.White
+                                } else {
+                                    if (isDarkTheme) BirizAmber else Color(0xFFDB2777)
+                                },
+                                modifier = Modifier.size(22.dp)
+                            )
                         }
                     }
                 }
@@ -2046,7 +2182,7 @@ private fun ParentStarsDetailView(
                     }
                 }
             }
-        } else {
+        } else if (selectedSubTab == 1) {
             // SEKME 2: SINIF BAŞARI SIRALAMASI (Yalnızca İlk 10 Öğrenci - KVKK Korumalı)
             LazyColumn(
                 modifier = Modifier
@@ -2192,6 +2328,19 @@ private fun ParentStarsDetailView(
                     }
                 }
             }
+        } else {
+            // SEKME 3: 🎁 HEDİYELERİM (GELEN & GÖNDERDİĞİM — EN YENİDEN EN ESKİYE)
+            ParentGiftHistoryTabContent(
+                classId = classId,
+                student = student,
+                localStudentStars = stars,
+                activeGiftClaim = activeGiftClaim,
+                allStudents = allStudents,
+                isDarkTheme = isDarkTheme,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            )
         }
     }
 }

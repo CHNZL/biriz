@@ -18,21 +18,20 @@ object AppUserGuideContent {
     /**
      * Kılavuzun son güncellenme tarihi. İlk sayfada ve PDF kapağında görünür.
      */
-    const val LAST_UPDATED_DATE = "5 Aralık 2026"
+    const val LAST_UPDATED_DATE = "19 Aralık 2026"
 
     val appVersionLabel: String
         get() = "v${BuildConfig.VERSION_NAME}"
 
     const val WELCOME_INTRO =
         "BİRİZ; ilkokul sınıf öğretmenleri, veliler ve öğrenciler arasında güvenli, hızlı ve düzenli bir dijital köprü kuran kapsamlı sınıf yönetimi uygulamasıdır. " +
-            "Sınıf listesi, oturma planı, yıldızlar sınıfı, kitaplık okuma takibi, günlük testler, turnuvalar, duyuru-anket ve güvenli mesajlaşma araçlarının tamamı tek çatı altında sunulur."
+            "Sınıf listesi, oturma planı, yıldızlar sınıfı, sürpriz hediye ve doğum günü kutlamaları, kitaplık okuma takibi, günlük testler, turnuvalar, duyuru-anket ve güvenli mesajlaşma araçlarının tamamı tek çatı altında sunulur."
 
     val LATEST_HIGHLIGHTS: List<String> = listOf(
-        "Günün Soruları için başlangıç ve bitiş tarihi aralığı eklendi: Öğrenciler belirlenen tarihler arasında çözdüklerinde yıldız kazanır; öğretmenler mevcut ve kısmen cevaplanmış etkinliklerin bitiş tarihini 'Süreyi Uzat' butonuyla mevcut cevap ve yıldızları koruyarak anında uzatabilir.",
-        "Sınıf Kitaplığında öğrenciler sevdikleri kitapları diledikleri kadar tekrar okuyabilir; ancak Kitap Kurdu yıldız ödülü her kitapta yalnızca ilk okumada verilir ve daha önce okunan kitaplar açıkça işaretlenir.",
-        "Günün Soruları veli ekranında aktif yıldızlı görevler en üstte altın vurgulu kartlarla öne çıkar; süresi dolan görevler ise yıldızsız telafi olarak çözülüp başarı grafiğine işlenir.",
-        "Günün Soruları ekranına Çoktan Seçmeli, Doğru/Yanlış ve Kısa Cevap türlerini destekleyen Excel (.xlsx) şablon indirme ve toplu soru yükleme eklendi.",
-        "Günün Soruları ekranında kamera veya galeriden fotoğraf seçerek soru ve şıkları doğrudan cihaz üzerinden hızlıca metne aktarma eklendi."
+        "Sürpriz Hediyeler & Paylaşım Etkinliği eklendi: Öğretmenler Yılbaşı, Milli Bayram (Türk bayraklı kutular), Dini Bayram (baklava, sarma, çikolata, şeker ikramları), Karne, 23 Nisan, Okul Açılışı veya Genel Sürpriz temalarıyla 4 animasyonlu kutu hazırlayıp tarih/saat planlayabilir; öğrenciler kazandıkları kadar yıldızı arkadaşlarına iyi dilek notlarıyla paylaşabilir.",
+        "Gizli Planlamalı Doğum Günü Hediyeleri eklendi: Öğretmenler her öğrencinin doğum günü hediye tarihini ve yıldız miktarını (varsayılan 100 ⭐) önceden gizlice planlar. O gün gelene kadar öğrenci hiçbir şey görmez; günü geldiğinde ana sayfada sürpriz kutlama ekranı açılır ve yıldızlar anında eklenir.",
+        "Veli Yıldızlar ekranına 🎁 Hediyelerim sekmesi eklendi: İlk 10 Sıralaması sekmesinin hemen yanındaki hediye paketi simgesinden 'Gelen' ve 'Gönderdiğim' tüm hediyeler (gönderen/alıcı, etkinlik veya doğum günü açıklaması ve yıldız miktarıyla) en yeniden en eskiye sıralı görüntülenir.",
+        "Sınıf İçi Zamanlayıcıya orantılı yıldız ödülü ve Akıllı Tahta iyileştirmeleri eklendi; Günün Soruları ekranında başlangıç/bitiş tarih aralığı, 'Süreyi Uzat', Excel (.xlsx) toplu soru yükleme ve fotoğraftan metin tarama özellikleri geliştirildi."
     )
 
     data class GuideFeatureItem(
@@ -131,8 +130,8 @@ object AppUserGuideContent {
                     description = "Derste söz hakkı vermek, görev dağıtmak veya etkinlik seçimi yapmak için adil ve eğlenceli rastgele öğrenci seçme aracı sunar."
                 ),
                 GuideFeatureItem(
-                    heading = "Sınıf İçi Zamanlayıcı",
-                    description = "Okuma, sınav veya grup etkinliği sürelerini görsel geri sayım sayacı ile kolayca yönetebilirsiniz."
+                    heading = "Sınıf İçi Zamanlayıcı ve Orantılı Yıldız Ödülü",
+                    description = "Okuma, sınav veya grup etkinliği sürelerini görsel geri sayım sayacı ile kolayca yönetebilirsiniz. Etkinlik tamamlandığında geçen süreye orantılı olarak tüm sınıfa tek dokunuşla yıldız ödülü verilebilir."
                 ),
                 GuideFeatureItem(
                     heading = "Günlük Test (Mini Sınav), Tarih Aralığı, Excel'den Yükleme ve Fotoğraftan Tarama",
@@ -152,18 +151,22 @@ object AppUserGuideContent {
             order = 4,
             shortLabel = "Yıldızlar",
             emoji = "⭐",
-            title = "Yıldızlar Sınıfı (Davranış ve Ödül Takibi)",
+            title = "Yıldızlar Sınıfı (Davranış, Sıralama ve Hediyelerim)",
             audienceBadge = "Öğretmen & Veli",
             accentColorHex = 0xFFF59E0B,
-            summary = "Olumlu sınıf davranışlarını teşvik eden, öğrenci motivasyonunu yüksek tutan yıldız ve ödül sistemi.",
+            summary = "Olumlu sınıf davranışlarını teşvik eden, öğrenci motivasyonunu yüksek tutan yıldız, sıralama ve hediye geçmişi sistemi.",
             items = listOf(
                 GuideFeatureItem(
                     heading = "Kategorili Yıldız Puanlama",
                     description = "Ödev sorumluluğu, derse katılım, yardımseverlik, düzen ve kitap okuma gibi kategorilerde tek dokunuşla yıldız verilebilir veya düzeltme yapılabilir."
                 ),
                 GuideFeatureItem(
-                    heading = "Anlık Veli Takibi",
-                    description = "Veliler, çocuklarının kazandığı yıldızları, toplam puanını ve gelişim geçmişini kendi panellerinden şeffaf biçimde izler."
+                    heading = "Anlık Veli Takibi ve KVKK Korumalı İlk 10 Sıralaması",
+                    description = "Veliler, çocuklarının kazandığı yıldızları, toplam puanını, kategori dağılımını ve KVKK korumalı sınıf İlk 10 sıralamasını kendi panellerinden şeffaf biçimde izler."
+                ),
+                GuideFeatureItem(
+                    heading = "🎁 Hediyelerim Sekmesi (Gelen & Gönderdiğim Hediyeler)",
+                    description = "Veli Yıldızlar ekranında 'İlk 10 Sıralaması' sekmesinin hemen yanındaki hediye paketi simgesine dokunarak çocuğunuzun aldığı tüm sürpriz, arkadaş ve doğum günü hediyelerini (Gelen) ile arkadaşlarına yolladığı hediyeleri (Gönderdiğim) en yeniden en eskiye sıralı biçimde görebilirsiniz."
                 ),
                 GuideFeatureItem(
                     heading = "Ödül ve Motivasyon",
@@ -175,8 +178,40 @@ object AppUserGuideContent {
             )
         ),
         GuideSection(
-            id = "library",
+            id = "gift_events",
             order = 5,
+            shortLabel = "Hediyeler",
+            emoji = "🎁",
+            title = "Sürpriz Hediyeler, Paylaşım ve Doğum Günleri",
+            audienceBadge = "Öğretmen & Veli",
+            accentColorHex = 0xFFEC4899,
+            summary = "Özel günlerde hediye almanın sevincini ve arkadaşlarla paylaşmanın güzelliğini öğrencilere yaşatan temalı kutlama modülü.",
+            items = listOf(
+                GuideFeatureItem(
+                    heading = "7 Özel Gün Teması ve Animasyonlu 4 Hediye Kutusu",
+                    description = "Öğretmenler Yılbaşı, Milli Bayram (kırmızı-beyaz Türk bayraklı kutular), Dini Bayram (baklava, sarma, çikolata, şeker ikramları), 23 Nisan, Karne/Tatil, Okul Açılışı veya Genel Sürpriz temalarını seçebilir. Her kutunun yıldız değerini dilediği gibi ayarlayabilir; her öğrenci için kutuların sırası karıştırılarak sunulur."
+                ),
+                GuideFeatureItem(
+                    heading = "Paylaşmak Güzeldir! (Arkadaşlara Yıldız Gönderme)",
+                    description = "Öğrenci seçtiği kutudan kazandığı yıldızları kendi hanesine ekler ve ek olarak aynı miktar kadar yıldızı arkadaşlarına iyi dilek notlarıyla hediye edebilir. Öğretmen dağıtım kuralını (ör. herkese en az 1, en çok 10 ⭐ veya serbest dağıtım) seçebilir; öğrenci hakkı bitene kadar tek seferde ya da parça parça paylaşım yapabilir."
+                ),
+                GuideFeatureItem(
+                    heading = "Zamanlama, Geri Sayım, Canlı Takip ve Güvenli Önizleme",
+                    description = "Etkinlik anında açılabilir veya belirli tarih-saat için planlanabilir; bitiş süresi eklendiğinde kalan paylaşım süresi öğrencilere gösterilir. Öğretmenler 'Önizle' aracıyla velilere hiç bildirim gitmeden tüm deneyimi test edebilir, 'Takip' sekmesinden kimlerin kutusunu açtığını ve paylaştığını izleyip tek dokunuşla nazik hatırlatma gönderebilir."
+                ),
+                GuideFeatureItem(
+                    heading = "🎂 Gizli Planlamalı Öğrenci Doğum Günü Hediyeleri",
+                    description = "Öğretmenler '🎂 Doğum Günü' sekmesinden her öğrencinin hediye tarihini ve yıldız miktarını (varsayılan 100 ⭐, hem genel hem öğrenci bazlı değiştirilebilir) önceden planlayabilir. Planlanan gün gelene kadar öğrenci hiçbir şey görmez; günü geldiğinde veli ana sayfasında sürpriz doğum günü kutlaması aniden belirir. Geçmiş veya yaz tatiline denk gelen doğum günleri de öğretmenin seçeceği ortak bir tarihe topluca planlanabilir."
+                )
+            ),
+            tips = listOf(
+                "Yeni bir sürpriz etkinliği başlatmadan önce 'Önizle (Test)' butonuyla kutuları ve paylaşım ekranını gerçek yıldız yazmadan güvenle deneyebilirsiniz.",
+                "Doğum günü planlamasında tarihleri yıl başında veya dönem içinde tek seferde girip kaydedebilirsiniz; sistem günü gelen öğrencilere sürprizi otomatik sunar."
+            )
+        ),
+        GuideSection(
+            id = "library",
+            order = 6,
             shortLabel = "Kitaplık",
             emoji = "📚",
             title = "Sınıf Kitaplığı ve Okuma Takibi",
@@ -208,7 +243,7 @@ object AppUserGuideContent {
         ),
         GuideSection(
             id = "tournaments",
-            order = 6,
+            order = 7,
             shortLabel = "Turnuva",
             emoji = "🏆",
             title = "Sınıf Turnuva Merkezi",
@@ -235,7 +270,7 @@ object AppUserGuideContent {
         ),
         GuideSection(
             id = "communication",
-            order = 7,
+            order = 8,
             shortLabel = "İletişim",
             emoji = "💬",
             title = "İletişim: Duyurular, Anketler ve Mesajlaşma",
@@ -266,7 +301,7 @@ object AppUserGuideContent {
         ),
         GuideSection(
             id = "settings_and_updates",
-            order = 8,
+            order = 9,
             shortLabel = "Ayarlar",
             emoji = "⚙️",
             title = "Profil, Tema, Bildirimler ve Güncellemeler",
@@ -280,7 +315,7 @@ object AppUserGuideContent {
                 ),
                 GuideFeatureItem(
                     heading = "Kategori Bazlı Bildirim Tercihleri",
-                    description = "Duyuru, mesaj, kitaplık, yıldızlar ve turnuva gibi bildirim kategorilerini ayrı ayrı açıp kapatabilir, kendinize özel Sessiz Saatler aralığı belirleyebilirsiniz."
+                    description = "Duyuru, mesaj, kitaplık, yıldızlar, hediyeler ve turnuva gibi bildirim kategorilerini ayrı ayrı açıp kapatabilir, kendinize özel Sessiz Saatler aralığı belirleyebilirsiniz."
                 ),
                 GuideFeatureItem(
                     heading = "Sürüm Bilgisi ve Uygulama İçi Güncelleme",
