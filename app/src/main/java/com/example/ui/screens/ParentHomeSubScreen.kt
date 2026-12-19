@@ -61,6 +61,8 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.Announcement
 import com.example.data.model.BirthdayGiftClaim
 import com.example.data.model.BirthdayGiftEntry
+import com.example.data.model.BirthdayGiftScheduleConfig
+import com.example.data.model.BirthdayPeerGiftRecord
 import com.example.data.model.Book
 import com.example.data.model.ChatMessage
 import com.example.data.model.ClassRoom
@@ -123,8 +125,10 @@ fun ParentDashboardHomeView(
     dailyQuizSubmissions: List<DailyQuizSubmission> = emptyList(),
     giftEventConfig: GiftEventConfig? = null,
     giftEventClaim: GiftEventClaim? = null,
+    birthdayGiftConfig: BirthdayGiftScheduleConfig? = null,
     birthdayGiftEntry: BirthdayGiftEntry? = null,
     birthdayGiftClaim: BirthdayGiftClaim? = null,
+    sentBirthdayPeerGifts: List<BirthdayPeerGiftRecord> = emptyList(),
     isDarkTheme: Boolean,
     onSelectActiveStudent: (String) -> Unit,
     onOpenLinkCodeDialog: () -> Unit,
@@ -133,6 +137,7 @@ fun ParentDashboardHomeView(
     onOpenDailyQuiz: (Int) -> Unit = { onNavigate(ParentPortalTab.DAILY_QUIZ) },
     onOpenGiftEvent: () -> Unit = { onNavigate(ParentPortalTab.GIFT_EVENT) },
     onOpenBirthdayGift: () -> Unit = { onNavigate(ParentPortalTab.BIRTHDAY_GIFT) },
+    onOpenSendBirthdayPeerGift: (BirthdayGiftEntry, Student) -> Unit = { _, _ -> },
     onNavigateToCommunication: (Boolean) -> Unit = { onNavigate(ParentPortalTab.COMMUNICATION) }
 ) {
     val canvasBackground = if (isDarkTheme) Color(0xFF070E1B) else Color(0xFFEAF0F6)
@@ -532,7 +537,7 @@ fun ParentDashboardHomeView(
                                 emoji = "⭐",
                                 label = "Yıldız",
                                 value = "$totalStars",
-                                subLabel = lastStarRecord?.let { "+${it.starCount} son" } ?: "Toplam",
+                                subLabel = lastStarRecord?.let { "${if (it.starCount >= 0) "+${it.starCount}" else "${it.starCount}"} son" } ?: "Toplam",
                                 accentColor = Color(0xFFFDE047),
                                 modifier = Modifier.weight(1f),
                                 onClick = { onNavigate(ParentPortalTab.STARS) }
@@ -603,6 +608,24 @@ fun ParentDashboardHomeView(
                     entry = birthdayGiftEntry,
                     claim = birthdayGiftClaim,
                     onOpenBirthdayGift = onOpenBirthdayGift
+                )
+            }
+        }
+
+        // =========================================================================
+        // 1a-1. DOĞUM GÜNÜ OLAN ARKADAŞLARA HEDİYE GÖNDERME KARTI (1 HAFTALIK PENCERE)
+        // =========================================================================
+        val activePeerBirthdays = GiftEventEngine.activePeerBirthdayEntriesForSender(birthdayGiftConfig, student.id)
+        if (birthdayGiftConfig != null && activePeerBirthdays.isNotEmpty()) {
+            item(key = "parent_birthday_peers_${student.id}_${activePeerBirthdays.size}") {
+                ParentBirthdayPeersHomeCard(
+                    senderStudent = student,
+                    senderAvailableStars = totalStars,
+                    birthdayConfig = birthdayGiftConfig,
+                    allStudents = allStudents,
+                    sentBirthdayPeerGifts = sentBirthdayPeerGifts,
+                    isDarkTheme = isDarkTheme,
+                    onSendGiftClick = onOpenSendBirthdayPeerGift
                 )
             }
         }
@@ -1198,7 +1221,7 @@ fun ParentDashboardHomeView(
                         title = "Yıldız & Başarı",
                         highlightText = "$totalStars Yıldız ★",
                         subtitle = starSubtitle,
-                        badgeText = lastStarRecord?.let { "+${it.starCount} ★" } ?: "Akış →",
+                        badgeText = lastStarRecord?.let { "${if (it.starCount >= 0) "+${it.starCount}" else "${it.starCount}"} ★" } ?: "Akış →",
                         accentColor = Color(0xFFD97706),
                         isDark = isDarkTheme,
                         onClick = { onNavigate(ParentPortalTab.STARS) },

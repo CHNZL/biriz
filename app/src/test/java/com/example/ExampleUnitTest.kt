@@ -10543,6 +10543,123 @@ class ExampleUnitTest {
       com.example.util.AppUserGuideContent.sections.map { it.order }
     )
   }
+
+  @Test
+  fun testBirthdayPeerGiftingWindowBalanceCapAndHistory() {
+    val engine = com.example.data.model.GiftEventEngine
+    val entry = com.example.data.model.BirthdayGiftEntry(
+      studentId = "s_bday",
+      scheduledDateYmd = "2026-12-20",
+      starCount = 100
+    )
+
+    fun epochForYmdHour(year: Int, monthOneBased: Int, day: Int, hour: Int = 12): Long {
+      val cal = java.util.Calendar.getInstance()
+      cal.set(year, monthOneBased - 1, day, hour, 0, 0)
+      cal.set(java.util.Calendar.MILLISECOND, 0)
+      return cal.timeInMillis
+    }
+
+    // 1) 1-week (7-day) window: active on Dec 20..26, inactive before Dec 20 and from Dec 27 onward
+    assertFalse(engine.isBirthdayPeerGiftingActiveNow(entry, windowDays = 7, nowMs = epochForYmdHour(2026, 12, 19, 23)))
+    assertTrue(engine.isBirthdayPeerGiftingActiveNow(entry, windowDays = 7, nowMs = epochForYmdHour(2026, 12, 20, 0)))
+    assertTrue(engine.isBirthdayPeerGiftingActiveNow(entry, windowDays = 7, nowMs = epochForYmdHour(2026, 12, 26, 23)))
+    assertFalse(engine.isBirthdayPeerGiftingActiveNow(entry, windowDays = 7, nowMs = epochForYmdHour(2026, 12, 27, 0)))
+
+    // 2) Active entries exclude recipient themselves and respect peerGiftingEnabled toggle
+    val cfg = com.example.data.model.BirthdayGiftScheduleConfig(
+      peerGiftingEnabled = true,
+      maxPeerGiftStars = 50,
+      peerWindowDays = 7,
+      entries = mapOf("s_bday" to entry)
+    )
+    val day2Ms = epochForYmdHour(2026, 12, 22, 10)
+    assertEquals(1, engine.activePeerBirthdayEntriesForSender(cfg, "s_friend", day2Ms).size)
+    assertTrue(engine.activePeerBirthdayEntriesForSender(cfg, "s_bday", day2Ms).isEmpty())
+    assertTrue(engine.activePeerBirthdayEntriesForSender(cfg.copy(peerGiftingEnabled = false), "s_friend", day2Ms).isEmpty())
+
+    // 3) Validation: caps at 50 and sender's available stars, blocks 0 balance and repeat sends
+    assertNotNull(engine.validateBirthdayPeerGiftSend("s_friend", "s_bday", senderAvailableStars = 0, amount = 10, alreadySent = false, entry = entry, scheduleConfig = cfg, nowMs = day2Ms))
+    assertNotNull(engine.validateBirthdayPeerGiftSend("s_friend", "s_bday", senderAvailableStars = 100, amount = 51, alreadySent = false, entry = entry, scheduleConfig = cfg, nowMs = day2Ms))
+    assertNotNull(engine.validateBirthdayPeerGiftSend("s_friend", "s_bday", senderAvailableStars = 20, amount = 25, alreadySent = false, entry = entry, scheduleConfig = cfg, nowMs = day2Ms))
+    assertNotNull(engine.validateBirthdayPeerGiftSend("s_friend", "s_bday", senderAvailableStars = 80, amount = 25, alreadySent = true, entry = entry, scheduleConfig = cfg, nowMs = day2Ms))
+    assertNull(engine.validateBirthdayPeerGiftSend("s_friend", "s_bday", senderAvailableStars = 80, amount = 50, alreadySent = false, entry = entry, scheduleConfig = cfg, nowMs = day2Ms))
+
+    // 4) Star records & balance deduction without corrupting earned category/weekly stats
+    val sender = com.example.data.model.Student(id = "s_friend", fullName = "Ali Yılmaz", gender = "Erkek", studentNumber = "1")
+    val recipient = com.example.data.model.Student(id = "s_bday", fullName = "Elif Kaya", gender = "Kız", studentNumber = "12")
+    val earnedRecord = com.example.data.model.StarRewardRecord(
+      id = "star_earned_1",
+      classId = "cls_1",
+      studentId = sender.id,
+      studentName = sender.fullName,
+      studentNumber = sender.studentNumber,
+      categoryId = "cat_math",
+      categoryName = "Matematik",
+      starCount = 80,
+      note = "",
+      timestamp = day2Ms - 3_600_000L
+    )
+    val (creditRec, debitRec) = engine.buildBirthdayPeerGiftStarRecords(
+      classId = "cls_1",
+      sender = sender,
+      recipient = recipient,
+      scheduledDateYmd = entry.scheduledDateYmd,
+      stars = 35,
+      wishNote = "İyi ki doğdun!",
+      timestampMs = day2Ms
+    )
+    assertEquals("giftbdaypeer_2026-12-20_s_bday_from_s_friend", creditRec.id)
+    assertEquals(35, creditRec.starCount)
+    assertEquals("bdaygiftsent_2026-12-20_s_bday_from_s_friend", debitRec.id)
+    assertEquals(-35, debitRec.starCount)
+    assertTrue(engine.isValidStarDelta(debitRec.id, debitRec.categoryId, debitRec.starCount))
+
+    val senderSummary = com.example.data.repository.StarRewardPersistenceHelper.buildStudentStarSummary(
+      classId = "cls_1",
+      studentId = sender.id,
+      recordsForStudent = listOf(earnedRecord, debitRec),
+      initializedByTeacher = true,
+      nowMs = day2Ms
+    )
+    assertEquals(45, senderSummary.totalStars)
+    assertEquals(80, senderSummary.thisWeekStars)
+    assertEquals(80, senderSummary.categoryTotals["Matematik"])
+
+    val totalsMap = com.example.data.repository.StarRewardPersistenceHelper.buildStudentTotalsMap(
+      listOf(earnedRecord, debitRec, creditRec)
+    )
+    assertEquals(45, totalsMap[sender.id])
+    assertEquals(35, totalsMap[recipient.id])
+
+    // 5) History parsing for both received & sent lists
+    val parsedCredit = engine.parseReceivedGiftHistoryRow(creditRec)
+    assertEquals("Ali Yılmaz", parsedCredit.personName)
+    assertEquals(35, parsedCredit.stars)
+    assertEquals("🎂", parsedCredit.emoji)
+
+    val sentRows = engine.buildSentGiftHistoryRows(
+      claims = emptyList(),
+      studentsById = mapOf(recipient.id to recipient),
+      birthdayPeerGifts = listOf(
+        com.example.data.model.BirthdayPeerGiftRecord(
+          id = "bdaypeer_2026-12-20_s_bday_from_s_friend",
+          recipientId = recipient.id,
+          recipientName = recipient.fullName,
+          senderId = sender.id,
+          senderName = sender.fullName,
+          scheduledDateYmd = entry.scheduledDateYmd,
+          stars = 35,
+          wishNote = "İyi ki doğdun!",
+          sentAt = day2Ms
+        )
+      )
+    )
+    assertEquals(1, sentRows.size)
+    assertEquals("Elif Kaya", sentRows[0].personName)
+    assertEquals(35, sentRows[0].stars)
+    assertEquals("🎂", sentRows[0].emoji)
+  }
 }
 
 

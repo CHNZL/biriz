@@ -655,6 +655,40 @@ fun ParentPortalSubScreen(
         }
     }
 
+    // 1i) Arkadaş Doğum Günü Hediyeleşmesi: Yalnızca aktif 1 haftalık doğum günü penceresinde
+    // arkadaş varsa tek seferlik (10 dk TTL) gönderim geçmişi çekilir; doğum günü olmayan haftalarda 0 okuma!
+    val activeBirthdayPeerEntries = remember(birthdayGiftConfig, activeStudent?.id) {
+        val sid = activeStudent?.id ?: return@remember emptyList()
+        com.example.data.model.GiftEventEngine.activePeerBirthdayEntriesForSender(birthdayGiftConfig, sid)
+    }
+    var sentBirthdayPeerGifts by remember(classRoomId, activeStudent?.id) {
+        val sid = activeStudent?.id
+        mutableStateOf(
+            if (classRoomId.isNotBlank() && !sid.isNullOrBlank()) {
+                com.example.data.repository.BirthdayGiftPersistenceHelper.loadCachedSentBirthdayPeerGifts(
+                    context = context,
+                    classId = classRoomId,
+                    senderId = sid
+                )
+            } else emptyList()
+        )
+    }
+    var selectedBirthdayPeerTarget by remember(classRoomId, activeStudent?.id) {
+        mutableStateOf<Pair<com.example.data.model.BirthdayGiftEntry, Student>?>(null)
+    }
+
+    LaunchedEffect(classRoomId, activeStudent?.id, activeBirthdayPeerEntries.size) {
+        val sid = activeStudent?.id
+        if (classRoomId.isNotBlank() && !sid.isNullOrBlank() && activeBirthdayPeerEntries.isNotEmpty()) {
+            sentBirthdayPeerGifts = com.example.data.repository.BirthdayGiftPersistenceHelper.fetchSentBirthdayPeerGiftsIfStale(
+                context = context,
+                classId = classRoomId,
+                senderId = sid,
+                force = false
+            )
+        }
+    }
+
     // 1a) Ana Sayfa için yalnızca en yeni 5 Günün Sorusunu hafifçe dinle (DAILY_QUIZ sekmesi açıkken
     // çift dinleyici olmaması için yalnızca diğer sekmelerde aktif olur; tam kanal sıcaksa onu paylaşır).
     DisposableEffect(classRoom?.id, activeTab == ParentPortalTab.DAILY_QUIZ) {
@@ -854,6 +888,7 @@ fun ParentPortalSubScreen(
         showLinkCodeDialog ||
         showProfileMenuDialog ||
         studentToUnlink != null ||
+        selectedBirthdayPeerTarget != null ||
         requestedTab != null ||
         isQuizFullscreenActive
     val showUnreadAnnouncementEnvelope = UnreadAnnouncementSpotlightHelper.shouldShowSpotlight(
@@ -1091,8 +1126,10 @@ fun ParentPortalSubScreen(
                                 dailyQuizSubmissions = classDailyQuizSubmissions,
                                 giftEventConfig = giftEventConfig,
                                 giftEventClaim = activeGiftEventClaim,
+                                birthdayGiftConfig = birthdayGiftConfig,
                                 birthdayGiftEntry = activeBirthdayEntry,
                                 birthdayGiftClaim = activeBirthdayGiftClaim,
+                                sentBirthdayPeerGifts = sentBirthdayPeerGifts,
                                 isDarkTheme = isDarkTheme,
                                 onSelectActiveStudent = onSelectActiveStudent,
                                 onOpenLinkCodeDialog = { showLinkCodeDialog = true },
@@ -1104,6 +1141,9 @@ fun ParentPortalSubScreen(
                                 },
                                 onOpenGiftEvent = { activeTab = ParentPortalTab.GIFT_EVENT },
                                 onOpenBirthdayGift = { activeTab = ParentPortalTab.BIRTHDAY_GIFT },
+                                onOpenSendBirthdayPeerGift = { entry, recipient ->
+                                    selectedBirthdayPeerTarget = entry to recipient
+                                },
                                 onNavigateToCommunication = { openChat ->
                                     isCommChatSubTabActive = openChat
                                     activeTab = ParentPortalTab.COMMUNICATION
@@ -1226,6 +1266,7 @@ fun ParentPortalSubScreen(
                                 classRoom = classRoom,
                                 linkedStudentIds = linkedStudentIds,
                                 activeGiftClaim = activeGiftEventClaim,
+                                sentBirthdayPeerGifts = sentBirthdayPeerGifts,
                                 isDarkTheme = isDarkTheme
                             )
                         }
@@ -1641,6 +1682,40 @@ fun ParentPortalSubScreen(
         )
     }
 
+    val peerTarget = selectedBirthdayPeerTarget
+    val peerCfg = birthdayGiftConfig
+    if (peerTarget != null && peerCfg != null && activeStudent != null) {
+        val (targetEntry, targetRecipient) = peerTarget
+        val alreadySentPeer = sentBirthdayPeerGifts.firstOrNull {
+            it.recipientId == targetRecipient.id && it.scheduledDateYmd == targetEntry.scheduledDateYmd
+        }
+        ParentBirthdayPeerGiftDialog(
+            classId = classRoomId,
+            scheduleConfig = peerCfg,
+            entry = targetEntry,
+            sender = activeStudent,
+            recipient = targetRecipient,
+            availableStars = totalStars,
+            alreadySentRecord = alreadySentPeer,
+            isPreviewSandbox = false,
+            onGiftSent = { sentRecord ->
+                sentBirthdayPeerGifts = (listOf(sentRecord) + sentBirthdayPeerGifts)
+                    .distinctBy { it.id }
+                    .sortedByDescending { it.sentAt }
+                if (classRoomId.isNotBlank()) {
+                    allClassStars = StarRewardPersistenceHelper.loadStarRecords(context, classRoomId)
+                    val refreshedSummaries = linkedStudentIds.mapNotNull { sid ->
+                        StarRewardPersistenceHelper.loadStudentStarSummary(context, classRoomId, sid)?.let { sid to it }
+                    }.toMap()
+                    if (refreshedSummaries.isNotEmpty()) {
+                        studentStarSummaries = studentStarSummaries + refreshedSummaries
+                    }
+                }
+            },
+            onDismiss = { selectedBirthdayPeerTarget = null }
+        )
+    }
+
     if (showProfileMenuDialog) {
         UserProfileMenuDialog(
             currentUser = currentUser,
@@ -1749,6 +1824,7 @@ private fun ParentStarsDetailView(
     classRoom: ClassRoom?,
     linkedStudentIds: Set<String>,
     activeGiftClaim: com.example.data.model.GiftEventClaim? = null,
+    sentBirthdayPeerGifts: List<com.example.data.model.BirthdayPeerGiftRecord> = emptyList(),
     isDarkTheme: Boolean
 ) {
     val primaryText = if (isDarkTheme) BirizDarkTextPrimary else BirizTextPrimary
@@ -2164,15 +2240,16 @@ private fun ParentStarsDetailView(
                                         )
                                     }
                                     Spacer(modifier = Modifier.width(8.dp))
+                                    val isPositive = rec.starCount >= 0
                                     Surface(
                                         shape = RoundedCornerShape(10.dp),
-                                        color = BirizAmber.copy(alpha = 0.2f)
+                                        color = if (isPositive) BirizAmber.copy(alpha = 0.2f) else Color(0xFFE11D48).copy(alpha = 0.16f)
                                     ) {
                                         Text(
-                                            text = "+${rec.starCount} ⭐",
+                                            text = if (isPositive) "+${rec.starCount} ⭐" else "${rec.starCount} ⭐",
                                             fontSize = 14.sp,
                                             fontWeight = FontWeight.Black,
-                                            color = BirizAmber,
+                                            color = if (isPositive) BirizAmber else Color(0xFFE11D48),
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                         )
                                     }
@@ -2336,6 +2413,7 @@ private fun ParentStarsDetailView(
                 localStudentStars = stars,
                 activeGiftClaim = activeGiftClaim,
                 allStudents = allStudents,
+                sentBirthdayPeerGifts = sentBirthdayPeerGifts,
                 isDarkTheme = isDarkTheme,
                 modifier = Modifier
                     .weight(1f)

@@ -39,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -100,6 +101,7 @@ fun TeacherBirthdayGiftTab(
     var isLoading by remember { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
     var showPreviewDialog by remember { mutableStateOf(false) }
+    var showPeerPreviewDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(classRoom.id) {
         isLoading = true
@@ -342,6 +344,60 @@ fun TeacherBirthdayGiftTab(
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth()
                         )
+                    }
+                }
+            }
+
+            // 3b. Arkadaş Doğum Günü Hediyeleşmesi Ayarı + Önizleme
+            item(key = "bday_peer_gifting_card") {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, cardBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "🎁 Arkadaş Doğum Günü Hediyeleşmesi",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Text(
+                                    text = "Doğum gününden itibaren ${config.peerWindowDays} gün boyunca sınıf arkadaşları kendi yıldızlarından en fazla ${config.maxPeerGiftStars} ⭐ gönderebilir (1 defaya mahsus).",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    lineHeight = 16.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Switch(
+                                checked = config.peerGiftingEnabled,
+                                onCheckedChange = { enabled ->
+                                    config = config.copy(peerGiftingEnabled = enabled)
+                                },
+                                modifier = Modifier.testTag("teacher_birthday_peer_switch")
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { showPeerPreviewDialog = true },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("teacher_birthday_peer_preview_button")
+                        ) {
+                            Icon(Icons.Default.Visibility, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Arkadaş Hediyesi Ekranını Önizle", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
@@ -627,6 +683,39 @@ fun TeacherBirthdayGiftTab(
                 onBack = { showPreviewDialog = false }
             )
         }
+    }
+
+    if (showPeerPreviewDialog) {
+        val senderSample = sortedStudents.firstOrNull() ?: Student(
+            id = "preview_sender",
+            fullName = "Örnek Gönderen",
+            gender = "Erkek",
+            studentNumber = "1"
+        )
+        val recipientSample = sortedStudents.drop(1).firstOrNull() ?: Student(
+            id = "preview_recipient",
+            fullName = "Örnek Doğum Günü Çocuğu",
+            gender = "Kız",
+            studentNumber = "2"
+        )
+        val previewEntry = config.entries[recipientSample.id]?.takeIf { it.isScheduled }
+            ?: BirthdayGiftEntry(
+                studentId = recipientSample.id,
+                scheduledDateYmd = todayYmd,
+                starCount = config.defaultStarCount
+            )
+        ParentBirthdayPeerGiftDialog(
+            classId = classRoom.id,
+            scheduleConfig = config,
+            entry = previewEntry,
+            sender = senderSample,
+            recipient = recipientSample,
+            availableStars = 120,
+            alreadySentRecord = null,
+            isPreviewSandbox = true,
+            onGiftSent = {},
+            onDismiss = { showPeerPreviewDialog = false }
+        )
     }
 }
 

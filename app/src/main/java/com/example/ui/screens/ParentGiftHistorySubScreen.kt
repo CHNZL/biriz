@@ -43,6 +43,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.BirthdayPeerGiftRecord
 import com.example.data.model.GiftEventClaim
 import com.example.data.model.GiftEventEngine
 import com.example.data.model.ParentGiftHistoryRow
@@ -76,6 +77,7 @@ fun ParentGiftHistoryTabContent(
     localStudentStars: List<StarRewardRecord>,
     activeGiftClaim: GiftEventClaim?,
     allStudents: List<Student>,
+    sentBirthdayPeerGifts: List<BirthdayPeerGiftRecord> = emptyList(),
     isDarkTheme: Boolean,
     modifier: Modifier = Modifier
 ) {
@@ -94,6 +96,9 @@ fun ParentGiftHistoryTabContent(
     var cachedSentClaims by remember(classId, student.id) {
         mutableStateOf(BirthdayGiftPersistenceHelper.loadCachedSentClaims(context, classId, student.id))
     }
+    var cachedSentPeerGifts by remember(classId, student.id) {
+        mutableStateOf(BirthdayGiftPersistenceHelper.loadCachedSentBirthdayPeerGifts(context, classId, student.id))
+    }
     var isRefreshing by remember { mutableStateOf(false) }
 
     // Sekme açıldığında tek seferlik TTL korumalı bulut tazeleme
@@ -106,8 +111,15 @@ fun ParentGiftHistoryTabContent(
                 studentId = student.id,
                 force = false
             )
+            val peerSent = BirthdayGiftPersistenceHelper.fetchSentBirthdayPeerGiftsIfStale(
+                context = context,
+                classId = classId,
+                senderId = student.id,
+                force = false
+            )
             cachedReceived = recv
             cachedSentClaims = sent
+            cachedSentPeerGifts = peerSent
             isRefreshing = false
         }
     }
@@ -127,17 +139,20 @@ fun ParentGiftHistoryTabContent(
             .map { GiftEventEngine.parseReceivedGiftHistoryRow(it) }
     }
 
-    // Yerel + bulut gönderilen hediyeleri tekilleştirip en yeniden en eskiye sırala
-    val sentRows = remember(cachedSentClaims, activeGiftClaim, studentsById) {
+    // Yerel + bulut gönderilen hediyeleri (etkinlik + arkadaş doğum günleri) tekilleştirip en yeniden en eskiye sırala
+    val sentRows = remember(cachedSentClaims, activeGiftClaim, cachedSentPeerGifts, sentBirthdayPeerGifts, studentsById) {
         val mergedClaims = buildList {
             addAll(cachedSentClaims)
             if (activeGiftClaim != null && activeGiftClaim.sharedAllocations.isNotEmpty()) {
                 add(activeGiftClaim)
             }
         }.distinctBy { it.campaignId }
+        val mergedPeerBirthdays = (sentBirthdayPeerGifts + cachedSentPeerGifts)
+            .distinctBy { it.id }
         GiftEventEngine.buildSentGiftHistoryRows(
             claims = mergedClaims,
-            studentsById = studentsById
+            studentsById = studentsById,
+            birthdayPeerGifts = mergedPeerBirthdays
         )
     }
 
@@ -205,8 +220,15 @@ fun ParentGiftHistoryTabContent(
                             studentId = student.id,
                             force = true
                         )
+                        val peerSent = BirthdayGiftPersistenceHelper.fetchSentBirthdayPeerGiftsIfStale(
+                            context = context,
+                            classId = classId,
+                            senderId = student.id,
+                            force = true
+                        )
                         cachedReceived = recv
                         cachedSentClaims = sent
+                        cachedSentPeerGifts = peerSent
                         isRefreshing = false
                     }
                 },

@@ -3722,10 +3722,10 @@ private fun StudentStarHistoryDialog(
                                     }
 
                                     Text(
-                                        text = "+${record.starCount} ⭐",
+                                        text = if (record.starCount >= 0) "+${record.starCount} ⭐" else "${record.starCount} ⭐",
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Black,
-                                        color = BirizAmber
+                                        color = if (record.starCount >= 0) BirizAmber else Color(0xFFE11D48)
                                     )
 
                                     Spacer(modifier = Modifier.width(6.dp))

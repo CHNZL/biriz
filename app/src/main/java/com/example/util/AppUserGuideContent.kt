@@ -29,7 +29,7 @@ object AppUserGuideContent {
 
     val LATEST_HIGHLIGHTS: List<String> = listOf(
         "Sürpriz Hediyeler & Paylaşım Etkinliği eklendi: Öğretmenler Yılbaşı, Milli Bayram (Türk bayraklı kutular), Dini Bayram (baklava, sarma, çikolata, şeker ikramları), Karne, 23 Nisan, Okul Açılışı veya Genel Sürpriz temalarıyla 4 animasyonlu kutu hazırlayıp tarih/saat planlayabilir; öğrenciler kazandıkları kadar yıldızı arkadaşlarına iyi dilek notlarıyla paylaşabilir.",
-        "Gizli Planlamalı Doğum Günü Hediyeleri eklendi: Öğretmenler her öğrencinin doğum günü hediye tarihini ve yıldız miktarını (varsayılan 100 ⭐) önceden gizlice planlar. O gün gelene kadar öğrenci hiçbir şey görmez; günü geldiğinde ana sayfada sürpriz kutlama ekranı açılır ve yıldızlar anında eklenir.",
+        "Gizli Planlamalı Doğum Günü Hediyeleri & Arkadaş Hediyeleşmesi eklendi: Öğretmenler her öğrencinin doğum günü hediye tarihini ve yıldız miktarını (varsayılan 100 ⭐) önceden gizlice planlar. Günü geldiğinde sürpriz kutlama açılır; ayrıca arkadaşları doğum gününden itibaren 1 hafta boyunca kendi kazandıkları yıldızlardan en fazla 50 ⭐ (1 defaya mahsus) hediye gönderebilir.",
         "Veli Yıldızlar ekranına 🎁 Hediyelerim sekmesi eklendi: İlk 10 Sıralaması sekmesinin hemen yanındaki hediye paketi simgesinden 'Gelen' ve 'Gönderdiğim' tüm hediyeler (gönderen/alıcı, etkinlik veya doğum günü açıklaması ve yıldız miktarıyla) en yeniden en eskiye sıralı görüntülenir.",
         "Sınıf İçi Zamanlayıcıya orantılı yıldız ödülü ve Akıllı Tahta iyileştirmeleri eklendi; Günün Soruları ekranında başlangıç/bitiş tarih aralığı, 'Süreyi Uzat', Excel (.xlsx) toplu soru yükleme ve fotoğraftan metin tarama özellikleri geliştirildi."
     )
@@ -202,11 +202,15 @@ object AppUserGuideContent {
                 GuideFeatureItem(
                     heading = "🎂 Gizli Planlamalı Öğrenci Doğum Günü Hediyeleri",
                     description = "Öğretmenler '🎂 Doğum Günü' sekmesinden her öğrencinin hediye tarihini ve yıldız miktarını (varsayılan 100 ⭐, hem genel hem öğrenci bazlı değiştirilebilir) önceden planlayabilir. Planlanan gün gelene kadar öğrenci hiçbir şey görmez; günü geldiğinde veli ana sayfasında sürpriz doğum günü kutlaması aniden belirir. Geçmiş veya yaz tatiline denk gelen doğum günleri de öğretmenin seçeceği ortak bir tarihe topluca planlanabilir."
+                ),
+                GuideFeatureItem(
+                    heading = "💌 Arkadaştan Doğum Günü Hediyeleşmesi (1 Hafta • En Fazla 50 ⭐)",
+                    description = "Öğrencinin doğum günü geldiğinde, 1 hafta (7 gün) boyunca sınıf arkadaşlarının ana sayfasında da tebrik ve hediye gönderme kartı görünür. Arkadaşlar kendi kazanılmış yıldız bakiyelerinden en fazla 50 ⭐ olmak üzere bir defaya mahsus iyi dilek notuyla doğum günü hediyesi gönderebilir; gönderilen yıldız bakiyeden düşer, alan arkadaşın hesabına ve 🎁 Hediyelerim geçmişine eklenir. Öğretmen dilediğinde bu özelliği '🎂 Doğum Günü' sekmesinden açıp kapatabilir."
                 )
             ),
             tips = listOf(
                 "Yeni bir sürpriz etkinliği başlatmadan önce 'Önizle (Test)' butonuyla kutuları ve paylaşım ekranını gerçek yıldız yazmadan güvenle deneyebilirsiniz.",
-                "Doğum günü planlamasında tarihleri yıl başında veya dönem içinde tek seferde girip kaydedebilirsiniz; sistem günü gelen öğrencilere sürprizi otomatik sunar."
+                "Doğum günü planlamasında tarihleri yıl başında veya dönem içinde tek seferde girip kaydedebilirsiniz; sistem günü gelen öğrencilere sürprizi ve 1 haftalık arkadaş hediyeleşmesini otomatik yönetir."
             )
         ),
         GuideSection(

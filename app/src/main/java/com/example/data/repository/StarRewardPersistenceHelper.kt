@@ -95,9 +95,12 @@ object StarRewardPersistenceHelper {
         val totals = LinkedHashMap<String, Int>()
         records.forEach { rec ->
             val sid = rec.studentId.trim()
-            if (sid.isNotBlank() && rec.starCount > 0) {
+            if (sid.isNotBlank() && com.example.data.model.GiftEventEngine.isValidStarDelta(rec.id, rec.categoryId, rec.starCount)) {
                 totals[sid] = (totals[sid] ?: 0) + rec.starCount
             }
+        }
+        totals.keys.toList().forEach { sid ->
+            totals[sid] = (totals[sid] ?: 0).coerceAtLeast(0)
         }
         return totals
     }
@@ -278,7 +281,11 @@ object StarRewardPersistenceHelper {
     ): StudentStarSummary {
         val cleanStudentId = studentId.trim()
         val valid = recordsForStudent
-            .filter { it.studentId.trim() == cleanStudentId && it.starCount > 0 && it.id.isNotBlank() }
+            .filter {
+                it.studentId.trim() == cleanStudentId &&
+                    it.id.isNotBlank() &&
+                    com.example.data.model.GiftEventEngine.isValidStarDelta(it.id, it.categoryId, it.starCount)
+            }
             .distinctBy { it.id }
             .sortedByDescending { it.timestamp }
 
@@ -291,13 +298,15 @@ object StarRewardPersistenceHelper {
 
         valid.forEach { rec ->
             totalStars += rec.starCount
-            val catLabel = rec.categoryName.trim().ifBlank { "Genel" }
-            rawCats[catLabel] = (rawCats[catLabel] ?: 0) + rec.starCount
-            if (computeWeekKey(rec.timestamp) == weekKey) {
-                weekStars += rec.starCount
-            }
-            if (computeMonthKey(rec.timestamp) == monthKey) {
-                monthStars += rec.starCount
+            if (rec.starCount > 0) {
+                val catLabel = rec.categoryName.trim().ifBlank { "Genel" }
+                rawCats[catLabel] = (rawCats[catLabel] ?: 0) + rec.starCount
+                if (computeWeekKey(rec.timestamp) == weekKey) {
+                    weekStars += rec.starCount
+                }
+                if (computeMonthKey(rec.timestamp) == monthKey) {
+                    monthStars += rec.starCount
+                }
             }
         }
 
@@ -308,7 +317,7 @@ object StarRewardPersistenceHelper {
 
         return StudentStarSummary(
             studentId = cleanStudentId,
-            totalStars = totalStars,
+            totalStars = totalStars.coerceAtLeast(0),
             totalRecords = valid.size,
             categoryTotals = sortedCats,
             recentStars = valid.take(MAX_RECENT_PARENT_STARS).map {
@@ -324,8 +333,8 @@ object StarRewardPersistenceHelper {
     }
 
     /**
-     * Veli cihazında (ör. Günün Soruları ödülü) eklenen yeni yıldızları mevcut özet belgeye
-     * çift eklemeyi önleyerek (idempotent) yansıtır.
+     * Veli cihazında (ör. Günün Soruları ödülü veya arkadaş doğum günü hediyesi) eklenen yıldız
+     * hareketlerini mevcut özet belgeye çift işlemeyi önleyerek (idempotent) yansıtır.
      */
     fun applyIdempotentStarDeltaToSummary(
         existing: StudentStarSummary,
@@ -336,7 +345,11 @@ object StarRewardPersistenceHelper {
         if (cleanSid.isBlank() || newRecords.isEmpty()) return existing
         val existingIds = existing.recentStars.map { it.id }.toSet()
         val toApply = newRecords
-            .filter { it.studentId.trim() == cleanSid && it.starCount > 0 && it.id.isNotBlank() }
+            .filter {
+                it.studentId.trim() == cleanSid &&
+                    it.id.isNotBlank() &&
+                    com.example.data.model.GiftEventEngine.isValidStarDelta(it.id, it.categoryId, it.starCount)
+            }
             .distinctBy { it.id }
             .filterNot { it.id in existingIds }
         if (toApply.isEmpty()) return existing
@@ -352,13 +365,15 @@ object StarRewardPersistenceHelper {
         toApply.forEach { rec ->
             totalStars += rec.starCount
             totalRecords += 1
-            val catLabel = rec.categoryName.trim().ifBlank { "Genel" }
-            mutableCats[catLabel] = (mutableCats[catLabel] ?: 0) + rec.starCount
-            if (computeWeekKey(rec.timestamp) == curWeekKey) {
-                weekStars += rec.starCount
-            }
-            if (computeMonthKey(rec.timestamp) == curMonthKey) {
-                monthStars += rec.starCount
+            if (rec.starCount > 0) {
+                val catLabel = rec.categoryName.trim().ifBlank { "Genel" }
+                mutableCats[catLabel] = (mutableCats[catLabel] ?: 0) + rec.starCount
+                if (computeWeekKey(rec.timestamp) == curWeekKey) {
+                    weekStars += rec.starCount
+                }
+                if (computeMonthKey(rec.timestamp) == curMonthKey) {
+                    monthStars += rec.starCount
+                }
             }
         }
 
@@ -373,7 +388,7 @@ object StarRewardPersistenceHelper {
             .take(MAX_RECENT_PARENT_STARS)
 
         return existing.copy(
-            totalStars = totalStars,
+            totalStars = totalStars.coerceAtLeast(0),
             totalRecords = totalRecords,
             categoryTotals = sortedCats,
             recentStars = mergedRecent,
@@ -697,15 +712,18 @@ object StarRewardPersistenceHelper {
                 .await()
             val serverRecords = starsSnap.documents.mapNotNull { doc ->
                 val sId = doc.getString("studentId")?.trim()
+                val catId = doc.getString("categoryId") ?: ""
                 val count = (doc.getLong("starCount") ?: 0L).toInt()
-                if (sId.isNullOrBlank() || count <= 0) return@mapNotNull null
+                if (sId.isNullOrBlank() || !com.example.data.model.GiftEventEngine.isValidStarDelta(doc.id, catId, count)) {
+                    return@mapNotNull null
+                }
                 StarRewardRecord(
                     id = doc.id,
                     classId = classId,
                     studentId = sId,
                     studentName = doc.getString("studentName") ?: "",
                     studentNumber = doc.getString("studentNumber") ?: "",
-                    categoryId = doc.getString("categoryId") ?: "",
+                    categoryId = catId,
                     categoryName = doc.getString("categoryName") ?: "",
                     starCount = count,
                     note = doc.getString("note") ?: "",
@@ -866,7 +884,7 @@ object StarRewardPersistenceHelper {
                         rec.id.isNotBlank() && appliedLegacyDeltaRecordIds.add("$classId:${rec.id}")
                     }
                     val delta = freshRecs.sumOf { it.starCount }
-                    if (delta > 0) {
+                    if (delta != 0) {
                         metaDocRef.update(
                             mapOf(
                                 "totals.$sid" to FieldValue.increment(delta.toLong()),
@@ -901,8 +919,9 @@ object StarRewardPersistenceHelper {
                 val obj = jsonArray.getJSONObject(i)
                 val id = obj.optString("id", "").trim()
                 val studentId = obj.optString("studentId", "").trim()
+                val catId = obj.optString("categoryId", "")
                 val starCount = obj.optInt("starCount", 1)
-                if (id.isBlank() || studentId.isBlank() || starCount <= 0) {
+                if (id.isBlank() || studentId.isBlank() || !com.example.data.model.GiftEventEngine.isValidStarDelta(id, catId, starCount)) {
                     hadCorrupt = true
                     continue
                 }
@@ -913,7 +932,7 @@ object StarRewardPersistenceHelper {
                         studentId = studentId,
                         studentName = obj.optString("studentName", ""),
                         studentNumber = obj.optString("studentNumber", ""),
-                        categoryId = obj.optString("categoryId", ""),
+                        categoryId = catId,
                         categoryName = obj.optString("categoryName", ""),
                         starCount = starCount,
                         note = obj.optString("note", ""),
@@ -981,15 +1000,16 @@ object StarRewardPersistenceHelper {
     private fun deserializeStarRecord(obj: JSONObject, fallbackClassId: String): StarRewardRecord? {
         val id = obj.optString("id", "").trim()
         val sId = obj.optString("studentId", "").trim()
+        val catId = obj.optString("categoryId", "")
         val count = obj.optInt("starCount", 0)
-        if (id.isBlank() || sId.isBlank() || count <= 0) return null
+        if (id.isBlank() || sId.isBlank() || !com.example.data.model.GiftEventEngine.isValidStarDelta(id, catId, count)) return null
         return StarRewardRecord(
             id = id,
             classId = obj.optString("classId", fallbackClassId).ifBlank { fallbackClassId },
             studentId = sId,
             studentName = obj.optString("studentName", ""),
             studentNumber = obj.optString("studentNumber", ""),
-            categoryId = obj.optString("categoryId", ""),
+            categoryId = catId,
             categoryName = obj.optString("categoryName", ""),
             starCount = count,
             note = obj.optString("note", ""),
@@ -1303,7 +1323,9 @@ object StarRewardPersistenceHelper {
 
         val idsToRemove = mutableSetOf<String>()
         current.forEach { sr ->
-            val isCorrupt = sr.id.isBlank() || sr.studentId.isBlank() || sr.starCount <= 0
+            val isCorrupt = sr.id.isBlank() ||
+                sr.studentId.isBlank() ||
+                !com.example.data.model.GiftEventEngine.isValidStarDelta(sr.id, sr.categoryId, sr.starCount)
             val isInvalidStudent = validStudentIds.isNotEmpty() && sr.studentId !in validStudentIds
 
             val isOrphanTournamentStar = if (validTournamentNames != null &&
@@ -1386,7 +1408,7 @@ object StarRewardPersistenceHelper {
                                     val isLucky = doc.getBoolean("isLuckyBonus") ?: false
                                     val ts = doc.getLong("timestamp") ?: System.currentTimeMillis()
 
-                                    if (sId.isNullOrBlank() || count <= 0) {
+                                    if (sId.isNullOrBlank() || !com.example.data.model.GiftEventEngine.isValidStarDelta(doc.id, catId, count)) {
                                         invalidDocIds.add(doc.id)
                                         return@mapNotNull null
                                     }
@@ -1758,15 +1780,18 @@ object StarRewardPersistenceHelper {
                             if (snapshot != null) {
                                 val scopedRecords = snapshot.documents.mapNotNull { doc ->
                                     val sId = doc.getString("studentId")?.trim()
+                                    val catId = doc.getString("categoryId") ?: ""
                                     val count = (doc.getLong("starCount") ?: 0L).toInt()
-                                    if (sId.isNullOrBlank() || count <= 0) return@mapNotNull null
+                                    if (sId.isNullOrBlank() || !com.example.data.model.GiftEventEngine.isValidStarDelta(doc.id, catId, count)) {
+                                        return@mapNotNull null
+                                    }
                                     StarRewardRecord(
                                         id = doc.id,
                                         classId = classId,
                                         studentId = sId,
                                         studentName = doc.getString("studentName") ?: "",
                                         studentNumber = doc.getString("studentNumber") ?: "",
-                                        categoryId = doc.getString("categoryId") ?: "",
+                                        categoryId = catId,
                                         categoryName = doc.getString("categoryName") ?: "",
                                         starCount = count,
                                         note = doc.getString("note") ?: "",

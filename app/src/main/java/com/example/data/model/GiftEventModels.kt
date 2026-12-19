@@ -409,7 +409,26 @@ data class BirthdayGiftScheduleConfig(
     val defaultMessageTemplate: String =
         "Sevgili [Öğrenci Adı], doğum günün kutlu olsun! Yeni yaşında sağlık, mutluluk ve başarı hep seninle olsun. Öğretmeninden sana özel doğum günü sürprizi! 🎂✨",
     val entries: Map<String, BirthdayGiftEntry> = emptyMap(),
+    val peerGiftingEnabled: Boolean = true,
+    val maxPeerGiftStars: Int = GiftEventEngine.DEFAULT_PEER_BIRTHDAY_MAX_STARS,
+    val peerWindowDays: Int = GiftEventEngine.DEFAULT_PEER_BIRTHDAY_WINDOW_DAYS,
     val updatedAt: Long = 0L
+)
+
+/**
+ * Bir öğrencinin doğum günü olan sınıf arkadaşına (kendi yıldızlarından en fazla 50 ⭐,
+ * doğum gününden itibaren 1 hafta içinde 1 defaya mahsus) gönderdiği doğum günü hediyesi.
+ */
+data class BirthdayPeerGiftRecord(
+    val id: String = "",
+    val recipientId: String = "",
+    val recipientName: String = "",
+    val senderId: String = "",
+    val senderName: String = "",
+    val scheduledDateYmd: String = "",
+    val stars: Int = 0,
+    val wishNote: String = "",
+    val sentAt: Long = 0L
 )
 
 /**
@@ -447,9 +466,27 @@ data class ParentGiftHistoryRow(
 object GiftEventEngine {
 
     const val GIFT_CATEGORY_ID = "cat_surpriz_hediye"
+    const val GIFT_SPEND_CATEGORY_ID = "cat_hediye_gonderimi"
     const val DEFAULT_MAX_PER_FRIEND = 10
     const val BOX_COUNT = 4
     const val DEFAULT_BIRTHDAY_STARS = 100
+    const val DEFAULT_PEER_BIRTHDAY_MAX_STARS = 50
+    const val DEFAULT_PEER_BIRTHDAY_WINDOW_DAYS = 7
+
+    val DEFAULT_BIRTHDAY_WISH_TAGS: List<String> = listOf(
+        "İyi ki doğdun, nice mutlu yaşlara! 🎂",
+        "Doğum günün kutlu olsun arkadaşım! 🎉",
+        "Yeni yaşın sağlık ve başarı getirsin! ✨",
+        "İyi ki sınıf arkadaşımızsın! 🌟"
+    )
+
+    fun isStarSpendRecord(recordId: String, categoryId: String): Boolean {
+        return recordId.trim().startsWith("bdaygiftsent_") || categoryId.trim() == GIFT_SPEND_CATEGORY_ID
+    }
+
+    fun isValidStarDelta(recordId: String, categoryId: String, starCount: Int): Boolean {
+        return starCount > 0 || (starCount < 0 && isStarSpendRecord(recordId, categoryId))
+    }
 
     fun resolveWindowStatus(config: GiftEventConfig, nowMs: Long = System.currentTimeMillis()): GiftEventWindowStatus {
         if (!config.isEnabled || config.campaignId.isBlank()) return GiftEventWindowStatus.DISABLED
@@ -809,6 +846,162 @@ object GiftEventEngine {
         )
     }
 
+    fun ymdStartEpochMs(ymd: String): Long? {
+        val parts = ymd.trim().split("-")
+        if (parts.size != 3) return null
+        val y = parts[0].toIntOrNull() ?: return null
+        val m = parts[1].toIntOrNull() ?: return null
+        val d = parts[2].toIntOrNull() ?: return null
+        if (m !in 1..12 || d !in 1..31) return null
+        return Calendar.getInstance().apply {
+            set(y, m - 1, d, 0, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    }
+
+    fun birthdayWindowEndMs(
+        scheduledDateYmd: String,
+        windowDays: Int = DEFAULT_PEER_BIRTHDAY_WINDOW_DAYS
+    ): Long {
+        val start = ymdStartEpochMs(scheduledDateYmd) ?: return 0L
+        return start + windowDays.coerceIn(1, 30) * 24L * 60L * 60_000L
+    }
+
+    fun isBirthdayPeerGiftingActiveNow(
+        entry: BirthdayGiftEntry?,
+        windowDays: Int = DEFAULT_PEER_BIRTHDAY_WINDOW_DAYS,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (entry == null || !entry.isScheduled) return false
+        val start = ymdStartEpochMs(entry.scheduledDateYmd) ?: return false
+        val end = start + windowDays.coerceIn(1, 30) * 24L * 60L * 60_000L
+        return nowMs in start until end
+    }
+
+    fun activePeerBirthdayEntriesForSender(
+        scheduleConfig: BirthdayGiftScheduleConfig?,
+        senderStudentId: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<BirthdayGiftEntry> {
+        if (scheduleConfig == null || !scheduleConfig.peerGiftingEnabled || senderStudentId.isBlank()) {
+            return emptyList()
+        }
+        return scheduleConfig.entries.values
+            .filter { entry ->
+                entry.studentId.isNotBlank() &&
+                    entry.studentId != senderStudentId &&
+                    isBirthdayPeerGiftingActiveNow(entry, scheduleConfig.peerWindowDays, nowMs)
+            }
+            .sortedByDescending { it.scheduledDateYmd }
+    }
+
+    fun formatBirthdayPeerRemainingCountdown(
+        scheduledDateYmd: String,
+        windowDays: Int = DEFAULT_PEER_BIRTHDAY_WINDOW_DAYS,
+        nowMs: Long = System.currentTimeMillis()
+    ): String {
+        val endMs = birthdayWindowEndMs(scheduledDateYmd, windowDays)
+        return formatRemainingCountdown(endMs, nowMs)
+    }
+
+    fun birthdayPeerClaimDocId(
+        scheduledDateYmd: String,
+        recipientId: String,
+        senderId: String
+    ): String {
+        return "bdaypeer_${scheduledDateYmd.trim()}_${recipientId.trim()}_from_${senderId.trim()}"
+    }
+
+    fun birthdayPeerRecipientStarId(
+        scheduledDateYmd: String,
+        recipientId: String,
+        senderId: String
+    ): String {
+        return "giftbdaypeer_${scheduledDateYmd.trim()}_${recipientId.trim()}_from_${senderId.trim()}"
+    }
+
+    fun birthdayPeerSenderSpendStarId(
+        scheduledDateYmd: String,
+        recipientId: String,
+        senderId: String
+    ): String {
+        return "bdaygiftsent_${scheduledDateYmd.trim()}_${recipientId.trim()}_from_${senderId.trim()}"
+    }
+
+    fun validateBirthdayPeerGiftSend(
+        senderId: String,
+        recipientId: String,
+        senderAvailableStars: Int,
+        amount: Int,
+        maxAllowedPerFriend: Int = DEFAULT_PEER_BIRTHDAY_MAX_STARS,
+        alreadySent: Boolean = false,
+        entry: BirthdayGiftEntry?,
+        scheduleConfig: BirthdayGiftScheduleConfig?,
+        nowMs: Long = System.currentTimeMillis()
+    ): String? {
+        if (senderId.isBlank() || recipientId.isBlank()) return "Öğrenci bilgisi eksik."
+        if (senderId == recipientId) return "Kendine doğum günü hediyesi gönderemezsin."
+        if (scheduleConfig?.peerGiftingEnabled == false) return "Doğum günü arkadaş hediyeleşmesi şu an kapalı."
+        val windowDays = scheduleConfig?.peerWindowDays ?: DEFAULT_PEER_BIRTHDAY_WINDOW_DAYS
+        if (!isBirthdayPeerGiftingActiveNow(entry, windowDays, nowMs)) {
+            return "Bu arkadaşın için 1 haftalık doğum günü hediyeleşme süresi aktif değil."
+        }
+        if (alreadySent) return "Bu arkadaşının doğum gününde zaten 1 kez hediye gönderdin."
+        if (senderAvailableStars <= 0) return "Hediye göndermek için kazanılmış yıldızın bulunmuyor."
+        if (amount < 1) return "En az 1 ⭐ seçmelisin."
+        val safeCap = maxAllowedPerFriend.coerceIn(1, DEFAULT_PEER_BIRTHDAY_MAX_STARS)
+        if (amount > safeCap) return "Bir arkadaşına en fazla $safeCap ⭐ gönderebilirsin."
+        if (amount > senderAvailableStars) {
+            return "Mevcut yıldız bakiyen ($senderAvailableStars ⭐) bu miktar için yeterli değil."
+        }
+        return null
+    }
+
+    /**
+     * Doğum günü olan arkadaşa (+amount ⭐) ve gönderen öğrencinin kendi bakiyesinden (-amount ⭐)
+     * kesinti kaydını deterministik ID'lerle üretir.
+     */
+    fun buildBirthdayPeerGiftStarRecords(
+        classId: String,
+        sender: Student,
+        recipient: Student,
+        scheduledDateYmd: String,
+        stars: Int,
+        wishNote: String,
+        timestampMs: Long = System.currentTimeMillis()
+    ): Pair<StarRewardRecord, StarRewardRecord> {
+        val safeStars = stars.coerceIn(1, DEFAULT_PEER_BIRTHDAY_MAX_STARS)
+        val cleanWish = wishNote.trim()
+        val wishSuffix = if (cleanWish.isNotBlank()) " • $cleanWish" else ""
+        val recipientCredit = StarRewardRecord(
+            id = birthdayPeerRecipientStarId(scheduledDateYmd, recipient.id, sender.id),
+            classId = classId,
+            studentId = recipient.id,
+            studentName = recipient.fullName,
+            studentNumber = recipient.studentNumber,
+            categoryId = GIFT_CATEGORY_ID,
+            categoryName = "🎂 Arkadaştan Doğum Günü Hediyesi",
+            starCount = safeStars,
+            note = "🎁 ${sender.fullName}'dan sana Doğum Günü Hediyesi$wishSuffix",
+            isLuckyBonus = true,
+            timestamp = timestampMs
+        )
+        val senderDebit = StarRewardRecord(
+            id = birthdayPeerSenderSpendStarId(scheduledDateYmd, recipient.id, sender.id),
+            classId = classId,
+            studentId = sender.id,
+            studentName = sender.fullName,
+            studentNumber = sender.studentNumber,
+            categoryId = GIFT_SPEND_CATEGORY_ID,
+            categoryName = "🎂 Doğum Günü Hediye Paylaşımı",
+            starCount = -safeStars,
+            note = "🎂 ${recipient.fullName}'a Doğum Günü Hediyesi Gönderildi$wishSuffix",
+            isLuckyBonus = false,
+            timestamp = timestampMs
+        )
+        return recipientCredit to senderDebit
+    }
+
     /**
      * Bir hediye yıldız kaydını (doğum günü, öğretmen sürpriz kutusu veya arkadaş hediyesi)
      * Veli -> Gelen Hediyeler satırına (Gönderen - Açıklama - Yıldız) dönüştürür.
@@ -817,6 +1010,22 @@ object GiftEventEngine {
         val cleanNote = record.note.trim()
         val cleanCat = record.categoryName.trim()
         return when {
+            record.id.startsWith("giftbdaypeer_") -> {
+                val stripped = cleanNote.removePrefix("🎁").trim()
+                val marker = "'dan sana "
+                val idx = stripped.indexOf(marker)
+                val senderName = if (idx > 0) stripped.substring(0, idx).trim() else "Sınıf Arkadaşın"
+                val afterMarker = if (idx > 0) stripped.substring(idx + marker.length).trim() else stripped
+                ParentGiftHistoryRow(
+                    id = record.id,
+                    personName = senderName,
+                    occasionText = afterMarker.ifBlank { "Doğum Günü Hediyesi" },
+                    stars = record.starCount,
+                    timestamp = record.timestamp,
+                    emoji = "🎂",
+                    isFromTeacher = false
+                )
+            }
             record.id.startsWith("giftbday_") -> ParentGiftHistoryRow(
                 id = record.id,
                 personName = "Öğretmenin",
@@ -869,13 +1078,14 @@ object GiftEventEngine {
     }
 
     /**
-     * Öğrencinin tüm kampanyalarda arkadaşlarına gönderdiği hediyeleri
-     * en yeniden en eskiye sıralı (Gönderdiğim Kişi - Açıklama - Yıldız) listesine dönüştürür.
+     * Öğrencinin tüm kampanyalarda ve doğum günü hediyeleşmelerinde arkadaşlarına gönderdiği
+     * hediyeleri en yeniden en eskiye sıralı (Gönderdiğim Kişi - Açıklama - Yıldız) listesine dönüştürür.
      */
     fun buildSentGiftHistoryRows(
         claims: List<GiftEventClaim>,
         studentsById: Map<String, Student>,
-        fallbackOccasion: String = "Sürpriz Hediye"
+        fallbackOccasion: String = "Sürpriz Hediye",
+        birthdayPeerGifts: List<BirthdayPeerGiftRecord> = emptyList()
     ): List<ParentGiftHistoryRow> {
         val rows = mutableListOf<ParentGiftHistoryRow>()
         claims.forEach { claim ->
@@ -908,6 +1118,27 @@ object GiftEventEngine {
                     )
                 }
         }
+        birthdayPeerGifts
+            .filter { it.stars > 0 && it.recipientId.isNotBlank() }
+            .forEach { bday ->
+                val recipientName = bday.recipientName.trim().ifBlank {
+                    studentsById[bday.recipientId]?.fullName?.trim()?.ifBlank { "Sınıf Arkadaşın" }
+                        ?: "Sınıf Arkadaşın"
+                }
+                val wish = bday.wishNote.trim()
+                val occasion = if (wish.isNotBlank()) "Doğum Günü Hediyesi • $wish" else "Doğum Günü Hediyesi"
+                rows.add(
+                    ParentGiftHistoryRow(
+                        id = bday.id.ifBlank { birthdayPeerClaimDocId(bday.scheduledDateYmd, bday.recipientId, bday.senderId) },
+                        personName = recipientName,
+                        occasionText = occasion,
+                        stars = bday.stars,
+                        timestamp = bday.sentAt,
+                        emoji = "🎂",
+                        isFromTeacher = false
+                    )
+                )
+            }
         return rows.sortedWith(
             compareByDescending<ParentGiftHistoryRow> { it.timestamp }
                 .thenBy { it.personName.lowercase() }

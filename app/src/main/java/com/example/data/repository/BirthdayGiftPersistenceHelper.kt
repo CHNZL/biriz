@@ -5,10 +5,13 @@ import android.util.Log
 import com.example.data.model.BirthdayGiftClaim
 import com.example.data.model.BirthdayGiftEntry
 import com.example.data.model.BirthdayGiftScheduleConfig
+import com.example.data.model.BirthdayPeerGiftRecord
 import com.example.data.model.GiftEventClaim
 import com.example.data.model.GiftEventEngine
+import com.example.data.model.NotificationType
 import com.example.data.model.StarRewardRecord
 import com.example.data.model.Student
+import com.example.util.CloudflarePushRelayHelper
 import com.example.util.FirestoreProvider
 import com.example.util.FirestoreQuotaGuard
 import com.google.firebase.firestore.DocumentSnapshot
@@ -39,6 +42,7 @@ object BirthdayGiftPersistenceHelper {
     private const val KEY_RECEIVED_GIFTS_PREFIX = "recv_gifts_"
     private const val KEY_SENT_CLAIMS_PREFIX = "sent_claims_"
     private const val KEY_BDAY_NOTIFIED_PREFIX = "bday_notified_"
+    private const val KEY_SENT_BDAY_PEERS_PREFIX = "sent_bday_peers_"
 
     private const val COLL_CONFIG = "gift_event_config"
     private const val DOC_BIRTHDAYS = "birthdays"
@@ -51,6 +55,7 @@ object BirthdayGiftPersistenceHelper {
     private val lastBdayCfgFetchMs = ConcurrentHashMap<String, Long>()
     private val lastBdayClaimFetchMs = ConcurrentHashMap<String, Long>()
     private val lastTeacherBdayClaimsFetchMs = ConcurrentHashMap<String, Long>()
+    private val lastSentBdayPeersFetchMs = ConcurrentHashMap<String, Long>()
     private val lastHistoryFetchMs = ConcurrentHashMap<String, Long>()
     private val prefsLock = Any()
 
@@ -58,6 +63,13 @@ object BirthdayGiftPersistenceHelper {
         val success: Boolean,
         val claim: BirthdayGiftClaim? = null,
         val alreadyOpened: Boolean = false,
+        val message: String = ""
+    )
+
+    data class BirthdayPeerSendResult(
+        val success: Boolean,
+        val record: BirthdayPeerGiftRecord? = null,
+        val alreadySent: Boolean = false,
         val message: String = ""
     )
 
@@ -417,6 +429,249 @@ object BirthdayGiftPersistenceHelper {
     }
 
     // =========================================================================
+    // 2b. Arkadaş Doğum Günü Hediyeleşmesi (Kendi Yıldızlarından Max 50, 7 Gün, 1 Kez)
+    // =========================================================================
+
+    fun loadCachedSentBirthdayPeerGifts(
+        context: Context,
+        classId: String,
+        senderId: String
+    ): List<BirthdayPeerGiftRecord> {
+        if (classId.isBlank() || senderId.isBlank()) return emptyList()
+        return synchronized(prefsLock) {
+            try {
+                val raw = context.applicationContext
+                    .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .getString("$KEY_SENT_BDAY_PEERS_PREFIX${classId}_$senderId", null)
+                    ?: return@synchronized emptyList()
+                val arr = JSONArray(raw)
+                val out = mutableListOf<BirthdayPeerGiftRecord>()
+                for (i in 0 until arr.length()) {
+                    arr.optJSONObject(i)?.let { obj ->
+                        parseBirthdayPeerGiftFromJson(obj)?.let(out::add)
+                    }
+                }
+                out.sortedByDescending { it.sentAt }
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+    }
+
+    private fun saveCachedSentBirthdayPeerGifts(
+        context: Context,
+        classId: String,
+        senderId: String,
+        records: List<BirthdayPeerGiftRecord>
+    ) {
+        if (classId.isBlank() || senderId.isBlank()) return
+        synchronized(prefsLock) {
+            try {
+                val arr = JSONArray()
+                records.distinctBy { it.id }.forEach { arr.put(birthdayPeerGiftToJson(it)) }
+                context.applicationContext
+                    .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString("$KEY_SENT_BDAY_PEERS_PREFIX${classId}_$senderId", arr.toString())
+                    .apply()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    suspend fun fetchSentBirthdayPeerGiftsIfStale(
+        context: Context,
+        classId: String,
+        senderId: String,
+        force: Boolean = false
+    ): List<BirthdayPeerGiftRecord> {
+        if (classId.isBlank() || senderId.isBlank()) return emptyList()
+        val appCtx = context.applicationContext ?: context
+        val local = loadCachedSentBirthdayPeerGifts(appCtx, classId, senderId)
+        val cacheKey = "${classId}_$senderId"
+        val nowMs = System.currentTimeMillis()
+        if (!force && !shouldFetch(lastSentBdayPeersFetchMs[cacheKey] ?: 0L, nowMs, HISTORY_TTL_MS)) {
+            return local
+        }
+        if (FirestoreQuotaGuard.isForegroundCoolingDown()) return local
+        val db = getFirestore(appCtx) ?: return local
+
+        return try {
+            val snap = db.collection("classrooms").document(classId)
+                .collection(COLL_CLAIMS)
+                .whereEqualTo("senderId", senderId)
+                .get()
+                .await()
+            lastSentBdayPeersFetchMs[cacheKey] = System.currentTimeMillis()
+            val list = snap.documents.mapNotNull { doc ->
+                if (doc.getString("claimType") != "birthday_peer") return@mapNotNull null
+                parseBirthdayPeerGiftFromSnapshot(doc)
+            }.sortedByDescending { it.sentAt }
+            saveCachedSentBirthdayPeerGifts(appCtx, classId, senderId, list)
+            list
+        } catch (e: Exception) {
+            if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "bday_peer_list:$cacheKey", classId, "gift_event")
+            } else {
+                Log.w(TAG, "fetchSentBirthdayPeerGiftsIfStale hatası: ${e.message}")
+            }
+            local
+        }
+    }
+
+    suspend fun sendBirthdayPeerGiftAtomic(
+        context: Context,
+        classId: String,
+        scheduleConfig: BirthdayGiftScheduleConfig,
+        entry: BirthdayGiftEntry,
+        sender: Student,
+        recipient: Student,
+        currentAvailableStars: Int,
+        amount: Int,
+        wishNote: String
+    ): BirthdayPeerSendResult {
+        val localValidationError = GiftEventEngine.validateBirthdayPeerGiftSend(
+            senderId = sender.id,
+            recipientId = recipient.id,
+            senderAvailableStars = currentAvailableStars,
+            amount = amount,
+            maxAllowedPerFriend = scheduleConfig.maxPeerGiftStars,
+            alreadySent = false,
+            entry = entry,
+            scheduleConfig = scheduleConfig
+        )
+        if (localValidationError != null) {
+            return BirthdayPeerSendResult(false, message = localValidationError)
+        }
+        val appCtx = context.applicationContext ?: context
+        val db = getFirestore(appCtx)
+            ?: return BirthdayPeerSendResult(false, message = "Bulut bağlantısı şu an kullanılamıyor.")
+
+        val docId = GiftEventEngine.birthdayPeerClaimDocId(entry.scheduledDateYmd, recipient.id, sender.id)
+        val claimRef = db.collection("classrooms").document(classId)
+            .collection(COLL_CLAIMS).document(docId)
+        val senderSummaryRef = db.collection("classrooms").document(classId)
+            .collection(StarRewardPersistenceHelper.STUDENT_STAR_SUMMARIES_COLLECTION)
+            .document(sender.id)
+        val nowMs = System.currentTimeMillis()
+        val cleanWish = wishNote.trim().take(120)
+
+        return try {
+            val txResult = db.runTransaction { tx ->
+                val existingClaim = tx.get(claimRef)
+                if (existingClaim.exists()) {
+                    val parsedExisting = parseBirthdayPeerGiftFromSnapshot(existingClaim)
+                    return@runTransaction Triple(false, parsedExisting, "ALREADY_SENT")
+                }
+
+                // Sunucu özet belgesi varsa güncel bakiyeyi bulut tarafında da doğrula
+                val senderSummarySnap = tx.get(senderSummaryRef)
+                val authoritativeBalance = if (senderSummarySnap.exists() &&
+                    senderSummarySnap.getBoolean("initializedByTeacher") == true
+                ) {
+                    (senderSummarySnap.getLong("totalStars") ?: 0L).toInt().coerceAtLeast(0)
+                } else {
+                    currentAvailableStars
+                }
+                val serverErr = GiftEventEngine.validateBirthdayPeerGiftSend(
+                    senderId = sender.id,
+                    recipientId = recipient.id,
+                    senderAvailableStars = authoritativeBalance,
+                    amount = amount,
+                    maxAllowedPerFriend = scheduleConfig.maxPeerGiftStars,
+                    alreadySent = false,
+                    entry = entry,
+                    scheduleConfig = scheduleConfig,
+                    nowMs = nowMs
+                )
+                if (serverErr != null) {
+                    return@runTransaction Triple(false, null, serverErr)
+                }
+
+                val fresh = BirthdayPeerGiftRecord(
+                    id = docId,
+                    recipientId = recipient.id,
+                    recipientName = recipient.fullName,
+                    senderId = sender.id,
+                    senderName = sender.fullName,
+                    scheduledDateYmd = entry.scheduledDateYmd,
+                    stars = amount,
+                    wishNote = cleanWish,
+                    sentAt = nowMs
+                )
+                tx.set(claimRef, birthdayPeerGiftToFirestoreMap(fresh))
+                Triple(true, fresh, "")
+            }.await()
+
+            val (ok, record, errMsg) = txResult
+            if (!ok || record == null) {
+                val already = errMsg == "ALREADY_SENT"
+                if (already && record != null) {
+                    val updatedList = (listOf(record) + loadCachedSentBirthdayPeerGifts(appCtx, classId, sender.id))
+                        .distinctBy { it.id }
+                    saveCachedSentBirthdayPeerGifts(appCtx, classId, sender.id, updatedList)
+                }
+                return BirthdayPeerSendResult(
+                    success = false,
+                    record = record,
+                    alreadySent = already,
+                    message = if (already) {
+                        "${recipient.fullName} için bu doğum gününde zaten hediye göndermiştin."
+                    } else {
+                        errMsg.ifBlank { "Hediye gönderilemedi." }
+                    }
+                )
+            }
+
+            val updatedCached = (listOf(record) + loadCachedSentBirthdayPeerGifts(appCtx, classId, sender.id))
+                .distinctBy { it.id }
+                .sortedByDescending { it.sentAt }
+            saveCachedSentBirthdayPeerGifts(appCtx, classId, sender.id, updatedCached)
+            lastSentBdayPeersFetchMs["${classId}_${sender.id}"] = System.currentTimeMillis()
+
+            // Alıcıya +amount ⭐, gönderene kendi bakiyesinden -amount ⭐ hareketi yaz
+            val (creditRecord, debitRecord) = GiftEventEngine.buildBirthdayPeerGiftStarRecords(
+                classId = classId,
+                sender = sender,
+                recipient = recipient,
+                scheduledDateYmd = entry.scheduledDateYmd,
+                stars = amount,
+                wishNote = cleanWish,
+                timestampMs = nowMs
+            )
+            StarRewardPersistenceHelper.addStarRecords(appCtx, classId, listOf(creditRecord, debitRecord))
+
+            // Doğum günü olan arkadaşın velisine nazik bildirim gönder
+            val wishPart = if (cleanWish.isNotBlank()) " — $cleanWish" else ""
+            CloudflarePushRelayHelper.notifyPush(
+                classId = classId,
+                targetRole = "parent",
+                targetStudentIds = listOf(recipient.id),
+                title = "🎂 Doğum Günü Hediyen Geldi!",
+                body = "${sender.fullName} sana kendi yıldızlarından +$amount ⭐ gönderdi$wishPart",
+                type = NotificationType.STAR_REWARD,
+                notifId = docId,
+                targetSubPage = "STARS",
+                targetId = recipient.id
+            )
+
+            BirthdayPeerSendResult(
+                success = true,
+                record = record,
+                message = "${recipient.fullName}'a +$amount ⭐ doğum günü hediyesi gönderildi!"
+            )
+        } catch (e: Exception) {
+            if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "bday_peer_send:$docId", classId, "gift_event")
+            }
+            BirthdayPeerSendResult(
+                success = false,
+                message = "Bağlantı hatası oluştu, hediye gönderilemedi. Tekrar deneyebilirsin."
+            )
+        }
+    }
+
+    // =========================================================================
     // 3. Veli Yıldızlar -> Hediyelerim (Gelen & Gönderdiğim Hediyeler, TTL Önbellekli)
     // =========================================================================
 
@@ -617,6 +872,9 @@ object BirthdayGiftPersistenceHelper {
         return JSONObject().apply {
             put("defaultStarCount", c.defaultStarCount)
             put("defaultMessageTemplate", c.defaultMessageTemplate)
+            put("peerGiftingEnabled", c.peerGiftingEnabled)
+            put("maxPeerGiftStars", c.maxPeerGiftStars)
+            put("peerWindowDays", c.peerWindowDays)
             put("updatedAt", c.updatedAt)
             val entriesObj = JSONObject()
             c.entries.forEach { (sid, entry) ->
@@ -641,6 +899,11 @@ object BirthdayGiftPersistenceHelper {
         val defStars = obj.optInt("defaultStarCount", GiftEventEngine.DEFAULT_BIRTHDAY_STARS).coerceIn(1, 500)
         val defMsg = obj.optString("defaultMessageTemplate", "")
             .ifBlank { BirthdayGiftScheduleConfig().defaultMessageTemplate }
+        val peerEnabled = obj.optBoolean("peerGiftingEnabled", true)
+        val maxPeer = obj.optInt("maxPeerGiftStars", GiftEventEngine.DEFAULT_PEER_BIRTHDAY_MAX_STARS)
+            .coerceIn(1, GiftEventEngine.DEFAULT_PEER_BIRTHDAY_MAX_STARS)
+        val windowDays = obj.optInt("peerWindowDays", GiftEventEngine.DEFAULT_PEER_BIRTHDAY_WINDOW_DAYS)
+            .coerceIn(1, 30)
         val entries = mutableMapOf<String, BirthdayGiftEntry>()
         val entriesObj = obj.optJSONObject("entries")
         if (entriesObj != null) {
@@ -664,6 +927,9 @@ object BirthdayGiftPersistenceHelper {
             defaultStarCount = defStars,
             defaultMessageTemplate = defMsg,
             entries = entries,
+            peerGiftingEnabled = peerEnabled,
+            maxPeerGiftStars = maxPeer,
+            peerWindowDays = windowDays,
             updatedAt = obj.optLong("updatedAt", 0L)
         )
     }
@@ -684,6 +950,9 @@ object BirthdayGiftPersistenceHelper {
         return mapOf(
             "defaultStarCount" to c.defaultStarCount.coerceIn(1, 500),
             "defaultMessageTemplate" to c.defaultMessageTemplate,
+            "peerGiftingEnabled" to c.peerGiftingEnabled,
+            "maxPeerGiftStars" to c.maxPeerGiftStars.coerceIn(1, GiftEventEngine.DEFAULT_PEER_BIRTHDAY_MAX_STARS),
+            "peerWindowDays" to c.peerWindowDays.coerceIn(1, 30),
             "entries" to entriesMap,
             "updatedAt" to c.updatedAt
         )
@@ -695,6 +964,11 @@ object BirthdayGiftPersistenceHelper {
         val defMsg = snap.getString("defaultMessageTemplate")
             ?.takeIf { it.isNotBlank() }
             ?: BirthdayGiftScheduleConfig().defaultMessageTemplate
+        val peerEnabled = snap.getBoolean("peerGiftingEnabled") ?: true
+        val maxPeer = (snap.getLong("maxPeerGiftStars")?.toInt() ?: GiftEventEngine.DEFAULT_PEER_BIRTHDAY_MAX_STARS)
+            .coerceIn(1, GiftEventEngine.DEFAULT_PEER_BIRTHDAY_MAX_STARS)
+        val windowDays = (snap.getLong("peerWindowDays")?.toInt() ?: GiftEventEngine.DEFAULT_PEER_BIRTHDAY_WINDOW_DAYS)
+            .coerceIn(1, 30)
         val entries = mutableMapOf<String, BirthdayGiftEntry>()
         val rawEntries = snap.get("entries") as? Map<*, *>
         rawEntries?.forEach { (k, v) ->
@@ -715,6 +989,9 @@ object BirthdayGiftPersistenceHelper {
             defaultStarCount = defStars,
             defaultMessageTemplate = defMsg,
             entries = entries,
+            peerGiftingEnabled = peerEnabled,
+            maxPeerGiftStars = maxPeer,
+            peerWindowDays = windowDays,
             updatedAt = snap.getLong("updatedAt") ?: 0L
         )
     }
@@ -767,6 +1044,73 @@ object BirthdayGiftPersistenceHelper {
             scheduledDateYmd = ymd,
             awardedStars = snap.getLong("awardedStars")?.toInt() ?: 0,
             openedAt = snap.getLong("openedAt") ?: 0L
+        )
+    }
+
+    private fun birthdayPeerGiftToJson(r: BirthdayPeerGiftRecord): JSONObject {
+        return JSONObject().apply {
+            put("id", r.id)
+            put("recipientId", r.recipientId)
+            put("recipientName", r.recipientName)
+            put("senderId", r.senderId)
+            put("senderName", r.senderName)
+            put("scheduledDateYmd", r.scheduledDateYmd)
+            put("stars", r.stars)
+            put("wishNote", r.wishNote)
+            put("sentAt", r.sentAt)
+        }
+    }
+
+    private fun parseBirthdayPeerGiftFromJson(obj: JSONObject): BirthdayPeerGiftRecord? {
+        val sid = obj.optString("senderId", "").trim()
+        val rid = obj.optString("recipientId", "").trim()
+        val ymd = obj.optString("scheduledDateYmd", "").trim()
+        val stars = obj.optInt("stars", 0)
+        if (sid.isBlank() || rid.isBlank() || ymd.isBlank() || stars <= 0) return null
+        return BirthdayPeerGiftRecord(
+            id = obj.optString("id", GiftEventEngine.birthdayPeerClaimDocId(ymd, rid, sid)),
+            recipientId = rid,
+            recipientName = obj.optString("recipientName", ""),
+            senderId = sid,
+            senderName = obj.optString("senderName", ""),
+            scheduledDateYmd = ymd,
+            stars = stars,
+            wishNote = obj.optString("wishNote", ""),
+            sentAt = obj.optLong("sentAt", 0L)
+        )
+    }
+
+    private fun birthdayPeerGiftToFirestoreMap(r: BirthdayPeerGiftRecord): Map<String, Any> {
+        return mapOf(
+            "id" to r.id,
+            "claimType" to "birthday_peer",
+            "recipientId" to r.recipientId,
+            "recipientName" to r.recipientName,
+            "senderId" to r.senderId,
+            "senderName" to r.senderName,
+            "scheduledDateYmd" to r.scheduledDateYmd,
+            "stars" to r.stars,
+            "wishNote" to r.wishNote,
+            "sentAt" to r.sentAt
+        )
+    }
+
+    private fun parseBirthdayPeerGiftFromSnapshot(snap: DocumentSnapshot): BirthdayPeerGiftRecord? {
+        val sid = snap.getString("senderId")?.trim().orEmpty()
+        val rid = snap.getString("recipientId")?.trim().orEmpty()
+        val ymd = snap.getString("scheduledDateYmd")?.trim().orEmpty()
+        val stars = (snap.getLong("stars") ?: 0L).toInt()
+        if (sid.isBlank() || rid.isBlank() || ymd.isBlank() || stars <= 0) return null
+        return BirthdayPeerGiftRecord(
+            id = snap.getString("id") ?: snap.id,
+            recipientId = rid,
+            recipientName = snap.getString("recipientName").orEmpty(),
+            senderId = sid,
+            senderName = snap.getString("senderName").orEmpty(),
+            scheduledDateYmd = ymd,
+            stars = stars,
+            wishNote = snap.getString("wishNote").orEmpty(),
+            sentAt = snap.getLong("sentAt") ?: 0L
         )
     }
 }
