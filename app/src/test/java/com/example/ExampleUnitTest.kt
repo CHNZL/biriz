@@ -10660,6 +10660,162 @@ class ExampleUnitTest {
     assertEquals(35, sentRows[0].stars)
     assertEquals("🎂", sentRows[0].emoji)
   }
+
+  @Test
+  fun testUnifiedTeacherGiftTrackingSummariesAndStudentDetails() {
+    val engine = com.example.data.model.GiftEventEngine
+    val s1 = com.example.data.model.Student(id = "s1", fullName = "Ali Yılmaz", gender = "Erkek", studentNumber = "1")
+    val s2 = com.example.data.model.Student(id = "s2", fullName = "Ayşe Demir", gender = "Kız", studentNumber = "2")
+    val s3 = com.example.data.model.Student(id = "s3", fullName = "Mehmet Kaya", gender = "Erkek", studentNumber = "3")
+    val studentsById = mapOf(s1.id to s1, s2.id to s2, s3.id to s3)
+
+    // 1) Multi-campaign summaries: active campaign first, then past campaigns by lastActivityAt desc
+    val activeConfig = com.example.data.model.GiftEventConfig(
+      campaignId = "camp_newyear",
+      theme = com.example.data.model.GiftEventTheme.YILBASI,
+      isEnabled = true,
+      updatedAt = 3_000L
+    )
+    val claimNewYearS1 = com.example.data.model.GiftEventClaim(
+      campaignId = "camp_newyear",
+      studentId = s1.id,
+      studentName = s1.fullName,
+      eventLabel = "🎄 Yılbaşı Sürpriz Hediyesi",
+      selectedBoxIndex = 1,
+      wonStars = 20,
+      openedAt = 3_100L,
+      sharedAllocations = mapOf(s2.id to 12, s3.id to 8),
+      sharedWishTags = mapOf(s2.id to "Mutlu yıllar!", s3.id to "Başarılar!"),
+      lastSharedAt = 3_200L
+    )
+    val claimNewYearS2 = com.example.data.model.GiftEventClaim(
+      campaignId = "camp_newyear",
+      studentId = s2.id,
+      studentName = s2.fullName,
+      eventLabel = "🎄 Yılbaşı Sürpriz Hediyesi",
+      selectedBoxIndex = 0,
+      wonStars = 25,
+      openedAt = 3_150L,
+      sharedAllocations = mapOf(s1.id to 10),
+      sharedWishTags = mapOf(s1.id to "İyi ki arkadaşımsın!"),
+      lastSharedAt = 3_250L
+    )
+    val claimOldBayram = com.example.data.model.GiftEventClaim(
+      campaignId = "camp_bayram",
+      studentId = s1.id,
+      studentName = s1.fullName,
+      eventLabel = "🇹🇷 Milli Bayram Hediyesi",
+      selectedBoxIndex = 2,
+      wonStars = 30,
+      openedAt = 2_000L,
+      sharedAllocations = mapOf(s2.id to 30),
+      lastSharedAt = 2_100L
+    )
+    val claimOlderKarne = com.example.data.model.GiftEventClaim(
+      campaignId = "camp_karne",
+      studentId = s3.id,
+      studentName = s3.fullName,
+      eventLabel = "🎓 Karne Hediyesi",
+      selectedBoxIndex = 0,
+      wonStars = 15,
+      openedAt = 1_000L,
+      sharedAllocations = emptyMap(),
+      lastSharedAt = 0L
+    )
+
+    val summaries = engine.buildCampaignTrackSummaries(
+      activeConfig = activeConfig,
+      claimsByCampaignId = mapOf(
+        "camp_karne" to listOf(claimOlderKarne),
+        "camp_newyear" to listOf(claimNewYearS1, claimNewYearS2),
+        "camp_bayram" to listOf(claimOldBayram)
+      )
+    )
+    assertEquals(3, summaries.size)
+    assertEquals("camp_newyear", summaries[0].campaignId)
+    assertTrue(summaries[0].isActiveConfig)
+    assertEquals(2, summaries[0].openedCount)
+    assertEquals(1, summaries[0].completedCount)
+    assertEquals(30, summaries[0].totalSharedStars)
+    assertEquals("camp_bayram", summaries[1].campaignId)
+    assertEquals("camp_karne", summaries[2].campaignId)
+
+    // 2) Student campaign track detail (0 extra reads): box opening + sent & received with wishes
+    val s1CampDetail = engine.buildStudentCampaignTrackDetail(
+      student = s1,
+      campaignLabel = "Yılbaşı Sürpriz Hediyesi",
+      campaignEmoji = "🎄",
+      campaignClaims = listOf(claimNewYearS1, claimNewYearS2),
+      studentsById = studentsById
+    )
+    assertTrue(s1CampDetail.teacherGiftOpened)
+    assertEquals(20, s1CampDetail.teacherGiftStars)
+    assertEquals(2, s1CampDetail.sentItems.size)
+    assertEquals(20, s1CampDetail.totalSentStars)
+    assertEquals("Ayşe Demir", s1CampDetail.sentItems[0].counterpartName)
+    assertEquals("Mutlu yıllar!", s1CampDetail.sentItems[0].wishNote)
+    // Received: Teacher box (+20) + Ayşe (+10)
+    assertEquals(2, s1CampDetail.receivedItems.size)
+    assertEquals(30, s1CampDetail.totalReceivedAllStars)
+    assertTrue(s1CampDetail.receivedItems[0].isFromTeacher)
+    assertEquals("Ayşe Demir", s1CampDetail.receivedItems[1].counterpartName)
+    assertEquals("İyi ki arkadaşımsın!", s1CampDetail.receivedItems[1].wishNote)
+
+    // 3) Student birthday track detail: teacher birthday + received peer gifts + sent peer gifts
+    val bdayEntry = com.example.data.model.BirthdayGiftEntry(
+      studentId = s1.id,
+      scheduledDateYmd = "2026-12-19",
+      starCount = 100
+    )
+    val bdayClaim = com.example.data.model.BirthdayGiftClaim(
+      id = "bday_s1_2026-12-19",
+      studentId = s1.id,
+      studentName = s1.fullName,
+      scheduledDateYmd = "2026-12-19",
+      awardedStars = 100,
+      openedAt = 4_000L
+    )
+    val peerReceived = com.example.data.model.BirthdayPeerGiftRecord(
+      id = "bdaypeer_2026-12-19_s1_from_s2",
+      recipientId = s1.id,
+      recipientName = s1.fullName,
+      senderId = s2.id,
+      senderName = s2.fullName,
+      scheduledDateYmd = "2026-12-19",
+      stars = 40,
+      wishNote = "Nice mutlu yıllara!",
+      sentAt = 4_500L
+    )
+    val peerSent = com.example.data.model.BirthdayPeerGiftRecord(
+      id = "bdaypeer_2026-12-10_s3_from_s1",
+      recipientId = s3.id,
+      recipientName = s3.fullName,
+      senderId = s1.id,
+      senderName = s1.fullName,
+      scheduledDateYmd = "2026-12-10",
+      stars = 25,
+      wishNote = "İyi ki doğdun Mehmet!",
+      sentAt = 3_900L
+    )
+    val bdayDetail = engine.buildStudentBirthdayTrackDetail(
+      student = s1,
+      entry = bdayEntry,
+      teacherClaim = bdayClaim,
+      allPeerGifts = listOf(peerReceived, peerSent),
+      studentsById = studentsById
+    )
+    assertTrue(bdayDetail.teacherGiftOpened)
+    assertEquals(100, bdayDetail.teacherGiftStars)
+    assertEquals(1, bdayDetail.sentItems.size)
+    assertEquals(25, bdayDetail.totalSentStars)
+    assertEquals("Mehmet Kaya", bdayDetail.sentItems[0].counterpartName)
+    assertEquals("İyi ki doğdun Mehmet!", bdayDetail.sentItems[0].wishNote)
+    assertEquals(2, bdayDetail.receivedItems.size)
+    assertEquals(140, bdayDetail.totalReceivedAllStars)
+    assertTrue(bdayDetail.receivedItems[0].isFromTeacher)
+    assertEquals("Ayşe Demir", bdayDetail.receivedItems[1].counterpartName)
+    assertEquals("Nice mutlu yıllara!", bdayDetail.receivedItems[1].wishNote)
+  }
 }
 
 

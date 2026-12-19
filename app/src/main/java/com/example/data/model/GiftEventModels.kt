@@ -460,6 +460,62 @@ data class ParentGiftHistoryRow(
 )
 
 /**
+ * Öğretmen Birleşik Takip Merkezi'nde aktif veya geçmiş her özel gün etkinliği turunun özeti.
+ */
+data class GiftCampaignTrackSummary(
+    val campaignId: String,
+    val label: String,
+    val emoji: String,
+    val isActiveConfig: Boolean,
+    val openedCount: Int,
+    val completedCount: Int,
+    val totalSharedStars: Int,
+    val lastActivityAt: Long
+)
+
+/**
+ * Bir öğrencinin gönderdiği veya aldığı tekil hediye hareketi (dilek notuyla birlikte).
+ */
+data class StudentGiftTransferItem(
+    val id: String,
+    val counterpartId: String,
+    val counterpartName: String,
+    val stars: Int,
+    val wishNote: String,
+    val occasionLabel: String,
+    val emoji: String,
+    val timestamp: Long,
+    val isFromTeacher: Boolean = false
+)
+
+/**
+ * Öğretmen Takip ekranında bir öğrenciye dokunulduğunda açılan gönderen/alan detay özeti.
+ */
+data class StudentGiftTrackDetail(
+    val studentId: String,
+    val studentName: String,
+    val contextTitle: String,
+    val teacherGiftStars: Int,
+    val teacherGiftOpened: Boolean,
+    val teacherGiftLabel: String,
+    val sentItems: List<StudentGiftTransferItem>,
+    val receivedItems: List<StudentGiftTransferItem>
+) {
+    val totalSentStars: Int get() = sentItems.sumOf { it.stars }
+    val totalReceivedFromPeersStars: Int get() = receivedItems.filterNot { it.isFromTeacher }.sumOf { it.stars }
+    val totalReceivedAllStars: Int get() = receivedItems.sumOf { it.stars }
+}
+
+/**
+ * Tek Firestore sorgusuyla yüklenen birleşik öğretmen hediye takip anlık görüntüsü.
+ */
+data class TeacherGiftTrackingSnapshot(
+    val campaignClaimsById: Map<String, List<GiftEventClaim>> = emptyMap(),
+    val birthdayClaims: List<BirthdayGiftClaim> = emptyList(),
+    val birthdayPeerGifts: List<BirthdayPeerGiftRecord> = emptyList()
+)
+
+/**
  * Saf (UI/Android bağımsız) Sürpriz Hediye kuralları, karıştırma, doğrulama,
  * geri sayım ve idempotent yıldız kaydı motoru.
  */
@@ -1142,6 +1198,236 @@ object GiftEventEngine {
         return rows.sortedWith(
             compareByDescending<ParentGiftHistoryRow> { it.timestamp }
                 .thenBy { it.personName.lowercase() }
+        )
+    }
+
+    /**
+     * Aktif etkinlik yapılandırması ve buluttaki tüm geçmiş kampanya kayıtlarından
+     * Öğretmen Takip Merkezi için tur listesi (aktif önce, sonra en yeniden en eskiye) üretir.
+     */
+    fun buildCampaignTrackSummaries(
+        activeConfig: GiftEventConfig,
+        claimsByCampaignId: Map<String, List<GiftEventClaim>>
+    ): List<GiftCampaignTrackSummary> {
+        val allIds = LinkedHashSet<String>()
+        if (activeConfig.campaignId.isNotBlank()) {
+            allIds.add(activeConfig.campaignId)
+        }
+        claimsByCampaignId.keys.filter { it.isNotBlank() }.forEach { allIds.add(it) }
+
+        val summaries = allIds.map { cid ->
+            val list = claimsByCampaignId[cid].orEmpty()
+            val isActive = cid == activeConfig.campaignId
+            val rawLabel = if (isActive) {
+                activeConfig.effectiveTitle
+            } else {
+                list.firstOrNull { it.eventLabel.isNotBlank() }?.eventLabel?.trim().orEmpty()
+                    .ifBlank { "Özel Gün Etkinliği" }
+            }
+            val emoji = if (isActive) {
+                activeConfig.theme.emoji
+            } else {
+                rawLabel.takeIf { it.isNotBlank() && !it.first().isLetterOrDigit() }
+                    ?.substringBefore(" ")
+                    ?.ifBlank { "🎁" }
+                    ?: "🎁"
+            }
+            val cleanLabel = rawLabel.replace(Regex("^[^\\p{L}\\p{N}]+"), "").trim()
+                .ifBlank { if (isActive) activeConfig.theme.shortLabel else "Etkinlik" }
+            val openedCount = list.count { it.isOpened }
+            val completedCount = list.count { it.isFullyShared }
+            val totalShared = list.sumOf { it.totalSharedStars }
+            val lastTs = list.maxOfOrNull { maxOf(it.lastSharedAt, it.openedAt) }
+                ?: if (isActive) activeConfig.updatedAt else 0L
+
+            GiftCampaignTrackSummary(
+                campaignId = cid,
+                label = cleanLabel,
+                emoji = emoji,
+                isActiveConfig = isActive,
+                openedCount = openedCount,
+                completedCount = completedCount,
+                totalSharedStars = totalShared,
+                lastActivityAt = lastTs
+            )
+        }
+
+        return summaries.sortedWith(
+            compareByDescending<GiftCampaignTrackSummary> { it.isActiveConfig }
+                .thenByDescending { it.lastActivityAt }
+                .thenBy { it.label.lowercase() }
+        )
+    }
+
+    /**
+     * Belirli bir özel gün etkinliği turunda seçilen öğrencinin kutu açılışı,
+     * arkadaşlarına gönderdikleri ve arkadaşlarından aldıkları (dilekleriyle) 0 ek okumayla derler.
+     */
+    fun buildStudentCampaignTrackDetail(
+        student: Student,
+        campaignLabel: String,
+        campaignEmoji: String,
+        campaignClaims: List<GiftEventClaim>,
+        studentsById: Map<String, Student>
+    ): StudentGiftTrackDetail {
+        val ownClaim = campaignClaims.firstOrNull { it.studentId == student.id }
+        val sentItems = ownClaim?.sharedAllocations?.entries
+            ?.filter { it.value > 0 }
+            ?.map { (recipientId, stars) ->
+                val recipientName = studentsById[recipientId]?.fullName?.trim()
+                    ?.ifBlank { "Öğrenci" } ?: "Öğrenci"
+                StudentGiftTransferItem(
+                    id = "${ownClaim.campaignId}_sent_${student.id}_$recipientId",
+                    counterpartId = recipientId,
+                    counterpartName = recipientName,
+                    stars = stars,
+                    wishNote = ownClaim.sharedWishTags[recipientId]?.trim().orEmpty(),
+                    occasionLabel = campaignLabel,
+                    emoji = campaignEmoji,
+                    timestamp = ownClaim.lastSharedAt.takeIf { it > 0L } ?: ownClaim.openedAt,
+                    isFromTeacher = false
+                )
+            }
+            ?.sortedWith(compareByDescending<StudentGiftTransferItem> { it.stars }.thenBy { it.counterpartName.lowercase() })
+            .orEmpty()
+
+        val receivedItems = mutableListOf<StudentGiftTransferItem>()
+        if (ownClaim?.isOpened == true) {
+            receivedItems.add(
+                StudentGiftTransferItem(
+                    id = "${ownClaim.campaignId}_teacher_${student.id}",
+                    counterpartId = "teacher",
+                    counterpartName = "Öğretmen Sürpriz Kutusu",
+                    stars = ownClaim.wonStars,
+                    wishNote = "Kutu #${ownClaim.selectedBoxIndex + 1}",
+                    occasionLabel = campaignLabel,
+                    emoji = campaignEmoji,
+                    timestamp = ownClaim.openedAt,
+                    isFromTeacher = true
+                )
+            )
+        }
+        campaignClaims
+            .filter { it.studentId != student.id }
+            .forEach { otherClaim ->
+                val starsToStudent = otherClaim.sharedAllocations[student.id] ?: 0
+                if (starsToStudent > 0) {
+                    val senderName = otherClaim.studentName.trim().ifBlank {
+                        studentsById[otherClaim.studentId]?.fullName?.trim()?.ifBlank { "Öğrenci" } ?: "Öğrenci"
+                    }
+                    receivedItems.add(
+                        StudentGiftTransferItem(
+                            id = "${otherClaim.campaignId}_recv_${otherClaim.studentId}_${student.id}",
+                            counterpartId = otherClaim.studentId,
+                            counterpartName = senderName,
+                            stars = starsToStudent,
+                            wishNote = otherClaim.sharedWishTags[student.id]?.trim().orEmpty(),
+                            occasionLabel = campaignLabel,
+                            emoji = "🎁",
+                            timestamp = otherClaim.lastSharedAt.takeIf { it > 0L } ?: otherClaim.openedAt,
+                            isFromTeacher = false
+                        )
+                    )
+                }
+            }
+
+        val sortedReceived = receivedItems.sortedWith(
+            compareByDescending<StudentGiftTransferItem> { it.isFromTeacher }
+                .thenByDescending { it.timestamp }
+                .thenBy { it.counterpartName.lowercase() }
+        )
+
+        return StudentGiftTrackDetail(
+            studentId = student.id,
+            studentName = student.fullName,
+            contextTitle = "$campaignEmoji $campaignLabel",
+            teacherGiftStars = ownClaim?.wonStars ?: 0,
+            teacherGiftOpened = ownClaim?.isOpened == true,
+            teacherGiftLabel = "Sürpriz Kutu",
+            sentItems = sentItems,
+            receivedItems = sortedReceived
+        )
+    }
+
+    /**
+     * Doğum Günü bağlamında seçilen öğrencinin öğretmen doğum günü hediyesini,
+     * arkadaşlarından aldığı doğum günü hediyelerini ve arkadaşlarına gönderdiği doğum günü hediyelerini derler.
+     */
+    fun buildStudentBirthdayTrackDetail(
+        student: Student,
+        entry: BirthdayGiftEntry?,
+        teacherClaim: BirthdayGiftClaim?,
+        allPeerGifts: List<BirthdayPeerGiftRecord>,
+        studentsById: Map<String, Student>
+    ): StudentGiftTrackDetail {
+        val sentItems = allPeerGifts
+            .filter { it.senderId == student.id && it.stars > 0 }
+            .sortedByDescending { it.sentAt }
+            .map { gift ->
+                val recipientName = gift.recipientName.trim().ifBlank {
+                    studentsById[gift.recipientId]?.fullName?.trim()?.ifBlank { "Öğrenci" } ?: "Öğrenci"
+                }
+                StudentGiftTransferItem(
+                    id = gift.id.ifBlank { "bday_sent_${gift.recipientId}_${gift.sentAt}" },
+                    counterpartId = gift.recipientId,
+                    counterpartName = recipientName,
+                    stars = gift.stars,
+                    wishNote = gift.wishNote.trim(),
+                    occasionLabel = "Doğum Günü (${formatYmdTr(gift.scheduledDateYmd)})",
+                    emoji = "🎂",
+                    timestamp = gift.sentAt,
+                    isFromTeacher = false
+                )
+            }
+
+        val receivedItems = mutableListOf<StudentGiftTransferItem>()
+        if (teacherClaim?.isOpened == true) {
+            receivedItems.add(
+                StudentGiftTransferItem(
+                    id = teacherClaim.id.ifBlank { "bday_teacher_${student.id}" },
+                    counterpartId = "teacher",
+                    counterpartName = "Öğretmen Doğum Günü Hediyesi",
+                    stars = teacherClaim.awardedStars,
+                    wishNote = formatYmdTr(teacherClaim.scheduledDateYmd),
+                    occasionLabel = "Doğum Günü Hediyesi",
+                    emoji = "🎂",
+                    timestamp = teacherClaim.openedAt,
+                    isFromTeacher = true
+                )
+            )
+        }
+        allPeerGifts
+            .filter { it.recipientId == student.id && it.stars > 0 }
+            .sortedByDescending { it.sentAt }
+            .forEach { gift ->
+                val senderName = gift.senderName.trim().ifBlank {
+                    studentsById[gift.senderId]?.fullName?.trim()?.ifBlank { "Öğrenci" } ?: "Öğrenci"
+                }
+                receivedItems.add(
+                    StudentGiftTransferItem(
+                        id = gift.id.ifBlank { "bday_recv_${gift.senderId}_${gift.sentAt}" },
+                        counterpartId = gift.senderId,
+                        counterpartName = senderName,
+                        stars = gift.stars,
+                        wishNote = gift.wishNote.trim(),
+                        occasionLabel = "Arkadaştan Doğum Günü (${formatYmdTr(gift.scheduledDateYmd)})",
+                        emoji = "💌",
+                        timestamp = gift.sentAt,
+                        isFromTeacher = false
+                    )
+                )
+            }
+
+        val dateSuffix = entry?.takeIf { it.isScheduled }?.let { " • ${formatYmdTr(it.scheduledDateYmd)}" }.orEmpty()
+        return StudentGiftTrackDetail(
+            studentId = student.id,
+            studentName = student.fullName,
+            contextTitle = "🎂 Doğum Günü Hediyeleri$dateSuffix",
+            teacherGiftStars = teacherClaim?.awardedStars ?: entry?.starCount ?: 0,
+            teacherGiftOpened = teacherClaim?.isOpened == true,
+            teacherGiftLabel = "Öğretmen Hediyesi",
+            sentItems = sentItems,
+            receivedItems = receivedItems
         )
     }
 }

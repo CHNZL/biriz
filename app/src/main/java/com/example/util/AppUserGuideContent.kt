@@ -30,6 +30,7 @@ object AppUserGuideContent {
     val LATEST_HIGHLIGHTS: List<String> = listOf(
         "Sürpriz Hediyeler & Paylaşım Etkinliği eklendi: Öğretmenler Yılbaşı, Milli Bayram (Türk bayraklı kutular), Dini Bayram (baklava, sarma, çikolata, şeker ikramları), Karne, 23 Nisan, Okul Açılışı veya Genel Sürpriz temalarıyla 4 animasyonlu kutu hazırlayıp tarih/saat planlayabilir; öğrenciler kazandıkları kadar yıldızı arkadaşlarına iyi dilek notlarıyla paylaşabilir.",
         "Gizli Planlamalı Doğum Günü Hediyeleri & Arkadaş Hediyeleşmesi eklendi: Öğretmenler her öğrencinin doğum günü hediye tarihini ve yıldız miktarını (varsayılan 100 ⭐) önceden gizlice planlar. Günü geldiğinde sürpriz kutlama açılır; ayrıca arkadaşları doğum gününden itibaren 1 hafta boyunca kendi kazandıkları yıldızlardan en fazla 50 ⭐ (1 defaya mahsus) hediye gönderebilir.",
+        "Birleşik Hediye Takip Merkezi eklendi: Öğretmenler '📊 Takip' sekmesinde aktif ve geçmiş tüm özel gün etkinliklerini, doğum günü hediye durumlarını (günü gelip açmayanlara tek tıkla hatırlatma bildirimiyle) ve 7 günlük arkadaş doğum günü gönderimlerini tek yerden izler; herhangi bir öğrenciye dokunarak kime ne gönderdiğini ve kimden ne aldığını iyi dilek notlarıyla görür.",
         "Veli Yıldızlar ekranına 🎁 Hediyelerim sekmesi eklendi: İlk 10 Sıralaması sekmesinin hemen yanındaki hediye paketi simgesinden 'Gelen' ve 'Gönderdiğim' tüm hediyeler (gönderen/alıcı, etkinlik veya doğum günü açıklaması ve yıldız miktarıyla) en yeniden en eskiye sıralı görüntülenir.",
         "Sınıf İçi Zamanlayıcıya orantılı yıldız ödülü ve Akıllı Tahta iyileştirmeleri eklendi; Günün Soruları ekranında başlangıç/bitiş tarih aralığı, 'Süreyi Uzat', Excel (.xlsx) toplu soru yükleme ve fotoğraftan metin tarama özellikleri geliştirildi."
     )
@@ -196,8 +197,8 @@ object AppUserGuideContent {
                     description = "Öğrenci seçtiği kutudan kazandığı yıldızları kendi hanesine ekler ve ek olarak aynı miktar kadar yıldızı arkadaşlarına iyi dilek notlarıyla hediye edebilir. Öğretmen dağıtım kuralını (ör. herkese en az 1, en çok 10 ⭐ veya serbest dağıtım) seçebilir; öğrenci hakkı bitene kadar tek seferde ya da parça parça paylaşım yapabilir."
                 ),
                 GuideFeatureItem(
-                    heading = "Zamanlama, Geri Sayım, Canlı Takip ve Güvenli Önizleme",
-                    description = "Etkinlik anında açılabilir veya belirli tarih-saat için planlanabilir; bitiş süresi eklendiğinde kalan paylaşım süresi öğrencilere gösterilir. Öğretmenler 'Önizle' aracıyla velilere hiç bildirim gitmeden tüm deneyimi test edebilir, 'Takip' sekmesinden kimlerin kutusunu açtığını ve paylaştığını izleyip tek dokunuşla nazik hatırlatma gönderebilir."
+                    heading = "Zamanlama, Geri Sayım, Birleşik Takip Merkezi ve Güvenli Önizleme",
+                    description = "Etkinlik anında açılabilir veya belirli tarih-saat için planlanabilir; bitiş süresi eklendiğinde kalan paylaşım süresi öğrencilere gösterilir. Öğretmenler 'Önizle' aracıyla velilere hiç bildirim gitmeden tüm deneyimi test edebilir. '📊 Takip' sekmesi ise aktif ve geçmiş tüm özel gün etkinliklerini, doğum günü hediye durumlarını (tarihi gelip henüz açmayanlara tek tıkla hatırlatma bildirimiyle — gizli planlı ileri tarihlere asla bildirim gitmez) ve 7 günlük arkadaş doğum günü gönderimlerini tek ekranda toplar; listede bir öğrenciye dokunulduğunda gönderdiği ve aldığı tüm hediyeler iyi dilek notlarıyla açılır."
                 ),
                 GuideFeatureItem(
                     heading = "🎂 Gizli Planlamalı Öğrenci Doğum Günü Hediyeleri",

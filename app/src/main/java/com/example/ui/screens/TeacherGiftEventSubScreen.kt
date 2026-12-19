@@ -29,9 +29,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CardGiftcard
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Save
@@ -74,25 +71,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.data.model.BirthdayGiftScheduleConfig
 import com.example.data.model.ClassRoom
-import com.example.data.model.GiftEventClaim
 import com.example.data.model.GiftEventConfig
 import com.example.data.model.GiftEventEngine
 import com.example.data.model.GiftEventTheme
 import com.example.data.model.GiftEventWindowStatus
 import com.example.data.model.GiftSharingRule
 import com.example.data.model.Student
+import com.example.data.model.TeacherGiftTrackingSnapshot
+import com.example.data.repository.BirthdayGiftPersistenceHelper
 import com.example.data.repository.GiftEventPersistenceHelper
 import com.example.ui.components.ThemedGiftBoxArtwork
 import kotlinx.coroutines.launch
 import java.util.Calendar
-
-private enum class TeacherGiftTrackFilter(val label: String) {
-    ALL("Tümü"),
-    UNOPENED("Açmadı"),
-    SHARING_PENDING("Paylaşım Bekliyor"),
-    COMPLETED("Tamamladı")
-}
 
 @Composable
 fun TeacherGiftEventSubScreen(
@@ -111,7 +103,7 @@ fun TeacherGiftEventSubScreen(
         )
     }
 
-    var activeTab by remember { mutableIntStateOf(0) } // 0 = Ayarlar & Kontrol, 1 = Canlı Takip
+    var activeTab by remember { mutableIntStateOf(0) } // 0 = Etkinlik, 1 = Doğum Günü, 2 = Birleşik Takip
     var config by remember(classRoom.id) {
         mutableStateOf(
             GiftEventPersistenceHelper.loadConfigLocal(context, classRoom.id)
@@ -119,14 +111,19 @@ fun TeacherGiftEventSubScreen(
         )
     }
     var savedConfig by remember(classRoom.id) { mutableStateOf(config) }
-    var claims by remember(classRoom.id, config.campaignId) {
-        mutableStateOf(GiftEventPersistenceHelper.loadClassClaimsLocal(context, classRoom.id, config.campaignId))
+    var trackingSnapshot by remember(classRoom.id) {
+        mutableStateOf(BirthdayGiftPersistenceHelper.loadTeacherTrackingSnapshotLocal(context, classRoom.id))
+    }
+    var birthdayConfigForTrack by remember(classRoom.id) {
+        mutableStateOf(
+            BirthdayGiftPersistenceHelper.loadBirthdayConfigLocal(context, classRoom.id)
+                ?: BirthdayGiftScheduleConfig()
+        )
     }
 
     var isLoadingConfig by remember { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
     var isLoadingClaims by remember { mutableStateOf(false) }
-    var trackFilter by remember { mutableStateOf(TeacherGiftTrackFilter.ALL) }
     var showPreviewSandbox by remember { mutableStateOf(false) }
     var showResetConfirmDialog by remember { mutableStateOf(false) }
     var showTestStudentMenu by remember { mutableStateOf(false) }
@@ -146,16 +143,21 @@ fun TeacherGiftEventSubScreen(
         isLoadingConfig = false
     }
 
-    // Canlı Takip sekmesine geçildiğinde tek seferlik (cooldown korumalı) katılım listesini çek
+    // Birleşik Takip sekmesine geçildiğinde tek koleksiyon sorgusuyla (30 sn cooldown korumalı)
+    // tüm etkinlikler + doğum günleri + arkadaş hediyelerini çek
     LaunchedEffect(activeTab, classRoom.id, savedConfig.campaignId) {
-        if (activeTab == 2 && savedConfig.campaignId.isNotBlank()) {
+        if (activeTab == 2) {
             isLoadingClaims = true
-            claims = GiftEventPersistenceHelper.fetchClassClaimsForTeacher(
+            trackingSnapshot = BirthdayGiftPersistenceHelper.fetchUnifiedTeacherGiftTracking(
                 context = context,
                 classId = classRoom.id,
-                campaignId = savedConfig.campaignId,
                 force = false
             )
+            BirthdayGiftPersistenceHelper.fetchBirthdayConfigIfStale(
+                context = context,
+                classId = classRoom.id,
+                force = false
+            )?.let { birthdayConfigForTrack = it }
             isLoadingClaims = false
         }
     }
@@ -984,274 +986,34 @@ fun TeacherGiftEventSubScreen(
             )
         } else {
             // =====================================================================
-            // SEKME 3: CANLI TAKİP & HEDEFLİ HATIRLATMA
+            // SEKME 3: BİRLEŞİK HEDİYE TAKİP MERKEZİ (ETKİNLİK + DOĞUM GÜNÜ + ARKADAŞ)
             // =====================================================================
-            val claimsByStudentId = remember(claims) { claims.associateBy { it.studentId } }
-            val openedList = remember(sortedStudents, claimsByStudentId) {
-                sortedStudents.filter { claimsByStudentId[it.id]?.isOpened == true }
-            }
-            val unopenedList = remember(sortedStudents, claimsByStudentId) {
-                sortedStudents.filter { claimsByStudentId[it.id]?.isOpened != true }
-            }
-            val sharingPendingList = remember(sortedStudents, claimsByStudentId) {
-                sortedStudents.filter { st ->
-                    val c = claimsByStudentId[st.id]
-                    c != null && c.isOpened && c.remainingShareStars > 0
-                }
-            }
-            val completedList = remember(sortedStudents, claimsByStudentId) {
-                sortedStudents.filter { claimsByStudentId[it.id]?.isFullyShared == true }
-            }
-            val totalSharedStarsAll = remember(claims) { claims.sumOf { it.totalSharedStars } }
-
-            val visibleStudents = remember(sortedStudents, claimsByStudentId, trackFilter) {
-                when (trackFilter) {
-                    TeacherGiftTrackFilter.ALL -> sortedStudents
-                    TeacherGiftTrackFilter.UNOPENED -> unopenedList
-                    TeacherGiftTrackFilter.SHARING_PENDING -> sharingPendingList
-                    TeacherGiftTrackFilter.COMPLETED -> completedList
-                }
-            }
-
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                // Özet Sayaçlar + Yenile
-                item(key = "track_kpis") {
-                    Surface(
-                        color = surfaceColor,
-                        shape = RoundedCornerShape(18.dp),
-                        border = BorderStroke(1.dp, cardBorderColor)
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = "Sınıf Katılım Özeti",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
-                                IconButton(
-                                    onClick = {
-                                        if (isLoadingClaims) return@IconButton
-                                        isLoadingClaims = true
-                                        scope.launch {
-                                            claims = GiftEventPersistenceHelper.fetchClassClaimsForTeacher(
-                                                context = context,
-                                                classId = classRoom.id,
-                                                campaignId = savedConfig.campaignId,
-                                                force = true
-                                            )
-                                            isLoadingClaims = false
-                                        }
-                                    },
-                                    modifier = Modifier.testTag("teacher_gift_refresh_claims_button")
-                                ) {
-                                    if (isLoadingClaims) {
-                                        CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
-                                    } else {
-                                        Icon(Icons.Default.Refresh, contentDescription = "Yenile", modifier = Modifier.size(22.dp))
-                                    }
-                                }
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                GiftKpiPill("Kutu Açan", "${openedList.size}/${sortedStudents.size}", Color(0xFF2563EB), Modifier.weight(1f))
-                                GiftKpiPill("Tamamlayan", "${completedList.size}/${sortedStudents.size}", Color(0xFF059669), Modifier.weight(1f))
-                                GiftKpiPill("Paylaşılan", "$totalSharedStarsAll ⭐", Color(0xFFD97706), Modifier.weight(1f))
-                            }
-
-                            // Toplu Hedefli Hatırlatma Butonları
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Button(
-                                    onClick = {
-                                        val count = GiftEventPersistenceHelper.sendTargetedReminderPush(
-                                            classId = classRoom.id,
-                                            config = savedConfig,
-                                            targetStudentIds = unopenedList.map { it.id },
-                                            isForSharing = false
-                                        )
-                                        Toast.makeText(
-                                            context,
-                                            if (count > 0) "$count öğrenciye kutu açma hatırlatması gönderildi!"
-                                            else "Hatırlatılacak öğrenci bulunmuyor.",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                    },
-                                    enabled = savedConfig.isEnabled && unopenedList.isNotEmpty(),
-                                    shape = RoundedCornerShape(12.dp),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("teacher_gift_remind_unopened_button")
-                                ) {
-                                    Icon(Icons.Default.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Açmayanlara (${unopenedList.size})", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                }
-
-                                OutlinedButton(
-                                    onClick = {
-                                        val count = GiftEventPersistenceHelper.sendTargetedReminderPush(
-                                            classId = classRoom.id,
-                                            config = savedConfig,
-                                            targetStudentIds = sharingPendingList.map { it.id },
-                                            isForSharing = true
-                                        )
-                                        Toast.makeText(
-                                            context,
-                                            if (count > 0) "$count öğrenciye yıldız paylaşımı hatırlatması gönderildi!"
-                                            else "Paylaşımı bekleyen öğrenci yok.",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                    },
-                                    enabled = savedConfig.isEnabled && sharingPendingList.isNotEmpty(),
-                                    shape = RoundedCornerShape(12.dp),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("teacher_gift_remind_unshared_button")
-                                ) {
-                                    Icon(Icons.Default.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Paylaşmayan (${sharingPendingList.size})", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
+            TeacherGiftTrackingTab(
+                classRoom = classRoom,
+                savedConfig = savedConfig,
+                birthdayConfig = birthdayConfigForTrack,
+                trackingSnapshot = trackingSnapshot,
+                sortedStudents = sortedStudents,
+                isLoading = isLoadingClaims,
+                onRefreshAll = {
+                    if (isLoadingClaims) return@TeacherGiftTrackingTab
+                    isLoadingClaims = true
+                    scope.launch {
+                        trackingSnapshot = BirthdayGiftPersistenceHelper.fetchUnifiedTeacherGiftTracking(
+                            context = context,
+                            classId = classRoom.id,
+                            force = true
+                        )
+                        BirthdayGiftPersistenceHelper.fetchBirthdayConfigIfStale(
+                            context = context,
+                            classId = classRoom.id,
+                            force = true
+                        )?.let { birthdayConfigForTrack = it }
+                        isLoadingClaims = false
                     }
-                }
-
-                // Filtre Çipleri
-                item(key = "track_filters") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        TeacherGiftTrackFilter.entries.forEach { f ->
-                            val sel = trackFilter == f
-                            Surface(
-                                onClick = { trackFilter = f },
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (sel) MaterialTheme.colorScheme.primary else surfaceColor,
-                                border = BorderStroke(1.dp, if (sel) MaterialTheme.colorScheme.primary else cardBorderColor)
-                            ) {
-                                Text(
-                                    text = f.label,
-                                    color = if (sel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Öğrenci Durum Listesi
-                items(visibleStudents, key = { "track_${it.id}" }) { st ->
-                    val stClaim = claimsByStudentId[st.id]
-                    val isOpened = stClaim?.isOpened == true
-                    val isDone = stClaim?.isFullyShared == true
-                    val badgeColor = when {
-                        isDone -> Color(0xFF059669)
-                        isOpened -> Color(0xFFD97706)
-                        else -> Color(0xFF64748B)
-                    }
-                    val statusDesc = when {
-                        isDone -> "Tamamladı • +${stClaim!!.wonStars} ⭐ kazandı, ${stClaim.totalSharedStars} ⭐ paylaştı (${stClaim.sharedRecipientCount} kişi)"
-                        isOpened -> "Açtı (+${stClaim!!.wonStars} ⭐) • ${stClaim.totalSharedStars} ⭐ paylaştı, ${stClaim.remainingShareStars} ⭐ kaldı"
-                        else -> "Henüz hediye kutusunu açmadı"
-                    }
-
-                    Surface(
-                        color = surfaceColor,
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, cardBorderColor)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(badgeColor.copy(alpha = 0.14f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (isDone) {
-                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = badgeColor, modifier = Modifier.size(20.dp))
-                                } else {
-                                    Text(
-                                        text = st.studentNumber.ifBlank { st.fullName.take(1) },
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 12.sp,
-                                        color = badgeColor
-                                    )
-                                }
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = st.fullName,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = statusDesc,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = badgeColor
-                                )
-                            }
-                            if (!isDone && savedConfig.isEnabled) {
-                                IconButton(
-                                    onClick = {
-                                        val sent = GiftEventPersistenceHelper.sendTargetedReminderPush(
-                                            classId = classRoom.id,
-                                            config = savedConfig,
-                                            targetStudentIds = listOf(st.id),
-                                            isForSharing = isOpened
-                                        )
-                                        Toast.makeText(
-                                            context,
-                                            if (sent > 0) "${st.fullName} için hatırlatma gönderildi!"
-                                            else "Hatırlatma gönderilemedi (test kısıtı aktif olabilir).",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                    }
-                                ) {
-                                    Icon(
-                                        Icons.Default.NotificationsActive,
-                                        contentDescription = "Hatırlatma Gönder",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
         }
     }
 
@@ -1313,7 +1075,6 @@ fun TeacherGiftEventSubScreen(
                             notifyNow = false,
                             successToast = "Yeni etkinlik turu hazırlandı (şimdilik kapalı). Hazır olunca aktif edebilirsiniz."
                         )
-                        claims = emptyList()
                     }
                 ) {
                     Text("Yeni Tur Oluştur")
@@ -1325,27 +1086,5 @@ fun TeacherGiftEventSubScreen(
                 }
             }
         )
-    }
-}
-
-@Composable
-private fun GiftKpiPill(
-    label: String,
-    value: String,
-    accent: Color,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        modifier = modifier,
-        color = accent.copy(alpha = 0.1f),
-        shape = RoundedCornerShape(12.dp)
-    ) {
-        Column(
-            modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(text = label, fontSize = 11.sp, color = accent, fontWeight = FontWeight.Bold)
-            Text(text = value, fontSize = 15.sp, color = accent, fontWeight = FontWeight.Black)
-        }
     }
 }

@@ -11,6 +11,7 @@ import com.example.data.model.GiftEventEngine
 import com.example.data.model.NotificationType
 import com.example.data.model.StarRewardRecord
 import com.example.data.model.Student
+import com.example.data.model.TeacherGiftTrackingSnapshot
 import com.example.util.CloudflarePushRelayHelper
 import com.example.util.FirestoreProvider
 import com.example.util.FirestoreQuotaGuard
@@ -43,6 +44,7 @@ object BirthdayGiftPersistenceHelper {
     private const val KEY_SENT_CLAIMS_PREFIX = "sent_claims_"
     private const val KEY_BDAY_NOTIFIED_PREFIX = "bday_notified_"
     private const val KEY_SENT_BDAY_PEERS_PREFIX = "sent_bday_peers_"
+    private const val KEY_UNIFIED_TRACKING_PREFIX = "unified_track_"
 
     private const val COLL_CONFIG = "gift_event_config"
     private const val DOC_BIRTHDAYS = "birthdays"
@@ -55,6 +57,7 @@ object BirthdayGiftPersistenceHelper {
     private val lastBdayCfgFetchMs = ConcurrentHashMap<String, Long>()
     private val lastBdayClaimFetchMs = ConcurrentHashMap<String, Long>()
     private val lastTeacherBdayClaimsFetchMs = ConcurrentHashMap<String, Long>()
+    private val lastTeacherUnifiedTrackFetchMs = ConcurrentHashMap<String, Long>()
     private val lastSentBdayPeersFetchMs = ConcurrentHashMap<String, Long>()
     private val lastHistoryFetchMs = ConcurrentHashMap<String, Long>()
     private val prefsLock = Any()
@@ -355,6 +358,179 @@ object BirthdayGiftPersistenceHelper {
             }
             local
         }
+    }
+
+    /**
+     * Öğretmen Birleşik Takip Merkezi için TEK Firestore koleksiyon okuması (`gift_event_claims`).
+     * Tüm özel gün etkinlikleri (aktif + geçmiş turlar), öğretmen doğum günü açılışları ve
+     * arkadaş doğum günü hediyeleşmelerini 30 sn soğuma koruması ve yerel önbellekle getirir.
+     */
+    fun loadTeacherTrackingSnapshotLocal(context: Context, classId: String): TeacherGiftTrackingSnapshot {
+        if (classId.isBlank() || classId == "default") return TeacherGiftTrackingSnapshot()
+        return synchronized(prefsLock) {
+            try {
+                val raw = context.applicationContext
+                    .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .getString("$KEY_UNIFIED_TRACKING_PREFIX$classId", null)
+                    ?: return@synchronized TeacherGiftTrackingSnapshot(
+                        birthdayClaims = loadAllBirthdayClaimsLocal(context, classId)
+                    )
+                val obj = JSONObject(raw)
+                val byCampaign = mutableMapOf<String, List<GiftEventClaim>>()
+                val campObj = obj.optJSONObject("campaigns")
+                if (campObj != null) {
+                    val keys = campObj.keys()
+                    while (keys.hasNext()) {
+                        val cid = keys.next()
+                        val arr = campObj.optJSONArray(cid) ?: continue
+                        val list = mutableListOf<GiftEventClaim>()
+                        for (i in 0 until arr.length()) {
+                            arr.optJSONObject(i)?.let {
+                                GiftEventPersistenceHelper.parseClaimJsonPublic(it)?.let(list::add)
+                            }
+                        }
+                        if (cid.isNotBlank()) byCampaign[cid] = list
+                    }
+                }
+                val bdayClaims = mutableListOf<BirthdayGiftClaim>()
+                val bdayArr = obj.optJSONArray("birthdayClaims")
+                if (bdayArr != null) {
+                    for (i in 0 until bdayArr.length()) {
+                        bdayArr.optJSONObject(i)?.let { parseBirthdayClaimFromJson(it)?.let(bdayClaims::add) }
+                    }
+                }
+                val peerGifts = mutableListOf<BirthdayPeerGiftRecord>()
+                val peerArr = obj.optJSONArray("birthdayPeerGifts")
+                if (peerArr != null) {
+                    for (i in 0 until peerArr.length()) {
+                        peerArr.optJSONObject(i)?.let { parseBirthdayPeerGiftFromJson(it)?.let(peerGifts::add) }
+                    }
+                }
+                TeacherGiftTrackingSnapshot(
+                    campaignClaimsById = byCampaign,
+                    birthdayClaims = bdayClaims,
+                    birthdayPeerGifts = peerGifts.sortedByDescending { it.sentAt }
+                )
+            } catch (_: Exception) {
+                TeacherGiftTrackingSnapshot(birthdayClaims = loadAllBirthdayClaimsLocal(context, classId))
+            }
+        }
+    }
+
+    private fun saveTeacherTrackingSnapshotLocal(
+        context: Context,
+        classId: String,
+        snapshot: TeacherGiftTrackingSnapshot
+    ) {
+        if (classId.isBlank() || classId == "default") return
+        synchronized(prefsLock) {
+            try {
+                val root = JSONObject()
+                val campObj = JSONObject()
+                snapshot.campaignClaimsById.forEach { (cid, list) ->
+                    val arr = JSONArray()
+                    list.forEach { arr.put(GiftEventPersistenceHelper.claimToJsonPublic(it)) }
+                    campObj.put(cid, arr)
+                }
+                root.put("campaigns", campObj)
+                val bdayArr = JSONArray()
+                snapshot.birthdayClaims.forEach { bdayArr.put(birthdayClaimToJson(it)) }
+                root.put("birthdayClaims", bdayArr)
+                val peerArr = JSONArray()
+                snapshot.birthdayPeerGifts.forEach { peerArr.put(birthdayPeerGiftToJson(it)) }
+                root.put("birthdayPeerGifts", peerArr)
+
+                context.applicationContext
+                    .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString("$KEY_UNIFIED_TRACKING_PREFIX$classId", root.toString())
+                    .apply()
+            } catch (_: Exception) {
+            }
+        }
+        saveAllBirthdayClaimsLocal(context, classId, snapshot.birthdayClaims)
+    }
+
+    suspend fun fetchUnifiedTeacherGiftTracking(
+        context: Context,
+        classId: String,
+        force: Boolean = false
+    ): TeacherGiftTrackingSnapshot {
+        if (classId.isBlank() || classId == "default") return TeacherGiftTrackingSnapshot()
+        val appCtx = context.applicationContext ?: context
+        val local = loadTeacherTrackingSnapshotLocal(appCtx, classId)
+        val nowMs = System.currentTimeMillis()
+        if (!force && !shouldFetch(lastTeacherUnifiedTrackFetchMs[classId] ?: 0L, nowMs, TEACHER_REFRESH_COOLDOWN_MS)) {
+            return local
+        }
+        if (FirestoreQuotaGuard.isForegroundCoolingDown()) return local
+        val db = getFirestore(appCtx) ?: return local
+
+        return try {
+            val snap = db.collection("classrooms").document(classId)
+                .collection(COLL_CLAIMS)
+                .get()
+                .await()
+            lastTeacherUnifiedTrackFetchMs[classId] = System.currentTimeMillis()
+            lastTeacherBdayClaimsFetchMs[classId] = System.currentTimeMillis()
+
+            val byCampaign = mutableMapOf<String, MutableList<GiftEventClaim>>()
+            val bdayClaims = mutableListOf<BirthdayGiftClaim>()
+            val peerGifts = mutableListOf<BirthdayPeerGiftRecord>()
+
+            snap.documents.forEach { doc ->
+                when (doc.getString("claimType")) {
+                    "birthday" -> parseBirthdayClaimFromSnapshot(doc)?.let(bdayClaims::add)
+                    "birthday_peer" -> parseBirthdayPeerGiftFromSnapshot(doc)?.let(peerGifts::add)
+                    else -> {
+                        val claim = GiftEventPersistenceHelper.parseClaimSnapshotPublic(doc)
+                        if (claim != null && claim.campaignId.isNotBlank()) {
+                            byCampaign.getOrPut(claim.campaignId) { mutableListOf() }.add(claim)
+                        }
+                    }
+                }
+            }
+
+            val snapshot = TeacherGiftTrackingSnapshot(
+                campaignClaimsById = byCampaign.mapValues { it.value.toList() },
+                birthdayClaims = bdayClaims,
+                birthdayPeerGifts = peerGifts.sortedByDescending { it.sentAt }
+            )
+            saveTeacherTrackingSnapshotLocal(appCtx, classId, snapshot)
+            snapshot
+        } catch (e: Exception) {
+            if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "unified_track:$classId", classId, "gift_event")
+            } else {
+                Log.w(TAG, "fetchUnifiedTeacherGiftTracking hatası: ${e.message}")
+            }
+            local
+        }
+    }
+
+    /**
+     * Doğum günü tarihi GELMİŞ fakat hediyesini henüz açmamış öğrencilerin velilerine
+     * sıfır Firestore maliyetli nazik hatırlatma bildirimi gönderir.
+     * Tarihi henüz gelmemiş gizli doğum günleri için asla çağrılmamalıdır.
+     */
+    fun sendBirthdayReminderPush(
+        classId: String,
+        targetStudentIds: List<String>
+    ): Int {
+        val cleanIds = targetStudentIds.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (classId.isBlank() || cleanIds.isEmpty()) return 0
+        CloudflarePushRelayHelper.notifyPush(
+            classId = classId,
+            targetRole = "parent",
+            targetStudentIds = cleanIds,
+            title = "🎂 Doğum Günü Sürprizin Seni Bekliyor!",
+            body = "Öğretmeninden sana özel sürpriz doğum günü hediyen hazır! Uygulamayı açıp mumları üfle ve yıldızlarını al.",
+            type = NotificationType.STAR_REWARD,
+            notifId = "bday_rem_${System.currentTimeMillis() / 60_000L}",
+            targetSubPage = "BIRTHDAY_GIFT",
+            targetId = if (cleanIds.size == 1) cleanIds.first() else ""
+        )
+        return cleanIds.size
     }
 
     suspend fun openBirthdayGiftAtomic(
