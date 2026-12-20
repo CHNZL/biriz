@@ -431,7 +431,12 @@ object OpticalSheetPdfGenerator {
             canvas.drawText(lbl, layout.studentInfoRect.left + 4f, baseline, infoLabelPaint)
             if (value.isNotBlank()) {
                 val maxValW = layout.studentInfoRect.right - splitX - 6f
-                canvas.drawText(ellipsizeText(value, infoValuePaint, maxValW), splitX + 4f, baseline, infoValuePaint)
+                val rowPaint = Paint(infoValuePaint)
+                while (rowPaint.measureText(value) > maxValW && rowPaint.textSize > 5.0f) {
+                    rowPaint.textSize -= 0.35f
+                }
+                val fittedBaseline = (top + bottom) * 0.5f + rowPaint.textSize * 0.34f
+                canvas.drawText(ellipsizeText(value, rowPaint, maxValW), splitX + 4f, fittedBaseline, rowPaint)
             }
         }
 

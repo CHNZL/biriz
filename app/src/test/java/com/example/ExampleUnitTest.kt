@@ -11003,6 +11003,55 @@ class ExampleUnitTest {
     assertEquals(1, only4B.participantCount)
     assertEquals("s2", only4B.evaluations[0].result.studentId)
   }
+
+  @Test
+  fun testOpticalBubbleNamePreservesSurnameWithProgressiveInitials() {
+    val engine = com.example.data.model.OpticalExamAnalyticsEngine
+
+    // 1) Fits completely within 20 cols -> kept in full
+    assertEquals("ALİ YILMAZ", engine.normalizeForTurkishBubbleName("Ali Yılmaz", 20))
+    assertEquals("ZEYNEP SUDE YILMAZ", engine.normalizeForTurkishBubbleName("Zeynep Sude Yılmaz", 20))
+
+    // 2) 3 names where abbreviating ONLY 1st name to initial makes it fit (exact 20 chars)
+    assertEquals(
+      "M MUSTAFA YILMAZOĞLU",
+      engine.normalizeForTurkishBubbleName("Muhammed Mustafa Yılmazoğlu", 20)
+    )
+
+    // 3) 3 names where 1st initial still overflows -> 2nd name also becomes initial, spaces preserved, full surname kept
+    assertEquals(
+      "M A KAHRAMANOĞLU",
+      engine.normalizeForTurkishBubbleName("Muhammed Abdurrahman Kahramanoğlu", 20)
+    )
+
+    // 4) 4 names -> progressively initials 1st and 2nd until it fits with spaces
+    assertEquals(
+      "A M CAN KARAKOYUNLU",
+      engine.normalizeForTurkishBubbleName("Ahmet Mehmet Can Karakoyunlu", 20)
+    )
+    assertEquals(
+      "A M C KAHRAMANOĞLU",
+      engine.normalizeForTurkishBubbleName("Ahmet Mehmet Cemalettin Kahramanoğlu", 20)
+    )
+
+    // 5) 2 names with long first name + long surname -> 1st initial + space + full surname
+    assertEquals(
+      "A YILMAZOĞULLARI",
+      engine.normalizeForTurkishBubbleName("Abdurrahman Yılmazoğulları", 20)
+    )
+
+    // 6) Circumflex Turkish characters mapped cleanly
+    assertEquals(
+      "K H ŞAHİNOĞULLARI",
+      engine.normalizeForTurkishBubbleName("Kâmil Hâlil Şahinoğulları", 20)
+    )
+
+    // 7) Extreme 17-char surname + 3 given names -> keeps surname 100% intact with space-separated initial
+    val extreme = engine.normalizeForTurkishBubbleName("Ahmet Mehmet Can KAHRAMANOĞULLARIN", 20)
+    assertTrue("Must fit within 20 cols: $extreme (${extreme.length})", extreme.length <= 20)
+    assertTrue("Surname must stay intact: $extreme", extreme.endsWith("KAHRAMANOĞULLARIN"))
+    assertEquals("A KAHRAMANOĞULLARIN", extreme)
+  }
 }
 
 

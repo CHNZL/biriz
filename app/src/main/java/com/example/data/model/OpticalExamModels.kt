@@ -590,19 +590,60 @@ object OpticalExamAnalyticsEngine {
 
     /**
      * Bir öğrencinin adını 20 sütunluk optik kodlama alfabesine normalize eder (Türkçe harfleri koruyarak).
+     *
+     * Kural (Soyad Koruma):
+     * - Ad soyad tamamı [maxCols] sütuna sığıyorsa aynen kullanılır.
+     * - Sığmıyorsa soyad (son kelime) daima tam korunur; baştan başlayarak sırayla 1. ad, hâlâ sığmıyorsa
+     *   2. ad ve diğer ön adlar yalnızca baş harfine indirilir (tüm adlar arasında mutlaka 1 boşluk bırakılır).
+     * - Olağanüstü uzun soyadlarda dahi soyad kesilmeden sığan kadar ön ad baş harfi (aralarında boşlukla) yazılır.
      */
     fun normalizeForTurkishBubbleName(fullName: String, maxCols: Int = 20): String {
-        val trUpper = fullName.trim().uppercase(Locale("tr", "TR"))
-            .replace(Regex("\\s+"), " ")
+        if (maxCols <= 0) return ""
         val validSet = TURKISH_ALPHABET.toSet()
-        val sb = StringBuilder()
-        for (ch in trUpper) {
-            if (sb.length >= maxCols) break
-            if (ch == ' ' || ch in validSet) {
-                sb.append(ch)
+        val rawTokens = fullName.trim()
+            .uppercase(Locale("tr", "TR"))
+            .replace('Â', 'A')
+            .replace('Î', 'İ')
+            .replace('Û', 'U')
+            .split(Regex("\\s+"))
+            .map { token -> token.filter { it in validSet } }
+            .filter { it.isNotEmpty() }
+
+        if (rawTokens.isEmpty()) return ""
+        if (rawTokens.size == 1) return rawTokens[0].take(maxCols)
+
+        // 1) Tam ad soyad sığıyorsa olduğu gibi döndür
+        val fullJoined = rawTokens.joinToString(" ")
+        if (fullJoined.length <= maxCols) return fullJoined
+
+        // 2) Soyadı (son kelime) tam koru; ön adları sırayla (1. ad, 2. ad, ...) baş harfe indir
+        val surname = rawTokens.last()
+        val working = rawTokens.toMutableList()
+        val givenCount = working.size - 1
+
+        for (i in 0 until givenCount) {
+            working[i] = working[i].first().toString()
+            val candidate = working.joinToString(" ")
+            if (candidate.length <= maxCols) {
+                return candidate
             }
         }
-        return sb.toString()
+
+        // 3) Tüm ön adlar baş harf olduğu hâlde sığmıyorsa (çok uzun soyad + çok ön ad):
+        // soyadı tam tutarak aralarında boşlukla sığabildiği kadar ilk baş harfi koru
+        if (surname.length <= maxCols) {
+            val initials = working.take(givenCount)
+            for (keepCount in (givenCount - 1) downTo 1) {
+                val candidate = (initials.take(keepCount) + surname).joinToString(" ")
+                if (candidate.length <= maxCols) {
+                    return candidate
+                }
+            }
+            return surname
+        }
+
+        // 4) Soyad tek başına maxCols'tan uzunsa (pratikte 20+ harf)
+        return surname.take(maxCols)
     }
 
     val TURKISH_ALPHABET: List<Char> = listOf(
