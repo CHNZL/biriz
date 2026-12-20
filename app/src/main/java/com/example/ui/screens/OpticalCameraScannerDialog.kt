@@ -413,7 +413,11 @@ fun OpticalCameraScannerDialog(
                                                         }
                                                     } else {
                                                         consecutiveLocks.intValue = 0
-                                                        statusText = "Formun 4 köşe karesini çerçeveye hizalayın..."
+                                                        statusText = if (exam.isHalfSheetTwoUp) {
+                                                            "Kesilmiş yarım formun 4 köşe karesini çerçeveye hizalayın..."
+                                                        } else {
+                                                            "Formun 4 köşe karesini çerçeveye hizalayın..."
+                                                        }
                                                     }
                                                 }
                                             }
@@ -437,11 +441,16 @@ fun OpticalCameraScannerDialog(
                                 modifier = Modifier.fillMaxSize()
                             )
 
-                            // AR 4-Köşe Hizalama Çerçevesi
+                            // AR 4-Köşe Hizalama Çerçevesi (Tam A4 veya Yatay A5 Mini orantılı)
+                            val guideAspectHOverW = if (exam.isHalfSheetTwoUp) {
+                                OpticalSheetGeometry.HALF_FRAME_H / OpticalSheetGeometry.HALF_FRAME_W
+                            } else {
+                                OpticalSheetGeometry.FRAME_H / OpticalSheetGeometry.FRAME_W
+                            }
                             Canvas(modifier = Modifier.fillMaxSize()) {
-                                val padX = size.width * 0.08f
+                                val padX = size.width * 0.06f
                                 val frameW = size.width - padX * 2
-                                val frameH = minOf(size.height * 0.84f, frameW * (OpticalSheetGeometry.FRAME_H / OpticalSheetGeometry.FRAME_W))
+                                val frameH = minOf(size.height * 0.84f, frameW * guideAspectHOverW)
                                 val left = (size.width - frameW) * 0.5f
                                 val top = (size.height - frameH) * 0.5f
                                 val guideColor = if (isCornerLocked) Color(0xFF10B981) else Color(0xFFF59E0B)

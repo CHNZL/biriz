@@ -28,7 +28,7 @@ object AppUserGuideContent {
             "Sınıf listesi, oturma planı, yıldızlar sınıfı, sürpriz hediye ve doğum günü kutlamaları, kitaplık okuma takibi, günlük testler, turnuvalar, öğretmenlere özel Asistan (Optik Sınav) araçları, duyuru-anket ve güvenli mesajlaşma tek çatı altında sunulur."
 
     val LATEST_HIGHLIGHTS: List<String> = listOf(
-        "Öğretmenlere özel 'Asistan' menüsü ve 'Optik Sınav' modülü eklendi: Klasik bordo A4 optik cevap formlarını özelleştirilebilir sınav adı, dersler, soru/şık sayısı ve kitapçık türleriyle (boş, bilgileri yazılı veya baloncukları önceden kodlu sınıf seti olarak) PDF üretin; kamera veya galeriden QR destekli yüksek hassasiyetli OMR ile okutup bireysel/sınıf/ders/şube/soru analizleri ve PDF karneler oluşturun.",
+        "Öğretmenlere özel 'Asistan' menüsü ve 'Optik Sınav' modülü eklendi: Klasik bordo tam sayfa (A4) veya %50 kağıt tasarruflu 2 öğrencilik yarım sayfa (A5 Mini) optik formları özelleştirilebilir sınav adı, dersler, soru/şık sayısı ve kitapçık türleriyle PDF üretin; kamera/galeriden QR destekli yüksek hassasiyetli OMR ile okutup bireysel/sınıf/ders/şube/soru analizleri ve PDF karneler oluşturun.",
         "Sürpriz Hediyeler & Paylaşım Etkinliği eklendi: Öğretmenler Yılbaşı, Milli Bayram (Türk bayraklı kutular), Dini Bayram (baklava, sarma, çikolata, şeker ikramları), Karne, 23 Nisan, Okul Açılışı veya Genel Sürpriz temalarıyla 4 animasyonlu kutu hazırlayıp tarih/saat planlayabilir; öğrenciler kazandıkları kadar yıldızı arkadaşlarına iyi dilek notlarıyla paylaşabilir.",
         "Gizli Planlamalı Doğum Günü Hediyeleri & Arkadaş Hediyeleşmesi eklendi: Öğretmenler her öğrencinin doğum günü hediye tarihini ve yıldız miktarını (varsayılan 100 ⭐) önceden gizlice planlar. Günü geldiğinde sürpriz kutlama açılır; ayrıca arkadaşları doğum gününden itibaren 1 hafta boyunca kendi kazandıkları yıldızlardan en fazla 50 ⭐ (1 defaya mahsus) hediye gönderebilir.",
         "Birleşik Hediye Takip Merkezi eklendi: Öğretmenler '📊 Takip' sekmesinde aktif ve geçmiş tüm özel gün etkinliklerini, doğum günü hediye durumlarını (günü gelip açmayanlara tek tıkla hatırlatma bildirimiyle) ve 7 günlük arkadaş doğum günü gönderimlerini tek yerden izler; herhangi bir öğrenciye dokunarak kime ne gönderdiğini ve kimden ne aldığını iyi dilek notlarıyla görür.",
@@ -315,8 +315,8 @@ object AppUserGuideContent {
             summary = "Yalnızca öğretmenlere açık Asistan menüsü; klasik optik cevap kağıdı tasarımı, kamera/fotoğraf optik okuma ve kapsamlı ölçme-değerlendirme raporlarını tek yerde sunar.",
             items = listOf(
                 GuideFeatureItem(
-                    heading = "Klasik A4 Optik Form Tasarımı ve 3 Baskı Modu",
-                    description = "Sınav adı, tarih, sınıf düzeyi, 1–6 arası ders (ders adı ve soru sayısı özelleştirilebilir), 3/4/5 şık, A–D kitapçık ve yanlış götürme kuralını belirleyebilirsiniz. Formu boş (1 sayfa), öğrenci bilgileri yazılı (sınıf seti) veya hem yazılı hem baloncukları önceden kodlu sınıf seti olarak A4 PDF üretebilirsiniz."
+                    heading = "Tam Sayfa (A4) & 2 Öğrencilik Mini Yarım Sayfa (A5) Seçeneği",
+                    description = "Sınav adı, tarih, sınıf düzeyi, 1–6 arası ders, 3/4/5 şık, A–D kitapçık ve yanlış götürme kuralını özelleştirebilirsiniz. Büyük denemeler için klasik Tam Sayfa (1 öğrenci/A4), tek ders veya 40 soruya kadar mini sınavlar için ortadan makas kesimli 2 Öğrencilik Mini Yarım Sayfa (yazılı bilgi + Okul No + Kitapçık + cevap baloncukları) seçip boş veya sınıf seti PDF üretebilirsiniz."
                 ),
                 GuideFeatureItem(
                     heading = "Cevap Anahtarı (Elle, Hızlı Yapıştır veya Optik Okut)",

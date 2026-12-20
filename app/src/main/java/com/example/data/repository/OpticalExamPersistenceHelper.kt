@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.example.data.model.OpticalExamDefinition
 import com.example.data.model.OpticalPenaltyRule
+import com.example.data.model.OpticalSheetLayoutType
 import com.example.data.model.OpticalStudentScanResult
 import com.example.data.model.OpticalSubjectConfig
 import com.example.util.FirestoreQuotaGuard
@@ -333,6 +334,7 @@ object OpticalExamPersistenceHelper {
             put("choiceCount", e.choiceCount)
             put("bookletCount", e.bookletCount)
             put("penaltyRule", e.penaltyRule.name)
+            put("layoutType", e.layoutType.name)
             put("createdAt", e.createdAt)
             put("updatedAt", e.updatedAt)
 
@@ -396,6 +398,9 @@ object OpticalExamPersistenceHelper {
         }
         val penalty = runCatching { OpticalPenaltyRule.valueOf(obj.optString("penaltyRule", "NONE")) }
             .getOrDefault(OpticalPenaltyRule.NONE)
+        val layoutType = runCatching {
+            OpticalSheetLayoutType.valueOf(obj.optString("layoutType", OpticalSheetLayoutType.FULL_A4.name))
+        }.getOrDefault(OpticalSheetLayoutType.FULL_A4)
         return OpticalExamDefinition(
             id = id,
             classId = obj.optString("classId", fallbackClassId).ifBlank { fallbackClassId },
@@ -407,6 +412,7 @@ object OpticalExamPersistenceHelper {
             choiceCount = obj.optInt("choiceCount", 4).coerceIn(3, 5),
             bookletCount = obj.optInt("bookletCount", 2).coerceIn(1, 4),
             penaltyRule = penalty,
+            layoutType = layoutType,
             answerKeysByBooklet = keysMap,
             createdAt = obj.optLong("createdAt", 0L),
             updatedAt = obj.optLong("updatedAt", 0L)
@@ -424,6 +430,7 @@ object OpticalExamPersistenceHelper {
             "choiceCount" to e.choiceCount,
             "bookletCount" to e.bookletCount,
             "penaltyRule" to e.penaltyRule.name,
+            "layoutType" to e.layoutType.name,
             "subjects" to e.subjects.map {
                 mapOf("id" to it.id, "name" to it.name, "questionCount" to it.questionCount)
             },
@@ -462,6 +469,9 @@ object OpticalExamPersistenceHelper {
         val penalty = runCatching {
             OpticalPenaltyRule.valueOf(snap.getString("penaltyRule") ?: "NONE")
         }.getOrDefault(OpticalPenaltyRule.NONE)
+        val layoutType = runCatching {
+            OpticalSheetLayoutType.valueOf(snap.getString("layoutType") ?: OpticalSheetLayoutType.FULL_A4.name)
+        }.getOrDefault(OpticalSheetLayoutType.FULL_A4)
 
         return OpticalExamDefinition(
             id = id,
@@ -474,6 +484,7 @@ object OpticalExamPersistenceHelper {
             choiceCount = (snap.getLong("choiceCount")?.toInt() ?: 4).coerceIn(3, 5),
             bookletCount = (snap.getLong("bookletCount")?.toInt() ?: 2).coerceIn(1, 4),
             penaltyRule = penalty,
+            layoutType = layoutType,
             answerKeysByBooklet = keysMap,
             createdAt = snap.getLong("createdAt") ?: 0L,
             updatedAt = snap.getLong("updatedAt") ?: 0L

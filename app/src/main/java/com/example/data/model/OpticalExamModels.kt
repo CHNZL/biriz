@@ -41,6 +41,31 @@ data class OpticalSubjectConfig(
 )
 
 /**
+ * Optik form sayfa düzeni:
+ * - FULL_A4: Klasik tam A4 sayfası (1 öğrenci/sayfa, Adı Soyadı kodlamalı).
+ * - HALF_A5_TWO_UP: Dikey A4'te üst ve alt 2 öğrencilik A5 yarım sayfa (Okul No + Kitapçık + Cevap kodlamalı).
+ */
+enum class OpticalSheetLayoutType(
+    val label: String,
+    val shortBadge: String,
+    val subtitle: String,
+    val studentsPerA4: Int
+) {
+    FULL_A4(
+        label = "Tam Sayfa (1 Öğrenci / A4)",
+        shortBadge = "TAM SAYFA",
+        subtitle = "Klasik A4: Ad-Soyad + Okul No + Şube + Kitapçık + 80+ soru",
+        studentsPerA4 = 1
+    ),
+    HALF_A5_TWO_UP(
+        label = "Mini Yarım Sayfa (2 Öğrenci / A4)",
+        shortBadge = "MİNİ 2'Lİ",
+        subtitle = "Dikey A4 üst-alt 2 öğrenci (%50 tasarruf): Yazılı bilgi + Okul No + Kitapçık + 40 soruya kadar",
+        studentsPerA4 = 2
+    )
+}
+
+/**
  * İlkokul sınıf düzeyleri için tek dokunuşla hazır şablonlar.
  */
 enum class OpticalExamPreset(
@@ -48,7 +73,8 @@ enum class OpticalExamPreset(
     val gradeBadge: String,
     val choiceCount: Int,
     val bookletCount: Int,
-    val subjects: List<OpticalSubjectConfig>
+    val subjects: List<OpticalSubjectConfig>,
+    val layoutType: OpticalSheetLayoutType = OpticalSheetLayoutType.FULL_A4
 ) {
     GRADE_4_FULL(
         label = "4. Sınıf Genel Deneme (4 Ders × 20 Soru)",
@@ -96,13 +122,47 @@ enum class OpticalExamPreset(
         )
     ),
     SINGLE_SUBJECT_20(
-        label = "Tek Ders Kazanım Testi (20 Soru)",
+        label = "Tek Ders Kazanım (Tam Sayfa • 20 Soru)",
         gradeBadge = "KAZANIM",
         choiceCount = 4,
         bookletCount = 1,
         subjects = listOf(
             OpticalSubjectConfig("matematik", "MATEMATİK", 20)
-        )
+        ),
+        layoutType = OpticalSheetLayoutType.FULL_A4
+    ),
+    MINI_SINGLE_20(
+        label = "✂ Mini Tek Ders (20 Soru • 2 Öğr/A4)",
+        gradeBadge = "MİNİ TEST",
+        choiceCount = 4,
+        bookletCount = 1,
+        subjects = listOf(
+            OpticalSubjectConfig("matematik", "MATEMATİK", 20)
+        ),
+        layoutType = OpticalSheetLayoutType.HALF_A5_TWO_UP
+    ),
+    MINI_SINGLE_40(
+        label = "✂ Mini Tek Ders (40 Soru • 2 Öğr/A4)",
+        gradeBadge = "MİNİ 40",
+        choiceCount = 4,
+        bookletCount = 2,
+        subjects = listOf(
+            OpticalSubjectConfig("matematik", "MATEMATİK", 40)
+        ),
+        layoutType = OpticalSheetLayoutType.HALF_A5_TWO_UP
+    ),
+    MINI_MIXED_40(
+        label = "✂ Mini Tüm Dersler (4×10 • 2 Öğr/A4)",
+        gradeBadge = "MİNİ DENEME",
+        choiceCount = 4,
+        bookletCount = 2,
+        subjects = listOf(
+            OpticalSubjectConfig("turkce", "TÜRKÇE", 10),
+            OpticalSubjectConfig("matematik", "MATEMATİK", 10),
+            OpticalSubjectConfig("fen", "FEN BİLİMLERİ", 10),
+            OpticalSubjectConfig("sosyal", "SOSYAL BİLGİLER", 10)
+        ),
+        layoutType = OpticalSheetLayoutType.HALF_A5_TWO_UP
     )
 }
 
@@ -120,10 +180,19 @@ data class OpticalExamDefinition(
     val choiceCount: Int = 4,
     val bookletCount: Int = 2,
     val penaltyRule: OpticalPenaltyRule = OpticalPenaltyRule.NONE,
+    val layoutType: OpticalSheetLayoutType = OpticalSheetLayoutType.FULL_A4,
     val answerKeysByBooklet: Map<String, Map<String, List<String>>> = emptyMap(),
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 ) {
+    val isHalfSheetTwoUp: Boolean
+        get() = layoutType == OpticalSheetLayoutType.HALF_A5_TWO_UP
+
+    fun requiredA4PageCount(studentCount: Int, printMode: OpticalFormPrintMode): Int {
+        if (printMode == OpticalFormPrintMode.BLANK) return 1
+        val count = studentCount.coerceAtLeast(1)
+        return if (isHalfSheetTwoUp) (count + 1) / 2 else count
+    }
     val totalQuestions: Int
         get() = subjects.sumOf { it.questionCount.coerceIn(1, 60) }
 
@@ -171,7 +240,11 @@ data class OpticalExamDefinition(
             val gradeLabel = classRoom?.gradeLevel?.takeIf { it in 1..8 }?.let { "$it. SINIF" }
                 ?: preset.gradeBadge
             val defaultTitle = customTitle.trim().ifBlank {
-                "İLKOKUL $gradeLabel OPTİK CEVAP FORMU"
+                if (preset.layoutType == OpticalSheetLayoutType.HALF_A5_TWO_UP) {
+                    "$gradeLabel MİNİ OPTİK SINAV FORMU"
+                } else {
+                    "İLKOKUL $gradeLabel OPTİK CEVAP FORMU"
+                }
             }
             return OpticalExamDefinition(
                 id = "opt_${now}_${(100..999).random()}",
@@ -183,6 +256,7 @@ data class OpticalExamDefinition(
                 choiceCount = preset.choiceCount,
                 bookletCount = preset.bookletCount,
                 penaltyRule = OpticalPenaltyRule.NONE,
+                layoutType = preset.layoutType,
                 answerKeysByBooklet = emptyMap(),
                 createdAt = now,
                 updatedAt = now

@@ -10841,7 +10841,11 @@ class ExampleUnitTest {
     allTestExams.forEach { examDef ->
       val layout = com.example.util.OpticalSheetGeometry.computeLayout(examDef)
       assertEquals(4, layout.fiducials.size)
-      assertEquals(com.example.util.OpticalSheetGeometry.NAME_COLS, layout.nameBubblesByCol.size)
+      if (layout.isHalfSheet) {
+        assertTrue(layout.nameBubblesByCol.isEmpty())
+      } else {
+        assertEquals(com.example.util.OpticalSheetGeometry.NAME_COLS, layout.nameBubblesByCol.size)
+      }
       assertEquals(com.example.util.OpticalSheetGeometry.OKUL_NO_DIGITS, layout.okulNoBubblesByDigit.size)
       assertEquals(examDef.bookletCount, layout.bookletBubbles.size)
 
@@ -11051,6 +11055,118 @@ class ExampleUnitTest {
     assertTrue("Must fit within 20 cols: $extreme (${extreme.length})", extreme.length <= 20)
     assertTrue("Surname must stay intact: $extreme", extreme.endsWith("KAHRAMANOĞULLARIN"))
     assertEquals("A KAHRAMANOĞULLARIN", extreme)
+  }
+
+  @Test
+  fun testOpticalHalfSheetTwoUpGeometryAndPagination() {
+    val miniExams = listOf(
+      com.example.data.model.OpticalExamDefinition.fromPreset("c1", null, com.example.data.model.OpticalExamPreset.MINI_SINGLE_20),
+      com.example.data.model.OpticalExamDefinition.fromPreset("c1", null, com.example.data.model.OpticalExamPreset.MINI_SINGLE_40),
+      com.example.data.model.OpticalExamDefinition.fromPreset("c1", null, com.example.data.model.OpticalExamPreset.MINI_MIXED_40),
+      com.example.data.model.OpticalExamDefinition(
+        id = "mini_10",
+        classId = "c1",
+        title = "10 Soruluk Kısa Sınav",
+        subjects = listOf(com.example.data.model.OpticalSubjectConfig("fen", "FEN", 10)),
+        choiceCount = 3,
+        bookletCount = 1,
+        layoutType = com.example.data.model.OpticalSheetLayoutType.HALF_A5_TWO_UP
+      ),
+      com.example.data.model.OpticalExamDefinition(
+        id = "mini_30_5choice",
+        classId = "c1",
+        title = "30 Soruluk 5 Şıklı Mini Test",
+        subjects = listOf(com.example.data.model.OpticalSubjectConfig("tur", "TÜRKÇE", 30)),
+        choiceCount = 5,
+        bookletCount = 4,
+        layoutType = com.example.data.model.OpticalSheetLayoutType.HALF_A5_TWO_UP
+      ),
+      com.example.data.model.OpticalExamDefinition(
+        id = "mini_2x20",
+        classId = "c1",
+        title = "2 Ders × 20 Soru Mini",
+        subjects = listOf(
+          com.example.data.model.OpticalSubjectConfig("tur", "TÜRKÇE", 20),
+          com.example.data.model.OpticalSubjectConfig("mat", "MATEMATİK", 20)
+        ),
+        choiceCount = 4,
+        bookletCount = 2,
+        layoutType = com.example.data.model.OpticalSheetLayoutType.HALF_A5_TWO_UP
+      )
+    )
+
+    miniExams.forEach { ex ->
+      val layout = com.example.util.OpticalSheetGeometry.computeLayout(ex)
+      assertTrue(layout.isHalfSheet)
+      assertEquals(com.example.util.OpticalSheetGeometry.HALF_PAGE_H, layout.sheetHeight, 0.01f)
+      assertEquals(com.example.util.OpticalSheetGeometry.HALF_FRAME_W, layout.frameW, 0.01f)
+      assertEquals(com.example.util.OpticalSheetGeometry.HALF_FRAME_H, layout.frameH, 0.01f)
+      assertTrue(layout.nameBubblesByCol.isEmpty())
+      assertTrue(layout.gradeBubbles.isEmpty())
+      assertTrue(layout.sectionBubbles.isEmpty())
+      assertEquals(4, layout.okulNoBubblesByDigit.size)
+      assertEquals(ex.bookletCount, layout.bookletBubbles.size)
+
+      // All identity bubbles strictly inside [0,1] normalized half-sheet frame
+      layout.okulNoBubblesByDigit.flatten().forEach { b ->
+        assertTrue("OkulNo u out of bounds: ${b.u}", b.u in 0.01f..0.99f)
+        assertTrue("OkulNo v out of bounds: ${b.v}", b.v in 0.01f..0.99f)
+      }
+      layout.bookletBubbles.forEach { b ->
+        assertTrue("Booklet u out of bounds: ${b.u}", b.u in 0.01f..0.99f)
+        assertTrue("Booklet v out of bounds: ${b.v}", b.v in 0.01f..0.99f)
+      }
+
+      // Exact question count & normalized answer bubble coordinates
+      val bySubj = layout.allQuestionRowsBySubject()
+      var total = 0
+      ex.subjects.forEach { s ->
+        val rows = bySubj[s.id].orEmpty()
+        assertEquals(s.questionCount, rows.size)
+        assertEquals(s.questionCount, rows.map { it.questionIndex }.toSet().size)
+        rows.forEach { r ->
+          assertEquals(ex.choiceCount, r.bubbles.size)
+          r.bubbles.forEach { b ->
+            assertTrue("Answer u out of bounds: ${b.u}", b.u in 0.01f..0.99f)
+            assertTrue("Answer v out of bounds: ${b.v}", b.v in 0.01f..0.99f)
+          }
+        }
+        total += rows.size
+      }
+      assertEquals(ex.totalQuestions, total)
+    }
+
+    // Verify 2-students-per-A4 pagination & spare blank half for odd student count
+    val students = (1..5).map { i ->
+      com.example.data.model.Student(
+        id = "st_$i",
+        fullName = "Öğrenci $i",
+        studentNumber = "${100 + i}",
+        gender = "Erkek"
+      )
+    }
+    val blankPairs = com.example.util.OpticalSheetPdfGenerator.buildTwoUpPairs(
+      students, com.example.data.model.OpticalFormPrintMode.BLANK
+    )
+    assertEquals(1, blankPairs.size)
+    assertNull(blankPairs[0].first)
+    assertNull(blankPairs[0].second)
+
+    val oddPairs = com.example.util.OpticalSheetPdfGenerator.buildTwoUpPairs(
+      students, com.example.data.model.OpticalFormPrintMode.PREFILLED_BUBBLED
+    )
+    assertEquals(3, oddPairs.size)
+    assertEquals("st_1", oddPairs[0].first?.id)
+    assertEquals("st_2", oddPairs[0].second?.id)
+    assertEquals("st_3", oddPairs[1].first?.id)
+    assertEquals("st_4", oddPairs[1].second?.id)
+    assertEquals("st_5", oddPairs[2].first?.id)
+    assertNull("Odd last bottom half must be spare blank", oddPairs[2].second)
+
+    val miniExam = miniExams.first()
+    assertEquals(1, miniExam.requiredA4PageCount(30, com.example.data.model.OpticalFormPrintMode.BLANK))
+    assertEquals(15, miniExam.requiredA4PageCount(30, com.example.data.model.OpticalFormPrintMode.PREFILLED_BUBBLED))
+    assertEquals(13, miniExam.requiredA4PageCount(25, com.example.data.model.OpticalFormPrintMode.PREFILLED_TEXT_ONLY))
   }
 }
 

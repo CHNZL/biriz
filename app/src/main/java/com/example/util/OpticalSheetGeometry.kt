@@ -2,6 +2,7 @@ package com.example.util
 
 import com.example.data.model.OpticalExamAnalyticsEngine
 import com.example.data.model.OpticalExamDefinition
+import com.example.data.model.OpticalSheetLayoutType
 import com.example.data.model.OpticalSubjectConfig
 
 /**
@@ -18,10 +19,12 @@ object OpticalSheetGeometry {
 
     const val PAGE_W = 595f
     const val PAGE_H = 842f
+    const val HALF_PAGE_H = PAGE_H / 2f // 421f (Dikey A4 üst + alt A5 yarım sayfa)
 
     // 4 köşedeki konsantrik kare hizalama işaretlerinin merkezleri (A4 pt)
     const val FIDUCIAL_MARGIN_X = 24f
     const val FIDUCIAL_MARGIN_Y = 24f
+    const val HALF_FIDUCIAL_MARGIN_Y = 20f
     const val FIDUCIAL_OUTER_HALF = 7.5f
     const val FIDUCIAL_MID_HALF = 4.8f
     const val FIDUCIAL_INNER_HALF = 2.4f
@@ -32,6 +35,14 @@ object OpticalSheetGeometry {
     const val FRAME_BOTTOM = PAGE_H - FIDUCIAL_MARGIN_Y
     const val FRAME_W = FRAME_RIGHT - FRAME_LEFT // 547f
     const val FRAME_H = FRAME_BOTTOM - FRAME_TOP // 794f
+
+    // Yarım sayfa (A5) hizalama çerçevesi (her yarım kağıdın kendi bağımsız 4 köşesi!)
+    const val HALF_FRAME_LEFT = FIDUCIAL_MARGIN_X // 24f
+    const val HALF_FRAME_TOP = HALF_FIDUCIAL_MARGIN_Y // 20f
+    const val HALF_FRAME_RIGHT = PAGE_W - FIDUCIAL_MARGIN_X // 571f
+    const val HALF_FRAME_BOTTOM = HALF_PAGE_H - HALF_FIDUCIAL_MARGIN_Y // 401f
+    const val HALF_FRAME_W = HALF_FRAME_RIGHT - HALF_FRAME_LEFT // 547f
+    const val HALF_FRAME_H = HALF_FRAME_BOTTOM - HALF_FRAME_TOP // 381f
 
     // İçerik güvenli alanı (köşe işaretleriyle 10+ pt boşluk)
     const val CONTENT_LEFT = 42f
@@ -79,12 +90,16 @@ object OpticalSheetGeometry {
         val x: Float,
         val y: Float,
         val radius: Float,
-        val label: String
+        val label: String,
+        val frameLeft: Float = FRAME_LEFT,
+        val frameTop: Float = FRAME_TOP,
+        val frameW: Float = FRAME_W,
+        val frameH: Float = FRAME_H
     ) {
-        val u: Float get() = (x - FRAME_LEFT) / FRAME_W
-        val v: Float get() = (y - FRAME_TOP) / FRAME_H
-        val radiusU: Float get() = radius / FRAME_W
-        val radiusV: Float get() = radius / FRAME_H
+        val u: Float get() = (x - frameLeft) / frameW
+        val v: Float get() = (y - frameTop) / frameH
+        val radiusU: Float get() = radius / frameW
+        val radiusV: Float get() = radius / frameH
     }
 
     data class QuestionRowSpec(
@@ -110,23 +125,31 @@ object OpticalSheetGeometry {
 
     data class OpticalSheetLayout(
         val exam: OpticalExamDefinition,
+        val layoutType: OpticalSheetLayoutType = OpticalSheetLayoutType.FULL_A4,
+        val sheetWidth: Float = PAGE_W,
+        val sheetHeight: Float = PAGE_H,
+        val frameLeft: Float = FRAME_LEFT,
+        val frameTop: Float = FRAME_TOP,
+        val frameW: Float = FRAME_W,
+        val frameH: Float = FRAME_H,
         val fiducials: List<Pair<Float, Float>>, // TL, TR, BL, BR
         val qrRect: RectBox,
         val nameBoxRect: RectBox,
         val nameHeaderBottom: Float,
         val nameLetterBoxesBottom: Float,
-        val nameBubblesByCol: List<List<BubbleSpec>>, // 20 cols x 29 letters
+        val nameBubblesByCol: List<List<BubbleSpec>>, // FULL: 20 cols x 29 letters; HALF: empty
         val studentInfoRect: RectBox,
         val okulNoRect: RectBox,
         val okulNoHeaderBottom: Float,
+        val okulNoDigitBoxesBottom: Float = 0f,
         val okulNoBubblesByDigit: List<List<BubbleSpec>>, // 4 digits x 10 (0..9)
         val classSectionRect: RectBox,
         val classSectionHeaderBottom: Float,
-        val gradeBubbles: List<BubbleSpec>, // 1..4 (or 1..8)
-        val sectionBubbles: List<BubbleSpec>, // A..K
+        val gradeBubbles: List<BubbleSpec>, // FULL: 1..8; HALF: empty
+        val sectionBubbles: List<BubbleSpec>, // FULL: A..K; HALF: empty
         val genderRect: RectBox,
         val genderHeaderBottom: Float,
-        val genderBubbles: List<BubbleSpec>, // K, E
+        val genderBubbles: List<BubbleSpec>, // FULL: K, E; HALF: empty
         val bookletRect: RectBox,
         val bookletHeaderBottom: Float,
         val bookletBubbles: List<BubbleSpec>, // A..D (based on exam.bookletCount)
@@ -134,6 +157,9 @@ object OpticalSheetGeometry {
         val answerAreaRect: RectBox,
         val answerColumns: List<AnswerColumnSpec>
     ) {
+        val isHalfSheet: Boolean
+            get() = layoutType == OpticalSheetLayoutType.HALF_A5_TWO_UP
+
         fun allQuestionRowsBySubject(): Map<String, List<QuestionRowSpec>> {
             val map = linkedMapOf<String, MutableList<QuestionRowSpec>>()
             answerColumns.forEach { col ->
@@ -146,6 +172,14 @@ object OpticalSheetGeometry {
     }
 
     fun computeLayout(exam: OpticalExamDefinition): OpticalSheetLayout {
+        return if (exam.layoutType == OpticalSheetLayoutType.HALF_A5_TWO_UP) {
+            computeHalfSheetLayout(exam)
+        } else {
+            computeFullSheetLayout(exam)
+        }
+    }
+
+    private fun computeFullSheetLayout(exam: OpticalExamDefinition): OpticalSheetLayout {
         val fiducials = listOf(
             FRAME_LEFT to FRAME_TOP,
             FRAME_RIGHT to FRAME_TOP,
@@ -244,6 +278,13 @@ object OpticalSheetGeometry {
 
         return OpticalSheetLayout(
             exam = exam,
+            layoutType = OpticalSheetLayoutType.FULL_A4,
+            sheetWidth = PAGE_W,
+            sheetHeight = PAGE_H,
+            frameLeft = FRAME_LEFT,
+            frameTop = FRAME_TOP,
+            frameW = FRAME_W,
+            frameH = FRAME_H,
             fiducials = fiducials,
             qrRect = qrRect,
             nameBoxRect = nameRect,
@@ -253,6 +294,7 @@ object OpticalSheetGeometry {
             studentInfoRect = studentInfoRect,
             okulNoRect = okulNoRect,
             okulNoHeaderBottom = okulNoHeaderBottom,
+            okulNoDigitBoxesBottom = okulNoHeaderBottom,
             okulNoBubblesByDigit = okulNoBubblesByDigit,
             classSectionRect = classSectionRect,
             classSectionHeaderBottom = csHeaderBottom,
@@ -268,6 +310,238 @@ object OpticalSheetGeometry {
             answerAreaRect = answerAreaRect,
             answerColumns = answerColumns
         )
+    }
+
+    /**
+     * Dikey A4'ün üst veya alt yarısı (595 x 421 pt A5 Mini Form) için bağımsız geometri üretir.
+     * - Ad-Soyad baloncuk ızgarası yoktur; yatay yazılabilir öğrenci bilgi şeridi bulunur.
+     * - Solda Okul No (4x10) + Kitapçık (A-D) + Kodlama Yönergesi, sağda 40+ soruya kadar cevap ızgarası yer alır.
+     */
+    private fun computeHalfSheetLayout(exam: OpticalExamDefinition): OpticalSheetLayout {
+        val fL = HALF_FRAME_LEFT
+        val fT = HALF_FRAME_TOP
+        val fR = HALF_FRAME_RIGHT
+        val fB = HALF_FRAME_BOTTOM
+        val fW = HALF_FRAME_W
+        val fH = HALF_FRAME_H
+
+        val fiducials = listOf(
+            fL to fT,
+            fR to fT,
+            fL to fB,
+            fR to fB
+        )
+
+        val contentL = 40f
+        val contentR = PAGE_W - 40f // 555f
+        val qrSize = 42f
+        val qrRect = RectBox(contentR - qrSize, 18f, contentR, 18f + qrSize)
+
+        // Yazılabilir 2 satırlı Öğrenci Bilgileri şeridi
+        val studentInfoRect = RectBox(contentL, 65f, contentR, 105f)
+
+        val codingTop = 111f
+        val codingBottom = 386f
+        val leftColRight = 136f
+
+        // Sol Üst: OKUL NO (4 sütun x 10 rakam + üstte 4 rakam yazım kutusu)
+        val okulNoRect = RectBox(contentL, codingTop, leftColRight, 299f)
+        val okulNoHeaderBottom = codingTop + 15f
+        val okulNoDigitBoxesBottom = okulNoHeaderBottom + 13f
+        val okulNoGridTop = okulNoDigitBoxesBottom + 2f
+        val okulNoRowH = (okulNoRect.bottom - 3f - okulNoGridTop) / 10f
+        val okulNoColW = (okulNoRect.width - 6f) / OKUL_NO_DIGITS.toFloat()
+        val okulNoRadius = minOf(okulNoRowH * 0.39f, okulNoColW * 0.35f).coerceIn(4.4f, 5.4f)
+        val okulNoBubblesByDigit = List(OKUL_NO_DIGITS) { d ->
+            val cx = okulNoRect.left + 3f + (d + 0.5f) * okulNoColW
+            List(10) { digit ->
+                val cy = okulNoGridTop + (digit + 0.5f) * okulNoRowH
+                BubbleSpec(cx, cy, okulNoRadius, digit.toString(), fL, fT, fW, fH)
+            }
+        }
+
+        // Sol Orta: KİTAPÇIK (A..D yatay baloncuk sırası)
+        val bookletRect = RectBox(contentL, 304f, leftColRight, 352f)
+        val bookletHeaderBottom = bookletRect.top + 15f
+        val booklets = exam.bookletLetters
+        val bookletStep = (bookletRect.width - 8f) / booklets.size.coerceAtLeast(1).toFloat()
+        val bookletRadius = minOf(bookletStep * 0.34f, 6.0f).coerceIn(4.8f, 6.0f)
+        val bookletCy = (bookletHeaderBottom + bookletRect.bottom) * 0.5f
+        val bookletBubbles = booklets.mapIndexed { idx, letter ->
+            val cx = bookletRect.left + 4f + (idx + 0.5f) * bookletStep
+            BubbleSpec(cx, bookletCy, bookletRadius, letter, fL, fT, fW, fH)
+        }
+
+        // Sol Alt: DOĞRU / YANLIŞ mini yönerge kutusu
+        val instructionRect = RectBox(contentL, 357f, leftColRight, codingBottom)
+
+        // Sağ Geniş Cevap Alanı (40 soruya kadar 1-4 sütun)
+        val answerAreaRect = RectBox(144f, codingTop, contentR, codingBottom)
+        val answerColumns = buildHalfSheetAnswerColumns(exam, answerAreaRect, fL, fT, fW, fH)
+
+        val emptyRect = RectBox(0f, 0f, 0f, 0f)
+        return OpticalSheetLayout(
+            exam = exam,
+            layoutType = OpticalSheetLayoutType.HALF_A5_TWO_UP,
+            sheetWidth = PAGE_W,
+            sheetHeight = HALF_PAGE_H,
+            frameLeft = fL,
+            frameTop = fT,
+            frameW = fW,
+            frameH = fH,
+            fiducials = fiducials,
+            qrRect = qrRect,
+            nameBoxRect = emptyRect,
+            nameHeaderBottom = 0f,
+            nameLetterBoxesBottom = 0f,
+            nameBubblesByCol = emptyList(),
+            studentInfoRect = studentInfoRect,
+            okulNoRect = okulNoRect,
+            okulNoHeaderBottom = okulNoHeaderBottom,
+            okulNoDigitBoxesBottom = okulNoDigitBoxesBottom,
+            okulNoBubblesByDigit = okulNoBubblesByDigit,
+            classSectionRect = emptyRect,
+            classSectionHeaderBottom = 0f,
+            gradeBubbles = emptyList(),
+            sectionBubbles = emptyList(),
+            genderRect = emptyRect,
+            genderHeaderBottom = 0f,
+            genderBubbles = emptyList(),
+            bookletRect = bookletRect,
+            bookletHeaderBottom = bookletHeaderBottom,
+            bookletBubbles = bookletBubbles,
+            instructionRect = instructionRect,
+            answerAreaRect = answerAreaRect,
+            answerColumns = answerColumns
+        )
+    }
+
+    /**
+     * Mini Yarım Sayfa (A5) için 40 soruya kadar tek ders veya çok dersli mini sınav sütunları.
+     * - Tek ders: <=12 soru 1 sütun, 13-24 soru 2 sütun (ör. 2x10), 25-36 soru 3 sütun (ör. 3x10),
+     *   37-48 soru 4 sütun (ör. 4x10).
+     * - Çok dersli mini sınav: 2-4 ders yan yana (2 derste soru >15 ise 2'şer sütuna bölünerek 4x10).
+     */
+    private fun buildHalfSheetAnswerColumns(
+        exam: OpticalExamDefinition,
+        area: RectBox,
+        fL: Float,
+        fT: Float,
+        fW: Float,
+        fH: Float
+    ): List<AnswerColumnSpec> {
+        data class HalfChunk(
+            val subject: OpticalSubjectConfig,
+            val startIndex: Int,
+            val count: Int,
+            val title: String
+        )
+
+        val chunks = mutableListOf<HalfChunk>()
+        val safeSubjects = exam.subjects.ifEmpty {
+            listOf(OpticalSubjectConfig("genel", "GENEL TEST", 20))
+        }
+
+        if (safeSubjects.size == 1) {
+            val s = safeSubjects[0]
+            val qCount = s.questionCount.coerceIn(1, 60)
+            val targetCols = when {
+                qCount <= 12 -> 1
+                qCount <= 24 -> 2
+                qCount <= 36 -> 3
+                else -> 4
+            }
+            val perCol = (qCount + targetCols - 1) / targetCols
+            var offset = 0
+            while (offset < qCount) {
+                val cnt = minOf(perCol, qCount - offset)
+                val title = if (targetCols == 1) {
+                    s.name.uppercase()
+                } else {
+                    "${s.name.uppercase()} (${offset + 1}-${offset + cnt})"
+                }
+                chunks.add(HalfChunk(s, offset, cnt, title))
+                offset += cnt
+            }
+        } else {
+            val canSplitTwo = safeSubjects.size == 2 && safeSubjects.any { it.questionCount > 15 }
+            safeSubjects.forEach { s ->
+                val qCount = s.questionCount.coerceIn(1, 40)
+                if (canSplitTwo && qCount > 15) {
+                    val first = (qCount + 1) / 2
+                    val second = qCount - first
+                    chunks.add(HalfChunk(s, 0, first, "${s.name.uppercase()} (1-$first)"))
+                    chunks.add(HalfChunk(s, first, second, "${s.name.uppercase()} (${first + 1}-$qCount)"))
+                } else {
+                    chunks.add(HalfChunk(s, 0, qCount, s.name.uppercase()))
+                }
+            }
+        }
+
+        val colCount = chunks.size.coerceAtLeast(1)
+        val colW = area.width / colCount.toFloat()
+        val headerH = 17f
+        val maxRows = chunks.maxOf { it.count }.coerceAtLeast(10)
+        val gridH = area.height - headerH - 4f
+        val rowH = (gridH / maxRows.toFloat()).coerceAtMost(24.5f)
+        val choices = exam.choiceLetters
+
+        return chunks.mapIndexed { colIdx, chunk ->
+            val left = area.left + colIdx * colW
+            val right = left + colW
+            val rect = RectBox(left, area.top, right, area.bottom)
+            val headerBottom = area.top + headerH
+            val numAreaW = when {
+                colCount >= 5 -> 16f
+                colCount == 4 -> 19f
+                else -> 24f
+            }
+            val bubblesLeft = left + numAreaW + 3f
+            val bubblesRight = right - 5f
+            val bubbleSpanW = (bubblesRight - bubblesLeft).coerceAtLeast(36f)
+            val bubbleStep = bubbleSpanW / choices.size.toFloat()
+            val radius = minOf(rowH * 0.38f, bubbleStep * 0.37f).coerceIn(3.8f, 5.8f)
+
+            val rows = List(chunk.count) { localRow ->
+                val rTop = headerBottom + 2f + localRow * rowH
+                val rBottom = rTop + rowH
+                val cy = (rTop + rBottom) * 0.5f
+                val qIdx = chunk.startIndex + localRow
+                val bubbles = choices.mapIndexed { cIdx, letter ->
+                    val cx = bubblesLeft + (cIdx + 0.5f) * bubbleStep
+                    BubbleSpec(
+                        x = cx,
+                        y = cy,
+                        radius = radius,
+                        label = letter,
+                        frameLeft = fL,
+                        frameTop = fT,
+                        frameW = fW,
+                        frameH = fH
+                    )
+                }
+                QuestionRowSpec(
+                    subjectId = chunk.subject.id,
+                    subjectName = chunk.subject.name,
+                    questionIndex = qIdx,
+                    questionNumber = qIdx + 1,
+                    rowTop = rTop,
+                    rowBottom = rBottom,
+                    numberX = left + numAreaW * 0.54f,
+                    bubbles = bubbles
+                )
+            }
+
+            AnswerColumnSpec(
+                columnIndex = colIdx,
+                subjectId = chunk.subject.id,
+                subjectName = chunk.subject.name,
+                titleText = chunk.title,
+                rect = rect,
+                headerBottom = headerBottom,
+                rows = rows
+            )
+        }
     }
 
     /**

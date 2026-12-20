@@ -53,6 +53,7 @@ import com.example.data.model.OpticalExamAnalyticsEngine
 import com.example.data.model.OpticalExamDefinition
 import com.example.data.model.OpticalExamPreset
 import com.example.data.model.OpticalPenaltyRule
+import com.example.data.model.OpticalSheetLayoutType
 import com.example.data.model.OpticalSubjectConfig
 import java.util.Calendar
 import java.util.Locale
@@ -80,6 +81,7 @@ fun OpticalExamEditorDialog(
     var choiceCount by remember { mutableIntStateOf(initialExam?.choiceCount ?: 4) }
     var bookletCount by remember { mutableIntStateOf(initialExam?.bookletCount ?: 2) }
     var penaltyRule by remember { mutableStateOf(initialExam?.penaltyRule ?: OpticalPenaltyRule.NONE) }
+    var layoutType by remember { mutableStateOf(initialExam?.layoutType ?: OpticalSheetLayoutType.FULL_A4) }
 
     val subjects = remember {
         mutableStateListOf<OpticalSubjectConfig>().apply {
@@ -93,10 +95,15 @@ fun OpticalExamEditorDialog(
         gradeBadge = "${classRoom.gradeLevel.coerceIn(1, 8)}. SINIF"
         choiceCount = preset.choiceCount
         bookletCount = preset.bookletCount
+        layoutType = preset.layoutType
         subjects.clear()
         subjects.addAll(preset.subjects)
         if (!isEditing) {
-            title = "İLKOKUL $gradeBadge OPTİK CEVAP FORMU"
+            title = if (preset.layoutType == OpticalSheetLayoutType.HALF_A5_TWO_UP) {
+                "$gradeBadge MİNİ OPTİK SINAV FORMU"
+            } else {
+                "İLKOKUL $gradeBadge OPTİK CEVAP FORMU"
+            }
         }
     }
 
@@ -180,6 +187,70 @@ fun OpticalExamEditorDialog(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)
                                 )
                             }
+                        }
+                    }
+
+                    // Sayfa Düzeni: Tam Sayfa (1 Öğr/A4) veya Mini Yarım Sayfa (2 Öğr/A4)
+                    Text(
+                        text = "📄 Form Düzeni (Kağıt Boyutu)",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OpticalSheetLayoutType.entries.forEach { lt ->
+                            val sel = layoutType == lt
+                            Surface(
+                                onClick = { layoutType = lt },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                border = BorderStroke(
+                                    width = if (sel) 1.5.dp else 1.dp,
+                                    color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 60.dp)
+                                    .testTag("optical_layout_${lt.name.lowercase()}")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = if (lt == OpticalSheetLayoutType.HALF_A5_TWO_UP) "✂ Mini 2'li (A5)" else "📄 Tam Sayfa (A4)",
+                                        color = if (sel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 12.sp
+                                    )
+                                    Text(
+                                        text = if (lt == OpticalSheetLayoutType.HALF_A5_TWO_UP) {
+                                            "2 öğrenci / A4 • %50 tasarruf"
+                                        } else {
+                                            "1 öğrenci / A4 • Ad-Soyad kodlu"
+                                        },
+                                        color = if (sel) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.88f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontSize = 10.5.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (layoutType == OpticalSheetLayoutType.HALF_A5_TWO_UP && totalQuestions > 40) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "⚠️ Mini Yarım Sayfa düzeni en fazla 40 soru için en ferah sonucu verir (şu an $totalQuestions soru). Daha fazla soru için Tam Sayfa düzenini seçebilirsiniz.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
                         }
                     }
 
@@ -434,6 +505,7 @@ fun OpticalExamEditorDialog(
                             choiceCount = choiceCount,
                             bookletCount = bookletCount,
                             penaltyRule = penaltyRule,
+                            layoutType = layoutType,
                             updatedAt = now
                         )
                         onSave(result)

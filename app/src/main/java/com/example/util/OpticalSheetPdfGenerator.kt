@@ -6,6 +6,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
@@ -19,6 +20,7 @@ import com.example.data.model.ClassRoom
 import com.example.data.model.OpticalExamAnalyticsEngine
 import com.example.data.model.OpticalExamDefinition
 import com.example.data.model.OpticalFormPrintMode
+import com.example.data.model.OpticalSheetLayoutType
 import com.example.data.model.Student
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
@@ -56,13 +58,15 @@ object OpticalSheetPdfGenerator {
 
     /**
      * Uygulama içi canlı form önizlemesi için tam çözünürlüklü Bitmap üretir.
+     * Mini Yarım Sayfa (2 Öğrenci/A4) düzeninde üst ve alt iki öğrencili tam A4 görünümü çizilir.
      */
     fun renderPreviewBitmap(
         exam: OpticalExamDefinition,
         classRoom: ClassRoom,
         sampleStudent: Student?,
         printMode: OpticalFormPrintMode,
-        widthPx: Int = 900
+        widthPx: Int = 900,
+        secondSampleStudent: Student? = null
     ): Bitmap {
         val scale = widthPx / OpticalSheetGeometry.PAGE_W
         val heightPx = (OpticalSheetGeometry.PAGE_H * scale).toInt().coerceAtLeast(100)
@@ -70,17 +74,53 @@ object OpticalSheetPdfGenerator {
         val canvas = Canvas(bmp)
         canvas.scale(scale, scale)
         val layout = OpticalSheetGeometry.computeLayout(exam)
-        val studentForPage = if (printMode == OpticalFormPrintMode.BLANK) null else sampleStudent
-        drawOpticalPageOnCanvas(
-            canvas = canvas,
-            layout = layout,
-            classRoom = classRoom,
-            student = studentForPage,
-            printMode = printMode,
-            pageNumber = 1,
-            totalPages = 1
-        )
+        if (layout.isHalfSheet) {
+            val topSt = if (printMode == OpticalFormPrintMode.BLANK) null else sampleStudent
+            val botSt = if (printMode == OpticalFormPrintMode.BLANK) null else secondSampleStudent
+            drawTwoUpHalfSheetsPageOnCanvas(
+                canvas = canvas,
+                layout = layout,
+                classRoom = classRoom,
+                topStudent = topSt,
+                bottomStudent = botSt,
+                printMode = printMode,
+                pageNumber = 1,
+                totalPages = 1
+            )
+        } else {
+            val studentForPage = if (printMode == OpticalFormPrintMode.BLANK) null else sampleStudent
+            drawOpticalPageOnCanvas(
+                canvas = canvas,
+                layout = layout,
+                classRoom = classRoom,
+                student = studentForPage,
+                printMode = printMode,
+                pageNumber = 1,
+                totalPages = 1
+            )
+        }
         return bmp
+    }
+
+    /**
+     * Sınıf listesinden 2'şerli A4 sayfa çiftleri oluşturur (tek sayıda son alt yarı boş yedek olur).
+     */
+    fun buildTwoUpPairs(
+        students: List<Student>,
+        printMode: OpticalFormPrintMode
+    ): List<Pair<Student?, Student?>> {
+        if (printMode == OpticalFormPrintMode.BLANK || students.isEmpty()) {
+            return listOf(null to null)
+        }
+        val pairs = mutableListOf<Pair<Student?, Student?>>()
+        var i = 0
+        while (i < students.size) {
+            val first = students[i]
+            val second = students.getOrNull(i + 1)
+            pairs.add(first to second)
+            i += 2
+        }
+        return pairs
     }
 
     /**
@@ -95,32 +135,58 @@ object OpticalSheetPdfGenerator {
         forShareOnly: Boolean = false
     ): PdfExportResult {
         val layout = OpticalSheetGeometry.computeLayout(exam)
-        val targetList: List<Student?> = when (printMode) {
-            OpticalFormPrintMode.BLANK -> listOf(null)
-            OpticalFormPrintMode.PREFILLED_BUBBLED,
-            OpticalFormPrintMode.PREFILLED_TEXT_ONLY -> {
-                if (students.isEmpty()) listOf(null) else students
-            }
-        }
         val pdf = PdfDocument()
         try {
-            targetList.forEachIndexed { idx, st ->
-                val pageInfo = PdfDocument.PageInfo.Builder(
-                    OpticalSheetGeometry.PAGE_W.toInt(),
-                    OpticalSheetGeometry.PAGE_H.toInt(),
-                    idx + 1
-                ).create()
-                val page = pdf.startPage(pageInfo)
-                drawOpticalPageOnCanvas(
-                    canvas = page.canvas,
-                    layout = layout,
-                    classRoom = classRoom,
-                    student = st,
-                    printMode = printMode,
-                    pageNumber = idx + 1,
-                    totalPages = targetList.size
-                )
-                pdf.finishPage(page)
+            val totalPages: Int
+            if (layout.isHalfSheet) {
+                val pairs = buildTwoUpPairs(students, printMode)
+                totalPages = pairs.size
+                pairs.forEachIndexed { idx, (topSt, botSt) ->
+                    val pageInfo = PdfDocument.PageInfo.Builder(
+                        OpticalSheetGeometry.PAGE_W.toInt(),
+                        OpticalSheetGeometry.PAGE_H.toInt(),
+                        idx + 1
+                    ).create()
+                    val page = pdf.startPage(pageInfo)
+                    drawTwoUpHalfSheetsPageOnCanvas(
+                        canvas = page.canvas,
+                        layout = layout,
+                        classRoom = classRoom,
+                        topStudent = topSt,
+                        bottomStudent = botSt,
+                        printMode = printMode,
+                        pageNumber = idx + 1,
+                        totalPages = totalPages
+                    )
+                    pdf.finishPage(page)
+                }
+            } else {
+                val targetList: List<Student?> = when (printMode) {
+                    OpticalFormPrintMode.BLANK -> listOf(null)
+                    OpticalFormPrintMode.PREFILLED_BUBBLED,
+                    OpticalFormPrintMode.PREFILLED_TEXT_ONLY -> {
+                        if (students.isEmpty()) listOf(null) else students
+                    }
+                }
+                totalPages = targetList.size
+                targetList.forEachIndexed { idx, st ->
+                    val pageInfo = PdfDocument.PageInfo.Builder(
+                        OpticalSheetGeometry.PAGE_W.toInt(),
+                        OpticalSheetGeometry.PAGE_H.toInt(),
+                        idx + 1
+                    ).create()
+                    val page = pdf.startPage(pageInfo)
+                    drawOpticalPageOnCanvas(
+                        canvas = page.canvas,
+                        layout = layout,
+                        classRoom = classRoom,
+                        student = st,
+                        printMode = printMode,
+                        pageNumber = idx + 1,
+                        totalPages = totalPages
+                    )
+                    pdf.finishPage(page)
+                }
             }
 
             val safeTitle = exam.title
@@ -134,8 +200,9 @@ object OpticalSheetPdfGenerator {
                 OpticalFormPrintMode.PREFILLED_BUBBLED -> "Kodlu_Sinif"
                 OpticalFormPrintMode.PREFILLED_TEXT_ONLY -> "Yazili_Sinif"
             }
-            val fileName = "BIRIZ_${safeTitle}_${modeTag}.pdf"
-            return saveOrCachePdf(context, pdf, fileName, targetList.size, forShareOnly)
+            val layoutTag = if (exam.layoutType == OpticalSheetLayoutType.HALF_A5_TWO_UP) "_Mini2li" else ""
+            val fileName = "BIRIZ_${safeTitle}_${modeTag}${layoutTag}.pdf"
+            return saveOrCachePdf(context, pdf, fileName, totalPages, forShareOnly)
         } finally {
             pdf.close()
         }
@@ -651,6 +718,421 @@ object OpticalSheetPdfGenerator {
             814f,
             footerRightPaint
         )
+    }
+
+    /**
+     * Dikey A4 (595 x 842 pt) sayfasına üst ve alt olmak üzere 2 adet bağımsız A5 Mini Optik Form
+     * ve tam ortaya makas kesim çizgisi çizer.
+     */
+    fun drawTwoUpHalfSheetsPageOnCanvas(
+        canvas: Canvas,
+        layout: OpticalSheetGeometry.OpticalSheetLayout,
+        classRoom: ClassRoom,
+        topStudent: Student?,
+        bottomStudent: Student?,
+        printMode: OpticalFormPrintMode,
+        pageNumber: Int,
+        totalPages: Int
+    ) {
+        canvas.drawColor(Color.WHITE)
+
+        // Üst A5 Yarım Sayfa (y = 0..421)
+        canvas.save()
+        drawHalfSheetOnCanvas(
+            canvas = canvas,
+            layout = layout,
+            classRoom = classRoom,
+            student = topStudent,
+            printMode = printMode,
+            slotLabel = "Sayfa $pageNumber/$totalPages • 1/2",
+            isSpareBlank = topStudent == null && printMode != OpticalFormPrintMode.BLANK
+        )
+        canvas.restore()
+
+        // Ortadaki Kesikli Makas Kesim Çizgisi (y = 421 pt)
+        val cutY = OpticalSheetGeometry.HALF_PAGE_H
+        val cutPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = INK_MUTED
+            style = Paint.Style.STROKE
+            strokeWidth = 0.85f
+            pathEffect = DashPathEffect(floatArrayOf(5f, 4f), 0f)
+        }
+        canvas.drawLine(14f, cutY, OpticalSheetGeometry.PAGE_W - 14f, cutY, cutPaint)
+
+        val cutLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = INK_CRIMSON_DARK
+            textSize = 6.2f
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        val cutText = "✂  BURADAN KESİNİZ  ✂"
+        val cutTextW = cutLabelPaint.measureText(cutText) + 14f
+        val cutPill = RectF(
+            OpticalSheetGeometry.PAGE_W * 0.5f - cutTextW * 0.5f,
+            cutY - 5.5f,
+            OpticalSheetGeometry.PAGE_W * 0.5f + cutTextW * 0.5f,
+            cutY + 5.5f
+        )
+        canvas.drawRect(cutPill, Paint().apply { color = Color.WHITE })
+        canvas.drawText(cutText, OpticalSheetGeometry.PAGE_W * 0.5f, cutY + 2.2f, cutLabelPaint)
+
+        // Alt A5 Yarım Sayfa (y = 421..842)
+        canvas.save()
+        canvas.translate(0f, OpticalSheetGeometry.HALF_PAGE_H)
+        drawHalfSheetOnCanvas(
+            canvas = canvas,
+            layout = layout,
+            classRoom = classRoom,
+            student = bottomStudent,
+            printMode = printMode,
+            slotLabel = if (bottomStudent == null && printMode != OpticalFormPrintMode.BLANK) {
+                "Yedek Boş Form • $pageNumber/$totalPages"
+            } else {
+                "Sayfa $pageNumber/$totalPages • 2/2"
+            },
+            isSpareBlank = bottomStudent == null && printMode != OpticalFormPrintMode.BLANK
+        )
+        canvas.restore()
+    }
+
+    /**
+     * Tek bir A5 Mini Optik Formu (595 x 421 pt yerel koordinatlar) Canvas üzerine çizer.
+     * - Bağımsız 4 köşe hizalama karesi + QR kod
+     * - Yazılabilir 2 satırlı Öğrenci Bilgileri şeridi (uzun isimler otomatik sığdırılır)
+     * - Sol tarafta Okul No (4x10) + Kitapçık (A-D) + Kodlama Yönergesi
+     * - Sağ tarafta 40 soruya kadar 1-4 sütun klasik cevap baloncukları
+     */
+    private fun drawHalfSheetOnCanvas(
+        canvas: Canvas,
+        layout: OpticalSheetGeometry.OpticalSheetLayout,
+        classRoom: ClassRoom,
+        student: Student?,
+        printMode: OpticalFormPrintMode,
+        slotLabel: String,
+        isSpareBlank: Boolean
+    ) {
+        val exam = layout.exam
+        val effectiveMode = if (isSpareBlank) OpticalFormPrintMode.BLANK else printMode
+        val prefillBubbles = student != null && effectiveMode == OpticalFormPrintMode.PREFILLED_BUBBLED
+        val prefillText = student != null && effectiveMode != OpticalFormPrintMode.BLANK
+
+        val crimsonFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = INK_CRIMSON
+            style = Paint.Style.FILL
+        }
+        val crimsonStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = INK_CRIMSON
+            style = Paint.Style.STROKE
+            strokeWidth = 0.85f
+        }
+        val softStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = INK_BORDER_SOFT
+            style = Paint.Style.STROKE
+            strokeWidth = 0.55f
+        }
+        val blushFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = BG_BLUSH_ROW
+            style = Paint.Style.FILL
+        }
+        val blackFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = INK_BLACK
+            style = Paint.Style.FILL
+        }
+        val whiteFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.FILL
+        }
+        val prefillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = INK_PENCIL_PREFILL
+            style = Paint.Style.FILL
+        }
+        val bubbleTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = INK_CRIMSON
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+
+        // 1. 4 KÖŞE KONSANTRİK HİZALAMA İŞARETLERİ (her yarım sayfanın kendi çerçevesi)
+        layout.fiducials.forEach { (fx, fy) ->
+            val o = OpticalSheetGeometry.FIDUCIAL_OUTER_HALF
+            val m = OpticalSheetGeometry.FIDUCIAL_MID_HALF
+            val inn = OpticalSheetGeometry.FIDUCIAL_INNER_HALF
+            canvas.drawRect(fx - o, fy - o, fx + o, fy + o, blackFill)
+            canvas.drawRect(fx - m, fy - m, fx + m, fy + m, whiteFill)
+            canvas.drawRect(fx - inn, fy - inn, fx + inn, fy + inn, blackFill)
+        }
+
+        // 2. KOMPAKT BAŞLIK + MİNİ ROZET + QR KOD
+        val contentL = 40f
+        val contentR = OpticalSheetGeometry.PAGE_W - 40f
+        val badgeRect = RectF(442f, 20f, 507f, 58f)
+        val titleMaxW = badgeRect.left - contentL - 8f
+
+        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = INK_CRIMSON_DARK
+            textSize = 12.2f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = INK_CRIMSON
+            textSize = 6.9f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        val metaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = INK_MUTED
+            textSize = 6.3f
+        }
+        canvas.drawText(
+            ellipsizeText(exam.title.uppercase(Locale("tr", "TR")), titlePaint, titleMaxW),
+            contentL,
+            32f,
+            titlePaint
+        )
+        canvas.drawText(
+            ellipsizeText(exam.effectiveSubjectsSubtitle, subPaint, titleMaxW),
+            contentL,
+            43.5f,
+            subPaint
+        )
+        val metaText = buildString {
+            if (classRoom.schoolName.isNotBlank()) append(classRoom.schoolName.uppercase(Locale("tr", "TR")))
+            if (exam.examDateYmd.isNotBlank()) {
+                if (isNotEmpty()) append("  •  ")
+                append(OpticalExamAnalyticsEngine.formatYmdTr(exam.examDateYmd))
+            }
+            if (isEmpty()) append("BİRİZ Mini Optik Sınav")
+        }
+        canvas.drawText(ellipsizeText(metaText, metaPaint, titleMaxW), contentL, 54f, metaPaint)
+        canvas.drawLine(contentL, 59.5f, badgeRect.left - 6f, 59.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = INK_CRIMSON
+            strokeWidth = 1.4f
+        })
+
+        // Rozet kutusu
+        canvas.drawRoundRect(badgeRect, 4f, 4f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = BG_HEADER_TINT })
+        canvas.drawRoundRect(badgeRect, 4f, 4f, crimsonStroke)
+        val badgeTopPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = INK_CRIMSON_DARK
+            textSize = 8.4f
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        val badgeBotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = INK_CRIMSON
+            textSize = 6.6f
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        canvas.drawText(ellipsizeText(exam.gradeBadge.take(12), badgeTopPaint, badgeRect.width() - 4f), badgeRect.centerX(), badgeRect.top + 16f, badgeTopPaint)
+        canvas.drawText("MİNİ OPTİK", badgeRect.centerX(), badgeRect.top + 29f, badgeBotPaint)
+
+        val qrPayload = OpticalSheetGeometry.encodeFormQrPayload(
+            examId = exam.id,
+            studentId = if (prefillText) student?.id.orEmpty() else "",
+            studentNumber = if (prefillText) student?.studentNumber.orEmpty() else ""
+        )
+        drawQrCode(canvas, qrPayload, layout.qrRect)
+
+        // 3. YATAY YAZILABİLİR ÖĞRENCİ BİLGİLERİ ŞERİDİ (2 satır × 3 hücre)
+        val infoR = layout.studentInfoRect
+        canvas.drawRect(infoR.left, infoR.top, infoR.right, infoR.bottom, crimsonStroke)
+        val midY = infoR.centerY
+        canvas.drawLine(infoR.left, midY, infoR.right, midY, softStroke)
+
+        val c1Right = infoR.left + 170f
+        val c2Right = infoR.left + 405f
+        canvas.drawLine(c1Right, infoR.top, c1Right, infoR.bottom, softStroke)
+        canvas.drawLine(c2Right, infoR.top, c2Right, infoR.bottom, softStroke)
+
+        val infoLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = INK_CRIMSON_DARK
+            textSize = 6.0f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        val infoValBasePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = INK_BLACK
+            textSize = 7.4f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+
+        fun drawInfoCell(x1: Float, y1: Float, x2: Float, y2: Float, label: String, value: String) {
+            val lblW = infoLabelPaint.measureText(label)
+            val baseY = (y1 + y2) * 0.5f + 2.3f
+            canvas.drawText(label, x1 + 4f, baseY, infoLabelPaint)
+            if (value.isNotBlank()) {
+                val valStart = x1 + lblW + 7f
+                val maxW = (x2 - valStart - 4f).coerceAtLeast(12f)
+                val rowPaint = Paint(infoValBasePaint)
+                while (rowPaint.measureText(value) > maxW && rowPaint.textSize > 5.0f) {
+                    rowPaint.textSize -= 0.35f
+                }
+                val fittedBaseY = (y1 + y2) * 0.5f + rowPaint.textSize * 0.34f
+                canvas.drawText(ellipsizeText(value, rowPaint, maxW), valStart, fittedBaseY, rowPaint)
+            }
+        }
+
+        val gradeSecText = if (classRoom.section.isNotBlank()) "${classRoom.gradeLevel} / ${classRoom.section}" else "${classRoom.gradeLevel} /"
+        drawInfoCell(infoR.left, infoR.top, c1Right, midY, "OKUL ADI:", if (prefillText) classRoom.schoolName else "")
+        drawInfoCell(c1Right, infoR.top, c2Right, midY, "ADI SOYADI:", if (prefillText) student?.fullName.orEmpty() else "")
+        drawInfoCell(c2Right, infoR.top, infoR.right, midY, "SINIF/ŞUBE:", gradeSecText)
+
+        drawInfoCell(infoR.left, midY, c1Right, infoR.bottom, "OKUL NO:", if (prefillText) student?.studentNumber.orEmpty() else "")
+        drawInfoCell(c1Right, midY, c2Right, infoR.bottom, "TARİH:", OpticalExamAnalyticsEngine.formatYmdTr(exam.examDateYmd))
+        drawInfoCell(c2Right, midY, infoR.right, infoR.bottom, "İMZA:", "")
+
+        // 4. SOL SÜTUN: OKUL NO (4 HANE YAZIM KUTUSU + 4×10 BALONCUK)
+        drawBoxWithCrimsonHeader(
+            canvas = canvas,
+            rect = layout.okulNoRect,
+            headerBottom = layout.okulNoHeaderBottom,
+            title = "OKUL NO",
+            crimsonFill = crimsonFill,
+            crimsonStroke = crimsonStroke
+        )
+        val digitsPadded = if (prefillText) {
+            val digitsOnly = student?.studentNumber.orEmpty().filter { it.isDigit() }
+            if (digitsOnly.isNotEmpty()) {
+                digitsOnly.takeLast(OpticalSheetGeometry.OKUL_NO_DIGITS)
+                    .padStart(OpticalSheetGeometry.OKUL_NO_DIGITS, '0')
+            } else ""
+        } else ""
+
+        // 4 üst rakam yazım kutusu
+        val digitColW = (layout.okulNoRect.width - 6f) / OpticalSheetGeometry.OKUL_NO_DIGITS.toFloat()
+        val digitTopPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = INK_BLACK
+            textSize = 8.0f
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        for (d in 0 until OpticalSheetGeometry.OKUL_NO_DIGITS) {
+            val x1 = layout.okulNoRect.left + 3f + d * digitColW
+            val x2 = x1 + digitColW
+            canvas.drawRect(x1, layout.okulNoHeaderBottom, x2, layout.okulNoDigitBoxesBottom, softStroke)
+            val ch = digitsPadded.getOrNull(d)
+            if (ch != null) {
+                val baseY = (layout.okulNoHeaderBottom + layout.okulNoDigitBoxesBottom) * 0.5f + 2.8f
+                canvas.drawText(ch.toString(), (x1 + x2) * 0.5f, baseY, digitTopPaint)
+            }
+        }
+
+        layout.okulNoBubblesByDigit.forEachIndexed { dIdx, col ->
+            val expectedDigit = if (prefillBubbles) digitsPadded.getOrNull(dIdx)?.toString() else null
+            col.forEach { b ->
+                val isFilled = prefillBubbles && expectedDigit != null && b.label == expectedDigit
+                drawBubble(canvas, b, isFilled, crimsonStroke, prefillPaint, bubbleTextPaint)
+            }
+        }
+
+        // 5. SOL ORTA: KİTAPÇIK (A-D YATAY)
+        drawBoxWithCrimsonHeader(
+            canvas = canvas,
+            rect = layout.bookletRect,
+            headerBottom = layout.bookletHeaderBottom,
+            title = "KİTAPÇIK",
+            crimsonFill = crimsonFill,
+            crimsonStroke = crimsonStroke
+        )
+        val autoFillSingleBooklet = prefillBubbles && exam.bookletLetters.size == 1
+        layout.bookletBubbles.forEach { b ->
+            val isFilled = autoFillSingleBooklet && b.label == exam.bookletLetters.first()
+            drawBubble(canvas, b, isFilled, crimsonStroke, prefillPaint, bubbleTextPaint)
+        }
+
+        // 6. SOL ALT: DOĞRU / YANLIŞ MİNİ KODLAMA YÖNERGESİ
+        val instR = layout.instructionRect
+        canvas.drawRect(instR.left, instR.top, instR.right, instR.bottom, crimsonStroke)
+        val miniLblPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = INK_CRIMSON_DARK
+            textSize = 5.9f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        val row1Y = instR.top + 10.5f
+        val row2Y = instR.top + 22.5f
+        canvas.drawText("DOĞRU:", instR.left + 5f, row1Y, miniLblPaint)
+        canvas.drawCircle(instR.left + 38f, row1Y - 2f, 3.8f, prefillPaint)
+
+        canvas.drawText("YANLIŞ:", instR.left + 5f, row2Y, miniLblPaint)
+        val markStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = INK_PENCIL_PREFILL
+            style = Paint.Style.STROKE
+            strokeWidth = 0.9f
+        }
+        val wx1 = instR.left + 38f
+        canvas.drawCircle(wx1, row2Y - 2f, 3.6f, crimsonStroke)
+        canvas.drawLine(wx1 - 2.1f, row2Y - 4.1f, wx1 + 2.1f, row2Y + 0.1f, markStroke)
+        canvas.drawLine(wx1 + 2.1f, row2Y - 4.1f, wx1 - 2.1f, row2Y + 0.1f, markStroke)
+
+        val wx2 = instR.left + 50f
+        canvas.drawCircle(wx2, row2Y - 2f, 3.6f, crimsonStroke)
+        canvas.drawLine(wx2 - 2f, row2Y - 1.8f, wx2 - 0.3f, row2Y - 0.1f, markStroke)
+        canvas.drawLine(wx2 - 0.3f, row2Y - 0.1f, wx2 + 2.2f, row2Y - 3.9f, markStroke)
+
+        val wx3 = instR.left + 62f
+        canvas.drawCircle(wx3, row2Y - 2f, 3.6f, crimsonStroke)
+        canvas.drawLine(wx3 - 2f, row2Y + 0.1f, wx3 + 2f, row2Y - 4.1f, markStroke)
+
+        // 7. SAĞ GENİŞ CEVAP SÜTUNLARI (1-4 sütun, 40 soruya kadar)
+        val firstAnsCol = layout.answerColumns.firstOrNull()
+        firstAnsCol?.rows?.forEach { r ->
+            val cy = (r.rowTop + r.rowBottom) * 0.5f
+            canvas.drawRect(138.2f, cy - 1.3f, 142.2f, cy + 1.3f, blackFill)
+        }
+
+        val qNumPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = INK_CRIMSON_DARK
+            textSize = if (layout.answerColumns.size >= 4) 7.4f else 8.2f
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+
+        layout.answerColumns.forEach { col ->
+            drawBoxWithCrimsonHeader(
+                canvas = canvas,
+                rect = col.rect,
+                headerBottom = col.headerBottom,
+                title = col.titleText,
+                crimsonFill = crimsonFill,
+                crimsonStroke = crimsonStroke
+            )
+            col.rows.forEachIndexed { rIdx, row ->
+                if ((rIdx / 5) % 2 == 1) {
+                    canvas.drawRect(
+                        col.rect.left + 0.6f,
+                        row.rowTop,
+                        col.rect.right - 0.6f,
+                        row.rowBottom,
+                        blushFill
+                    )
+                }
+                if (rIdx > 0 && rIdx % 5 == 0) {
+                    canvas.drawLine(col.rect.left, row.rowTop, col.rect.right, row.rowTop, softStroke)
+                }
+                val cy = (row.rowTop + row.rowBottom) * 0.5f
+                canvas.drawText(row.questionNumber.toString(), row.numberX, cy + 2.7f, qNumPaint)
+                row.bubbles.forEach { b ->
+                    drawBubble(canvas, b, false, crimsonStroke, prefillPaint, bubbleTextPaint)
+                }
+            }
+        }
+
+        // 8. ALT BİLGİ (köşe işaretlerinden güvenli içeride)
+        val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = INK_MUTED
+            textSize = 6.2f
+        }
+        val footerRightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = INK_MUTED
+            textSize = 6.2f
+            textAlign = Paint.Align.RIGHT
+        }
+        canvas.drawText(
+            "Mini Optik Cevap Formu (Yarım Sayfa) • Kurşun kalemle dairenin içini taşmadan doldurunuz.",
+            contentL,
+            399f,
+            footerPaint
+        )
+        canvas.drawText(slotLabel, contentR, 399f, footerRightPaint)
     }
 
     private fun drawBoxWithCrimsonHeader(

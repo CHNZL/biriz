@@ -179,7 +179,13 @@ fun TeacherOpticalExamSubScreen(
     }
 
     // Canlı Optik Form Önizleme Bitmap'i (aktif sınav veya çıktı modu değişince arka planda güncellenir)
-    LaunchedEffect(activeExam?.id, activeExam?.updatedAt, printMode, sortedStudents.firstOrNull()?.id) {
+    LaunchedEffect(
+        activeExam?.id,
+        activeExam?.updatedAt,
+        printMode,
+        sortedStudents.firstOrNull()?.id,
+        sortedStudents.getOrNull(1)?.id
+    ) {
         val ex = activeExam ?: return@LaunchedEffect
         previewBitmap = withContext(Dispatchers.Default) {
             runCatching {
@@ -188,7 +194,8 @@ fun TeacherOpticalExamSubScreen(
                     classRoom = classRoom,
                     sampleStudent = sortedStudents.firstOrNull(),
                     printMode = printMode,
-                    widthPx = 760
+                    widthPx = 760,
+                    secondSampleStudent = sortedStudents.getOrNull(1)
                 )
             }.getOrNull()
         }
@@ -384,7 +391,7 @@ fun TeacherOpticalExamSubScreen(
                                             fontWeight = FontWeight.Bold
                                         )
                                         Text(
-                                            text = "${activeExam.totalQuestions} soru • ${activeExam.choiceCount} şık • ${activeExam.bookletCount} kitapçık • ${activeExam.penaltyRule.label}",
+                                            text = "${activeExam.layoutType.shortBadge} • ${activeExam.totalQuestions} soru • ${activeExam.choiceCount} şık • ${activeExam.bookletCount} kitapçık • ${activeExam.penaltyRule.label}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -407,6 +414,17 @@ fun TeacherOpticalExamSubScreen(
 
                     // Çıktı Modu Seçimi (Boş / Bilgiler Yazılı+Kodlu / Bilgiler Yazılı)
                     item(key = "print_mode_card") {
+                        val a4Count = activeExam.requiredA4PageCount(sortedStudents.size, printMode)
+                        val pageInfoBadge = when {
+                            printMode == OpticalFormPrintMode.BLANK && activeExam.isHalfSheetTwoUp ->
+                                "1 A4 sayfa (2 özdeş boş yarım form • ortadan kesimli)"
+                            printMode == OpticalFormPrintMode.BLANK ->
+                                "1 A4 sayfa (boş tam form)"
+                            activeExam.isHalfSheetTwoUp ->
+                                "$a4Count A4 sayfa (${sortedStudents.size.coerceAtLeast(1)} öğrenci • sayfada 2 öğrenci)"
+                            else ->
+                                "$a4Count A4 sayfa (${sortedStudents.size.coerceAtLeast(1)} öğrenci)"
+                        }
                         Surface(
                             color = surfaceColor,
                             shape = RoundedCornerShape(18.dp),
@@ -417,7 +435,25 @@ fun TeacherOpticalExamSubScreen(
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text("🖨️ Optik Form PDF Çıktı Modu", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                                Text(
+                                    text = "📄 $pageInfoBadge",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = crimson,
+                                    fontWeight = FontWeight.Bold
+                                )
                                 OpticalFormPrintMode.entries.forEach { mode ->
+                                    val subtitleText = if (activeExam.isHalfSheetTwoUp) {
+                                        when (mode) {
+                                            OpticalFormPrintMode.BLANK ->
+                                                "Tek A4'te 2 özdeş boş mini form; ortadan kesip dağıtın"
+                                            OpticalFormPrintMode.PREFILLED_BUBBLED ->
+                                                "Sayfada 2 öğrenci: Yazılı bilgi + QR + Okul No baloncukları önceden kodlu"
+                                            OpticalFormPrintMode.PREFILLED_TEXT_ONLY ->
+                                                "Sayfada 2 öğrenci: Ad-Soyad/Okul No yazılı + QR; Okul No kodlamasını öğrenci yapar"
+                                        }
+                                    } else {
+                                        mode.subtitle
+                                    }
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -430,7 +466,7 @@ fun TeacherOpticalExamSubScreen(
                                         RadioButton(selected = printMode == mode, onClick = { printMode = mode })
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(mode.label, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                            Text(mode.subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Text(subtitleText, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                     }
                                 }
@@ -454,7 +490,7 @@ fun TeacherOpticalExamSubScreen(
                                         } else {
                                             Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                                             Spacer(modifier = Modifier.width(6.dp))
-                                            Text("PDF İndir", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+                                            Text("PDF İndir ($a4Count A4)", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
                                         }
                                     }
                                     OutlinedButton(

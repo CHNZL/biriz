@@ -163,7 +163,7 @@ object OpticalOmrScannerEngine {
         manualCorners: DetectedCorners? = null,
         generatePreview: Boolean = true
     ): ScanAnalysisResult {
-        if (bitmap.width < 120 || bitmap.height < 160) {
+        if (bitmap.width < 120 || bitmap.height < 120) {
             return ScanAnalysisResult(false, "Görüntü çözünürlüğü çok düşük. Lütfen daha net çekin.", null)
         }
 
@@ -191,7 +191,7 @@ object OpticalOmrScannerEngine {
         val layout = OpticalSheetGeometry.computeLayout(exam)
 
         // 1. QR Kod okumayı dene (sınav & öğrenci otomatik eşleştirme)
-        val qrDecoded = tryDecodeFormQr(pixels, w, h, homography, layout.qrRect)
+        val qrDecoded = tryDecodeFormQr(pixels, w, h, homography, layout)
 
         // 2. Okul Numarası (4 sütun x 10 rakam)
         val schoolDigits = StringBuilder()
@@ -205,9 +205,13 @@ object OpticalOmrScannerEngine {
             if (schoolDigits.isNotEmpty()) "0" else ""
         }
 
-        // 3. Sınıf & Şube
-        val (gradeChoice, _) = classifyBubbleGroup(pixels, w, h, homography, layout.gradeBubbles)
-        val (sectionChoice, _) = classifyBubbleGroup(pixels, w, h, homography, layout.sectionBubbles)
+        // 3. Sınıf & Şube (Mini yarım formda yazılıdır, tam sayfada baloncuk okunur)
+        val gradeChoice = if (layout.gradeBubbles.isNotEmpty()) {
+            classifyBubbleGroup(pixels, w, h, homography, layout.gradeBubbles).first
+        } else ""
+        val sectionChoice = if (layout.sectionBubbles.isNotEmpty()) {
+            classifyBubbleGroup(pixels, w, h, homography, layout.sectionBubbles).first
+        } else ""
 
         // 4. Kitapçık Türü
         val decodedBooklet = if (exam.bookletLetters.size == 1) {
@@ -687,15 +691,16 @@ object OpticalOmrScannerEngine {
         srcW: Int,
         srcH: Int,
         homography: ProjectiveHomography,
-        qrRect: OpticalSheetGeometry.RectBox
+        layout: OpticalSheetGeometry.OpticalSheetLayout
     ): OpticalSheetGeometry.DecodedFormQr? {
         return try {
+            val qrRect = layout.qrRect
             val outSize = 180
             val pad = 6f
-            val u1 = ((qrRect.left - pad) - OpticalSheetGeometry.FRAME_LEFT) / OpticalSheetGeometry.FRAME_W
-            val v1 = ((qrRect.top - pad) - OpticalSheetGeometry.FRAME_TOP) / OpticalSheetGeometry.FRAME_H
-            val u2 = ((qrRect.right + pad) - OpticalSheetGeometry.FRAME_LEFT) / OpticalSheetGeometry.FRAME_W
-            val v2 = ((qrRect.bottom + pad) - OpticalSheetGeometry.FRAME_TOP) / OpticalSheetGeometry.FRAME_H
+            val u1 = ((qrRect.left - pad) - layout.frameLeft) / layout.frameW
+            val v1 = ((qrRect.top - pad) - layout.frameTop) / layout.frameH
+            val u2 = ((qrRect.right + pad) - layout.frameLeft) / layout.frameW
+            val v2 = ((qrRect.bottom + pad) - layout.frameTop) / layout.frameH
 
             val qrPixels = IntArray(outSize * outSize)
             for (y in 0 until outSize) {
@@ -740,8 +745,8 @@ object OpticalOmrScannerEngine {
         answersBySubject: Map<String, List<String>>,
         flaggedQuestions: Map<String, Set<Int>>
     ): Bitmap {
-        val outW = 620
-        val outH = (outW * (OpticalSheetGeometry.FRAME_H / OpticalSheetGeometry.FRAME_W)).roundToInt()
+        val outW = if (layout.isHalfSheet) 760 else 620
+        val outH = (outW * (layout.frameH / layout.frameW)).roundToInt()
         val warpedPixels = IntArray(outW * outH)
         for (y in 0 until outH) {
             val v = y.toFloat() / (outH - 1)
