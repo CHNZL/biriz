@@ -221,6 +221,16 @@ service cloud.firestore {
         allow read, create, update: if isSignedIn();
         allow delete: if isClassroomTeacher(classId);
       }
+
+      // Asistan -> Optik Sınav Tanımları ve Okunan Öğrenci Sonuçları (Yalnızca Sınıf Öğretmeni)
+      match /optical_exams/{examId} {
+        allow read: if isSignedIn();
+        allow write: if isClassroomTeacher(classId);
+      }
+      match /optical_results/{resultId} {
+        allow read: if isSignedIn();
+        allow write: if isClassroomTeacher(classId);
+      }
     }
 
     // =========================================================================

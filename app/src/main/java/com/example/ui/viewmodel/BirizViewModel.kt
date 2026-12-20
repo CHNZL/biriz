@@ -141,12 +141,13 @@ enum class DashboardSubPage(val title: String, val category: String) {
     TURNUVA_DEVAM_EDENLER("Devam Edenler", "TURNUVA YÖNETİMİ"),
     TURNUVA_TAMAMLANANLAR("Tamamlananlar", "TURNUVA YÖNETİMİ"),
 
-    // 6. ÖĞRETMEN ODASI (RESMİ EVRAK & ARAÇLAR)
-    OGRETMEN_ODASI_ZUMRE("Zümre Toplantısı", "ÖĞRETMEN ODASI"),
-    OGRETMEN_ODASI_VELI("Veli Toplantısı", "ÖĞRETMEN ODASI"),
-    OGRETMEN_ODASI_KULUP("Sosyal Kulüp", "ÖĞRETMEN ODASI"),
-    OGRETMEN_ODASI_GEZI("Okul Gezisi", "ÖĞRETMEN ODASI"),
-    OGRETMEN_ODASI_DILEKCE("Dilekçe & Formlar", "ÖĞRETMEN ODASI"),
+    // 6. ASİSTAN (OPTİK SINAV, RESMİ EVRAK & ÖĞRETMEN ARAÇLARI)
+    ASISTAN_OPTIK("Optik Sınav", "ASİSTAN"),
+    OGRETMEN_ODASI_ZUMRE("Zümre Toplantısı", "ASİSTAN"),
+    OGRETMEN_ODASI_VELI("Veli Toplantısı", "ASİSTAN"),
+    OGRETMEN_ODASI_KULUP("Sosyal Kulüp", "ASİSTAN"),
+    OGRETMEN_ODASI_GEZI("Okul Gezisi", "ASİSTAN"),
+    OGRETMEN_ODASI_DILEKCE("Dilekçe & Formlar", "ASİSTAN"),
 
     // 7. PROFİL VE HESAP AYARLARI
     PROFIL_AYARLARI("Profil ve Hesap Ayarları", "HESAP")
@@ -5968,18 +5969,10 @@ class BirizViewModel(
             null
         }
 
-        if (subPage.category == "ÖĞRETMEN ODASI") {
-            _uiState.value = _uiState.value.copy(
-                currentSubPage = DashboardSubPage.ANA_SAYFA,
-                activeChatStudentId = null
-            )
-            triggerSmartBoardSync(subPage = DashboardSubPage.ANA_SAYFA)
-            return
-        }
-
         if (subPage == DashboardSubPage.ANA_SAYFA ||
             subPage == DashboardSubPage.SINIF_LISTESI ||
-            subPage == DashboardSubPage.PROFIL_AYARLARI
+            subPage == DashboardSubPage.PROFIL_AYARLARI ||
+            subPage.category == "ASİSTAN"
         ) {
             _uiState.value = _uiState.value.copy(
                 currentSubPage = subPage,

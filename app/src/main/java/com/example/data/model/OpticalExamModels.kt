@@ -1,0 +1,613 @@
+package com.example.data.model
+
+import java.util.Calendar
+import java.util.Locale
+import kotlin.math.roundToInt
+
+/**
+ * Optik sınavda yanlışların doğruyu götürme kuralı.
+ */
+enum class OpticalPenaltyRule(val label: String, val wrongPerRight: Int) {
+    NONE("Yanlış Götürmez (İlkokul)", 0),
+    THREE_FOR_ONE("3 Yanlış 1 Doğruyu Götürür", 3),
+    FOUR_FOR_ONE("4 Yanlış 1 Doğruyu Götürür", 4)
+}
+
+/**
+ * Optik form PDF çıktı modu.
+ */
+enum class OpticalFormPrintMode(val label: String, val subtitle: String) {
+    BLANK(
+        "Boş Optik Form (1 Sayfa)",
+        "Öğrenci bilgileri boş; fotokopi veya genel kullanım için tek A4 sayfa"
+    ),
+    PREFILLED_BUBBLED(
+        "Bilgiler Yazılı + Kodlu (Sınıf Seti)",
+        "Her öğrenci için 1 sayfa: Ad, No, Şube hem yazılı hem kodlanmış — sadece cevaplar boş"
+    ),
+    PREFILLED_TEXT_ONLY(
+        "Bilgiler Yazılı, Kodlama Öğrenciye",
+        "Her öğrenci için 1 sayfa: Öğrenci adı/no yazılı, harf-rakam kodlamasını öğrenci yapar"
+    )
+}
+
+/**
+ * Tek bir ders bloğunun optik form yapılandırması.
+ */
+data class OpticalSubjectConfig(
+    val id: String,
+    val name: String,
+    val questionCount: Int
+)
+
+/**
+ * İlkokul sınıf düzeyleri için tek dokunuşla hazır şablonlar.
+ */
+enum class OpticalExamPreset(
+    val label: String,
+    val gradeBadge: String,
+    val choiceCount: Int,
+    val bookletCount: Int,
+    val subjects: List<OpticalSubjectConfig>
+) {
+    GRADE_4_FULL(
+        label = "4. Sınıf Genel Deneme (4 Ders × 20 Soru)",
+        gradeBadge = "4. SINIF",
+        choiceCount = 4,
+        bookletCount = 2,
+        subjects = listOf(
+            OpticalSubjectConfig("turkce", "TÜRKÇE", 20),
+            OpticalSubjectConfig("matematik", "MATEMATİK", 20),
+            OpticalSubjectConfig("fen", "FEN BİLİMLERİ", 20),
+            OpticalSubjectConfig("sosyal", "SOSYAL BİLGİLER", 20)
+        )
+    ),
+    GRADE_3_FULL(
+        label = "3. Sınıf Genel Deneme (4 Ders × 15 Soru)",
+        gradeBadge = "3. SINIF",
+        choiceCount = 4,
+        bookletCount = 2,
+        subjects = listOf(
+            OpticalSubjectConfig("turkce", "TÜRKÇE", 15),
+            OpticalSubjectConfig("matematik", "MATEMATİK", 15),
+            OpticalSubjectConfig("fen", "FEN BİLİMLERİ", 15),
+            OpticalSubjectConfig("hayat", "HAYAT BİLGİSİ", 15)
+        )
+    ),
+    GRADE_2_FULL(
+        label = "2. Sınıf Deneme (3 Ders × 15 Soru • 3 Şık)",
+        gradeBadge = "2. SINIF",
+        choiceCount = 3,
+        bookletCount = 1,
+        subjects = listOf(
+            OpticalSubjectConfig("turkce", "TÜRKÇE", 15),
+            OpticalSubjectConfig("matematik", "MATEMATİK", 15),
+            OpticalSubjectConfig("hayat", "HAYAT BİLGİSİ", 15)
+        )
+    ),
+    GRADE_1_FULL(
+        label = "1. Sınıf Deneme (2 Ders × 10 Soru • 3 Şık)",
+        gradeBadge = "1. SINIF",
+        choiceCount = 3,
+        bookletCount = 1,
+        subjects = listOf(
+            OpticalSubjectConfig("turkce", "TÜRKÇE", 10),
+            OpticalSubjectConfig("matematik", "MATEMATİK", 10)
+        )
+    ),
+    SINGLE_SUBJECT_20(
+        label = "Tek Ders Kazanım Testi (20 Soru)",
+        gradeBadge = "KAZANIM",
+        choiceCount = 4,
+        bookletCount = 1,
+        subjects = listOf(
+            OpticalSubjectConfig("matematik", "MATEMATİK", 20)
+        )
+    )
+}
+
+/**
+ * Bir optik sınavın tüm yapılandırması ve kitapçık bazlı cevap anahtarları.
+ */
+data class OpticalExamDefinition(
+    val id: String,
+    val classId: String,
+    val title: String,
+    val subtitle: String = "",
+    val gradeBadge: String = "4. SINIF",
+    val examDateYmd: String = OpticalExamAnalyticsEngine.todayYmd(),
+    val subjects: List<OpticalSubjectConfig> = OpticalExamPreset.GRADE_4_FULL.subjects,
+    val choiceCount: Int = 4,
+    val bookletCount: Int = 2,
+    val penaltyRule: OpticalPenaltyRule = OpticalPenaltyRule.NONE,
+    val answerKeysByBooklet: Map<String, Map<String, List<String>>> = emptyMap(),
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+) {
+    val totalQuestions: Int
+        get() = subjects.sumOf { it.questionCount.coerceIn(1, 60) }
+
+    val choiceLetters: List<String>
+        get() = listOf("A", "B", "C", "D", "E").take(choiceCount.coerceIn(3, 5))
+
+    val bookletLetters: List<String>
+        get() = listOf("A", "B", "C", "D").take(bookletCount.coerceIn(1, 4))
+
+    val effectiveSubjectsSubtitle: String
+        get() = subtitle.trim().ifBlank {
+            subjects.joinToString(" • ") { "${it.name.uppercase(Locale("tr", "TR"))} (${it.questionCount})" }
+        }
+
+    fun answerKeyFor(booklet: String, subjectId: String): List<String> {
+        val safeBooklet = booklet.uppercase(Locale.US).ifBlank { "A" }
+        val subject = subjects.firstOrNull { it.id == subjectId } ?: return emptyList()
+        val raw = answerKeysByBooklet[safeBooklet]?.get(subjectId)
+            ?: answerKeysByBooklet["A"]?.get(subjectId)
+            ?: emptyList()
+        return List(subject.questionCount) { idx -> raw.getOrElse(idx) { "" }.trim().uppercase(Locale.US) }
+    }
+
+    fun answeredKeyCount(booklet: String = "A"): Int {
+        val safeBooklet = booklet.uppercase(Locale.US).ifBlank { "A" }
+        return subjects.sumOf { subj ->
+            val list = answerKeysByBooklet[safeBooklet]?.get(subj.id).orEmpty()
+            (0 until subj.questionCount).count { i ->
+                list.getOrElse(i) { "" }.trim().isNotEmpty()
+            }
+        }
+    }
+
+    fun hasCompleteAnswerKey(booklet: String = "A"): Boolean =
+        totalQuestions > 0 && answeredKeyCount(booklet) == totalQuestions
+
+    companion object {
+        fun fromPreset(
+            classId: String,
+            classRoom: ClassRoom?,
+            preset: OpticalExamPreset,
+            customTitle: String = ""
+        ): OpticalExamDefinition {
+            val now = System.currentTimeMillis()
+            val gradeLabel = classRoom?.gradeLevel?.takeIf { it in 1..8 }?.let { "$it. SINIF" }
+                ?: preset.gradeBadge
+            val defaultTitle = customTitle.trim().ifBlank {
+                "İLKOKUL $gradeLabel OPTİK CEVAP FORMU"
+            }
+            return OpticalExamDefinition(
+                id = "opt_${now}_${(100..999).random()}",
+                classId = classId,
+                title = defaultTitle,
+                gradeBadge = gradeLabel,
+                examDateYmd = OpticalExamAnalyticsEngine.todayYmd(now),
+                subjects = preset.subjects,
+                choiceCount = preset.choiceCount,
+                bookletCount = preset.bookletCount,
+                penaltyRule = OpticalPenaltyRule.NONE,
+                answerKeysByBooklet = emptyMap(),
+                createdAt = now,
+                updatedAt = now
+            )
+        }
+    }
+}
+
+/**
+ * Bir öğrencinin okunan veya manuel girilen optik cevap kaydı.
+ */
+data class OpticalStudentScanResult(
+    val id: String,
+    val examId: String,
+    val classId: String,
+    val studentId: String,
+    val studentName: String,
+    val studentNumber: String,
+    val gradeSectionLabel: String = "",
+    val booklet: String = "A",
+    val answersBySubject: Map<String, List<String>> = emptyMap(),
+    val flaggedQuestions: Map<String, Set<Int>> = emptyMap(),
+    val scannedAt: Long = System.currentTimeMillis(),
+    val scanSource: String = "camera"
+) {
+    val totalFlaggedCount: Int
+        get() = flaggedQuestions.values.sumOf { it.size }
+}
+
+/**
+ * Tek bir ders için öğrenci puan/net özeti.
+ */
+data class OpticalSubjectScore(
+    val subjectId: String,
+    val subjectName: String,
+    val questionCount: Int,
+    val correct: Int,
+    val wrong: Int,
+    val blank: Int,
+    val invalidDouble: Int,
+    val net: Double,
+    val scorePercent: Double
+)
+
+/**
+ * Bir öğrencinin tüm sınav için değerlendirme sonucu.
+ */
+data class OpticalStudentEvaluation(
+    val result: OpticalStudentScanResult,
+    val totalQuestions: Int,
+    val totalCorrect: Int,
+    val totalWrong: Int,
+    val totalBlank: Int,
+    val totalInvalidDouble: Int,
+    val totalNet: Double,
+    val score100: Double,
+    val classRank: Int,
+    val subjectScores: List<OpticalSubjectScore>
+)
+
+/**
+ * Ders bazlı sınıf geneli başarı özeti.
+ */
+data class OpticalSubjectClassSummary(
+    val subjectId: String,
+    val subjectName: String,
+    val questionCount: Int,
+    val avgCorrect: Double,
+    val avgWrong: Double,
+    val avgBlank: Double,
+    val avgNet: Double,
+    val successPercent: Double
+)
+
+/**
+ * Soru bazlı madde analizi ve şık (çeldirici) dağılımı.
+ */
+data class OpticalQuestionItemAnalysis(
+    val subjectId: String,
+    val subjectName: String,
+    val questionNumber: Int,
+    val correctChoice: String,
+    val correctCount: Int,
+    val wrongCount: Int,
+    val blankCount: Int,
+    val doubleCount: Int,
+    val totalResponses: Int,
+    val successPercent: Double,
+    val choiceDistribution: Map<String, Int>
+)
+
+/**
+ * Şube / sınıf bazlı karşılaştırma özeti.
+ */
+data class OpticalSectionSummary(
+    val sectionLabel: String,
+    val studentCount: Int,
+    val avgScore100: Double,
+    val avgNet: Double,
+    val maxScore100: Double,
+    val minScore100: Double
+)
+
+/**
+ * Sınavın tüm yönleriyle (genel, şube, ders, soru ve bireysel) değerlendirme raporu.
+ */
+data class OpticalClassEvaluationReport(
+    val exam: OpticalExamDefinition,
+    val evaluations: List<OpticalStudentEvaluation>,
+    val participantCount: Int,
+    val avgScore100: Double,
+    val avgNet: Double,
+    val highestScore100: Double,
+    val lowestScore100: Double,
+    val scoreBuckets: Map<String, Int>,
+    val subjectSummaries: List<OpticalSubjectClassSummary>,
+    val sectionSummaries: List<OpticalSectionSummary>,
+    val itemAnalyses: List<OpticalQuestionItemAnalysis>,
+    val hardestQuestions: List<OpticalQuestionItemAnalysis>
+)
+
+/**
+ * Saf (Android/UI bağımsız) optik sınav puanlama, net hesaplama, şube/ders/soru madde analizi motoru.
+ */
+object OpticalExamAnalyticsEngine {
+
+    const val DOUBLE_MARK_TOKEN = "*"
+
+    fun todayYmd(nowMs: Long = System.currentTimeMillis()): String {
+        val cal = Calendar.getInstance().apply { timeInMillis = nowMs }
+        return String.format(
+            Locale.US,
+            "%04d-%02d-%02d",
+            cal.get(Calendar.YEAR),
+            cal.get(Calendar.MONTH) + 1,
+            cal.get(Calendar.DAY_OF_MONTH)
+        )
+    }
+
+    fun formatYmdTr(ymd: String): String {
+        val parts = ymd.trim().split("-")
+        if (parts.size != 3) return ymd
+        val y = parts[0].toIntOrNull() ?: return ymd
+        val m = parts[1].toIntOrNull() ?: return ymd
+        val d = parts[2].toIntOrNull() ?: return ymd
+        val months = listOf(
+            "Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran",
+            "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"
+        )
+        val mName = months.getOrElse(m - 1) { return ymd }
+        return "$d $mName $y"
+    }
+
+    fun computeNet(correct: Int, wrong: Int, penaltyRule: OpticalPenaltyRule): Double {
+        val penalty = if (penaltyRule.wrongPerRight > 0) {
+            wrong.toDouble() / penaltyRule.wrongPerRight.toDouble()
+        } else {
+            0.0
+        }
+        return (correct.toDouble() - penalty).coerceAtLeast(0.0)
+    }
+
+    fun round2(value: Double): Double = (value * 100.0).roundToInt() / 100.0
+
+    fun formatDecimalTr(value: Double, decimals: Int = 2): String {
+        val pattern = if (decimals == 1) "%.1f" else "%.2f"
+        return String.format(Locale.forLanguageTag("tr-TR"), pattern, value)
+    }
+
+    fun evaluateStudent(
+        exam: OpticalExamDefinition,
+        result: OpticalStudentScanResult
+    ): OpticalStudentEvaluation {
+        val subjectScores = mutableListOf<OpticalSubjectScore>()
+        var totalCorrect = 0
+        var totalWrong = 0
+        var totalBlank = 0
+        var totalDouble = 0
+
+        exam.subjects.forEach { subj ->
+            val key = exam.answerKeyFor(result.booklet, subj.id)
+            val answers = result.answersBySubject[subj.id].orEmpty()
+            var c = 0
+            var w = 0
+            var b = 0
+            var dbl = 0
+
+            for (i in 0 until subj.questionCount) {
+                val expected = key.getOrElse(i) { "" }.trim().uppercase(Locale.US)
+                val given = answers.getOrElse(i) { "" }.trim().uppercase(Locale.US)
+                when {
+                    given.isEmpty() -> b++
+                    given == DOUBLE_MARK_TOKEN -> {
+                        dbl++
+                        w++
+                    }
+                    expected.isEmpty() -> {
+                        // Cevap anahtarı boş bırakılan / iptal edilen soru doğru sayılmaz, boş işlenir
+                        b++
+                    }
+                    given == expected -> c++
+                    else -> w++
+                }
+            }
+            val net = round2(computeNet(c, w, exam.penaltyRule))
+            val pct = if (subj.questionCount > 0) round2((net / subj.questionCount.toDouble()) * 100.0) else 0.0
+            subjectScores.add(
+                OpticalSubjectScore(
+                    subjectId = subj.id,
+                    subjectName = subj.name,
+                    questionCount = subj.questionCount,
+                    correct = c,
+                    wrong = w,
+                    blank = b,
+                    invalidDouble = dbl,
+                    net = net,
+                    scorePercent = pct
+                )
+            )
+            totalCorrect += c
+            totalWrong += w
+            totalBlank += b
+            totalDouble += dbl
+        }
+
+        val totalQ = exam.totalQuestions.coerceAtLeast(1)
+        val totalNet = round2(computeNet(totalCorrect, totalWrong, exam.penaltyRule))
+        val score100 = round2(((totalNet / totalQ.toDouble()) * 100.0).coerceIn(0.0, 100.0))
+
+        return OpticalStudentEvaluation(
+            result = result,
+            totalQuestions = exam.totalQuestions,
+            totalCorrect = totalCorrect,
+            totalWrong = totalWrong,
+            totalBlank = totalBlank,
+            totalInvalidDouble = totalDouble,
+            totalNet = totalNet,
+            score100 = score100,
+            classRank = 1,
+            subjectScores = subjectScores
+        )
+    }
+
+    fun evaluateClass(
+        exam: OpticalExamDefinition,
+        results: List<OpticalStudentScanResult>,
+        sectionFilter: String? = null
+    ): OpticalClassEvaluationReport {
+        val filtered = if (sectionFilter.isNullOrBlank() || sectionFilter == "TÜMÜ") {
+            results
+        } else {
+            results.filter { it.gradeSectionLabel.trim().equals(sectionFilter.trim(), ignoreCase = true) }
+        }
+
+        val rawEvals = filtered.map { evaluateStudent(exam, it) }
+            .sortedWith(
+                compareByDescending<OpticalStudentEvaluation> { it.score100 }
+                    .thenByDescending { it.totalNet }
+                    .thenByDescending { it.totalCorrect }
+                    .thenBy { it.result.studentName.lowercase(Locale("tr", "TR")) }
+            )
+
+        // Eşit puan/net alanlara aynı sıra numarası (standart rekabet sıralaması)
+        val rankedEvals = rawEvals.mapIndexed { idx, ev ->
+            val rank = if (idx > 0 &&
+                rawEvals[idx - 1].score100 == ev.score100 &&
+                rawEvals[idx - 1].totalNet == ev.totalNet
+            ) {
+                // Öncekiyle aynı dereceyi bul
+                var r = idx
+                while (r > 0 &&
+                    rawEvals[r - 1].score100 == ev.score100 &&
+                    rawEvals[r - 1].totalNet == ev.totalNet
+                ) {
+                    r--
+                }
+                r + 1
+            } else {
+                idx + 1
+            }
+            ev.copy(classRank = rank)
+        }
+
+        val count = rankedEvals.size
+        val avgScore = if (count > 0) round2(rankedEvals.sumOf { it.score100 } / count) else 0.0
+        val avgNet = if (count > 0) round2(rankedEvals.sumOf { it.totalNet } / count) else 0.0
+        val maxScore = rankedEvals.maxOfOrNull { it.score100 } ?: 0.0
+        val minScore = rankedEvals.minOfOrNull { it.score100 } ?: 0.0
+
+        val buckets = linkedMapOf(
+            "85-100" to rankedEvals.count { it.score100 >= 85.0 },
+            "70-84" to rankedEvals.count { it.score100 >= 70.0 && it.score100 < 85.0 },
+            "50-69" to rankedEvals.count { it.score100 >= 50.0 && it.score100 < 70.0 },
+            "0-49" to rankedEvals.count { it.score100 < 50.0 }
+        )
+
+        val subjectSummaries = exam.subjects.map { subj ->
+            val scores = rankedEvals.mapNotNull { ev -> ev.subjectScores.firstOrNull { it.subjectId == subj.id } }
+            val n = scores.size
+            val aC = if (n > 0) round2(scores.sumOf { it.correct }.toDouble() / n) else 0.0
+            val aW = if (n > 0) round2(scores.sumOf { it.wrong }.toDouble() / n) else 0.0
+            val aB = if (n > 0) round2(scores.sumOf { it.blank }.toDouble() / n) else 0.0
+            val aNet = if (n > 0) round2(scores.sumOf { it.net } / n) else 0.0
+            val pct = if (subj.questionCount > 0 && n > 0) {
+                round2(((aNet / subj.questionCount.toDouble()) * 100.0).coerceIn(0.0, 100.0))
+            } else {
+                0.0
+            }
+            OpticalSubjectClassSummary(
+                subjectId = subj.id,
+                subjectName = subj.name,
+                questionCount = subj.questionCount,
+                avgCorrect = aC,
+                avgWrong = aW,
+                avgBlank = aB,
+                avgNet = aNet,
+                successPercent = pct
+            )
+        }
+
+        // Şube bazlı kırılım (tüm sonuçlar üzerinden)
+        val allEvals = if (filtered.size == results.size) rankedEvals else results.map { evaluateStudent(exam, it) }
+        val sectionSummaries = allEvals
+            .groupBy { it.result.gradeSectionLabel.trim().ifBlank { "Sınıf" } }
+            .map { (sec, list) ->
+                val n = list.size
+                OpticalSectionSummary(
+                    sectionLabel = sec,
+                    studentCount = n,
+                    avgScore100 = round2(list.sumOf { it.score100 } / n),
+                    avgNet = round2(list.sumOf { it.totalNet } / n),
+                    maxScore100 = list.maxOf { it.score100 },
+                    minScore100 = list.minOf { it.score100 }
+                )
+            }
+            .sortedByDescending { it.avgScore100 }
+
+        // Soru bazlı madde analizi
+        val itemAnalyses = mutableListOf<OpticalQuestionItemAnalysis>()
+        exam.subjects.forEach { subj ->
+            val keyA = exam.answerKeyFor("A", subj.id)
+            for (i in 0 until subj.questionCount) {
+                val dist = linkedMapOf<String, Int>()
+                exam.choiceLetters.forEach { dist[it] = 0 }
+                var cCnt = 0
+                var wCnt = 0
+                var bCnt = 0
+                var dCnt = 0
+
+                filtered.forEach { res ->
+                    val expected = exam.answerKeyFor(res.booklet, subj.id).getOrElse(i) { "" }
+                    val given = res.answersBySubject[subj.id]?.getOrElse(i) { "" }?.trim()?.uppercase(Locale.US).orEmpty()
+                    when {
+                        given.isEmpty() -> bCnt++
+                        given == DOUBLE_MARK_TOKEN -> {
+                            dCnt++
+                            wCnt++
+                        }
+                        else -> {
+                            dist[given] = (dist[given] ?: 0) + 1
+                            if (expected.isNotEmpty() && given == expected) cCnt++ else if (expected.isNotEmpty()) wCnt++ else bCnt++
+                        }
+                    }
+                }
+
+                val pct = if (count > 0) round2((cCnt.toDouble() / count.toDouble()) * 100.0) else 0.0
+                itemAnalyses.add(
+                    OpticalQuestionItemAnalysis(
+                        subjectId = subj.id,
+                        subjectName = subj.name,
+                        questionNumber = i + 1,
+                        correctChoice = keyA.getOrElse(i) { "" },
+                        correctCount = cCnt,
+                        wrongCount = wCnt,
+                        blankCount = bCnt,
+                        doubleCount = dCnt,
+                        totalResponses = count,
+                        successPercent = pct,
+                        choiceDistribution = dist
+                    )
+                )
+            }
+        }
+
+        val hardest = itemAnalyses
+            .filter { it.totalResponses > 0 && it.correctChoice.isNotEmpty() }
+            .sortedWith(compareBy<OpticalQuestionItemAnalysis> { it.successPercent }.thenByDescending { it.wrongCount })
+            .take(5)
+
+        return OpticalClassEvaluationReport(
+            exam = exam,
+            evaluations = rankedEvals,
+            participantCount = count,
+            avgScore100 = avgScore,
+            avgNet = avgNet,
+            highestScore100 = maxScore,
+            lowestScore100 = minScore,
+            scoreBuckets = buckets,
+            subjectSummaries = subjectSummaries,
+            sectionSummaries = sectionSummaries,
+            itemAnalyses = itemAnalyses,
+            hardestQuestions = hardest
+        )
+    }
+
+    /**
+     * Bir öğrencinin adını 20 sütunluk optik kodlama alfabesine normalize eder (Türkçe harfleri koruyarak).
+     */
+    fun normalizeForTurkishBubbleName(fullName: String, maxCols: Int = 20): String {
+        val trUpper = fullName.trim().uppercase(Locale("tr", "TR"))
+            .replace(Regex("\\s+"), " ")
+        val validSet = TURKISH_ALPHABET.toSet()
+        val sb = StringBuilder()
+        for (ch in trUpper) {
+            if (sb.length >= maxCols) break
+            if (ch == ' ' || ch in validSet) {
+                sb.append(ch)
+            }
+        }
+        return sb.toString()
+    }
+
+    val TURKISH_ALPHABET: List<Char> = listOf(
+        'A', 'B', 'C', 'Ç', 'D', 'E', 'F', 'G', 'Ğ', 'H',
+        'I', 'İ', 'J', 'K', 'L', 'M', 'N', 'O', 'Ö', 'P',
+        'R', 'S', 'Ş', 'T', 'U', 'Ü', 'V', 'Y', 'Z'
+    )
+}

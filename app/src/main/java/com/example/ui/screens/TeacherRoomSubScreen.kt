@@ -187,7 +187,7 @@ fun TeacherRoomSubScreen(
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         imageVector = Icons.Default.Coffee,
-                                        contentDescription = "Öğretmenler Odası",
+                                        contentDescription = "Asistan",
                                         tint = if (isDarkTheme) Color(0xFFFCD34D) else Color(0xFFB45309),
                                         modifier = Modifier.size(36.dp)
                                     )
@@ -249,8 +249,8 @@ fun TeacherRoomSubScreen(
                         Spacer(modifier = Modifier.height(12.dp))
 
                         Text(
-                            text = "Öğretmenler Odası",
-                            fontSize = 21.sp,
+                            text = "Asistan — ${currentSubPage.title}",
+                            fontSize = 20.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = primaryText,
                             textAlign = TextAlign.Center
@@ -259,9 +259,9 @@ fun TeacherRoomSubScreen(
                         Spacer(modifier = Modifier.height(8.dp))
 
                         Text(
-                            text = "Bu bölüm şu anda geliştirme ve hazırlık aşamasındadır. " +
-                                "Öğretmenlerimizin günlük evrak, tutanak ve planlama işlerini " +
-                                "kolaylaştıracak tüm araçlar yakında burada kullanıma açılacaktır.",
+                            text = "Bu evrak aracı şu anda hazırlık aşamasındadır. " +
+                                "Asistan bölümündeki Optik Sınav aracını hemen kullanabilir, " +
+                                "yakında eklenecek zümre, toplantı, gezi ve dilekçe modüllerini buradan takip edebilirsiniz.",
                             fontSize = 13.sp,
                             lineHeight = 19.sp,
                             color = secondaryText,
@@ -286,7 +286,7 @@ fun TeacherRoomSubScreen(
                         .padding(16.dp)
                 ) {
                     Text(
-                        text = "Yakında Öğretmenler Odası'nda",
+                        text = "Yakında Asistan'da",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
                         color = primaryText
@@ -387,7 +387,7 @@ fun TeacherRoomSubScreen(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "Ana Sayfaya Dön",
+                    text = "Optik Sınav'a Dön",
                     fontSize = 13.5.sp,
                     fontWeight = FontWeight.Bold
                 )

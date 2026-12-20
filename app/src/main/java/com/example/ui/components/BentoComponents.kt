@@ -185,7 +185,7 @@ fun FloatingDockBar(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .padding(horizontal = if (items.size >= 6) 10.dp else 16.dp, vertical = 12.dp)
             .shadow(
                 elevation = 16.dp,
                 shape = RoundedCornerShape(28.dp),

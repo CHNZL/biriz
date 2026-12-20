@@ -34,6 +34,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BusinessCenter
 import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
@@ -301,13 +302,14 @@ fun TeacherDashboardScreen(
         Toast.makeText(context, "Kod kopyalandı: $code", Toast.LENGTH_SHORT).show()
     }
 
-    // 5 Ana Dock Öğesi
+    // 6 Ana Dock Öğesi
     val dockItems = remember(totalTeacherCommUnreadCount) {
         listOf(
             DockNavItem("SINIF", "Sınıf", Icons.Default.School, "dock_item_sinif"),
             DockNavItem("DERS", "Ders", Icons.Default.AutoAwesome, "dock_item_ders"),
             DockNavItem("KITAPLIK", "Kitaplık", Icons.Default.MenuBook, "dock_item_kitaplik"),
             DockNavItem("TURNUVA", "Turnuva", Icons.Default.EmojiEvents, "dock_item_turnuva"),
+            DockNavItem("ASISTAN", "Asistan", Icons.Default.BusinessCenter, "dock_item_asistan"),
             DockNavItem(
                 id = "ILETISIM",
                 title = "İletişim",
@@ -342,6 +344,13 @@ fun TeacherDashboardScreen(
 
         DashboardSubPage.TURNUVA_DEVAM_EDENLER,
         DashboardSubPage.TURNUVA_TAMAMLANANLAR -> "TURNUVA"
+
+        DashboardSubPage.ASISTAN_OPTIK,
+        DashboardSubPage.OGRETMEN_ODASI_ZUMRE,
+        DashboardSubPage.OGRETMEN_ODASI_VELI,
+        DashboardSubPage.OGRETMEN_ODASI_KULUP,
+        DashboardSubPage.OGRETMEN_ODASI_GEZI,
+        DashboardSubPage.OGRETMEN_ODASI_DILEKCE -> "ASISTAN"
 
         DashboardSubPage.PROFIL_AYARLARI -> "PROFIL"
 
@@ -659,6 +668,14 @@ fun TeacherDashboardScreen(
                     DashboardSubPage.TURNUVA_DEVAM_EDENLER,
                     DashboardSubPage.TURNUVA_TAMAMLANANLAR
                 )
+                "ASISTAN" -> listOf(
+                    DashboardSubPage.ASISTAN_OPTIK,
+                    DashboardSubPage.OGRETMEN_ODASI_ZUMRE,
+                    DashboardSubPage.OGRETMEN_ODASI_VELI,
+                    DashboardSubPage.OGRETMEN_ODASI_KULUP,
+                    DashboardSubPage.OGRETMEN_ODASI_GEZI,
+                    DashboardSubPage.OGRETMEN_ODASI_DILEKCE
+                )
                 else -> listOf(DashboardSubPage.PROFIL_AYARLARI)
             }
 
@@ -699,7 +716,8 @@ fun TeacherDashboardScreen(
                                 val isLocked = !hasStudents &&
                                         subPage != DashboardSubPage.ANA_SAYFA &&
                                         subPage != DashboardSubPage.SINIF_LISTESI &&
-                                        subPage != DashboardSubPage.PROFIL_AYARLARI
+                                        subPage != DashboardSubPage.PROFIL_AYARLARI &&
+                                        subPage.category != "ASİSTAN"
 
                                 Surface(
                                     onClick = { onSelectSubPage(subPage) },
@@ -1335,6 +1353,30 @@ fun TeacherDashboardScreen(
                         )
                     }
 
+                    DashboardSubPage.ASISTAN_OPTIK -> {
+                        TeacherOpticalExamSubScreen(
+                            classRoom = classRoom,
+                            students = students,
+                            isDarkTheme = isDarkTheme,
+                            onBackToHome = { onSelectSubPage(DashboardSubPage.ANA_SAYFA) }
+                        )
+                    }
+
+                    DashboardSubPage.OGRETMEN_ODASI_ZUMRE,
+                    DashboardSubPage.OGRETMEN_ODASI_VELI,
+                    DashboardSubPage.OGRETMEN_ODASI_KULUP,
+                    DashboardSubPage.OGRETMEN_ODASI_GEZI,
+                    DashboardSubPage.OGRETMEN_ODASI_DILEKCE -> {
+                        TeacherRoomSubScreen(
+                            classRoom = classRoom,
+                            students = students,
+                            currentSubPage = currentSubPage,
+                            isDarkTheme = isDarkTheme,
+                            onSelectSubPage = onSelectSubPage,
+                            onBackToClassList = { onSelectSubPage(DashboardSubPage.ASISTAN_OPTIK) }
+                        )
+                    }
+
                     else -> {
                         // Diğer Alt Sayfalar (Zengin Bento Mikro-Önizleme)
                         ModulePreviewsSubScreen(
@@ -1365,6 +1407,7 @@ fun TeacherDashboardScreen(
                                 )
                                 "KITAPLIK" -> onSelectSubPage(DashboardSubPage.KITAPLIK_LISTE)
                                 "TURNUVA" -> onSelectSubPage(DashboardSubPage.TURNUVA_DEVAM_EDENLER)
+                                "ASISTAN" -> onSelectSubPage(DashboardSubPage.ASISTAN_OPTIK)
                                 "PROFIL" -> onSelectSubPage(DashboardSubPage.PROFIL_AYARLARI)
                             }
                         },

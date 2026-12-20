@@ -10816,7 +10816,195 @@ class ExampleUnitTest {
     assertEquals("Ayşe Demir", bdayDetail.receivedItems[1].counterpartName)
     assertEquals("Nice mutlu yıllara!", bdayDetail.receivedItems[1].wishNote)
   }
+
+  @Test
+  fun testOpticalSheetGeometryHomographyAndAnalytics() {
+    // 1) Verify OpticalSheetGeometry for all presets + custom 40-question single subject + 5-choice exam
+    val allTestExams = com.example.data.model.OpticalExamPreset.entries.map { preset ->
+      com.example.data.model.OpticalExamDefinition.fromPreset(
+        classId = "cls_opt",
+        classRoom = null,
+        preset = preset
+      )
+    } + listOf(
+      com.example.data.model.OpticalExamDefinition(
+        id = "opt_custom_40",
+        classId = "cls_opt",
+        title = "MATEMATİK 40 SORU",
+        gradeBadge = "4. SINIF",
+        subjects = listOf(com.example.data.model.OpticalSubjectConfig("mat", "MATEMATİK", 40)),
+        choiceCount = 5,
+        bookletCount = 4
+      )
+    )
+
+    allTestExams.forEach { examDef ->
+      val layout = com.example.util.OpticalSheetGeometry.computeLayout(examDef)
+      assertEquals(4, layout.fiducials.size)
+      assertEquals(com.example.util.OpticalSheetGeometry.NAME_COLS, layout.nameBubblesByCol.size)
+      assertEquals(com.example.util.OpticalSheetGeometry.OKUL_NO_DIGITS, layout.okulNoBubblesByDigit.size)
+      assertEquals(examDef.bookletCount, layout.bookletBubbles.size)
+
+      val bySubject = layout.allQuestionRowsBySubject()
+      var totalRows = 0
+      examDef.subjects.forEach { subj ->
+        val rows = bySubject[subj.id].orEmpty()
+        assertEquals("Subject ${subj.id} row count mismatch", subj.questionCount, rows.size)
+        val uniqueIndices = rows.map { it.questionIndex }.toSet()
+        assertEquals(subj.questionCount, uniqueIndices.size)
+        rows.forEach { row ->
+          assertEquals(examDef.choiceCount, row.bubbles.size)
+          row.bubbles.forEach { b ->
+            assertTrue("Bubble u out of frame: ${b.u}", b.u in 0.01f..0.99f)
+            assertTrue("Bubble v out of frame: ${b.v}", b.v in 0.01f..0.99f)
+          }
+        }
+        totalRows += rows.size
+      }
+      assertEquals(examDef.totalQuestions, totalRows)
+    }
+
+    // QR encode/decode round-trip
+    val qrRaw = com.example.util.OpticalSheetGeometry.encodeFormQrPayload(
+      examId = "opt_2026_1",
+      studentId = "stu_42",
+      studentNumber = "1042"
+    )
+    val decodedQr = com.example.util.OpticalSheetGeometry.decodeFormQrPayload(qrRaw)
+    assertNotNull(decodedQr)
+    assertEquals("opt_2026_1", decodedQr!!.examId)
+    assertEquals("stu_42", decodedQr.studentId)
+    assertEquals("1042", decodedQr.studentNumber)
+
+    // 2) Verify 8-DOF ProjectiveHomography exactness on a tilted perspective quad
+    val tl = com.example.util.OpticalOmrScannerEngine.Point2F(120f, 80f)
+    val tr = com.example.util.OpticalOmrScannerEngine.Point2F(980f, 115f)
+    val bl = com.example.util.OpticalOmrScannerEngine.Point2F(60f, 1460f)
+    val br = com.example.util.OpticalOmrScannerEngine.Point2F(1040f, 1410f)
+    val homography = com.example.util.OpticalOmrScannerEngine.ProjectiveHomography.fromUnitSquareToQuad(
+      tl, tr, bl, br
+    )
+    assertNotNull(homography)
+    val mTl = homography!!.map(0f, 0f)
+    val mTr = homography.map(1f, 0f)
+    val mBl = homography.map(0f, 1f)
+    val mBr = homography.map(1f, 1f)
+    assertEquals(tl.x, mTl.x, 0.05f)
+    assertEquals(tl.y, mTl.y, 0.05f)
+    assertEquals(tr.x, mTr.x, 0.05f)
+    assertEquals(tr.y, mTr.y, 0.05f)
+    assertEquals(bl.x, mBl.x, 0.05f)
+    assertEquals(bl.y, mBl.y, 0.05f)
+    assertEquals(br.x, mBr.x, 0.05f)
+    assertEquals(br.y, mBr.y, 0.05f)
+    val center = homography.map(0.5f, 0.5f)
+    assertTrue(center.x in 450f..650f)
+    assertTrue(center.y in 650f..850f)
+
+    // 3) Verify OpticalExamAnalyticsEngine with multi-section, A/B booklets, 3Y 1D penalty & double-mark
+    val exam = com.example.data.model.OpticalExamDefinition(
+      id = "opt_eval_test",
+      classId = "cls_4",
+      title = "4. Sınıf Deneme 1",
+      gradeBadge = "4. SINIF",
+      subjects = listOf(
+        com.example.data.model.OpticalSubjectConfig("tur", "TÜRKÇE", 4),
+        com.example.data.model.OpticalSubjectConfig("mat", "MATEMATİK", 4)
+      ),
+      choiceCount = 4,
+      bookletCount = 2,
+      penaltyRule = com.example.data.model.OpticalPenaltyRule.THREE_FOR_ONE,
+      answerKeysByBooklet = mapOf(
+        "A" to mapOf(
+          "tur" to listOf("A", "B", "C", "D"),
+          "mat" to listOf("D", "C", "B", "A")
+        ),
+        "B" to mapOf(
+          "tur" to listOf("D", "C", "B", "A"),
+          "mat" to listOf("A", "B", "C", "D")
+        )
+      )
+    )
+
+    // Student 1 (4/A, Booklet A): 8/8 correct -> Net 8.0, Score 100.0
+    val r1 = com.example.data.model.OpticalStudentScanResult(
+      id = "res_1",
+      examId = exam.id,
+      classId = exam.classId,
+      studentId = "s1",
+      studentName = "Ali Yılmaz",
+      studentNumber = "101",
+      gradeSectionLabel = "4/A",
+      booklet = "A",
+      answersBySubject = mapOf(
+        "tur" to listOf("A", "B", "C", "D"),
+        "mat" to listOf("D", "C", "B", "A")
+      )
+    )
+    // Student 2 (4/B, Booklet B): 4 correct, 3 wrong (1 is double-mark '*'), 1 blank -> 4 - 3/3 = 3.0 net, 37.5 score
+    val r2 = com.example.data.model.OpticalStudentScanResult(
+      id = "res_2",
+      examId = exam.id,
+      classId = exam.classId,
+      studentId = "s2",
+      studentName = "Zeynep Demir",
+      studentNumber = "205",
+      gradeSectionLabel = "4/B",
+      booklet = "B",
+      answersBySubject = mapOf(
+        "tur" to listOf("D", "C", "A", "*"), // 2C, 2W (1 double)
+        "mat" to listOf("A", "B", "", "B")   // 2C, 1W, 1B
+      )
+    )
+    // Student 3 (4/A, Booklet A): ties with Student 1 (8/8)
+    val r3 = com.example.data.model.OpticalStudentScanResult(
+      id = "res_3",
+      examId = exam.id,
+      classId = exam.classId,
+      studentId = "s3",
+      studentName = "Ece Kaya",
+      studentNumber = "102",
+      gradeSectionLabel = "4/A",
+      booklet = "A",
+      answersBySubject = mapOf(
+        "tur" to listOf("A", "B", "C", "D"),
+        "mat" to listOf("D", "C", "B", "A")
+      )
+    )
+
+    val report = com.example.data.model.OpticalExamAnalyticsEngine.evaluateClass(exam, listOf(r1, r2, r3))
+    assertEquals(3, report.participantCount)
+    assertEquals(100.0, report.highestScore100, 0.01)
+    assertEquals(37.5, report.lowestScore100, 0.01)
+    assertEquals(2, report.sectionSummaries.size)
+    assertEquals("4/A", report.sectionSummaries[0].sectionLabel)
+    assertEquals(100.0, report.sectionSummaries[0].avgScore100, 0.01)
+    assertEquals("4/B", report.sectionSummaries[1].sectionLabel)
+    assertEquals(37.5, report.sectionSummaries[1].avgScore100, 0.01)
+
+    // Ranking: r1 & r3 tied at rank 1, r2 at rank 3
+    val evalR1 = report.evaluations.first { it.result.studentId == "s1" }
+    val evalR3 = report.evaluations.first { it.result.studentId == "s3" }
+    val evalR2 = report.evaluations.first { it.result.studentId == "s2" }
+    assertEquals(1, evalR1.classRank)
+    assertEquals(1, evalR3.classRank)
+    assertEquals(3, evalR2.classRank)
+    assertEquals(4, evalR2.totalCorrect)
+    assertEquals(3, evalR2.totalWrong)
+    assertEquals(1, evalR2.totalBlank)
+    assertEquals(1, evalR2.totalInvalidDouble)
+    assertEquals(3.0, evalR2.totalNet, 0.01)
+    assertEquals(37.5, evalR2.score100, 0.01)
+
+    // Item analysis & section filter
+    assertEquals(8, report.itemAnalyses.size)
+    assertTrue(report.hardestQuestions.isNotEmpty())
+    val only4B = com.example.data.model.OpticalExamAnalyticsEngine.evaluateClass(exam, listOf(r1, r2, r3), sectionFilter = "4/B")
+    assertEquals(1, only4B.participantCount)
+    assertEquals("s2", only4B.evaluations[0].result.studentId)
+  }
 }
+
 
 
 
