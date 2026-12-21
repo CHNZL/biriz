@@ -11688,7 +11688,115 @@ class ExampleUnitTest {
     assertEquals("Güncel Bulut Başlığı", merged.first { it.id == "opt_shared" }.title)
     assertFalse(merged.any { it.id == "opt_deleted" })
   }
+
+  @Test
+  fun testOpticalFreeAngleFiducialDetectionAndLumaStrideRotation() {
+    fun drawBullseye(gray: IntArray, w: Int, h: Int, cx: Int, cy: Int, outerHalf: Int) {
+      val midHalf = (outerHalf * 0.64f).toInt().coerceAtLeast(2)
+      val innerHalf = (outerHalf * 0.32f).toInt().coerceAtLeast(1)
+      // White paper margin around marker
+      for (dy in -(outerHalf + 6)..(outerHalf + 6)) {
+        val py = cy + dy
+        if (py !in 0 until h) continue
+        for (dx in -(outerHalf + 6)..(outerHalf + 6)) {
+          val px = cx + dx
+          if (px !in 0 until w) continue
+          val ax = kotlin.math.abs(dx)
+          val ay = kotlin.math.abs(dy)
+          val v = when {
+            ax <= innerHalf && ay <= innerHalf -> 22
+            ax <= midHalf && ay <= midHalf -> 240
+            ax <= outerHalf && ay <= outerHalf -> 22
+            else -> 238
+          }
+          gray[py * w + px] = v
+        }
+      }
+    }
+
+    // 1) Dark desk + off-center + small (~52% frame) + tilted A4 quad
+    val w1 = 420
+    val h1 = 560
+    val desk = IntArray(w1 * h1) { 52 } // dark wood desk
+    // Paper sheet centered around (235, 310), size ~190 x 275, tilted ~10 degrees
+    val tl1 = 155 to 165
+    val tr1 = 335 to 190
+    val bl1 = 120 to 425
+    val br1 = 300 to 450
+    // Fill approximate paper polygon interior white
+    for (y in 145..470) {
+      for (x in 105..355) {
+        desk[y * w1 + x] = 236
+      }
+    }
+    listOf(tl1, tr1, bl1, br1).forEach { (cx, cy) -> drawBullseye(desk, w1, h1, cx, cy, outerHalf = 8) }
+
+    val det1 = com.example.util.OpticalOmrScannerEngine.detectFourFiducialsOnGray(
+      gray = desk,
+      w = w1,
+      h = h1,
+      expectedAspectRatio = com.example.util.OpticalSheetGeometry.FRAME_W / com.example.util.OpticalSheetGeometry.FRAME_H
+    )
+    assertNotNull("Tilted off-center A4 on dark desk must be detected", det1)
+    assertTrue(kotlin.math.hypot(det1!!.topLeft.x - tl1.first, det1.topLeft.y - tl1.second) < 4f)
+    assertTrue(kotlin.math.hypot(det1.bottomRight.x - br1.first, det1.bottomRight.y - br1.second) < 4f)
+
+    // 2) Horizontal Mini A5 sheet inside a portrait camera frame with padded rowStride & 90° rotation
+    // Upright frame is 360 x 640 -> raw sensor frame (rotated 90° CW to upright) is width=640, height=360
+    val uprightW = 360
+    val uprightH = 640
+    val upright = IntArray(uprightW * uprightH) { 60 }
+    // Mini A5 aspect ~1.436 -> width=260, height=181 (~28% of screen height — previously IMPOSSIBLE!)
+    val aTl = 50 to 230
+    val aTr = 310 to 232
+    val aBl = 50 to 411
+    val aBr = 310 to 413
+    for (y in 210..432) {
+      for (x in 30..330) {
+        upright[y * uprightW + x] = 240
+      }
+    }
+    listOf(aTl, aTr, aBl, aBr).forEach { (cx, cy) -> drawBullseye(upright, uprightW, uprightH, cx, cy, outerHalf = 7) }
+
+    // Pack into raw 640x360 landscape Y-plane with padded rowStride = 704 (like Samsung devices!)
+    val sensorW = uprightH // 640
+    val sensorH = uprightW // 360
+    val paddedStride = 704
+    val luma = ByteArray(sensorH * paddedStride)
+    for (uy in 0 until uprightH) {
+      for (ux in 0 until uprightW) {
+        val srcX = uy
+        val srcY = sensorH - 1 - ux
+        luma[srcY * paddedStride + srcX] = upright[uy * uprightW + ux].toByte()
+      }
+    }
+
+    val detA5 = com.example.util.OpticalOmrScannerEngine.detectFourFiducialsFromLuma(
+      luma = luma,
+      width = sensorW,
+      height = sensorH,
+      rowStride = paddedStride,
+      rotationDegrees = 90,
+      expectedAspectRatio = com.example.util.OpticalSheetGeometry.HALF_FRAME_W / com.example.util.OpticalSheetGeometry.HALF_FRAME_H
+    )
+    assertNotNull("Mini A5 in portrait camera with padded rowStride & 90° rotation must be detected", detA5)
+    assertEquals(uprightW, detA5!!.sourceWidth)
+    assertEquals(uprightH, detA5.sourceHeight)
+    assertTrue(kotlin.math.hypot(detA5.topLeft.x - aTl.first, detA5.topLeft.y - aTl.second) < 5f)
+    assertTrue(kotlin.math.hypot(detA5.bottomRight.x - aBr.first, detA5.bottomRight.y - aBr.second) < 5f)
+
+    // 3) Stability check
+    val slightMove = detA5.copy(
+      topLeft = com.example.util.OpticalOmrScannerEngine.Point2F(detA5.topLeft.x + 3f, detA5.topLeft.y - 2f)
+    )
+    val bigShake = detA5.copy(
+      topLeft = com.example.util.OpticalOmrScannerEngine.Point2F(detA5.topLeft.x + 45f, detA5.topLeft.y)
+    )
+    assertTrue(com.example.util.OpticalOmrScannerEngine.areCornersStable(detA5, slightMove, uprightW, uprightH))
+    assertFalse(com.example.util.OpticalOmrScannerEngine.areCornersStable(detA5, bigShake, uprightW, uprightH))
+  }
 }
+
 
 
 

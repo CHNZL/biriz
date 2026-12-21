@@ -1,29 +1,35 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
+import android.util.Size as AndroidSize
 import android.widget.Toast
-import com.example.util.OpticalSheetGeometry
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,9 +49,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.PhotoLibrary
@@ -57,6 +65,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -75,12 +84,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -97,20 +109,24 @@ import com.example.data.model.OpticalExamDefinition
 import com.example.data.model.OpticalStudentScanResult
 import com.example.data.model.Student
 import com.example.util.OpticalOmrScannerEngine
+import com.example.util.OpticalSheetGeometry
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.max
 
 /**
- * Tam Ekran Canlı Kamera + Fotoğraf Seçici Optik Form Okuyucu ve Anlık Görsel Doğrulama Diyaloğu.
+ * Tam Ekran Canlı AR Köşe Takipli + Otomatik Yakalamalı Optik Form Tarayıcı ve Doğrulama Diyaloğu.
  *
- * - Canlı CameraX görüntüsünde 4 köşe hizalama işareti kilitlendiğinde otomatik çeker veya
- *   öğretmen manuel deklanşörle / galeriden fotoğraf seçerek (sıfır depolama izni) tarar.
- * - [isAnswerKeyMode] = true olduğunda öğretmenin doldurduğu cevap anahtarı kağıdını okuyup
- *   doğrudan sınavın cevap anahtarına işler!
+ * - Serbest açı & mesafe: Kağıdı ekran kenarlarına %100 oturtmak gerekmez! 4 köşe ekranda
+ *   görüldüğü anda canlı yeşil çerçeve gerçek kağıda yapışır ve ~0.3 sn sabitlikte otomatik okur.
+ * - Hem canlı kamera hem galeriden fotoğraf seçiminde EXIF yönelimini tam uygular (Tam A4 + A5 Mini).
+ * - Gölge/parmak gibi zorlu fotoğraflarda sıfır çıkmaz sokak: etkileşimli 4-köşe sürükleme desteği.
  */
 @Composable
 fun OpticalCameraScannerDialog(
@@ -126,7 +142,16 @@ fun OpticalCameraScannerDialog(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
+
+    val expectedFormAspect = remember(exam.layoutType) {
+        if (exam.isHalfSheetTwoUp) {
+            OpticalSheetGeometry.HALF_FRAME_W / OpticalSheetGeometry.HALF_FRAME_H
+        } else {
+            OpticalSheetGeometry.FRAME_W / OpticalSheetGeometry.FRAME_H
+        }
+    }
 
     var hasCameraPermission by remember {
         mutableStateOf(
@@ -138,11 +163,20 @@ fun OpticalCameraScannerDialog(
     ) { granted -> hasCameraPermission = granted }
 
     var isProcessing by remember { mutableStateOf(false) }
-    var statusText by remember { mutableStateOf("Formun 4 köşe karesini çerçeveye hizalayın...") }
-    var isCornerLocked by remember { mutableStateOf(false) }
+    var autoCaptureEnabled by remember { mutableStateOf(true) }
+    var statusText by remember { mutableStateOf("Kağıdın 4 köşesi ekranda görünsün — otomatik okur") }
+    var liveDetectedCorners by remember { mutableStateOf<OpticalOmrScannerEngine.DetectedCorners?>(null) }
+    var stableLockSteps by remember { mutableIntStateOf(0) } // 0..2
+    var flashFeedback by remember { mutableStateOf(false) }
+    var focusTapPoint by remember { mutableStateOf<Offset?>(null) }
     var torchEnabled by remember { mutableStateOf(false) }
     var boundCamera by remember { mutableStateOf<Camera?>(null) }
+    var previewViewRef by remember { mutableStateOf<PreviewView?>(null) }
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
+
+    var lastAnalyzedBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var manualAdjustBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var manualAdjustInitialCorners by remember { mutableStateOf<OpticalOmrScannerEngine.DetectedCorners?>(null) }
     var scanAnalysis by remember { mutableStateOf<OpticalOmrScannerEngine.ScanAnalysisResult?>(null) }
     var scanSource by remember { mutableStateOf("camera") }
 
@@ -157,16 +191,63 @@ fun OpticalCameraScannerDialog(
     var showStudentDropdown by remember { mutableStateOf(false) }
 
     val autoCaptureBusy = remember { AtomicBoolean(false) }
-    val consecutiveLocks = remember { mutableIntStateOf(0) }
+    val autoCaptureEnabledRef = remember { AtomicBoolean(true) }
+    val prevLiveCornersRef = remember { mutableStateOf<OpticalOmrScannerEngine.DetectedCorners?>(null) }
+    val consecutiveStableLocks = remember { mutableIntStateOf(0) }
 
-    fun applyScanAnalysis(res: OpticalOmrScannerEngine.ScanAnalysisResult, source: String) {
+    LaunchedEffect(autoCaptureEnabled) {
+        autoCaptureEnabledRef.set(autoCaptureEnabled)
+    }
+
+    LaunchedEffect(focusTapPoint) {
+        if (focusTapPoint != null) {
+            delay(850L)
+            focusTapPoint = null
+        }
+    }
+
+    LaunchedEffect(flashFeedback) {
+        if (flashFeedback) {
+            delay(180L)
+            flashFeedback = false
+        }
+    }
+
+    fun resetCameraTracking() {
+        scanAnalysis = null
+        manualAdjustBitmap = null
+        manualAdjustInitialCorners = null
+        liveDetectedCorners = null
+        prevLiveCornersRef.value = null
+        consecutiveStableLocks.intValue = 0
+        stableLockSteps = 0
+        autoCaptureBusy.set(false)
+        statusText = "Kağıdın 4 köşesi ekranda görünsün — otomatik okur"
+    }
+
+    fun applyScanAnalysis(
+        res: OpticalOmrScannerEngine.ScanAnalysisResult,
+        source: String,
+        sourceBitmap: Bitmap
+    ) {
         scanSource = source
+        lastAnalyzedBitmap = sourceBitmap
         if (!res.success) {
-            Toast.makeText(context, res.message, Toast.LENGTH_LONG).show()
+            // Çıkmaz sokak yok! Fotoğrafı doğrudan 4-köşe elle hizalama ekranına aç
+            Toast.makeText(
+                context,
+                "Köşeler otomatik yakalanamadı — 4 halkayı köşelere sürükleyip okuyabilirsiniz.",
+                Toast.LENGTH_LONG
+            ).show()
+            manualAdjustBitmap = sourceBitmap
+            manualAdjustInitialCorners = res.corners
             autoCaptureBusy.set(false)
-            consecutiveLocks.intValue = 0
+            consecutiveStableLocks.intValue = 0
+            stableLockSteps = 0
             return
         }
+        manualAdjustBitmap = null
+        manualAdjustInitialCorners = null
         scanAnalysis = res
         editableAnswers = res.answersBySubject
         selectedBooklet = if (isAnswerKeyMode) {
@@ -178,7 +259,6 @@ fun OpticalCameraScannerDialog(
         }
 
         if (!isAnswerKeyMode) {
-            // QR studentId -> Okul No -> Eşleşen öğrenciyi bul
             val qrStudentId = res.qrPayload?.studentId.orEmpty()
             val byQr = students.firstOrNull { qrStudentId.isNotBlank() && it.id == qrStudentId }
             val byNo = if (byQr == null && res.decodedSchoolNumber.isNotBlank()) {
@@ -203,32 +283,25 @@ fun OpticalCameraScannerDialog(
         }
     }
 
-    fun analyzeBitmapAsync(bmp: Bitmap, source: String) {
+    fun analyzeBitmapAsync(
+        bmp: Bitmap,
+        source: String,
+        manualCorners: OpticalOmrScannerEngine.DetectedCorners? = null
+    ) {
         isProcessing = true
         scope.launch {
-            val result = withContext(Dispatchers.Default) {
-                val oriented = if (bmp.width > bmp.height) {
-                    val m = Matrix().apply { postRotate(90f) }
-                    Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
-                } else {
-                    bmp
-                }
-                val maxDim = 1800
-                val scaled = if (maxOf(oriented.width, oriented.height) > maxDim) {
-                    val ratio = maxDim.toFloat() / maxOf(oriented.width, oriented.height).toFloat()
-                    Bitmap.createScaledBitmap(
-                        oriented,
-                        (oriented.width * ratio).toInt().coerceAtLeast(100),
-                        (oriented.height * ratio).toInt().coerceAtLeast(100),
-                        true
-                    )
-                } else {
-                    oriented
-                }
-                OpticalOmrScannerEngine.analyzeBitmap(scaled, exam, manualCorners = null, generatePreview = true)
+            val (prepared, result) = withContext(Dispatchers.Default) {
+                val scaled = scaleBitmapForOmr(bmp, maxDim = 1800)
+                val res = OpticalOmrScannerEngine.analyzeBitmap(
+                    bitmap = scaled,
+                    exam = exam,
+                    manualCorners = manualCorners,
+                    generatePreview = true
+                )
+                scaled to res
             }
             isProcessing = false
-            applyScanAnalysis(result, source)
+            applyScanAnalysis(result, source, prepared)
         }
     }
 
@@ -236,9 +309,7 @@ fun OpticalCameraScannerDialog(
         isProcessing = true
         scope.launch {
             val bmp = withContext(Dispatchers.IO) {
-                runCatching {
-                    context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
-                }.getOrNull()
+                decodeBitmapWithExif(context, uri)
             }
             if (bmp == null) {
                 isProcessing = false
@@ -265,8 +336,9 @@ fun OpticalCameraScannerDialog(
 
     fun triggerShutterCapture() {
         val cap = imageCapture ?: return
-        if (isProcessing || scanAnalysis != null) return
+        if (isProcessing || scanAnalysis != null || manualAdjustBitmap != null) return
         isProcessing = true
+        flashFeedback = true
         val tmpFile = File(context.cacheDir, "omr_cap_${System.currentTimeMillis()}.jpg")
         val opts = ImageCapture.OutputFileOptions.Builder(tmpFile).build()
         cap.takePicture(
@@ -276,7 +348,7 @@ fun OpticalCameraScannerDialog(
                 override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
                     scope.launch {
                         val bmp = withContext(Dispatchers.IO) {
-                            val decoded = BitmapFactory.decodeFile(tmpFile.absolutePath)
+                            val decoded = decodeFileWithExif(tmpFile)
                             runCatching { tmpFile.delete() }
                             decoded
                         }
@@ -309,10 +381,41 @@ fun OpticalCameraScannerDialog(
                 .testTag("optical_camera_scanner_dialog"),
             color = Color(0xFF090F1E)
         ) {
+            val activeManualBmp = manualAdjustBitmap
             val activeScan = scanAnalysis
-            if (activeScan == null) {
+
+            if (activeManualBmp != null) {
                 // =============================================================
-                // AŞAMA 1: CANLI KAMERA TARAMA & 4 KÖŞE OTOMATİK KİLİT
+                // AŞAMA 1B: ETKİLEŞİMLİ 4-KÖŞE İNCE AYAR / KURTARMA EKRANI
+                // =============================================================
+                Box(modifier = Modifier.fillMaxSize()) {
+                    OpticalManualCornerOverlay(
+                        bitmap = activeManualBmp,
+                        initialCorners = manualAdjustInitialCorners,
+                        onConfirmCorners = { manualCorners ->
+                            analyzeBitmapAsync(activeManualBmp, scanSource, manualCorners = manualCorners)
+                        },
+                        onRetryScan = { resetCameraTracking() },
+                        onDismiss = onDismiss
+                    )
+                    if (isProcessing) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color(0x99000000)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                CircularProgressIndicator(color = Color(0xFF38BDF8))
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Text("Seçilen köşelerle okunuyor...", color = Color.White, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            } else if (activeScan == null) {
+                // =============================================================
+                // AŞAMA 1: CANLI AR KÖŞE TAKİPLİ & OTOMATİK YAKALAMALI TARAYICI
                 // =============================================================
                 Column(modifier = Modifier.fillMaxSize()) {
                     // Üst Bar
@@ -320,13 +423,13 @@ fun OpticalCameraScannerDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(Color(0xFF0F172A))
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (isAnswerKeyMode) "🔑 Cevap Anahtarı Tara ($targetAnswerKeyBooklet)" else "📷 Optik Form Tarayıcı",
+                                text = if (isAnswerKeyMode) "🔑 Cevap Anahtarı Tara ($targetAnswerKeyBooklet)" else "📷 Akıllı Optik Tarayıcı",
                                 color = Color.White,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = 15.sp
@@ -338,6 +441,40 @@ fun OpticalCameraScannerDialog(
                                 maxLines = 1
                             )
                         }
+
+                        // Otomatik Yakalama Anahtarı
+                        Surface(
+                            onClick = {
+                                autoCaptureEnabled = !autoCaptureEnabled
+                                consecutiveStableLocks.intValue = 0
+                                stableLockSteps = 0
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (autoCaptureEnabled) Color(0xFF059669) else Color(0xFF334155),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("optical_auto_capture_toggle")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.AutoAwesome,
+                                    contentDescription = "Otomatik Yakalama",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = if (autoCaptureEnabled) "Oto" else "Manuel",
+                                    color = Color.White,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 11.5.sp
+                                )
+                            }
+                        }
+
                         IconButton(
                             onClick = {
                                 torchEnabled = !torchEnabled
@@ -356,11 +493,25 @@ fun OpticalCameraScannerDialog(
                         }
                     }
 
-                    // Kamera Önizleme + 4 Köşe Kılavuz Çerçevesi
+                    // Kamera Önizleme + Canlı AR 4-Köşe Poligonu + Dokunarak Odaklama
                     Box(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
+                            .pointerInput(boundCamera, previewViewRef) {
+                                detectTapGestures { offset ->
+                                    val pv = previewViewRef ?: return@detectTapGestures
+                                    val cam = boundCamera ?: return@detectTapGestures
+                                    focusTapPoint = offset
+                                    runCatching {
+                                        val point = pv.meteringPointFactory.createPoint(offset.x, offset.y)
+                                        val action = FocusMeteringAction.Builder(point, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE)
+                                            .setAutoCancelDuration(3, TimeUnit.SECONDS)
+                                            .build()
+                                        cam.cameraControl.startFocusAndMetering(action)
+                                    }
+                                }
+                            }
                     ) {
                         if (hasCameraPermission) {
                             val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
@@ -373,6 +524,7 @@ fun OpticalCameraScannerDialog(
                                     val previewView = PreviewView(ctx).apply {
                                         scaleType = PreviewView.ScaleType.FILL_CENTER
                                     }
+                                    previewViewRef = previewView
                                     val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
                                     cameraProviderFuture.addListener({
                                         val provider = cameraProviderFuture.get()
@@ -380,18 +532,31 @@ fun OpticalCameraScannerDialog(
                                             it.setSurfaceProvider(previewView.surfaceProvider)
                                         }
                                         val capture = ImageCapture.Builder()
-                                            .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+                                            .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
                                             .build()
                                         imageCapture = capture
 
+                                        val analysisResSelector = ResolutionSelector.Builder()
+                                            .setResolutionStrategy(
+                                                ResolutionStrategy(
+                                                    AndroidSize(1280, 960),
+                                                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                                                )
+                                            )
+                                            .build()
                                         val analysis = ImageAnalysis.Builder()
+                                            .setResolutionSelector(analysisResSelector)
                                             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                                             .build()
 
                                         var lastCheckMs = 0L
                                         analysis.setAnalyzer(analysisExecutor) { proxy: ImageProxy ->
                                             val now = System.currentTimeMillis()
-                                            if (now - lastCheckMs > 320L && !autoCaptureBusy.get() && scanAnalysis == null) {
+                                            if (now - lastCheckMs > 160L &&
+                                                !autoCaptureBusy.get() &&
+                                                scanAnalysis == null &&
+                                                manualAdjustBitmap == null
+                                            ) {
                                                 lastCheckMs = now
                                                 val yPlane = proxy.planes[0]
                                                 val buf = yPlane.buffer
@@ -400,23 +565,49 @@ fun OpticalCameraScannerDialog(
                                                 val det = OpticalOmrScannerEngine.detectFourFiducialsFromLuma(
                                                     luma = bytes,
                                                     width = proxy.width,
-                                                    height = proxy.height
+                                                    height = proxy.height,
+                                                    rowStride = yPlane.rowStride,
+                                                    rotationDegrees = proxy.imageInfo.rotationDegrees,
+                                                    expectedAspectRatio = expectedFormAspect
                                                 )
-                                                val locked = det != null && det.confidence >= 0.42f
+                                                val locked = det != null && det.confidence >= 0.36f
                                                 ContextCompat.getMainExecutor(ctx).execute {
-                                                    isCornerLocked = locked
-                                                    if (locked) {
-                                                        consecutiveLocks.intValue += 1
-                                                        statusText = "✅ 4 Köşe Kilitlendi! Otomatik okunuyor..."
-                                                        if (consecutiveLocks.intValue >= 2 && autoCaptureBusy.compareAndSet(false, true)) {
-                                                            triggerShutterCapture()
+                                                    liveDetectedCorners = if (locked) det else null
+                                                    if (locked && det != null) {
+                                                        val prev = prevLiveCornersRef.value
+                                                        val isStable = prev != null && OpticalOmrScannerEngine.areCornersStable(
+                                                            prev = prev,
+                                                            curr = det,
+                                                            frameWidth = det.sourceWidth.coerceAtLeast(1),
+                                                            frameHeight = det.sourceHeight.coerceAtLeast(1)
+                                                        )
+                                                        prevLiveCornersRef.value = det
+                                                        if (isStable) {
+                                                            consecutiveStableLocks.intValue = (consecutiveStableLocks.intValue + 1).coerceAtMost(3)
+                                                        } else {
+                                                            consecutiveStableLocks.intValue = 1
+                                                        }
+                                                        stableLockSteps = consecutiveStableLocks.intValue.coerceIn(0, 2)
+
+                                                        if (autoCaptureEnabledRef.get()) {
+                                                            if (consecutiveStableLocks.intValue >= 2 && autoCaptureBusy.compareAndSet(false, true)) {
+                                                                statusText = "✅ 4 köşe kilitlendi — otomatik okunuyor!"
+                                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                                triggerShutterCapture()
+                                                            } else {
+                                                                statusText = "🎯 4 köşe yakalandı! Kısa an sabit tutun..."
+                                                            }
+                                                        } else {
+                                                            statusText = "✅ 4 köşe hazır — çekim butonuna dokunun"
                                                         }
                                                     } else {
-                                                        consecutiveLocks.intValue = 0
+                                                        prevLiveCornersRef.value = null
+                                                        consecutiveStableLocks.intValue = 0
+                                                        stableLockSteps = 0
                                                         statusText = if (exam.isHalfSheetTwoUp) {
-                                                            "Kesilmiş yarım formun 4 köşe karesini çerçeveye hizalayın..."
+                                                            "Yarım formun 4 köşesi ekranda görünsün — serbest açı"
                                                         } else {
-                                                            "Formun 4 köşe karesini çerçeveye hizalayın..."
+                                                            "Kağıdın 4 köşesi ekranda görünsün — serbest açı"
                                                         }
                                                     }
                                                 }
@@ -441,39 +632,80 @@ fun OpticalCameraScannerDialog(
                                 modifier = Modifier.fillMaxSize()
                             )
 
-                            // AR 4-Köşe Hizalama Çerçevesi (Tam A4 veya Yatay A5 Mini orantılı)
-                            val guideAspectHOverW = if (exam.isHalfSheetTwoUp) {
-                                OpticalSheetGeometry.HALF_FRAME_H / OpticalSheetGeometry.HALF_FRAME_W
-                            } else {
-                                OpticalSheetGeometry.FRAME_H / OpticalSheetGeometry.FRAME_W
-                            }
+                            // Canlı AR Köşe Takip Poligonu (köşeler yakalandığında gerçek kağıda yapışır!)
                             Canvas(modifier = Modifier.fillMaxSize()) {
-                                val padX = size.width * 0.06f
-                                val frameW = size.width - padX * 2
-                                val frameH = minOf(size.height * 0.84f, frameW * guideAspectHOverW)
-                                val left = (size.width - frameW) * 0.5f
-                                val top = (size.height - frameH) * 0.5f
-                                val guideColor = if (isCornerLocked) Color(0xFF10B981) else Color(0xFFF59E0B)
-                                val cornerLen = 34.dp.toPx()
-                                val stroke = 4.dp.toPx()
+                                val det = liveDetectedCorners
+                                if (det != null && det.sourceWidth > 0 && det.sourceHeight > 0) {
+                                    // PreviewView.ScaleType.FILL_CENTER dönüşümü
+                                    val srcW = det.sourceWidth.toFloat()
+                                    val srcH = det.sourceHeight.toFloat()
+                                    val scale = max(size.width / srcW, size.height / srcH)
+                                    val offsetX = (size.width - srcW * scale) * 0.5f
+                                    val offsetY = (size.height - srcH * scale) * 0.5f
 
-                                drawRect(
-                                    color = guideColor.copy(alpha = 0.28f),
-                                    topLeft = Offset(left, top),
-                                    size = Size(frameW, frameH),
-                                    style = Stroke(width = 1.5.dp.toPx())
-                                )
-                                // 4 Köşe L-parantezi
-                                val pts = listOf(
-                                    Triple(left, top, 1f to 1f),
-                                    Triple(left + frameW, top, -1f to 1f),
-                                    Triple(left, top + frameH, 1f to -1f),
-                                    Triple(left + frameW, top + frameH, -1f to -1f)
-                                )
-                                pts.forEach { (cx, cy, dir) ->
-                                    drawLine(guideColor, Offset(cx, cy), Offset(cx + cornerLen * dir.first, cy), stroke)
-                                    drawLine(guideColor, Offset(cx, cy), Offset(cx, cy + cornerLen * dir.second), stroke)
+                                    fun mapPt(p: OpticalOmrScannerEngine.Point2F): Offset =
+                                        Offset(p.x * scale + offsetX, p.y * scale + offsetY)
+
+                                    val pTl = mapPt(det.topLeft)
+                                    val pTr = mapPt(det.topRight)
+                                    val pBl = mapPt(det.bottomLeft)
+                                    val pBr = mapPt(det.bottomRight)
+
+                                    val quadColor = if (stableLockSteps >= 2) Color(0xFF10B981) else Color(0xFF38BDF8)
+                                    val poly = Path().apply {
+                                        moveTo(pTl.x, pTl.y)
+                                        lineTo(pTr.x, pTr.y)
+                                        lineTo(pBr.x, pBr.y)
+                                        lineTo(pBl.x, pBl.y)
+                                        close()
+                                    }
+                                    drawPath(poly, color = quadColor.copy(alpha = 0.20f))
+                                    drawPath(poly, color = quadColor, style = Stroke(width = 3.5.dp.toPx()))
+
+                                    listOf(pTl, pTr, pBl, pBr).forEach { pt ->
+                                        drawCircle(color = quadColor.copy(alpha = 0.30f), radius = 15.dp.toPx(), center = pt)
+                                        drawCircle(color = quadColor, radius = 10.dp.toPx(), center = pt, style = Stroke(width = 2.8.dp.toPx()))
+                                        drawCircle(color = Color.White, radius = 3.5.dp.toPx(), center = pt)
+                                    }
+                                } else {
+                                    // Serbest görüş alanı — yalnızca hafif, baskısız köşe ipuçları
+                                    val padX = size.width * 0.08f
+                                    val padY = size.height * 0.12f
+                                    val cornerLen = 22.dp.toPx()
+                                    val stroke = 2.5.dp.toPx()
+                                    val hintColor = Color.White.copy(alpha = 0.42f)
+                                    val left = padX
+                                    val right = size.width - padX
+                                    val top = padY
+                                    val bottom = size.height - padY
+                                    listOf(
+                                        Triple(left, top, 1f to 1f),
+                                        Triple(right, top, -1f to 1f),
+                                        Triple(left, bottom, 1f to -1f),
+                                        Triple(right, bottom, -1f to -1f)
+                                    ).forEach { (cx, cy, dir) ->
+                                        drawLine(hintColor, Offset(cx, cy), Offset(cx + cornerLen * dir.first, cy), stroke)
+                                        drawLine(hintColor, Offset(cx, cy), Offset(cx, cy + cornerLen * dir.second), stroke)
+                                    }
                                 }
+
+                                // Dokunarak odaklama halkası
+                                focusTapPoint?.let { tap ->
+                                    drawCircle(
+                                        color = Color(0xFFFBBF24),
+                                        radius = 28.dp.toPx(),
+                                        center = tap,
+                                        style = Stroke(width = 2.dp.toPx())
+                                    )
+                                }
+                            }
+
+                            if (flashFeedback) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(Color.White.copy(alpha = 0.35f))
+                                )
                             }
                         } else {
                             Column(
@@ -498,21 +730,42 @@ fun OpticalCameraScannerDialog(
                             }
                         }
 
-                        // Durum Rozeti
+                        // Akıllı Durum Rozeti + Sabitlik Kilit Çubuğu
                         Surface(
-                            color = (if (isCornerLocked) Color(0xFF059669) else Color(0xCC0F172A)),
-                            shape = RoundedCornerShape(14.dp),
+                            color = when {
+                                stableLockSteps >= 2 -> Color(0xE6059669)
+                                liveDetectedCorners != null -> Color(0xE60284C7)
+                                else -> Color(0xCC0F172A)
+                            },
+                            shape = RoundedCornerShape(16.dp),
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
                                 .padding(top = 12.dp, start = 16.dp, end = 16.dp)
                         ) {
-                            Text(
-                                text = statusText,
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                            )
+                            Column(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Text(
+                                    text = statusText,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    textAlign = TextAlign.Center
+                                )
+                                if (liveDetectedCorners != null && autoCaptureEnabled) {
+                                    LinearProgressIndicator(
+                                        progress = { (stableLockSteps / 2f).coerceIn(0.35f, 1f) },
+                                        color = Color.White,
+                                        trackColor = Color.White.copy(alpha = 0.25f),
+                                        modifier = Modifier
+                                            .width(150.dp)
+                                            .height(4.dp)
+                                            .clip(RoundedCornerShape(4.dp))
+                                    )
+                                }
+                            }
                         }
 
                         if (isProcessing) {
@@ -621,13 +874,18 @@ fun OpticalCameraScannerDialog(
                                     color = if (flaggedTotal == 0) Color(0xFF059669) else Color(0xFFD97706)
                                 )
                             }
-                            IconButton(
-                                onClick = {
-                                    scanAnalysis = null
-                                    autoCaptureBusy.set(false)
-                                    consecutiveLocks.intValue = 0
+                            if (lastAnalyzedBitmap != null) {
+                                IconButton(
+                                    onClick = {
+                                        manualAdjustBitmap = lastAnalyzedBitmap
+                                        manualAdjustInitialCorners = activeScan.corners
+                                    },
+                                    modifier = Modifier.testTag("optical_review_adjust_corners_button")
+                                ) {
+                                    Icon(Icons.Default.CropFree, contentDescription = "Köşeleri Ayarla", modifier = Modifier.size(21.dp))
                                 }
-                            ) {
+                            }
+                            IconButton(onClick = { resetCameraTracking() }) {
                                 Icon(Icons.Default.Refresh, contentDescription = "Yeniden Tara", modifier = Modifier.size(22.dp))
                             }
                             IconButton(onClick = onDismiss) {
@@ -965,9 +1223,7 @@ fun OpticalCameraScannerDialog(
                                 Button(
                                     onClick = {
                                         onResultSaved(buildResult(), true)
-                                        scanAnalysis = null
-                                        autoCaptureBusy.set(false)
-                                        consecutiveLocks.intValue = 0
+                                        resetCameraTracking()
                                     },
                                     shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier
@@ -985,4 +1241,68 @@ fun OpticalCameraScannerDialog(
             }
         }
     }
+}
+
+private fun scaleBitmapForOmr(bmp: Bitmap, maxDim: Int): Bitmap {
+    val largest = maxOf(bmp.width, bmp.height)
+    if (largest <= maxDim) return bmp
+    val ratio = maxDim.toFloat() / largest.toFloat()
+    return Bitmap.createScaledBitmap(
+        bmp,
+        (bmp.width * ratio).toInt().coerceAtLeast(100),
+        (bmp.height * ratio).toInt().coerceAtLeast(100),
+        true
+    )
+}
+
+private fun decodeFileWithExif(file: File): Bitmap? {
+    return runCatching {
+        val orientation = runCatching {
+            ExifInterface(file.absolutePath).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL
+            )
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+        val raw = BitmapFactory.decodeFile(file.absolutePath) ?: return null
+        applyExifOrientation(raw, orientation)
+    }.getOrNull()
+}
+
+private fun decodeBitmapWithExif(context: Context, uri: Uri): Bitmap? {
+    return runCatching {
+        val orientation = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                ExifInterface(stream).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+            } ?: ExifInterface.ORIENTATION_NORMAL
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+        val raw = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+            ?: return null
+        applyExifOrientation(raw, orientation)
+    }.getOrNull()
+}
+
+private fun applyExifOrientation(bmp: Bitmap, orientation: Int): Bitmap {
+    val matrix = Matrix()
+    when (orientation) {
+        ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+        ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+        ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+        ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+        ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+        ExifInterface.ORIENTATION_TRANSPOSE -> {
+            matrix.postRotate(90f)
+            matrix.postScale(-1f, 1f)
+        }
+        ExifInterface.ORIENTATION_TRANSVERSE -> {
+            matrix.postRotate(270f)
+            matrix.postScale(-1f, 1f)
+        }
+        else -> return bmp
+    }
+    return runCatching {
+        Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true)
+    }.getOrDefault(bmp)
 }

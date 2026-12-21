@@ -21,13 +21,16 @@ import kotlin.math.roundToInt
 /**
  * Yüksek Hassasiyetli Cihaz İçi Optik Okuma (OMR) Görüntü İşleme Motoru.
  *
- * Sıfır hata yaklaşımı:
- * 1) 4 köşedeki konsantrik hizalama işaretlerini (bullseye fiducials) otomatik tespit eder.
- * 2) 8 serbestlik dereceli 3x3 projektif homografi matrisiyle perspektif, eğim ve açıyı düzeltir.
- * 3) Kırmızı-baskın kanal + yerel kağıt halkası normalizasyonu sayesinde hem renkli bordo hem de
+ * Serbest Açı & Mesafe Yaklaşımı (ZipGrade / Pro OMR):
+ * 1) Integral görüntü (Bradley-Roth) yerel adaptif eşikleme ile koyu masa, gölge veya parlama
+ *    altında dahi tüm görüntüde 4 köşe hizalama karesini (fiducials) serbestçe bulur — kağıdı
+ *    ekran köşelerine %100 oturtma zorunluluğu yoktur!
+ * 2) Tam-kare geometrik dörtgen eşleştirici (herhangi bir konum, mesafe, eğim ve 0°/90°/180°/270°
+ *    yönelim) + 3 köşeden 4. köşe kurtarma + tam çözünürlükte alt-piksel merkez inceltmesi.
+ * 3) 8 serbestlik dereceli 3x3 projektif homografi matrisiyle perspektif, eğim ve açıyı düzeltir.
+ * 4) Kırmızı-baskın kanal + yerel kağıt halkası normalizasyonu sayesinde hem renkli bordo hem de
  *    siyah-beyaz lazer çıktılardaki boş baloncukları bastırıp kurşun kalem işaretlemelerini yakalar.
- * 4) Form üzerindeki QR kodu (ZXing) okuyarak sınav + öğrenci kimliğini otomatik eşleştirir.
- * 5) Çift işaretleme ve silik işaretlemeleri "şüpheli" olarak işaretleyip öğretmene görsel doğrulama sunar.
+ * 5) Form üzerindeki QR kodu (ZXing) okuyarak sınav + öğrenci kimliğini ve dikey yönelimi otomatik çözer.
  */
 object OpticalOmrScannerEngine {
 
@@ -39,7 +42,9 @@ object OpticalOmrScannerEngine {
         val bottomLeft: Point2F,
         val bottomRight: Point2F,
         val confidence: Float, // 0..1
-        val isAutoDetected: Boolean
+        val isAutoDetected: Boolean,
+        val sourceWidth: Int = 0,
+        val sourceHeight: Int = 0
     )
 
     data class BubbleReadMetric(
@@ -62,6 +67,33 @@ object OpticalOmrScannerEngine {
         val annotatedPreview: Bitmap? = null
     )
 
+    private data class FiducialCandidate(
+        val x: Float,
+        val y: Float,
+        val size: Float,
+        val score: Float,
+        val isStrongBullseye: Boolean
+    )
+
+    /**
+     * İki ardışık canlı kamera karesinde yakalanan 4 köşenin kararlı (titremesiz) olup olmadığını ölçer.
+     */
+    fun areCornersStable(
+        prev: DetectedCorners,
+        curr: DetectedCorners,
+        frameWidth: Int,
+        frameHeight: Int,
+        maxDriftRatio: Float = 0.028f
+    ): Boolean {
+        val diag = hypot(frameWidth.toFloat(), frameHeight.toFloat()).coerceAtLeast(1f)
+        val maxDrift = diag * maxDriftRatio
+        val dTl = hypot(curr.topLeft.x - prev.topLeft.x, curr.topLeft.y - prev.topLeft.y)
+        val dTr = hypot(curr.topRight.x - prev.topRight.x, curr.topRight.y - prev.topRight.y)
+        val dBl = hypot(curr.bottomLeft.x - prev.bottomLeft.x, curr.bottomLeft.y - prev.bottomLeft.y)
+        val dBr = hypot(curr.bottomRight.x - prev.bottomRight.x, curr.bottomRight.y - prev.bottomRight.y)
+        return dTl <= maxDrift && dTr <= maxDrift && dBl <= maxDrift && dBr <= maxDrift
+    }
+
     /**
      * 3x3 Projektif Homografi: Form normalize koordinatlarından (u, v) ∈ [0,1]x[0,1]
      * doğrudan görüntü piksel koordinatlarına (x, y) eşler.
@@ -80,7 +112,7 @@ object OpticalOmrScannerEngine {
         companion object {
             /**
              * Birim kare (0,0), (1,0), (0,1), (1,1) -> (tl, tr, bl, br) homografisini
-             * kısmi pivotlu Gauss eliminasyonu ile tam olarak çözer.
+             * kısmi pivotlu Gauss-Jordan eliminasyonu ile tam olarak çözer.
              */
             fun fromUnitSquareToQuad(
                 tl: Point2F,
@@ -117,7 +149,6 @@ object OpticalOmrScannerEngine {
                     a[r2][6] = -y * u; a[r2][7] = -y * v; a[r2][8] = y
                 }
 
-                // Kısmi pivotlu Gauss-Jordan eliminasyonu
                 for (col in 0 until 8) {
                     var pivot = col
                     var maxVal = abs(a[col][col])
@@ -155,7 +186,7 @@ object OpticalOmrScannerEngine {
 
     /**
      * Bir Bitmap görüntüsünden tam optik form analizi yapar.
-     * [manualCorners] verilmezse 4 köşe hizalama işaretini otomatik tespit eder.
+     * [manualCorners] verilmezse tüm görüntüde serbest açı/mesafe 4 köşe tespiti uygular.
      */
     fun analyzeBitmap(
         bitmap: Bitmap,
@@ -172,26 +203,37 @@ object OpticalOmrScannerEngine {
         val pixels = IntArray(w * h)
         bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
 
-        val corners = manualCorners ?: detectFourFiducialsFromPixels(pixels, w, h)
-        if (corners == null) {
+        val layout = OpticalSheetGeometry.computeLayout(exam)
+        val expectedAspect = layout.frameW / layout.frameH
+
+        val rawCorners = manualCorners ?: detectFourFiducialsFromPixels(
+            pixels = pixels,
+            width = w,
+            height = h,
+            expectedAspectRatio = expectedAspect
+        )
+        if (rawCorners == null) {
             return ScanAnalysisResult(
                 success = false,
-                message = "Formun 4 köşe işareti tam görülemedi. Kağıdı çerçeveye tam sığdırıp tekrar deneyin.",
+                message = "4 köşe karesi otomatik yakalanamadı. Köşeleri elle işaretleyip okuyabilirsiniz.",
                 corners = null
             )
         }
 
-        val homography = ProjectiveHomography.fromUnitSquareToQuad(
-            corners.topLeft,
-            corners.topRight,
-            corners.bottomLeft,
-            corners.bottomRight
-        ) ?: return ScanAnalysisResult(false, "Perspektif hizalaması çözümlenemedi. Formu daha düz tutun.", corners)
-
-        val layout = OpticalSheetGeometry.computeLayout(exam)
-
-        // 1. QR Kod okumayı dene (sınav & öğrenci otomatik eşleştirme)
-        val qrDecoded = tryDecodeFormQr(pixels, w, h, homography, layout)
+        // Otomatik tespitte 0°/90°/180°/270° yönelimini (kağıt ters/yan tutulsa bile) otomatik doğrula
+        val (corners, homography, qrDecoded) = if (manualCorners != null) {
+            val hManual = ProjectiveHomography.fromUnitSquareToQuad(
+                rawCorners.topLeft,
+                rawCorners.topRight,
+                rawCorners.bottomLeft,
+                rawCorners.bottomRight
+            ) ?: return ScanAnalysisResult(false, "Perspektif hizalaması çözümlenemedi. Köşeleri düzeltin.", rawCorners)
+            val qr = tryDecodeFormQr(pixels, w, h, hManual, layout)
+            Triple(rawCorners, hManual, qr)
+        } else {
+            resolveBestOrientation(pixels, w, h, rawCorners, layout)
+                ?: return ScanAnalysisResult(false, "Perspektif hizalaması çözümlenemedi. Formu biraz daha düz tutun.", rawCorners)
+        }
 
         // 2. Okul Numarası (4 sütun x 10 rakam)
         val schoolDigits = StringBuilder()
@@ -292,58 +334,168 @@ object OpticalOmrScannerEngine {
     }
 
     /**
-     * Canlı kamera akışı için hızlı 4-köşe hizalama kontrolü (tam kareyi decode etmeden).
+     * Form kağıdı yan (90°/270°) veya ters (180°) çekilmiş olsa bile:
+     * 1) En-boy oranını sınav şablonuyla eşleştirerek 2 olası yönelime (0° vs 180°) indirir.
+     * 2) Sağ üstteki QR kodu çözerek veya QR/başlık yoğunluğunu ölçerek kesin dikey yönelimi seçer.
+     */
+    private fun resolveBestOrientation(
+        pixels: IntArray,
+        w: Int,
+        h: Int,
+        raw: DetectedCorners,
+        layout: OpticalSheetGeometry.OpticalSheetLayout
+    ): Triple<DetectedCorners, ProjectiveHomography, OpticalSheetGeometry.DecodedFormQr?>? {
+        val targetAspect = layout.frameW / layout.frameH
+        val rotations = listOf(
+            // 0°
+            raw,
+            // 90° CW
+            raw.copy(
+                topLeft = raw.bottomLeft,
+                topRight = raw.topLeft,
+                bottomRight = raw.topRight,
+                bottomLeft = raw.bottomRight
+            ),
+            // 180°
+            raw.copy(
+                topLeft = raw.bottomRight,
+                topRight = raw.bottomLeft,
+                bottomRight = raw.topLeft,
+                bottomLeft = raw.topRight
+            ),
+            // 270° CW
+            raw.copy(
+                topLeft = raw.topRight,
+                topRight = raw.bottomRight,
+                bottomRight = raw.bottomLeft,
+                bottomLeft = raw.topLeft
+            )
+        )
+
+        // Form en-boy oranına uyan en iyi 2 yönelimi seç (0° ve 180° çifti)
+        val sortedByAspect = rotations.sortedBy { c ->
+            val avgW = (hypot(c.topRight.x - c.topLeft.x, c.topRight.y - c.topLeft.y) +
+                hypot(c.bottomRight.x - c.bottomLeft.x, c.bottomRight.y - c.bottomLeft.y)) * 0.5f
+            val avgH = (hypot(c.bottomLeft.x - c.topLeft.x, c.bottomLeft.y - c.topLeft.y) +
+                hypot(c.bottomRight.x - c.topRight.x, c.bottomRight.y - c.topRight.y)) * 0.5f
+            val aspect = avgW / avgH.coerceAtLeast(1f)
+            abs(aspect - targetAspect) / targetAspect
+        }.take(2)
+
+        var bestFallback: Triple<DetectedCorners, ProjectiveHomography, Float>? = null
+        for (cand in sortedByAspect) {
+            val hom = ProjectiveHomography.fromUnitSquareToQuad(
+                cand.topLeft,
+                cand.topRight,
+                cand.bottomLeft,
+                cand.bottomRight
+            ) ?: continue
+            val qr = tryDecodeFormQr(pixels, w, h, hom, layout)
+            if (qr != null) {
+                return Triple(cand, hom, qr)
+            }
+            // QR okunamazsa sağ üstteki QR bölgesinin koyu piksel/kontrast yoğunluğunu ölç
+            val qrRegionScore = measureQrRegionInkScore(pixels, w, h, hom, layout)
+            if (bestFallback == null || qrRegionScore > bestFallback.third) {
+                bestFallback = Triple(cand, hom, qrRegionScore)
+            }
+        }
+        val chosen = bestFallback ?: return null
+        return Triple(chosen.first, chosen.second, null)
+    }
+
+    private fun measureQrRegionInkScore(
+        pixels: IntArray,
+        srcW: Int,
+        srcH: Int,
+        homography: ProjectiveHomography,
+        layout: OpticalSheetGeometry.OpticalSheetLayout
+    ): Float {
+        val qrRect = layout.qrRect
+        val u1 = (qrRect.left - layout.frameLeft) / layout.frameW
+        val v1 = (qrRect.top - layout.frameTop) / layout.frameH
+        val u2 = (qrRect.right - layout.frameLeft) / layout.frameW
+        val v2 = (qrRect.bottom - layout.frameTop) / layout.frameH
+        var darkCount = 0
+        var total = 0
+        val steps = 16
+        for (iy in 0 until steps) {
+            val v = v1 + (iy.toFloat() / (steps - 1)) * (v2 - v1)
+            for (ix in 0 until steps) {
+                val u = u1 + (ix.toFloat() / (steps - 1)) * (u2 - u1)
+                val pt = homography.map(u, v)
+                val px = pt.x.roundToInt().coerceIn(0, srcW - 1)
+                val py = pt.y.roundToInt().coerceIn(0, srcH - 1)
+                val luma = grayLuma(pixels[py * srcW + px])
+                if (luma < 130) darkCount++
+                total++
+            }
+        }
+        return if (total > 0) darkCount.toFloat() / total else 0f
+    }
+
+    /**
+     * Canlı kamera akışı (CameraX ImageAnalysis Y-plane) için yüksek hızlı serbest-açı 4-köşe tespiti.
+     *
+     * [rowStride] ve [rotationDegrees] parametreleri Samsung/Pixel cihazlardaki satır hizalama
+     * kaymasını ve 90° sensör dönüşünü tam olarak düzeltir; dönen köşe koordinatları dikey
+     * (ekranda görünen) koordinat sistemindedir (`sourceWidth` x `sourceHeight`).
      */
     fun detectFourFiducialsFromLuma(
         luma: ByteArray,
         width: Int,
-        height: Int
+        height: Int,
+        rowStride: Int = width,
+        rotationDegrees: Int = 0,
+        expectedAspectRatio: Float? = null
     ): DetectedCorners? {
-        if (width < 120 || height < 160 || luma.size < width * height) return null
-        val step = max(1, min(width, height) / 360)
-        val sw = width / step
-        val sh = height / step
-        val gray = IntArray(sw * sh)
-        for (y in 0 until sh) {
-            val srcRow = y * step * width
-            val dstRow = y * sw
-            for (x in 0 until sw) {
-                gray[dstRow + x] = luma[srcRow + x * step].toInt() and 0xFF
-            }
-        }
-        val small = detectFourFiducialsOnGray(gray, sw, sh) ?: return null
-        val scale = step.toFloat()
-        return DetectedCorners(
-            topLeft = Point2F(small.topLeft.x * scale, small.topLeft.y * scale),
-            topRight = Point2F(small.topRight.x * scale, small.topRight.y * scale),
-            bottomLeft = Point2F(small.bottomLeft.x * scale, small.bottomLeft.y * scale),
-            bottomRight = Point2F(small.bottomRight.x * scale, small.bottomRight.y * scale),
-            confidence = small.confidence,
-            isAutoDetected = true
-        )
-    }
+        if (width < 120 || height < 120) return null
+        val safeStride = max(width, rowStride)
+        val neededBytes = (height - 1) * safeStride + width
+        if (luma.size < neededBytes) return null
 
-    fun detectFourFiducialsFromPixels(
-        pixels: IntArray,
-        width: Int,
-        height: Int
-    ): DetectedCorners? {
-        val step = max(1, min(width, height) / 420)
-        val sw = width / step
-        val sh = height / step
+        val rot = ((rotationDegrees % 360) + 360) % 360
+        val uprightW = if (rot == 90 || rot == 270) height else width
+        val uprightH = if (rot == 90 || rot == 270) width else height
+
+        val shortSide = min(uprightW, uprightH)
+        val step = max(1, (shortSide / 440f).roundToInt().coerceAtLeast(1))
+        val sw = uprightW / step
+        val sh = uprightH / step
+        if (sw < 80 || sh < 80) return null
+
         val gray = IntArray(sw * sh)
-        for (y in 0 until sh) {
-            val srcRow = y * step * width
-            val dstRow = y * sw
-            for (x in 0 until sw) {
-                val p = pixels[srcRow + x * step]
-                val r = (p shr 16) and 0xFF
-                val g = (p shr 8) and 0xFF
-                val b = p and 0xFF
-                gray[dstRow + x] = (r * 30 + g * 59 + b * 11) / 100
+        for (uy in 0 until sh) {
+            val origUy = uy * step
+            val dstRow = uy * sw
+            for (ux in 0 until sw) {
+                val origUx = ux * step
+                val srcX: Int
+                val srcY: Int
+                when (rot) {
+                    90 -> {
+                        srcX = origUy
+                        srcY = height - 1 - origUx
+                    }
+                    180 -> {
+                        srcX = width - 1 - origUx
+                        srcY = height - 1 - origUy
+                    }
+                    270 -> {
+                        srcX = width - 1 - origUy
+                        srcY = origUx
+                    }
+                    else -> {
+                        srcX = origUx
+                        srcY = origUy
+                    }
+                }
+                val idx = srcY * safeStride + srcX
+                gray[dstRow + ux] = if (idx in luma.indices) (luma[idx].toInt() and 0xFF) else 255
             }
         }
-        val small = detectFourFiducialsOnGray(gray, sw, sh) ?: return null
+
+        val small = detectFourFiducialsOnGray(gray, sw, sh, expectedAspectRatio) ?: return null
         val scale = step.toFloat()
         return DetectedCorners(
             topLeft = Point2F(small.topLeft.x * scale, small.topLeft.y * scale),
@@ -351,199 +503,655 @@ object OpticalOmrScannerEngine {
             bottomLeft = Point2F(small.bottomLeft.x * scale, small.bottomLeft.y * scale),
             bottomRight = Point2F(small.bottomRight.x * scale, small.bottomRight.y * scale),
             confidence = small.confidence,
-            isAutoDetected = true
+            isAutoDetected = true,
+            sourceWidth = uprightW,
+            sourceHeight = uprightH
         )
     }
 
     /**
-     * 4 köşe bölgesinde konsantrik kare fiducial (siyah çerçeve + beyaz halka + siyah merkez) arar.
+     * Fotoğraf / yakalanan Bitmap piksellerinden serbest-açı 4-köşe tespiti + tam çözünürlükte
+     * alt-piksel merkez inceltmesi.
      */
-    private fun detectFourFiducialsOnGray(
-        gray: IntArray,
-        w: Int,
-        h: Int
+    fun detectFourFiducialsFromPixels(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        expectedAspectRatio: Float? = null
     ): DetectedCorners? {
-        val qW = (w * 0.36f).toInt().coerceAtLeast(24)
-        val qH = (h * 0.34f).toInt().coerceAtLeast(24)
+        if (width < 120 || height < 120 || pixels.size < width * height) return null
+        val shortSide = min(width, height)
+        val step = max(1, (shortSide / 560f).roundToInt().coerceAtLeast(1))
+        val sw = width / step
+        val sh = height / step
+        if (sw < 80 || sh < 80) return null
 
-        val tl = findBestFiducialInRegion(gray, w, h, 0, 0, qW, qH, preferX = 0f, preferY = 0f) ?: return null
-        val tr = findBestFiducialInRegion(gray, w, h, w - qW, 0, w, qH, preferX = w.toFloat(), preferY = 0f) ?: return null
-        val bl = findBestFiducialInRegion(gray, w, h, 0, h - qH, qW, h, preferX = 0f, preferY = h.toFloat()) ?: return null
-        val br = findBestFiducialInRegion(gray, w, h, w - qW, h - qH, w, h, preferX = w.toFloat(), preferY = h.toFloat()) ?: return null
+        val gray = IntArray(sw * sh)
+        for (y in 0 until sh) {
+            val srcRow = y * step * width
+            val dstRow = y * sw
+            for (x in 0 until sw) {
+                gray[dstRow + x] = grayLuma(pixels[srcRow + x * step])
+            }
+        }
+        val small = detectFourFiducialsOnGray(gray, sw, sh, expectedAspectRatio) ?: return null
+        val scale = step.toFloat()
 
-        // Geometrik geçerlilik denetimi (dörtgen genişlik/yükseklik/orantı)
-        val topW = hypot(tr.first.x - tl.first.x, tr.first.y - tl.first.y)
-        val botW = hypot(br.first.x - bl.first.x, br.first.y - bl.first.y)
-        val leftH = hypot(bl.first.x - tl.first.x, bl.first.y - tl.first.y)
-        val rightH = hypot(br.first.x - tr.first.x, br.first.y - tr.first.y)
+        val rawTl = Point2F(small.topLeft.x * scale, small.topLeft.y * scale)
+        val rawTr = Point2F(small.topRight.x * scale, small.topRight.y * scale)
+        val rawBl = Point2F(small.bottomLeft.x * scale, small.bottomLeft.y * scale)
+        val rawBr = Point2F(small.bottomRight.x * scale, small.bottomRight.y * scale)
 
-        if (topW < w * 0.35f || botW < w * 0.35f || leftH < h * 0.40f || rightH < h * 0.40f) return null
-        if (abs(topW - botW) / max(topW, botW) > 0.30f) return null
-        if (abs(leftH - rightH) / max(leftH, rightH) > 0.30f) return null
+        val approxPaperW = hypot(rawTr.x - rawTl.x, rawTr.y - rawTl.y)
+        val refineRadius = (approxPaperW * 0.028f).roundToInt().coerceIn(8, 36)
 
-        val avgConf = ((tl.second + tr.second + bl.second + br.second) / 4f).coerceIn(0f, 1f)
         return DetectedCorners(
-            topLeft = tl.first,
-            topRight = tr.first,
-            bottomLeft = bl.first,
-            bottomRight = br.first,
-            confidence = avgConf,
-            isAutoDetected = true
+            topLeft = refineCornerCentroidOnPixels(pixels, width, height, rawTl, refineRadius),
+            topRight = refineCornerCentroidOnPixels(pixels, width, height, rawTr, refineRadius),
+            bottomLeft = refineCornerCentroidOnPixels(pixels, width, height, rawBl, refineRadius),
+            bottomRight = refineCornerCentroidOnPixels(pixels, width, height, rawBr, refineRadius),
+            confidence = small.confidence,
+            isAutoDetected = true,
+            sourceWidth = width,
+            sourceHeight = height
         )
     }
 
-    private fun findBestFiducialInRegion(
+    /**
+     * Tam çözünürlüklü piksel dizisinde tespit edilen köşe karesinin koyu çerçeve ağırlık merkezini
+     * alt-piksel hassasiyetiyle (< 0.3 px) inceltir.
+     */
+    private fun refineCornerCentroidOnPixels(
+        pixels: IntArray,
+        w: Int,
+        h: Int,
+        approx: Point2F,
+        radius: Int
+    ): Point2F {
+        val safeR = radius.coerceAtMost(((min(w, h) - 2) / 2).coerceAtLeast(1)).coerceAtLeast(1)
+        val cx = approx.x.roundToInt().coerceIn(safeR, w - 1 - safeR)
+        val cy = approx.y.roundToInt().coerceIn(safeR, h - 1 - safeR)
+        var minL = 255
+        var maxL = 0
+        for (dy in -safeR..safeR step 2) {
+            val row = (cy + dy) * w
+            for (dx in -safeR..safeR step 2) {
+                val l = grayLuma(pixels[row + cx + dx])
+                if (l < minL) minL = l
+                if (l > maxL) maxL = l
+            }
+        }
+        if (maxL - minL < 30) return approx
+        val thresh = minL + ((maxL - minL) * 0.42f).toInt()
+        var sumX = 0.0
+        var sumY = 0.0
+        var sumW = 0.0
+        for (dy in -safeR..safeR) {
+            val py = cy + dy
+            val row = py * w
+            for (dx in -safeR..safeR) {
+                val px = cx + dx
+                val l = grayLuma(pixels[row + px])
+                if (l <= thresh) {
+                    val weight = (thresh - l + 1).toDouble()
+                    sumX += px * weight
+                    sumY += py * weight
+                    sumW += weight
+                }
+            }
+        }
+        if (sumW < 8.0) return approx
+        val refinedX = (sumX / sumW).toFloat()
+        val refinedY = (sumY / sumW).toFloat()
+        // Güvenlik: aşırı kayma varsa orijinal tespiti koru
+        return if (hypot(refinedX - approx.x, refinedY - approx.y) <= safeR * 0.65f) {
+            Point2F(refinedX, refinedY)
+        } else {
+            approx
+        }
+    }
+
+    /**
+     * TÜM görüntüde yerel adaptif eşikleme (integral image) + bağlı bileşen analizi +
+     * serbest açı/mesafe geometrik dörtgen eşleştirici ile 4 köşe işaretini bulur.
+     */
+    internal fun detectFourFiducialsOnGray(
         gray: IntArray,
         w: Int,
         h: Int,
-        rx1: Int,
-        ry1: Int,
-        rx2: Int,
-        ry2: Int,
-        preferX: Float,
-        preferY: Float
-    ): Pair<Point2F, Float>? {
-        val x1 = rx1.coerceIn(2, w - 3)
-        val y1 = ry1.coerceIn(2, h - 3)
-        val x2 = rx2.coerceIn(x1 + 4, w - 2)
-        val y2 = ry2.coerceIn(y1 + 4, h - 2)
-
-        // Bölgedeki beyaz kağıt ve koyu piksel istatistikleriyle yerel eşik hesapla
-        var sum = 0L
-        var cnt = 0
-        var minL = 255
-        var maxL = 0
-        for (y in y1 until y2 step 2) {
-            val row = y * w
-            for (x in x1 until x2 step 2) {
-                val v = gray[row + x]
-                sum += v
-                cnt++
-                if (v < minL) minL = v
-                if (v > maxL) maxL = v
+        expectedAspectRatio: Float? = null
+    ): DetectedCorners? {
+        // 1. Integral Görüntü (O(w*h))
+        val iw = w + 1
+        val integral = LongArray(iw * (h + 1))
+        for (y in 0 until h) {
+            var rowSum = 0L
+            val srcOff = y * w
+            val curRow = (y + 1) * iw
+            val prevRow = y * iw
+            for (x in 0 until w) {
+                rowSum += gray[srcOff + x]
+                integral[curRow + x + 1] = integral[prevRow + x + 1] + rowSum
             }
         }
-        if (cnt == 0 || maxL - minL < 35) return null
-        val meanL = (sum / cnt).toInt()
-        val darkThresh = min(meanL - 28, (minL + maxL) / 2).coerceIn(25, 195)
 
-        val rw = x2 - x1
-        val rh = y2 - y1
-        val visited = BooleanArray(rw * rh)
-        val queue = IntArray(rw * rh)
+        // 2. Yerel adaptif ikilileştirme (Bradley-Roth) — koyu masa, gölge ve parlama bağışık!
+        val shortSide = min(w, h)
+        val winR = max(7, shortSide / 24)
+        val darkMask = BooleanArray(w * h)
+        for (y in 0 until h) {
+            val y1 = max(0, y - winR)
+            val y2 = min(h - 1, y + winR)
+            val r1 = y1 * iw
+            val r2 = (y2 + 1) * iw
+            val rowH = (y2 - y1 + 1)
+            val dstRow = y * w
+            for (x in 0 until w) {
+                val x1 = max(0, x - winR)
+                val x2 = min(w - 1, x + winR)
+                val count = rowH * (x2 - x1 + 1)
+                val sum = integral[r2 + x2 + 1] - integral[r1 + x2 + 1] - integral[r2 + x1] + integral[r1 + x1]
+                val localMean = (sum / count).toInt()
+                val v = gray[dstRow + x]
+                // Hem oransal (%15 daha koyu) hem mutlak (>= 16 ton) koyuluk koşulu
+                if (v < localMean - 16 && v * 100 < localMean * 86) {
+                    darkMask[dstRow + x] = true
+                }
+            }
+        }
 
-        val minSize = max(5, (min(w, h) * 0.014f).toInt())
-        val maxSize = max(18, (min(w, h) * 0.095f).toInt())
+        // 3. Tek geçişte tüm görüntüdeki fiducial adaylarını topla
+        val minSize = max(5, (shortSide * 0.010f).toInt())
+        val maxSize = max(24, (shortSide * 0.135f).toInt())
+        val visited = BooleanArray(w * h)
+        val queue = IntArray(w * h)
+        val rawCandidates = ArrayList<FiducialCandidate>(64)
 
-        var bestPoint: Point2F? = null
-        var bestScore = -1f
+        for (y in 2 until h - 2) {
+            val rowOff = y * w
+            for (x in 2 until w - 2) {
+                val idx = rowOff + x
+                if (visited[idx] || !darkMask[idx]) continue
 
-        for (ly in 0 until rh) {
-            val gy = y1 + ly
-            val rowOff = gy * w
-            for (lx in 0 until rw) {
-                val lIdx = ly * rw + lx
-                if (visited[lIdx]) continue
-                if (gray[rowOff + x1 + lx] > darkThresh) continue
-
-                // BFS ile bağlı koyu bileşeni (dış siyah kare çerçeveyi) topla
                 var qHead = 0
                 var qTail = 0
-                queue[qTail++] = lIdx
-                visited[lIdx] = true
+                queue[qTail++] = idx
+                visited[idx] = true
 
-                var minX = lx; var maxX = lx
-                var minY = ly; var maxY = ly
+                var minX = x; var maxX = x
+                var minY = y; var maxY = y
                 var area = 0
+                var tooBig = false
 
                 while (qHead < qTail) {
                     val cur = queue[qHead++]
-                    val cx = cur % rw
-                    val cy = cur / rw
+                    val cx = cur % w
+                    val cy = cur / w
                     area++
                     if (cx < minX) minX = cx
                     if (cx > maxX) maxX = cx
                     if (cy < minY) minY = cy
                     if (cy > maxY) maxY = cy
+                    if (maxX - minX > maxSize || maxY - minY > maxSize) {
+                        tooBig = true
+                    }
 
-                    // 4-komşuluk
                     if (cx > 0) {
                         val n = cur - 1
-                        if (!visited[n] && gray[(y1 + cy) * w + (x1 + cx - 1)] <= darkThresh) {
+                        if (!visited[n] && darkMask[n]) {
                             visited[n] = true; queue[qTail++] = n
                         }
                     }
-                    if (cx + 1 < rw) {
+                    if (cx + 1 < w) {
                         val n = cur + 1
-                        if (!visited[n] && gray[(y1 + cy) * w + (x1 + cx + 1)] <= darkThresh) {
+                        if (!visited[n] && darkMask[n]) {
                             visited[n] = true; queue[qTail++] = n
                         }
                     }
                     if (cy > 0) {
-                        val n = cur - rw
-                        if (!visited[n] && gray[(y1 + cy - 1) * w + (x1 + cx)] <= darkThresh) {
+                        val n = cur - w
+                        if (!visited[n] && darkMask[n]) {
                             visited[n] = true; queue[qTail++] = n
                         }
                     }
-                    if (cy + 1 < rh) {
-                        val n = cur + rw
-                        if (!visited[n] && gray[(y1 + cy + 1) * w + (x1 + cx)] <= darkThresh) {
+                    if (cy + 1 < h) {
+                        val n = cur + w
+                        if (!visited[n] && darkMask[n]) {
                             visited[n] = true; queue[qTail++] = n
                         }
                     }
                 }
 
+                if (tooBig) continue
                 val bw = maxX - minX + 1
                 val bh = maxY - minY + 1
                 if (bw !in minSize..maxSize || bh !in minSize..maxSize) continue
                 val aspect = bw.toFloat() / bh.toFloat()
-                if (aspect !in 0.68f..1.48f) continue
+                if (aspect !in 0.56f..1.78f) continue
 
-                val bboxArea = (bw * bh).toFloat()
-                val fillRatio = area / bboxArea
-                // Dış çerçeve dolu kare değil içi boş halka: ~0.32..0.85 arası
-                if (fillRatio !in 0.25f..0.90f) continue
+                val fillRatio = area.toFloat() / (bw * bh).toFloat()
+                if (fillRatio !in 0.22f..0.94f) continue
 
-                val cxGlobal = x1 + (minX + maxX) * 0.5f
-                val cyGlobal = y1 + (minY + maxY) * 0.5f
+                val cxF = (minX + maxX) * 0.5f
+                val cyF = (minY + maxY) * 0.5f
+                val sizeF = (bw + bh) * 0.5f
 
-                // Konsantrik imza kontrolü: merkez koyu, orta halka açık, dış kenar koyu!
-                val cxi = cxGlobal.roundToInt().coerceIn(1, w - 2)
-                val cyi = cyGlobal.roundToInt().coerceIn(1, h - 2)
-                val centerVal = avgPatch(gray, w, h, cxi, cyi, max(1, bw / 10))
-                val ringDist = max(2, (min(bw, bh) * 0.30f).roundToInt())
-                val ringAvg = (
-                    sampleSafe(gray, w, h, cxi - ringDist, cyi) +
-                        sampleSafe(gray, w, h, cxi + ringDist, cyi) +
-                        sampleSafe(gray, w, h, cxi, cyi - ringDist) +
-                        sampleSafe(gray, w, h, cxi, cyi + ringDist)
-                    ) / 4f
-
-                val outerDist = max(3, (min(bw, bh) * 0.45f).roundToInt())
-                val outerAvg = (
-                    sampleSafe(gray, w, h, cxi - outerDist, cyi) +
-                        sampleSafe(gray, w, h, cxi + outerDist, cyi) +
-                        sampleSafe(gray, w, h, cxi, cyi - outerDist) +
-                        sampleSafe(gray, w, h, cxi, cyi + outerDist)
-                    ) / 4f
-
-                val concentricContrast = (ringAvg - centerVal) + (ringAvg - outerAvg)
-                if (ringAvg <= centerVal + 12f || ringAvg <= outerAvg + 12f) continue
-
-                val aspectBonus = 1f - abs(1f - aspect)
-                val distToIdealCorner = hypot(cxGlobal - preferX, cyGlobal - preferY) / hypot(rw.toFloat(), rh.toFloat())
-                val score = (concentricContrast / 255f) * 1.6f + aspectBonus * 0.5f - distToIdealCorner * 0.35f
-
-                if (score > bestScore) {
-                    bestScore = score
-                    bestPoint = Point2F(cxGlobal, cyGlobal)
+                val eval = scoreFiducialSignature(gray, w, h, cxF, cyF, sizeF, aspect, fillRatio)
+                if (eval != null) {
+                    rawCandidates.add(eval)
                 }
             }
         }
 
-        val pt = bestPoint ?: return null
-        val normConf = (bestScore / 2.0f).coerceIn(0.25f, 1.0f)
-        return pt to normConf
+        if (rawCandidates.size < 3) return null
+
+        // 4. İç içe (merkez nokta vs dış çerçeve) adayları birleştir ve en güçlü ~28 adayı seç
+        val sorted = rawCandidates.sortedByDescending { it.score }
+        val candidates = ArrayList<FiducialCandidate>(28)
+        for (c in sorted) {
+            val duplicate = candidates.any { existing ->
+                hypot(existing.x - c.x, existing.y - c.y) < max(existing.size, c.size) * 0.85f
+            }
+            if (!duplicate) {
+                candidates.add(c)
+                if (candidates.size >= 28) break
+            }
+        }
+        if (candidates.size < 3) return null
+
+        // 5. Hedef en-boy oranları (dikey + yatay her iki yönelim serbest!)
+        val targetAspects = if (expectedAspectRatio != null && expectedAspectRatio > 0.2f) {
+            listOf(expectedAspectRatio, 1f / expectedAspectRatio).distinct()
+        } else {
+            val fullAspect = OpticalSheetGeometry.FRAME_W / OpticalSheetGeometry.FRAME_H
+            val halfAspect = OpticalSheetGeometry.HALF_FRAME_W / OpticalSheetGeometry.HALF_FRAME_H
+            listOf(fullAspect, 1f / fullAspect, halfAspect, 1f / halfAspect)
+        }
+
+        val minEdgeLen = shortSide * 0.17f
+        val minArea = w.toFloat() * h.toFloat() * 0.038f
+
+        var bestQuad: DetectedCorners? = null
+        var bestQuadScore = -Float.MAX_VALUE
+
+        val n = candidates.size
+        for (i in 0 until n) {
+            val p0 = candidates[i]
+            for (j in 0 until n) {
+                if (i == j) continue
+                val p1 = candidates[j]
+                // Boyut uyumu (perspektifte biri diğerinin en fazla ~2.1 katı olabilir)
+                val sizeRatio01 = max(p0.size, p1.size) / min(p0.size, p1.size).coerceAtLeast(1f)
+                if (sizeRatio01 > 2.2f) continue
+
+                val vx = p1.x - p0.x
+                val vy = p1.y - p0.y
+                val topLen = hypot(vx, vy)
+                if (topLen < minEdgeLen) continue
+
+                // Dış kare boyutu kağıt genişliğinin ~%1.5 .. %7'si civarındadır (sahte minik/dev dörtgenleri ele)
+                val avgMarker01 = (p0.size + p1.size) * 0.5f
+                val markerToEdge = avgMarker01 / topLen
+                if (markerToEdge !in 0.011f..0.115f) continue
+
+                for (targetAspect in targetAspects) {
+                    val expectedH = topLen / targetAspect
+                    if (expectedH < minEdgeLen) continue
+                    // +90° (ekran koordinatlarında aşağı doğru) dik vektör
+                    val px = (-vy / topLen) * expectedH
+                    val py = (vx / topLen) * expectedH
+
+                    val predBlX = p0.x + px
+                    val predBlY = p0.y + py
+                    val predBrX = p1.x + px
+                    val predBrY = p1.y + py
+
+                    val searchTol = max(topLen, expectedH) * 0.40f
+
+                    val bestBl = findNearestCandidate(candidates, predBlX, predBlY, searchTol, excludeA = i, excludeB = j)
+                    val bestBr = findNearestCandidate(candidates, predBrX, predBrY, searchTol, excludeA = i, excludeB = j, excludeC = bestBl?.first ?: -1)
+
+                    if (bestBl == null && bestBr == null) continue
+
+                    val blCand: FiducialCandidate
+                    val brCand: FiducialCandidate
+                    var rescuePenalty = 0f
+
+                    if (bestBl != null && bestBr != null) {
+                        blCand = bestBl.second
+                        brCand = bestBr.second
+                    } else if (bestBl != null) {
+                        // 3 köşe güçlü yakalandı -> 4. köşeyi (BR) paralelkenar tahminiyle kurtar
+                        blCand = bestBl.second
+                        val estBrX = p1.x + (blCand.x - p0.x)
+                        val estBrY = p1.y + (blCand.y - p0.y)
+                        val rescued = rescueSingleCorner(gray, w, h, estBrX, estBrY, avgMarker01) ?: continue
+                        brCand = rescued
+                        rescuePenalty = 0.45f
+                    } else {
+                        // 3 köşe güçlü yakalandı -> 4. köşeyi (BL) paralelkenar tahminiyle kurtar
+                        brCand = bestBr!!.second
+                        val estBlX = p0.x + (brCand.x - p1.x)
+                        val estBlY = p0.y + (brCand.y - p1.y)
+                        val rescued = rescueSingleCorner(gray, w, h, estBlX, estBlY, avgMarker01) ?: continue
+                        blCand = rescued
+                        rescuePenalty = 0.45f
+                    }
+
+                    val quadScore = evaluateQuadGeometry(
+                        tl = p0,
+                        tr = p1,
+                        bl = blCand,
+                        br = brCand,
+                        targetAspect = targetAspect,
+                        minEdgeLen = minEdgeLen,
+                        minArea = minArea
+                    ) - rescuePenalty
+
+                    if (quadScore > bestQuadScore) {
+                        bestQuadScore = quadScore
+                        val avgCandScore = ((p0.score + p1.score + blCand.score + brCand.score) / 4f)
+                        val normConf = ((avgCandScore / 2.3f) * 0.7f + (quadScore / 6.0f).coerceIn(0f, 1f) * 0.3f)
+                            .coerceIn(0.32f, 1.0f)
+                        bestQuad = DetectedCorners(
+                            topLeft = Point2F(p0.x, p0.y),
+                            topRight = Point2F(p1.x, p1.y),
+                            bottomLeft = Point2F(blCand.x, blCand.y),
+                            bottomRight = Point2F(brCand.x, brCand.y),
+                            confidence = normConf,
+                            isAutoDetected = true,
+                            sourceWidth = w,
+                            sourceHeight = h
+                        )
+                    }
+                }
+            }
+        }
+
+        val found = bestQuad ?: return null
+        return canonicalizeQuadCornerOrder(found)
+    }
+
+    /**
+     * Bir aday koyu karenin 4-katmanlı KARE fiducial imzasını ölçer (0°..360° tüm açılarda geçerli):
+     *   0.00*size          -> siyah merkez nokta (DARK)
+     *   0.19..0.26*size    -> beyaz iç halka (BRIGHT — 4 eksen boyunca)
+     *   0.34..0.43*size    -> siyah dış çerçeve (DARK — 4 eksen boyunca)
+     *   0.64..0.72*size    -> beyaz kağıt dış çevresi (BRIGHT — 8 noktadan en açık 6'sı)
+     */
+    private fun scoreFiducialSignature(
+        gray: IntArray,
+        w: Int,
+        h: Int,
+        cx: Float,
+        cy: Float,
+        size: Float,
+        aspect: Float,
+        fillRatio: Float
+    ): FiducialCandidate? {
+        val cxi = cx.roundToInt().coerceIn(2, w - 3)
+        val cyi = cy.roundToInt().coerceIn(2, h - 3)
+
+        val centerR = (size * 0.08f).toInt().coerceIn(0, 3)
+        val centerVal = if (centerR == 0) {
+            sampleSafe(gray, w, h, cxi, cyi).toFloat()
+        } else {
+            avgPatch(gray, w, h, cxi, cyi, centerR)
+        }
+
+        // Kare fiducial 0°..45° döndüğünde eksenel iç halka [0.19..0.26]*size, dış çerçeve [0.34..0.43]*size bandında kalır.
+        val rInner1 = max(1.3f, size * 0.195f)
+        val rInner2 = max(1.8f, size * 0.255f)
+        val rOuter1 = max(2.2f, size * 0.345f)
+        val rOuter2 = max(2.8f, size * 0.425f)
+
+        val dirX = floatArrayOf(1f, -1f, 0f, 0f)
+        val dirY = floatArrayOf(0f, 0f, 1f, -1f)
+
+        var ringSum = 0f
+        var borderSum = 0f
+        var strongArms = 0
+
+        for (d in 0 until 4) {
+            val dx = dirX[d]
+            val dy = dirY[d]
+            val ringSample = max(
+                sampleSafe(gray, w, h, (cx + dx * rInner1).roundToInt(), (cy + dy * rInner1).roundToInt()),
+                sampleSafe(gray, w, h, (cx + dx * rInner2).roundToInt(), (cy + dy * rInner2).roundToInt())
+            ).toFloat()
+            val borderSample = min(
+                sampleSafe(gray, w, h, (cx + dx * rOuter1).roundToInt(), (cy + dy * rOuter1).roundToInt()),
+                sampleSafe(gray, w, h, (cx + dx * rOuter2).roundToInt(), (cy + dy * rOuter2).roundToInt())
+            ).toFloat()
+            ringSum += ringSample
+            borderSum += borderSample
+            if (ringSample - centerVal >= 10f && ringSample - borderSample >= 10f) {
+                strongArms++
+            }
+        }
+
+        val ringAvg = ringSum * 0.25f
+        val borderAvg = borderSum * 0.25f
+        // Dış beyaz kağıt halkası: hem eksenel (0.72*size) hem köşegen (0.62*size, Öklid 0.88*size > 0.707*size)
+        // tüm açılarda karenin dışındadır; en koyu 2 nokta atılarak kenara yakın kesim/gölge bağışıklığı sağlanır.
+        val haloAvg = sampleOuterSquareHalo(gray, w, h, cx, cy, size)
+
+        // Kağıt dışı/kenar koyu nesnelerini ele: fiducial etrafında mutlaka açık beyaz kağıt halkası vardır!
+        val haloContrast = haloAvg - borderAvg
+        if (haloContrast < 16f) return null
+
+        val innerContrast1 = ringAvg - centerVal
+        val innerContrast2 = ringAvg - borderAvg
+        val isStrongBullseye = strongArms >= 3 && innerContrast1 >= 10f && innerContrast2 >= 10f
+
+        // Uzak/hafif bulanık çekimlerde 1.5px iç halka yumuşayabilir; yine de izole yüksek-kontrast kareyi yakala
+        val isCleanIsolatedSquare = haloContrast >= 28f &&
+            (haloAvg - centerVal) >= 24f &&
+            fillRatio in 0.32f..0.88f &&
+            aspect in 0.70f..1.42f
+
+        if (!isStrongBullseye && !isCleanIsolatedSquare) return null
+
+        val aspectBonus = (1f - abs(1f - aspect)).coerceIn(0f, 1f)
+        val bullseyeBonus = if (isStrongBullseye) {
+            0.95f + ((innerContrast1 + innerContrast2) / 220f).coerceIn(0f, 1.1f)
+        } else {
+            ((max(0f, innerContrast1) + max(0f, innerContrast2)) / 260f).coerceIn(0f, 0.35f)
+        }
+        val haloScore = (haloContrast / 150f).coerceIn(0f, 1.1f)
+        val score = bullseyeBonus + haloScore + aspectBonus * 0.45f
+
+        return FiducialCandidate(
+            x = cx,
+            y = cy,
+            size = size,
+            score = score,
+            isStrongBullseye = isStrongBullseye
+        )
+    }
+
+    /**
+     * 3 köşe güçlü bulunduğunda 4. köşeyi beklenen paralelkenar konumu etrafında arar
+     * (ör. 1 köşede hafif gölge veya ışık parlaması varsa kurtarır).
+     */
+    private fun rescueSingleCorner(
+        gray: IntArray,
+        w: Int,
+        h: Int,
+        estX: Float,
+        estY: Float,
+        expectedMarkerSize: Float
+    ): FiducialCandidate? {
+        val searchR = (expectedMarkerSize * 2.2f).roundToInt().coerceIn(10, 42)
+        if (estX < -searchR || estX > w + searchR || estY < -searchR || estY > h + searchR) {
+            return null
+        }
+        val x1 = max(3, estX.roundToInt() - searchR)
+        val y1 = max(3, estY.roundToInt() - searchR)
+        val x2 = min(w - 4, estX.roundToInt() + searchR)
+        val y2 = min(h - 4, estY.roundToInt() + searchR)
+        if (x1 >= x2 || y1 >= y2) return null
+
+        var best: FiducialCandidate? = null
+        val step = max(1, (expectedMarkerSize * 0.22f).roundToInt())
+        var y = y1
+        while (y <= y2) {
+            var x = x1
+            while (x <= x2) {
+                val cand = scoreFiducialSignature(
+                    gray = gray,
+                    w = w,
+                    h = h,
+                    cx = x.toFloat(),
+                    cy = y.toFloat(),
+                    size = expectedMarkerSize,
+                    aspect = 1f,
+                    fillRatio = 0.55f
+                )
+                if (cand != null && (best == null || cand.score > best.score)) {
+                    best = cand
+                }
+                x += step
+            }
+            y += step
+        }
+        return best
+    }
+
+    private fun findNearestCandidate(
+        candidates: List<FiducialCandidate>,
+        targetX: Float,
+        targetY: Float,
+        maxDist: Float,
+        excludeA: Int,
+        excludeB: Int,
+        excludeC: Int = -1
+    ): Pair<Int, FiducialCandidate>? {
+        var bestIdx = -1
+        var bestDist = maxDist
+        for (k in candidates.indices) {
+            if (k == excludeA || k == excludeB || k == excludeC) continue
+            val c = candidates[k]
+            val d = hypot(c.x - targetX, c.y - targetY)
+            if (d < bestDist) {
+                bestDist = d
+                bestIdx = k
+            }
+        }
+        return if (bestIdx >= 0) bestIdx to candidates[bestIdx] else null
+    }
+
+    private fun evaluateQuadGeometry(
+        tl: FiducialCandidate,
+        tr: FiducialCandidate,
+        bl: FiducialCandidate,
+        br: FiducialCandidate,
+        targetAspect: Float,
+        minEdgeLen: Float,
+        minArea: Float
+    ): Float {
+        // 1. Dışbükeylik (tüm çapraz çarpımlar aynı işarette ve pozitif olmalı — saat yönünde TL->TR->BR->BL)
+        val c1 = cross(tl, tr, br)
+        val c2 = cross(tr, br, bl)
+        val c3 = cross(br, bl, tl)
+        val c4 = cross(bl, tl, tr)
+        if (c1 <= 0f || c2 <= 0f || c3 <= 0f || c4 <= 0f) return -1e6f
+
+        val area = 0.5f * (c1 + c3)
+        if (area < minArea) return -1e6f
+
+        // 2. Kenar uzunlukları & perspektif oranı (45°'ye kadar eğimi tolere eder!)
+        val topW = hypot(tr.x - tl.x, tr.y - tl.y)
+        val botW = hypot(br.x - bl.x, br.y - bl.y)
+        val leftH = hypot(bl.x - tl.x, bl.y - tl.y)
+        val rightH = hypot(br.x - tr.x, br.y - tr.y)
+        if (minOf(topW, botW, leftH, rightH) < minEdgeLen) return -1e6f
+
+        val wDiff = abs(topW - botW) / max(topW, botW)
+        val hDiff = abs(leftH - rightH) / max(leftH, rightH)
+        if (wDiff > 0.42f || hDiff > 0.42f) return -1e6f
+
+        // 3. Köşegen tutarlılığı
+        val diag1 = hypot(br.x - tl.x, br.y - tl.y)
+        val diag2 = hypot(bl.x - tr.x, bl.y - tr.y)
+        val diagRatio = min(diag1, diag2) / max(diag1, diag2).coerceAtLeast(1f)
+        if (diagRatio < 0.58f) return -1e6f
+
+        // 4. En-boy oranı uyumu (perspektif daralmasına %35 tolerans)
+        val avgW = (topW + botW) * 0.5f
+        val avgH = (leftH + rightH) * 0.5f
+        val measuredAspect = avgW / avgH.coerceAtLeast(1f)
+        val aspectErr = abs(measuredAspect - targetAspect) / targetAspect
+        if (aspectErr > 0.35f) return -1e6f
+
+        // 5. 4 köşe işaretinin boyut tutarlılığı
+        val sizes = floatArrayOf(tl.size, tr.size, bl.size, br.size)
+        val minS = sizes.min().coerceAtLeast(1f)
+        val maxS = sizes.max()
+        val sizeSpread = maxS / minS
+        if (sizeSpread > 2.4f) return -1e6f
+
+        // 6. En az 2 köşenin güçlü bullseye imzasına sahip olması (rastgele metin/baloncuk 4'lülerini eler)
+        val bullseyeCount = listOf(tl, tr, bl, br).count { it.isStrongBullseye }
+        if (bullseyeCount < 2) return -1e6f
+
+        val meanCandScore = (tl.score + tr.score + bl.score + br.score) * 0.25f
+        val aspectFit = (1f - aspectErr / 0.35f).coerceIn(0f, 1f)
+        val perspFit = (1f - (wDiff + hDiff) * 0.8f).coerceIn(0f, 1f)
+        val sizeFit = (1f - (sizeSpread - 1f) / 1.4f).coerceIn(0f, 1f)
+        val bullseyeBonus = bullseyeCount * 0.35f
+
+        return meanCandScore * 2.2f + aspectFit * 1.1f + perspFit * 0.8f + sizeFit * 0.6f + bullseyeBonus
+    }
+
+    /**
+     * 4 köşeyi ekran koordinatlarına göre doğal (Sol Üst, Sağ Üst, Sol Alt, Sağ Alt) sırasına yerleştirir.
+     */
+    private fun canonicalizeQuadCornerOrder(c: DetectedCorners): DetectedCorners {
+        val pts = listOf(c.topLeft, c.topRight, c.bottomLeft, c.bottomRight)
+        val topTwo = pts.sortedBy { it.y }.take(2).sortedBy { it.x }
+        val botTwo = pts.sortedByDescending { it.y }.take(2).sortedBy { it.x }
+        return c.copy(
+            topLeft = topTwo[0],
+            topRight = topTwo[1],
+            bottomLeft = botTwo[0],
+            bottomRight = botTwo[1]
+        )
+    }
+
+    private fun cross(a: FiducialCandidate, b: FiducialCandidate, c: FiducialCandidate): Float {
+        return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+    }
+
+    /**
+     * Kare fiducial etrafındaki beyaz kağıt çerçevesini 8 dış noktadan (4 eksen + 4 köşegen) ölçer.
+     * En koyu 2 örnek atılır; böylece kağıt kenarına yakın kesim veya tek taraflı parmak gölgesi tolere edilir.
+     */
+    private fun sampleOuterSquareHalo(
+        gray: IntArray,
+        w: Int,
+        h: Int,
+        cx: Float,
+        cy: Float,
+        size: Float
+    ): Float {
+        val axial = max(4.2f, size * 0.72f)
+        val diag = max(3.6f, size * 0.62f)
+        val samples = intArrayOf(
+            sampleSafe(gray, w, h, (cx - axial).roundToInt(), cy.roundToInt()),
+            sampleSafe(gray, w, h, (cx + axial).roundToInt(), cy.roundToInt()),
+            sampleSafe(gray, w, h, cx.roundToInt(), (cy - axial).roundToInt()),
+            sampleSafe(gray, w, h, cx.roundToInt(), (cy + axial).roundToInt()),
+            sampleSafe(gray, w, h, (cx - diag).roundToInt(), (cy - diag).roundToInt()),
+            sampleSafe(gray, w, h, (cx + diag).roundToInt(), (cy - diag).roundToInt()),
+            sampleSafe(gray, w, h, (cx - diag).roundToInt(), (cy + diag).roundToInt()),
+            sampleSafe(gray, w, h, (cx + diag).roundToInt(), (cy + diag).roundToInt())
+        )
+        samples.sort()
+        // En koyu 2 noktayı at, kalan 6 açık noktanın ortalamasını al
+        var sum = 0
+        for (i in 2 until 8) sum += samples[i]
+        return sum / 6f
     }
 
     private data class GroupConfidence(
@@ -621,7 +1229,6 @@ object OpticalOmrScannerEngine {
         val cx = center.x.roundToInt()
         val cy = center.y.roundToInt()
 
-        // Yerel kağıt parlaklığı (baloncuğun hemen dışındaki halkadan parlak piksellerin ortalaması)
         val outerMinR = r * 1.28f
         val outerMaxR = r * 1.68f
         val outerI = outerMaxR.roundToInt().coerceAtLeast(3)
@@ -642,13 +1249,11 @@ object OpticalOmrScannerEngine {
         }
         val paperRef = if (ringCount > 4) {
             ringSamples.sort(0, ringCount)
-            // En parlak %25'lik dilim (komşu çizgilerden etkilenmeyen saf kağıt zemini)
             ringSamples[(ringCount * 3) / 4].toFloat().coerceAtLeast(70f)
         } else {
             220f
         }
 
-        // Baloncuk iç diski (kenar çizgisinden kaçınmak için r * 0.68 iç yarıçapı)
         val innerR = (r * 0.68f).coerceAtLeast(1.8f)
         val innerI = innerR.roundToInt().coerceAtLeast(1)
         val innerStep = max(1, innerI / 5)
@@ -677,6 +1282,13 @@ object OpticalOmrScannerEngine {
         val darknessRatio = ((paperRef - innerMean) / paperRef).coerceIn(0f, 1f)
         val darkPixelFraction = darkCount.toFloat() / totalCount.toFloat()
         return (darknessRatio * 0.55f + darkPixelFraction * 0.45f).coerceIn(0f, 1f)
+    }
+
+    private fun grayLuma(argb: Int): Int {
+        val r = (argb shr 16) and 0xFF
+        val g = (argb shr 8) and 0xFF
+        val b = argb and 0xFF
+        return (r * 30 + g * 59 + b * 11) / 100
     }
 
     private fun redDominantLuma(argb: Int): Int {
