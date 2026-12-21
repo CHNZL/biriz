@@ -1005,4 +1005,58 @@ class ExampleRobolectricTest {
             .filter { it.studentId == student.id }
         assertEquals(4, starRecords.sumOf { it.starCount })
     }
+
+    @Test
+    fun `test birthday gift date save persists immediately and resists stale remote overwrite`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val classId = "bday_persist_test_class"
+
+        val initialConfig = com.example.data.model.BirthdayGiftScheduleConfig(
+            defaultStarCount = 100,
+            entries = mapOf(
+                "st_1" to com.example.data.model.BirthdayGiftEntry(
+                    studentId = "st_1",
+                    scheduledDateYmd = "2026-12-21",
+                    starCount = 100,
+                    updatedAt = 2_000L
+                )
+            ),
+            updatedAt = 2_000L
+        )
+        val stamped = com.example.data.repository.BirthdayGiftPersistenceHelper.scheduleBirthdayConfigSave(
+            context = context,
+            classId = classId,
+            config = initialConfig
+        )
+
+        // Immediate local persistence must survive tab switch / unmount
+        val reloaded = com.example.data.repository.BirthdayGiftPersistenceHelper.loadBirthdayConfigLocal(context, classId)
+        assertNotNull(reloaded)
+        assertEquals("2026-12-21", reloaded!!.entries["st_1"]?.scheduledDateYmd)
+        assertTrue(com.example.data.repository.BirthdayGiftPersistenceHelper.hasPendingBirthdayConfigSync(context, classId))
+
+        // Older remote snapshot must NOT overwrite newer local/pending birthday selection
+        val olderRemote = com.example.data.model.BirthdayGiftScheduleConfig(
+            defaultStarCount = 100,
+            entries = emptyMap(),
+            updatedAt = stamped.updatedAt - 500L
+        )
+        val chosenPending = com.example.data.repository.BirthdayGiftPersistenceHelper.chooseAuthoritativeBirthdayConfig(
+            local = reloaded,
+            remote = olderRemote,
+            hasPendingLocalSync = true
+        )
+        assertEquals("2026-12-21", chosenPending?.entries?.get("st_1")?.scheduledDateYmd)
+
+        // Removing a student's birthday plan must persist locally immediately too
+        val removed = com.example.data.repository.BirthdayGiftPersistenceHelper.scheduleBirthdayConfigSave(
+            context = context,
+            classId = classId,
+            config = reloaded.copy(entries = reloaded.entries - "st_1")
+        )
+        val afterRemove = com.example.data.repository.BirthdayGiftPersistenceHelper.loadBirthdayConfigLocal(context, classId)
+        assertNotNull(afterRemove)
+        assertFalse(afterRemove!!.entries.containsKey("st_1"))
+        assertTrue(afterRemove.updatedAt >= removed.updatedAt)
+    }
 }

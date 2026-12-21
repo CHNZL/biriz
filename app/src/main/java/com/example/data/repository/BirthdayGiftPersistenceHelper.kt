@@ -18,7 +18,14 @@ import com.example.util.FirestoreQuotaGuard
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
@@ -38,6 +45,7 @@ object BirthdayGiftPersistenceHelper {
     private const val TAG = "BirthdayGiftPersist"
     private const val PREFS_NAME = "biriz_birthday_gift_prefs"
     private const val KEY_BDAY_CFG_PREFIX = "bday_cfg_"
+    private const val KEY_BDAY_PENDING_SYNC_PREFIX = "bday_pending_sync_"
     private const val KEY_BDAY_CLAIM_PREFIX = "bday_claim_"
     private const val KEY_BDAY_ALL_CLAIMS_PREFIX = "bday_all_claims_"
     private const val KEY_RECEIVED_GIFTS_PREFIX = "recv_gifts_"
@@ -61,6 +69,7 @@ object BirthdayGiftPersistenceHelper {
     private val lastSentBdayPeersFetchMs = ConcurrentHashMap<String, Long>()
     private val lastHistoryFetchMs = ConcurrentHashMap<String, Long>()
     private val prefsLock = Any()
+    private val appSyncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     data class BirthdayOpenResult(
         val success: Boolean,
@@ -122,6 +131,114 @@ object BirthdayGiftPersistenceHelper {
         }
     }
 
+    fun hasPendingBirthdayConfigSync(context: Context, classId: String): Boolean {
+        if (classId.isBlank() || classId == "default") return false
+        return synchronized(prefsLock) {
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean("$KEY_BDAY_PENDING_SYNC_PREFIX$classId", false)
+        }
+    }
+
+    private fun setPendingBirthdayConfigSync(context: Context, classId: String, pending: Boolean) {
+        if (classId.isBlank() || classId == "default") return
+        synchronized(prefsLock) {
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean("$KEY_BDAY_PENDING_SYNC_PREFIX$classId", pending)
+                .apply()
+        }
+    }
+
+    /**
+     * Uzak sunucu anlık görüntüsü ile yerel önbellek arasında hangisinin korunacağını belirler.
+     * Yerelde henüz buluta gönderilmemiş bir değişiklik varsa veya yerel timestamp daha yeniyse
+     * sunucudan gelen eski kayıt yerel planı ASLA ezmez.
+     */
+    fun chooseAuthoritativeBirthdayConfig(
+        local: BirthdayGiftScheduleConfig?,
+        remote: BirthdayGiftScheduleConfig?,
+        hasPendingLocalSync: Boolean
+    ): BirthdayGiftScheduleConfig? {
+        if (remote == null) return local
+        if (local == null) return remote
+        if (hasPendingLocalSync && local.updatedAt >= remote.updatedAt) return local
+        if (local.updatedAt > remote.updatedAt) return local
+        return remote
+    }
+
+    private fun stampMonotonicConfig(
+        context: Context,
+        classId: String,
+        config: BirthdayGiftScheduleConfig
+    ): BirthdayGiftScheduleConfig {
+        val prevLocalTs = loadBirthdayConfigLocal(context, classId)?.updatedAt ?: 0L
+        val nextTs = maxOf(System.currentTimeMillis(), maxOf(config.updatedAt, prevLocalTs + 1L))
+        return config.copy(updatedAt = nextTs)
+    }
+
+    private suspend fun writeBirthdayConfigToFirestoreOnly(
+        appCtx: Context,
+        classId: String,
+        stamped: BirthdayGiftScheduleConfig
+    ): Boolean = withContext(NonCancellable + Dispatchers.IO) {
+        if (FirestoreQuotaGuard.isForegroundCoolingDown()) return@withContext false
+        val db = getFirestore(appCtx) ?: return@withContext false
+        try {
+            val completed = withTimeoutOrNull(8000L) {
+                // SetOptions.merge() kullanılmaz; silinen öğrenci girdilerinin de bulutta silinmesi gerekir.
+                db.collection("classrooms").document(classId)
+                    .collection(COLL_CONFIG).document(DOC_BIRTHDAYS)
+                    .set(birthdayConfigToFirestoreMap(stamped))
+                    .await()
+                true
+            } ?: false
+            if (completed) {
+                val currentLocalTs = loadBirthdayConfigLocal(appCtx, classId)?.updatedAt ?: 0L
+                if (currentLocalTs <= stamped.updatedAt) {
+                    setPendingBirthdayConfigSync(appCtx, classId, false)
+                }
+                lastBdayCfgFetchMs[classId] = System.currentTimeMillis()
+            }
+            completed
+        } catch (e: Exception) {
+            if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "bday_save:$classId", classId, "gift_event")
+            } else {
+                Log.w(TAG, "writeBirthdayConfigToFirestoreOnly hatası: ${e.message}")
+            }
+            false
+        }
+    }
+
+    /**
+     * Doğum günü planını anında yerelde kaydeder ve sekme/ekran kapansa bile
+     * iptal edilmeyen uygulama kapsamı içinde buluta yazar.
+     */
+    fun scheduleBirthdayConfigSave(
+        context: Context,
+        classId: String,
+        config: BirthdayGiftScheduleConfig,
+        onFinished: ((Boolean) -> Unit)? = null
+    ): BirthdayGiftScheduleConfig {
+        if (classId.isBlank() || classId == "default") {
+            onFinished?.invoke(false)
+            return config
+        }
+        val appCtx = context.applicationContext ?: context
+        val stamped = stampMonotonicConfig(appCtx, classId, config)
+        saveBirthdayConfigLocal(appCtx, classId, stamped)
+        setPendingBirthdayConfigSync(appCtx, classId, true)
+        appSyncScope.launch {
+            val ok = writeBirthdayConfigToFirestoreOnly(appCtx, classId, stamped)
+            if (onFinished != null) {
+                withContext(Dispatchers.Main) { onFinished(ok) }
+            }
+        }
+        return stamped
+    }
+
     suspend fun fetchBirthdayConfigIfStale(
         context: Context,
         classId: String,
@@ -130,7 +247,11 @@ object BirthdayGiftPersistenceHelper {
     ): BirthdayGiftScheduleConfig? {
         if (classId.isBlank() || classId == "default") return null
         val appCtx = context.applicationContext ?: context
-        val local = loadBirthdayConfigLocal(appCtx, classId)
+        var local = loadBirthdayConfigLocal(appCtx, classId)
+        if (hasPendingBirthdayConfigSync(appCtx, classId) && local != null) {
+            writeBirthdayConfigToFirestoreOnly(appCtx, classId, local)
+            local = loadBirthdayConfigLocal(appCtx, classId)
+        }
         val nowMs = System.currentTimeMillis()
         if (!force && !shouldFetch(lastBdayCfgFetchMs[classId] ?: 0L, nowMs, ttlMs)) {
             return local
@@ -146,12 +267,16 @@ object BirthdayGiftPersistenceHelper {
             lastBdayCfgFetchMs[classId] = System.currentTimeMillis()
             if (!snap.exists()) return local
             val parsed = parseBirthdayConfigFromSnapshot(snap)
-            if (parsed != null) {
-                saveBirthdayConfigLocal(appCtx, classId, parsed)
-                parsed
-            } else {
-                local
+            val chosen = chooseAuthoritativeBirthdayConfig(
+                local = local,
+                remote = parsed,
+                hasPendingLocalSync = hasPendingBirthdayConfigSync(appCtx, classId)
+            )
+            if (chosen != null && chosen == parsed && chosen != local) {
+                saveBirthdayConfigLocal(appCtx, classId, chosen)
+                setPendingBirthdayConfigSync(appCtx, classId, false)
             }
+            chosen
         } catch (e: Exception) {
             if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
                 FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "bday_cfg:$classId", classId, "gift_event")
@@ -169,24 +294,10 @@ object BirthdayGiftPersistenceHelper {
     ): Boolean {
         if (classId.isBlank() || classId == "default") return false
         val appCtx = context.applicationContext ?: context
-        val stamped = config.copy(updatedAt = System.currentTimeMillis())
+        val stamped = stampMonotonicConfig(appCtx, classId, config)
         saveBirthdayConfigLocal(appCtx, classId, stamped)
-        val db = getFirestore(appCtx) ?: return false
-        return try {
-            db.collection("classrooms").document(classId)
-                .collection(COLL_CONFIG).document(DOC_BIRTHDAYS)
-                .set(birthdayConfigToFirestoreMap(stamped), SetOptions.merge())
-                .await()
-            lastBdayCfgFetchMs[classId] = System.currentTimeMillis()
-            true
-        } catch (e: Exception) {
-            if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
-                FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "bday_save:$classId", classId, "gift_event")
-            } else {
-                Log.w(TAG, "saveBirthdayConfig hatası: ${e.message}")
-            }
-            false
-        }
+        setPendingBirthdayConfigSync(appCtx, classId, true)
+        return writeBirthdayConfigToFirestoreOnly(appCtx, classId, stamped)
     }
 
     // =========================================================================

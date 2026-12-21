@@ -57,6 +57,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -103,7 +104,7 @@ fun TeacherGiftEventSubScreen(
         )
     }
 
-    var activeTab by remember { mutableIntStateOf(0) } // 0 = Etkinlik, 1 = Doğum Günü, 2 = Birleşik Takip
+    var activeTab by rememberSaveable(classRoom.id) { mutableIntStateOf(0) } // 0 = Etkinlik, 1 = Doğum Günü, 2 = Birleşik Takip
     var config by remember(classRoom.id) {
         mutableStateOf(
             GiftEventPersistenceHelper.loadConfigLocal(context, classRoom.id)
@@ -148,6 +149,9 @@ fun TeacherGiftEventSubScreen(
     LaunchedEffect(activeTab, classRoom.id, savedConfig.campaignId) {
         if (activeTab == 2) {
             isLoadingClaims = true
+            BirthdayGiftPersistenceHelper.loadBirthdayConfigLocal(context, classRoom.id)?.let {
+                birthdayConfigForTrack = it
+            }
             trackingSnapshot = BirthdayGiftPersistenceHelper.fetchUnifiedTeacherGiftTracking(
                 context = context,
                 classId = classRoom.id,
@@ -982,6 +986,7 @@ fun TeacherGiftEventSubScreen(
                 classRoom = classRoom,
                 teacherName = teacherName,
                 sortedStudents = sortedStudents,
+                onConfigUpdated = { updated -> birthdayConfigForTrack = updated },
                 modifier = Modifier.fillMaxSize()
             )
         } else {

@@ -43,11 +43,13 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,6 +85,7 @@ fun TeacherBirthdayGiftTab(
     classRoom: ClassRoom,
     teacherName: String,
     sortedStudents: List<Student>,
+    onConfigUpdated: (BirthdayGiftScheduleConfig) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -103,6 +106,24 @@ fun TeacherBirthdayGiftTab(
     var showPreviewDialog by remember { mutableStateOf(false) }
     var showPeerPreviewDialog by remember { mutableStateOf(false) }
 
+    val latestConfig by rememberUpdatedState(config)
+    val latestSavedConfig by rememberUpdatedState(savedConfig)
+    val latestOnConfigUpdated by rememberUpdatedState(onConfigUpdated)
+
+    fun autoPersistConfig(nextConfig: BirthdayGiftScheduleConfig, toastMsg: String? = null) {
+        val stamped = BirthdayGiftPersistenceHelper.scheduleBirthdayConfigSave(
+            context = context,
+            classId = classRoom.id,
+            config = nextConfig
+        )
+        config = stamped
+        savedConfig = stamped
+        onConfigUpdated(stamped)
+        if (!toastMsg.isNullOrBlank()) {
+            Toast.makeText(context, toastMsg, Toast.LENGTH_SHORT).show()
+        }
+    }
+
     LaunchedEffect(classRoom.id) {
         isLoading = true
         val remoteCfg = BirthdayGiftPersistenceHelper.fetchBirthdayConfigIfStale(
@@ -110,9 +131,10 @@ fun TeacherBirthdayGiftTab(
             classId = classRoom.id,
             force = true
         )
-        if (remoteCfg != null) {
+        if (remoteCfg != null && config == savedConfig && remoteCfg.updatedAt >= config.updatedAt) {
             config = remoteCfg
             savedConfig = remoteCfg
+            onConfigUpdated(remoteCfg)
         }
         claims = BirthdayGiftPersistenceHelper.fetchAllBirthdayClaimsForTeacher(
             context = context,
@@ -120,6 +142,19 @@ fun TeacherBirthdayGiftTab(
             force = false
         )
         isLoading = false
+    }
+
+    DisposableEffect(classRoom.id) {
+        onDispose {
+            if (latestConfig != latestSavedConfig) {
+                val flushed = BirthdayGiftPersistenceHelper.scheduleBirthdayConfigSave(
+                    context = context.applicationContext,
+                    classId = classRoom.id,
+                    config = latestConfig
+                )
+                latestOnConfigUpdated(flushed)
+            }
+        }
     }
 
     val claimsByKey = remember(claims) {
@@ -162,7 +197,11 @@ fun TeacherBirthdayGiftTab(
                     scheduledDateYmd = ymd,
                     updatedAt = System.currentTimeMillis()
                 )
-                config = config.copy(entries = config.entries + (student.id to updatedEntry))
+                val nextConfig = config.copy(entries = config.entries + (student.id to updatedEntry))
+                autoPersistConfig(
+                    nextConfig = nextConfig,
+                    toastMsg = "${student.fullName} doğum günü kaydedildi (${GiftEventEngine.formatYmdTr(ymd)})."
+                )
             },
             cal.get(Calendar.YEAR),
             cal.get(Calendar.MONTH),
@@ -382,7 +421,7 @@ fun TeacherBirthdayGiftTab(
                             Switch(
                                 checked = config.peerGiftingEnabled,
                                 onCheckedChange = { enabled ->
-                                    config = config.copy(peerGiftingEnabled = enabled)
+                                    autoPersistConfig(config.copy(peerGiftingEnabled = enabled))
                                 },
                                 modifier = Modifier.testTag("teacher_birthday_peer_switch")
                             )
@@ -569,7 +608,10 @@ fun TeacherBirthdayGiftTab(
                                     if (!isOpened) {
                                         IconButton(
                                             onClick = {
-                                                config = config.copy(entries = config.entries - student.id)
+                                                autoPersistConfig(
+                                                    nextConfig = config.copy(entries = config.entries - student.id),
+                                                    toastMsg = "${student.fullName} doğum günü planı kaldırıldı."
+                                                )
                                             }
                                         ) {
                                             Icon(
@@ -601,14 +643,18 @@ fun TeacherBirthdayGiftTab(
                     if (isSaving) return@Button
                     isSaving = true
                     scope.launch {
+                        val toSave = config
                         val ok = BirthdayGiftPersistenceHelper.saveBirthdayConfig(
                             context = context,
                             classId = classRoom.id,
-                            config = config
+                            config = toSave
                         )
+                        val latestLocal = BirthdayGiftPersistenceHelper.loadBirthdayConfigLocal(context, classRoom.id) ?: toSave
+                        config = latestLocal
+                        savedConfig = latestLocal
+                        onConfigUpdated(latestLocal)
                         isSaving = false
                         if (ok) {
-                            savedConfig = config
                             Toast.makeText(
                                 context,
                                 "Doğum günü hediye planı kaydedildi ($scheduledCount öğrenci planlı).",
@@ -617,7 +663,7 @@ fun TeacherBirthdayGiftTab(
                         } else {
                             Toast.makeText(
                                 context,
-                                "Plan kaydedilemedi, internet bağlantısını kontrol edin.",
+                                "Plan cihaza kaydedildi; internet bağlanınca buluta aktarılacak.",
                                 Toast.LENGTH_LONG
                             ).show()
                         }
