@@ -140,8 +140,11 @@ fun StarsClassroomSubScreen(
     }
 
     // Kalıcı Yıldız Kayıtları (Yerel Hafıza + Firebase Firestore Canlı Senkronizasyon)
-    var starRecords by remember {
+    var starRecords by remember(classRoom.id) {
         mutableStateOf(StarRewardPersistenceHelper.loadStarRecords(context, classRoom.id))
+    }
+    var hasLiveStarsSnapshot by remember(classRoom.id) {
+        mutableStateOf(StarRewardPersistenceHelper.isLiveCloudStarsSynced(classRoom.id))
     }
 
     LaunchedEffect(classRoom.id, students.size) {
@@ -161,9 +164,27 @@ fun StarsClassroomSubScreen(
     DisposableEffect(classRoom.id) {
         val listener = StarRewardPersistenceHelper.observeFirestoreStars(context, classRoom.id) { updated ->
             starRecords = updated
+            if (StarRewardPersistenceHelper.isLiveCloudStarsSynced(classRoom.id)) {
+                hasLiveStarsSnapshot = true
+            }
         }
         onDispose {
             listener?.remove()
+        }
+    }
+
+    LaunchedEffect(classRoom.id, hasLiveStarsSnapshot, students.size) {
+        if (hasLiveStarsSnapshot && classRoom.id.isNotBlank() && classRoom.id != "default") {
+            val recovered = com.example.data.repository.BirthdayGiftPersistenceHelper
+                .reconcileMissingBirthdayGiftStarRecordsForTeacher(
+                    context = context,
+                    classId = classRoom.id,
+                    students = students,
+                    authoritativeExistingStarIds = starRecords.map { it.id }.toSet()
+                )
+            if (recovered > 0) {
+                starRecords = StarRewardPersistenceHelper.loadStarRecords(context, classRoom.id)
+            }
         }
     }
 
@@ -720,7 +741,9 @@ fun StarsClassroomSubScreen(
 
     // 2. Öğrenci Yıldız Geçmişi & Düzenleme Modalı
     studentForHistory?.let { student ->
-        val historyRecords = starRecords.filter { it.studentId == student.id }
+        val historyRecords = starRecords
+            .filter { it.studentId == student.id }
+            .sortedByDescending { it.timestamp }
         StudentStarHistoryDialog(
             student = student,
             records = historyRecords,

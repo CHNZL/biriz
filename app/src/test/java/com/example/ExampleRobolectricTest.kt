@@ -1059,4 +1059,69 @@ class ExampleRobolectricTest {
         assertFalse(afterRemove!!.entries.containsKey("st_1"))
         assertTrue(afterRemove.updatedAt >= removed.updatedAt)
     }
+
+    @Test
+    fun `test manual star deletion tracking and chronological star ordering`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val classId = "star_reconcile_test_class"
+        val helper = com.example.data.repository.StarRewardPersistenceHelper
+
+        val newer = com.example.data.model.StarRewardRecord(
+            id = "star_newer",
+            classId = classId,
+            studentId = "st_1",
+            studentName = "Elif",
+            studentNumber = "10",
+            categoryId = com.example.data.model.GiftEventEngine.GIFT_CATEGORY_ID,
+            categoryName = "🎂 Arkadaştan Doğum Günü Hediyesi",
+            starCount = 20,
+            note = "Hediye 1",
+            timestamp = 5_000L
+        )
+        val olderRecovered = com.example.data.model.StarRewardRecord(
+            id = "giftbdaypeer_2026-12-21_st_1_from_st_2",
+            classId = classId,
+            studentId = "st_1",
+            studentName = "Elif",
+            studentNumber = "10",
+            categoryId = com.example.data.model.GiftEventEngine.GIFT_CATEGORY_ID,
+            categoryName = "🎂 Arkadaştan Doğum Günü Hediyesi",
+            starCount = 15,
+            note = "Hediye 2",
+            timestamp = 2_000L
+        )
+        val orphanStudentStar = com.example.data.model.StarRewardRecord(
+            id = "star_orphan_removed_student",
+            classId = classId,
+            studentId = "st_removed",
+            studentName = "Eski Öğrenci",
+            studentNumber = "99",
+            categoryId = "cat_genel",
+            categoryName = "Genel",
+            starCount = 5,
+            note = "Yetim kayıt",
+            timestamp = 1_000L
+        )
+
+        helper.saveStarRecords(context, classId, listOf(newer, orphanStudentStar))
+        val afterAdd = helper.addStarRecords(context, classId, listOf(olderRecovered))
+        assertEquals(
+            listOf("star_newer", "giftbdaypeer_2026-12-21_st_1_from_st_2", "star_orphan_removed_student"),
+            afterAdd.map { it.id }
+        )
+
+        // Orphan cleanup must NOT record ID in manually deleted set
+        val cleaned = helper.cleanupStaleAndOrphanedStarRecords(
+            context = context,
+            classId = classId,
+            validStudentIds = setOf("st_1", "st_2")
+        )
+        assertEquals(1, cleaned)
+        assertFalse(helper.loadManuallyDeletedStarIds(context, classId).contains("star_orphan_removed_student"))
+
+        // Explicit teacher deletion MUST record ID in manually deleted set
+        helper.deleteStarRecord(context, classId, olderRecovered.id)
+        val deletedIds = helper.loadManuallyDeletedStarIds(context, classId)
+        assertTrue(deletedIds.contains(olderRecovered.id))
+    }
 }

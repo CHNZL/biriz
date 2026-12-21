@@ -457,7 +457,7 @@ object GiftEventPersistenceHelper {
                 wonStars = finalClaim.wonStars,
                 timestampMs = finalClaim.openedAt.takeIf { it > 0L } ?: nowMs
             )
-            StarRewardPersistenceHelper.addStarRecords(appCtx, classId, listOf(rewardRecord))
+            StarRewardPersistenceHelper.addStarRecordsAndAwait(appCtx, classId, listOf(rewardRecord))
 
             BoxOpenResult(
                 success = true,
@@ -568,7 +568,7 @@ object GiftEventPersistenceHelper {
 
             // Tek toplu batch ile yıldız kayıtlarını yaz (maksimum kota tasarrufu!)
             if (peerStarRecords.isNotEmpty()) {
-                StarRewardPersistenceHelper.addStarRecords(appCtx, classId, peerStarRecords)
+                StarRewardPersistenceHelper.addStarRecordsAndAwait(appCtx, classId, peerStarRecords)
             }
 
             // Sessiz tek-öğrenci test modunda DEĞİLSE alıcı arkadaşlara nazik FCM bildirimi gönder

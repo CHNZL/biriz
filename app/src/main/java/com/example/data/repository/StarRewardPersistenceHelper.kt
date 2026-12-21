@@ -56,6 +56,8 @@ object StarRewardPersistenceHelper {
     private const val PREFS_NAME = "biriz_star_rewards_prefs"
     private const val KEY_RECORDS_PREFIX = "star_records_"
     private const val KEY_PENDING_SYNC_PREFIX = "star_pending_sync_"
+    private const val KEY_MANUALLY_DELETED_IDS_PREFIX = "star_manually_deleted_ids_"
+    private const val MAX_MANUALLY_DELETED_IDS = 250
     private const val KEY_STAR_SUMMARY_PREFIX = "star_summary_"
     private const val KEY_STAR_SUMMARY_VERIFIED_AT_PREFIX = "star_summary_verified_at_"
     private const val KEY_STUDENT_SUMMARY_PREFIX = "student_star_summary_"
@@ -78,6 +80,73 @@ object StarRewardPersistenceHelper {
     private val liveCloudStarsSyncedClasses = ConcurrentHashMap<String, Boolean>()
     private val appliedLegacyDeltaRecordIds: MutableSet<String> =
         java.util.Collections.synchronizedSet(mutableSetOf())
+
+    fun isLiveCloudStarsSynced(classId: String): Boolean {
+        return classId.isNotBlank() && liveCloudStarsSyncedClasses[classId] == true
+    }
+
+    fun loadManuallyDeletedStarIds(context: Context, classId: String): Set<String> {
+        if (classId.isBlank() || classId == "default") return emptySet()
+        return try {
+            val appCtx = context.applicationContext ?: context
+            val raw = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString("$KEY_MANUALLY_DELETED_IDS_PREFIX$classId", null)
+                ?: return emptySet()
+            val arr = JSONArray(raw)
+            val out = LinkedHashSet<String>()
+            for (i in 0 until arr.length()) {
+                val id = arr.optString(i, "").trim()
+                if (id.isNotBlank()) out.add(id)
+            }
+            out
+        } catch (_: Exception) {
+            emptySet()
+        }
+    }
+
+    fun recordManuallyDeletedStarIds(context: Context, classId: String, ids: Collection<String>) {
+        if (classId.isBlank() || classId == "default" || ids.isEmpty()) return
+        val cleanedNew = ids.map { it.trim() }.filter { it.isNotBlank() }
+        if (cleanedNew.isEmpty()) return
+        synchronized(outboxLock) {
+            try {
+                val appCtx = context.applicationContext ?: context
+                val existing = loadManuallyDeletedStarIds(appCtx, classId).toMutableList()
+                val newSet = cleanedNew.toSet()
+                existing.removeAll { it in newSet }
+                existing.addAll(cleanedNew)
+                val trimmed = if (existing.size > MAX_MANUALLY_DELETED_IDS) {
+                    existing.takeLast(MAX_MANUALLY_DELETED_IDS)
+                } else {
+                    existing
+                }
+                val arr = JSONArray()
+                trimmed.forEach { arr.put(it) }
+                appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString("$KEY_MANUALLY_DELETED_IDS_PREFIX$classId", arr.toString())
+                    .apply()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun buildStarRecordFirestoreMap(classId: String, record: StarRewardRecord): Map<String, Any> {
+        return mapOf(
+            "classId" to classId,
+            "studentId" to record.studentId,
+            "studentName" to record.studentName,
+            "studentNumber" to record.studentNumber,
+            "categoryId" to record.categoryId,
+            "categoryName" to record.categoryName,
+            "starCount" to record.starCount,
+            "note" to record.note,
+            "isLuckyBonus" to record.isLuckyBonus,
+            "timestamp" to record.timestamp,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+    }
 
     private fun isLocalParentRole(context: Context): Boolean {
         return try {
@@ -1133,6 +1202,7 @@ object StarRewardPersistenceHelper {
         val current = loadStarRecords(context, classId).toMutableList()
         current.removeAll { it.id == record.id }
         current.add(0, record)
+        current.sortByDescending { it.timestamp }
         saveStarRecords(context, classId, current)
         enqueuePendingOutbox(context, classId, listOf(record))
 
@@ -1165,10 +1235,12 @@ object StarRewardPersistenceHelper {
     }
 
     fun addStarRecords(context: Context, classId: String, newRecords: List<StarRewardRecord>): List<StarRewardRecord> {
+        if (newRecords.isEmpty()) return loadStarRecords(context, classId)
         val current = loadStarRecords(context, classId).toMutableList()
         val newIds = newRecords.map { it.id }.toSet()
         current.removeAll { newIds.contains(it.id) }
         current.addAll(0, newRecords)
+        current.sortByDescending { it.timestamp }
         saveStarRecords(context, classId, current)
         enqueuePendingOutbox(context, classId, newRecords)
 
@@ -1192,12 +1264,128 @@ object StarRewardPersistenceHelper {
         return current
     }
 
+    /**
+     * Atomik bir Firestore transaction içinde `stars` koleksiyonuna zaten yazılmış olan kayıtları
+     * yerel önbelleğe ekler, outbox'tan temizler ve öğrenci/sınıf yıldız özetlerini günceller.
+     */
+    fun recordUploadedStarRecordsLocallyAndSyncSummaries(
+        context: Context,
+        classId: String,
+        uploadedRecords: List<StarRewardRecord>
+    ): List<StarRewardRecord> {
+        if (uploadedRecords.isEmpty()) return loadStarRecords(context, classId)
+        val appCtx = context.applicationContext ?: context
+        val current = loadStarRecords(appCtx, classId).toMutableList()
+        val newIds = uploadedRecords.map { it.id }.toSet()
+        current.removeAll { it.id in newIds }
+        current.addAll(0, uploadedRecords)
+        current.sortByDescending { it.timestamp }
+        saveStarRecords(appCtx, classId, current)
+        removePendingOutboxIds(appCtx, classId, newIds)
+        if (classId.isNotBlank() && classId != "default") {
+            com.example.util.ClassActivityPulseHelper.markActivity(
+                appCtx,
+                classId,
+                com.example.util.ActivityPulseDomain.STARS
+            )
+        }
+        val hasAuthoritativeFullStars = !isLocalParentRole(appCtx) &&
+            liveCloudStarsSyncedClasses[classId] == true
+        if (!hasAuthoritativeFullStars) {
+            applyAtomicStarSummaryDeltaIfExists(appCtx, classId, uploadedRecords)
+        } else {
+            scheduleClassStarsSummarySync(appCtx, classId, current)
+            scheduleStudentStarSummariesSync(
+                appCtx,
+                classId,
+                current,
+                uploadedRecords.map { it.studentId }.filter { it.isNotBlank() }.toSet()
+            )
+        }
+        return current
+    }
+
+    /**
+     * Yıldız kayıtlarını yerelde güvenle saklar ve Firestore batch yazımının gerçekten tamamlanmasını
+     * `await()` ile bekler. Çevrimdışı veya geçici hata durumunda kayıtlar outbox'ta korunur.
+     */
+    suspend fun addStarRecordsAndAwait(
+        context: Context,
+        classId: String,
+        newRecords: List<StarRewardRecord>
+    ): Boolean {
+        if (newRecords.isEmpty()) return true
+        val appCtx = context.applicationContext ?: context
+        val current = loadStarRecords(appCtx, classId).toMutableList()
+        val newIds = newRecords.map { it.id }.toSet()
+        current.removeAll { it.id in newIds }
+        current.addAll(0, newRecords)
+        current.sortByDescending { it.timestamp }
+        saveStarRecords(appCtx, classId, current)
+        enqueuePendingOutbox(appCtx, classId, newRecords)
+
+        if (classId.isBlank() || classId == "default") return true
+        val db = getFirestore(appCtx) ?: return false
+
+        var allSucceeded = true
+        val uploadedSuccessfully = mutableListOf<StarRewardRecord>()
+        for (chunk in newRecords.chunked(400)) {
+            val chunkIds = chunk.map { it.id }.toSet()
+            try {
+                val batch = db.batch()
+                chunk.forEach { record ->
+                    val docRef = db.collection("classrooms").document(classId)
+                        .collection("stars").document(record.id)
+                    batch.set(docRef, buildStarRecordFirestoreMap(classId, record))
+                }
+                batch.commit().await()
+                removePendingOutboxIds(appCtx, classId, chunkIds)
+                uploadedSuccessfully.addAll(chunk)
+            } catch (e: Exception) {
+                allSucceeded = false
+                if (com.example.util.FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                    com.example.util.FirestoreQuotaGuard.recordQuotaExceeded(
+                        appCtx,
+                        "Stars.uploadBatchAwait",
+                        classId,
+                        DOMAIN_STARS
+                    )
+                }
+                handleFirestoreError(e, OperationType.WRITE, "classrooms/$classId/stars/batch")
+                break
+            }
+        }
+
+        if (uploadedSuccessfully.isNotEmpty()) {
+            com.example.util.ClassActivityPulseHelper.markActivity(
+                appCtx,
+                classId,
+                com.example.util.ActivityPulseDomain.STARS
+            )
+            val hasAuthoritativeFullStars = !isLocalParentRole(appCtx) &&
+                liveCloudStarsSyncedClasses[classId] == true
+            if (!hasAuthoritativeFullStars) {
+                applyAtomicStarSummaryDeltaIfExists(appCtx, classId, uploadedSuccessfully)
+            } else {
+                scheduleClassStarsSummarySync(appCtx, classId, current)
+                scheduleStudentStarSummariesSync(
+                    appCtx,
+                    classId,
+                    current,
+                    uploadedSuccessfully.map { it.studentId }.filter { it.isNotBlank() }.toSet()
+                )
+            }
+        }
+        return allSucceeded
+    }
+
     fun deleteStarRecord(context: Context, classId: String, recordId: String): List<StarRewardRecord> {
         val previous = loadStarRecords(context, classId)
         val affectedStudentIds = previous.filter { it.id == recordId }.map { it.studentId }.filter { it.isNotBlank() }.toSet()
         val current = previous.filter { it.id != recordId }
         saveStarRecords(context, classId, current)
         removePendingOutboxIds(context, classId, setOf(recordId))
+        recordManuallyDeletedStarIds(context, classId, listOf(recordId))
 
         syncScope.launch {
             deleteRecordFromFirestore(context, classId, recordId)
@@ -1209,13 +1397,21 @@ object StarRewardPersistenceHelper {
         return current
     }
 
-    fun deleteRecordsByIds(context: Context, classId: String, recordIds: Set<String>): List<StarRewardRecord> {
+    fun deleteRecordsByIds(
+        context: Context,
+        classId: String,
+        recordIds: Set<String>,
+        trackManualDeletion: Boolean = true
+    ): List<StarRewardRecord> {
         if (recordIds.isEmpty()) return loadStarRecords(context, classId)
         val previous = loadStarRecords(context, classId)
         val affectedStudentIds = previous.filter { recordIds.contains(it.id) }.map { it.studentId }.filter { it.isNotBlank() }.toSet()
         val current = previous.filter { !recordIds.contains(it.id) }
         saveStarRecords(context, classId, current)
         removePendingOutboxIds(context, classId, recordIds)
+        if (trackManualDeletion) {
+            recordManuallyDeletedStarIds(context, classId, recordIds)
+        }
 
         syncScope.launch {
             deleteRecordIdsBatchFromFirestore(context, classId, recordIds)
@@ -1354,7 +1550,7 @@ object StarRewardPersistenceHelper {
         }
 
         if (idsToRemove.isNotEmpty()) {
-            deleteRecordsByIds(context, classId, idsToRemove)
+            deleteRecordsByIds(context, classId, idsToRemove, trackManualDeletion = false)
         }
         return idsToRemove.size
     }
@@ -1846,20 +2042,7 @@ object StarRewardPersistenceHelper {
         val appCtx = context.applicationContext ?: context
         val db = getFirestore(appCtx) ?: return
         val docRef = db.collection("classrooms").document(classId).collection("stars").document(record.id)
-        val payload = mapOf(
-            "classId" to classId,
-            "studentId" to record.studentId,
-            "studentName" to record.studentName,
-            "studentNumber" to record.studentNumber,
-            "categoryId" to record.categoryId,
-            "categoryName" to record.categoryName,
-            "starCount" to record.starCount,
-            "note" to record.note,
-            "isLuckyBonus" to record.isLuckyBonus,
-            "timestamp" to record.timestamp,
-            "createdAt" to FieldValue.serverTimestamp(),
-            "updatedAt" to FieldValue.serverTimestamp()
-        )
+        val payload = buildStarRecordFirestoreMap(classId, record)
         docRef.set(payload)
             .addOnSuccessListener {
                 removePendingOutboxIds(appCtx, classId, setOf(record.id))
@@ -1891,21 +2074,7 @@ object StarRewardPersistenceHelper {
             val chunkIds = chunk.map { it.id }.toSet()
             chunk.forEach { record ->
                 val docRef = db.collection("classrooms").document(classId).collection("stars").document(record.id)
-                val payload = mapOf(
-                    "classId" to classId,
-                    "studentId" to record.studentId,
-                    "studentName" to record.studentName,
-                    "studentNumber" to record.studentNumber,
-                    "categoryId" to record.categoryId,
-                    "categoryName" to record.categoryName,
-                    "starCount" to record.starCount,
-                    "note" to record.note,
-                    "isLuckyBonus" to record.isLuckyBonus,
-                    "timestamp" to record.timestamp,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-                batch.set(docRef, payload)
+                batch.set(docRef, buildStarRecordFirestoreMap(classId, record))
             }
             batch.commit()
                 .addOnSuccessListener {
@@ -1967,21 +2136,7 @@ object StarRewardPersistenceHelper {
                     val chunkIds = chunk.map { it.id }.toSet()
                     chunk.forEach { record ->
                         val docRef = db.collection("classrooms").document(classId).collection("stars").document(record.id)
-                        val payload = mapOf(
-                            "classId" to classId,
-                            "studentId" to record.studentId,
-                            "studentName" to record.studentName,
-                            "studentNumber" to record.studentNumber,
-                            "categoryId" to record.categoryId,
-                            "categoryName" to record.categoryName,
-                            "starCount" to record.starCount,
-                            "note" to record.note,
-                            "isLuckyBonus" to record.isLuckyBonus,
-                            "timestamp" to record.timestamp,
-                            "createdAt" to FieldValue.serverTimestamp(),
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
-                        batch.set(docRef, payload)
+                        batch.set(docRef, buildStarRecordFirestoreMap(classId, record))
                     }
                     batch.commit().await()
                     removePendingOutboxIds(appCtx, classId, chunkIds)

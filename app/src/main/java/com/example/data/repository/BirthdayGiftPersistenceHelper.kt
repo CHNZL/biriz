@@ -68,8 +68,22 @@ object BirthdayGiftPersistenceHelper {
     private val lastTeacherUnifiedTrackFetchMs = ConcurrentHashMap<String, Long>()
     private val lastSentBdayPeersFetchMs = ConcurrentHashMap<String, Long>()
     private val lastHistoryFetchMs = ConcurrentHashMap<String, Long>()
+    private val lastBirthdayStarReconcileMs = ConcurrentHashMap<String, Long>()
     private val prefsLock = Any()
     private val appSyncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private const val BIRTHDAY_STAR_RECONCILE_COOLDOWN_MS = 20_000L
+
+    private fun isLocalParentRole(context: Context): Boolean {
+        return try {
+            context.applicationContext
+                .getSharedPreferences("biriz_app_settings", Context.MODE_PRIVATE)
+                .getString("key_saved_role", "")
+                ?.equals(com.example.data.model.UserRole.PARENT.code, ignoreCase = true) == true
+        } catch (_: Exception) {
+            false
+        }
+    }
 
     data class BirthdayOpenResult(
         val success: Boolean,
@@ -660,16 +674,32 @@ object BirthdayGiftPersistenceHelper {
         val docId = GiftEventEngine.birthdayClaimDocId(student.id, entry.scheduledDateYmd)
         val claimRef = db.collection("classrooms").document(classId)
             .collection(COLL_CLAIMS).document(docId)
+        val starDocId = GiftEventEngine.birthdayStarRecordId(student.id, entry.scheduledDateYmd)
+        val starRef = db.collection("classrooms").document(classId)
+            .collection("stars").document(starDocId)
         val nowMs = System.currentTimeMillis()
         val targetStars = entry.starCount.coerceIn(1, 500)
 
         return try {
-            val pair = db.runTransaction { tx ->
+            val txResult = db.runTransaction { tx ->
                 val existing = tx.get(claimRef)
+                val existingStar = tx.get(starRef)
                 if (existing.exists()) {
                     val parsed = parseBirthdayClaimFromSnapshot(existing)
                     if (parsed != null && parsed.isOpened) {
-                        return@runTransaction parsed to true
+                        val healedStar = GiftEventEngine.buildBirthdayGiftStarRecord(
+                            classId = classId,
+                            student = student,
+                            entry = entry.copy(starCount = parsed.awardedStars),
+                            timestampMs = parsed.openedAt.takeIf { it > 0L } ?: nowMs
+                        )
+                        if (!existingStar.exists()) {
+                            tx.set(
+                                starRef,
+                                StarRewardPersistenceHelper.buildStarRecordFirestoreMap(classId, healedStar)
+                            )
+                        }
+                        return@runTransaction Triple(parsed, true, healedStar)
                     }
                 }
                 val fresh = BirthdayGiftClaim(
@@ -680,22 +710,27 @@ object BirthdayGiftPersistenceHelper {
                     awardedStars = targetStars,
                     openedAt = nowMs
                 )
+                val starRec = GiftEventEngine.buildBirthdayGiftStarRecord(
+                    classId = classId,
+                    student = student,
+                    entry = entry.copy(starCount = fresh.awardedStars),
+                    timestampMs = fresh.openedAt
+                )
                 tx.set(claimRef, birthdayClaimToFirestoreMap(fresh))
-                fresh to false
+                tx.set(starRef, StarRewardPersistenceHelper.buildStarRecordFirestoreMap(classId, starRec))
+                Triple(fresh, false, starRec)
             }.await()
 
-            val (claim, wasAlreadyOpened) = pair
+            val (claim, wasAlreadyOpened, starRec) = txResult
             saveBirthdayClaimLocal(appCtx, classId, claim)
             lastBdayClaimFetchMs["${classId}_${student.id}_${entry.scheduledDateYmd}"] = System.currentTimeMillis()
 
-            // Deterministik ID ile yıldız kaydını ekle (çift yıldız riski sıfır!)
-            val starRec = GiftEventEngine.buildBirthdayGiftStarRecord(
+            // Yıldız kaydı transaction içinde buluta atomik olarak yazıldı; yerel önbellek ve özetleri eşitle
+            StarRewardPersistenceHelper.recordUploadedStarRecordsLocallyAndSyncSummaries(
+                context = appCtx,
                 classId = classId,
-                student = student,
-                entry = entry.copy(starCount = claim.awardedStars),
-                timestampMs = claim.openedAt
+                uploadedRecords = listOf(starRec)
             )
-            StarRewardPersistenceHelper.addStarRecords(appCtx, classId, listOf(starRec))
 
             BirthdayOpenResult(
                 success = true,
@@ -837,22 +872,69 @@ object BirthdayGiftPersistenceHelper {
         val docId = GiftEventEngine.birthdayPeerClaimDocId(entry.scheduledDateYmd, recipient.id, sender.id)
         val claimRef = db.collection("classrooms").document(classId)
             .collection(COLL_CLAIMS).document(docId)
+        val starsColl = db.collection("classrooms").document(classId).collection("stars")
+        val creditStarId = GiftEventEngine.birthdayPeerRecipientStarId(entry.scheduledDateYmd, recipient.id, sender.id)
+        val debitStarId = GiftEventEngine.birthdayPeerSenderSpendStarId(entry.scheduledDateYmd, recipient.id, sender.id)
+        val creditStarRef = starsColl.document(creditStarId)
+        val debitStarRef = starsColl.document(debitStarId)
         val senderSummaryRef = db.collection("classrooms").document(classId)
             .collection(StarRewardPersistenceHelper.STUDENT_STAR_SUMMARIES_COLLECTION)
             .document(sender.id)
         val nowMs = System.currentTimeMillis()
         val cleanWish = wishNote.trim().take(120)
 
+        data class PeerTxOutcome(
+            val ok: Boolean,
+            val record: BirthdayPeerGiftRecord?,
+            val errMsg: String,
+            val writtenStars: List<StarRewardRecord> = emptyList()
+        )
+
         return try {
             val txResult = db.runTransaction { tx ->
+                // Firestore kuralı: tüm tx.get(...) okumaları tx.set(...) yazımlarından ÖNCE yapılır
                 val existingClaim = tx.get(claimRef)
+                val existingCreditStar = tx.get(creditStarRef)
+                val existingDebitStar = tx.get(debitStarRef)
+                val senderSummarySnap = tx.get(senderSummaryRef)
+
                 if (existingClaim.exists()) {
                     val parsedExisting = parseBirthdayPeerGiftFromSnapshot(existingClaim)
-                    return@runTransaction Triple(false, parsedExisting, "ALREADY_SENT")
+                    val healedStars = mutableListOf<StarRewardRecord>()
+                    if (parsedExisting != null && (!existingCreditStar.exists() || !existingDebitStar.exists())) {
+                        val (healCredit, healDebit) = GiftEventEngine.buildBirthdayPeerGiftStarRecords(
+                            classId = classId,
+                            sender = sender,
+                            recipient = recipient,
+                            scheduledDateYmd = entry.scheduledDateYmd,
+                            stars = parsedExisting.stars,
+                            wishNote = parsedExisting.wishNote,
+                            timestampMs = parsedExisting.sentAt.takeIf { it > 0L } ?: nowMs
+                        )
+                        if (!existingCreditStar.exists()) {
+                            tx.set(
+                                creditStarRef,
+                                StarRewardPersistenceHelper.buildStarRecordFirestoreMap(classId, healCredit)
+                            )
+                            healedStars.add(healCredit)
+                        }
+                        if (!existingDebitStar.exists()) {
+                            tx.set(
+                                debitStarRef,
+                                StarRewardPersistenceHelper.buildStarRecordFirestoreMap(classId, healDebit)
+                            )
+                            healedStars.add(healDebit)
+                        }
+                    }
+                    return@runTransaction PeerTxOutcome(
+                        ok = false,
+                        record = parsedExisting,
+                        errMsg = "ALREADY_SENT",
+                        writtenStars = healedStars
+                    )
                 }
 
                 // Sunucu özet belgesi varsa güncel bakiyeyi bulut tarafında da doğrula
-                val senderSummarySnap = tx.get(senderSummaryRef)
                 val authoritativeBalance = if (senderSummarySnap.exists() &&
                     senderSummarySnap.getBoolean("initializedByTeacher") == true
                 ) {
@@ -872,7 +954,7 @@ object BirthdayGiftPersistenceHelper {
                     nowMs = nowMs
                 )
                 if (serverErr != null) {
-                    return@runTransaction Triple(false, null, serverErr)
+                    return@runTransaction PeerTxOutcome(false, null, serverErr)
                 }
 
                 val fresh = BirthdayPeerGiftRecord(
@@ -886,17 +968,38 @@ object BirthdayGiftPersistenceHelper {
                     wishNote = cleanWish,
                     sentAt = nowMs
                 )
+                val (creditRecord, debitRecord) = GiftEventEngine.buildBirthdayPeerGiftStarRecords(
+                    classId = classId,
+                    sender = sender,
+                    recipient = recipient,
+                    scheduledDateYmd = entry.scheduledDateYmd,
+                    stars = amount,
+                    wishNote = cleanWish,
+                    timestampMs = nowMs
+                )
+                // Claim + Alıcı (+amount ⭐) + Gönderen (-amount ⭐) TEK ATOMİK TRANSACTION içinde yazılır!
                 tx.set(claimRef, birthdayPeerGiftToFirestoreMap(fresh))
-                Triple(true, fresh, "")
+                tx.set(creditStarRef, StarRewardPersistenceHelper.buildStarRecordFirestoreMap(classId, creditRecord))
+                tx.set(debitStarRef, StarRewardPersistenceHelper.buildStarRecordFirestoreMap(classId, debitRecord))
+                PeerTxOutcome(true, fresh, "", listOf(creditRecord, debitRecord))
             }.await()
 
-            val (ok, record, errMsg) = txResult
+            val ok = txResult.ok
+            val record = txResult.record
+            val errMsg = txResult.errMsg
             if (!ok || record == null) {
                 val already = errMsg == "ALREADY_SENT"
                 if (already && record != null) {
                     val updatedList = (listOf(record) + loadCachedSentBirthdayPeerGifts(appCtx, classId, sender.id))
                         .distinctBy { it.id }
                     saveCachedSentBirthdayPeerGifts(appCtx, classId, sender.id, updatedList)
+                }
+                if (txResult.writtenStars.isNotEmpty()) {
+                    StarRewardPersistenceHelper.recordUploadedStarRecordsLocallyAndSyncSummaries(
+                        context = appCtx,
+                        classId = classId,
+                        uploadedRecords = txResult.writtenStars
+                    )
                 }
                 return BirthdayPeerSendResult(
                     success = false,
@@ -916,17 +1019,12 @@ object BirthdayGiftPersistenceHelper {
             saveCachedSentBirthdayPeerGifts(appCtx, classId, sender.id, updatedCached)
             lastSentBdayPeersFetchMs["${classId}_${sender.id}"] = System.currentTimeMillis()
 
-            // Alıcıya +amount ⭐, gönderene kendi bakiyesinden -amount ⭐ hareketi yaz
-            val (creditRecord, debitRecord) = GiftEventEngine.buildBirthdayPeerGiftStarRecords(
+            // Alıcı (+amount ⭐) ve gönderen (-amount ⭐) kayıtları transaction ile buluta yazıldı; yerel + özetleri eşitle
+            StarRewardPersistenceHelper.recordUploadedStarRecordsLocallyAndSyncSummaries(
+                context = appCtx,
                 classId = classId,
-                sender = sender,
-                recipient = recipient,
-                scheduledDateYmd = entry.scheduledDateYmd,
-                stars = amount,
-                wishNote = cleanWish,
-                timestampMs = nowMs
+                uploadedRecords = txResult.writtenStars
             )
-            StarRewardPersistenceHelper.addStarRecords(appCtx, classId, listOf(creditRecord, debitRecord))
 
             // Doğum günü olan arkadaşın velisine nazik bildirim gönder
             val wishPart = if (cleanWish.isNotBlank()) " — $cleanWish" else ""
@@ -956,6 +1054,189 @@ object BirthdayGiftPersistenceHelper {
                 message = "Bağlantı hatası oluştu, hediye gönderilemedi. Tekrar deneyebilirsin."
             )
         }
+    }
+
+    // =========================================================================
+    // 2c. Eksik Doğum Günü & Arkadaş Hediyesi Yıldız Kayıtlarını Otomatik Kurtarma
+    // =========================================================================
+
+    /**
+     * Takip (`gift_event_claims`) koleksiyonunda mevcut olan açılmış öğretmen doğum günü
+     * hediyeleri ile arkadaş doğum günü hediyelerini mevcut `stars` ID kümesiyle karşılaştırır.
+     * - Yalnızca `existingStarIds` ve `manuallyDeletedIds` içinde OLMAYAN eksik yıldız kayıtlarını üretir.
+     * - Deterministik ID'ler kullanıldığı için çift kayıt (duplicate) riski sıfırdır.
+     */
+    fun computeMissingBirthdayGiftStarRecords(
+        classId: String,
+        trackingSnapshot: TeacherGiftTrackingSnapshot,
+        existingStarIds: Set<String>,
+        studentsById: Map<String, Student>,
+        manuallyDeletedIds: Set<String> = emptySet()
+    ): List<StarRewardRecord> {
+        if (classId.isBlank() || classId == "default") return emptyList()
+        val missing = LinkedHashMap<String, StarRewardRecord>()
+        val hasRoster = studentsById.isNotEmpty()
+
+        trackingSnapshot.birthdayClaims.forEach { claim ->
+            if (!claim.isOpened || claim.studentId.isBlank() || claim.scheduledDateYmd.isBlank() || claim.awardedStars <= 0) {
+                return@forEach
+            }
+            if (hasRoster && claim.studentId !in studentsById) return@forEach
+            val starId = GiftEventEngine.birthdayStarRecordId(claim.studentId, claim.scheduledDateYmd)
+            if (starId in existingStarIds || starId in manuallyDeletedIds || starId in missing) {
+                return@forEach
+            }
+            val student = studentsById[claim.studentId] ?: Student(
+                id = claim.studentId,
+                studentNumber = "",
+                fullName = claim.studentName.trim().ifBlank { "Öğrenci" },
+                gender = ""
+            )
+            val entry = BirthdayGiftEntry(
+                studentId = student.id,
+                scheduledDateYmd = claim.scheduledDateYmd,
+                starCount = claim.awardedStars
+            )
+            val rec = GiftEventEngine.buildBirthdayGiftStarRecord(
+                classId = classId,
+                student = student,
+                entry = entry,
+                timestampMs = claim.openedAt.takeIf { it > 0L } ?: System.currentTimeMillis()
+            )
+            missing[rec.id] = rec
+        }
+
+        trackingSnapshot.birthdayPeerGifts.forEach { peer ->
+            if (peer.recipientId.isBlank() || peer.senderId.isBlank() || peer.scheduledDateYmd.isBlank() || peer.stars <= 0) {
+                return@forEach
+            }
+            val recipientValid = !hasRoster || peer.recipientId in studentsById
+            val senderValid = !hasRoster || peer.senderId in studentsById
+            if (!recipientValid && !senderValid) return@forEach
+
+            val senderStudent = studentsById[peer.senderId] ?: Student(
+                id = peer.senderId,
+                studentNumber = "",
+                fullName = peer.senderName.trim().ifBlank { "Öğrenci" },
+                gender = ""
+            )
+            val recipientStudent = studentsById[peer.recipientId] ?: Student(
+                id = peer.recipientId,
+                studentNumber = "",
+                fullName = peer.recipientName.trim().ifBlank { "Öğrenci" },
+                gender = ""
+            )
+            val (creditRecord, debitRecord) = GiftEventEngine.buildBirthdayPeerGiftStarRecords(
+                classId = classId,
+                sender = senderStudent,
+                recipient = recipientStudent,
+                scheduledDateYmd = peer.scheduledDateYmd,
+                stars = peer.stars,
+                wishNote = peer.wishNote,
+                timestampMs = peer.sentAt.takeIf { it > 0L } ?: System.currentTimeMillis()
+            )
+
+            if (recipientValid &&
+                creditRecord.id !in existingStarIds &&
+                creditRecord.id !in manuallyDeletedIds &&
+                creditRecord.id !in missing
+            ) {
+                missing[creditRecord.id] = creditRecord
+            }
+            if (senderValid &&
+                debitRecord.id !in existingStarIds &&
+                debitRecord.id !in manuallyDeletedIds &&
+                debitRecord.id !in missing
+            ) {
+                missing[debitRecord.id] = debitRecord
+            }
+        }
+
+        return missing.values.sortedByDescending { it.timestamp }
+    }
+
+    /**
+     * Öğretmen `📊 Takip` veya `⭐ Yıldızlar Sınıfı` ekranını açtığında, daha önceki sürümlerden
+     * veya bağlantı kesintilerinden dolayı `gift_event_claims`'te kayıtlı olup `stars` koleksiyonuna
+     * ulaşamamış doğum günü ve arkadaş hediyesi yıldız kayıtlarını tek seferde ve sıfır kopyayla
+     * Firestore'a ve özet belgelere kurtarır.
+     *
+     * Kota Koruması:
+     * - `authoritativeExistingStarIds` verilirse (Yıldızlar Sınıfı canlı dinleyicisi hazırsa) 0 ek okuma yapar.
+     * - Verilmezse yalnızca yerel önbellekte bulunmayan aday ID'leri tekil belge olarak sorgular (tüm koleksiyon taranmaz).
+     * - Eksik kayıt yoksa 0 yazma yapar.
+     */
+    suspend fun reconcileMissingBirthdayGiftStarRecordsForTeacher(
+        context: Context,
+        classId: String,
+        students: List<Student>,
+        trackingSnapshotOverride: TeacherGiftTrackingSnapshot? = null,
+        authoritativeExistingStarIds: Set<String>? = null,
+        force: Boolean = false
+    ): Int {
+        if (classId.isBlank() || classId == "default") return 0
+        val appCtx = context.applicationContext ?: context
+        if (isLocalParentRole(appCtx)) return 0
+        if (FirestoreQuotaGuard.isForegroundCoolingDown()) return 0
+
+        val nowMs = System.currentTimeMillis()
+        if (!force && trackingSnapshotOverride == null &&
+            !shouldFetch(lastBirthdayStarReconcileMs[classId] ?: 0L, nowMs, BIRTHDAY_STAR_RECONCILE_COOLDOWN_MS)
+        ) {
+            return 0
+        }
+
+        val tracking = trackingSnapshotOverride ?: fetchUnifiedTeacherGiftTracking(appCtx, classId, force = false)
+        if (tracking.birthdayClaims.isEmpty() && tracking.birthdayPeerGifts.isEmpty()) {
+            lastBirthdayStarReconcileMs[classId] = System.currentTimeMillis()
+            return 0
+        }
+
+        val studentsById = students.filter { it.id.isNotBlank() }.associateBy { it.id }
+        val manuallyDeletedIds = StarRewardPersistenceHelper.loadManuallyDeletedStarIds(appCtx, classId)
+        val knownExistingIds = authoritativeExistingStarIds
+            ?: StarRewardPersistenceHelper.loadStarRecords(appCtx, classId).map { it.id }.toSet()
+
+        val candidates = computeMissingBirthdayGiftStarRecords(
+            classId = classId,
+            trackingSnapshot = tracking,
+            existingStarIds = knownExistingIds,
+            studentsById = studentsById,
+            manuallyDeletedIds = manuallyDeletedIds
+        )
+        if (candidates.isEmpty()) {
+            lastBirthdayStarReconcileMs[classId] = System.currentTimeMillis()
+            return 0
+        }
+
+        val db = getFirestore(appCtx) ?: return 0
+        val toUpload = if (authoritativeExistingStarIds != null) {
+            candidates
+        } else {
+            val starsColl = db.collection("classrooms").document(classId).collection("stars")
+            val missingOnCloud = mutableListOf<StarRewardRecord>()
+            for (candidate in candidates) {
+                try {
+                    val snap = starsColl.document(candidate.id).get().await()
+                    if (!snap.exists()) {
+                        missingOnCloud.add(candidate)
+                    }
+                } catch (e: Exception) {
+                    if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                        FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "bday_reconcile:$classId", classId, "gift_event")
+                        return 0
+                    }
+                    Log.w(TAG, "reconcile candidate check error (${candidate.id}): ${e.message}")
+                }
+            }
+            missingOnCloud
+        }
+
+        lastBirthdayStarReconcileMs[classId] = System.currentTimeMillis()
+        if (toUpload.isEmpty()) return 0
+
+        val committed = StarRewardPersistenceHelper.addStarRecordsAndAwait(appCtx, classId, toUpload)
+        return if (committed) toUpload.size else 0
     }
 
     // =========================================================================

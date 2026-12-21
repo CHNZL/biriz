@@ -157,6 +157,13 @@ fun TeacherGiftEventSubScreen(
                 classId = classRoom.id,
                 force = false
             )
+            BirthdayGiftPersistenceHelper.reconcileMissingBirthdayGiftStarRecordsForTeacher(
+                context = context,
+                classId = classRoom.id,
+                students = sortedStudents,
+                trackingSnapshotOverride = trackingSnapshot,
+                force = true
+            )
             BirthdayGiftPersistenceHelper.fetchBirthdayConfigIfStale(
                 context = context,
                 classId = classRoom.id,
@@ -1007,6 +1014,13 @@ fun TeacherGiftEventSubScreen(
                         trackingSnapshot = BirthdayGiftPersistenceHelper.fetchUnifiedTeacherGiftTracking(
                             context = context,
                             classId = classRoom.id,
+                            force = true
+                        )
+                        BirthdayGiftPersistenceHelper.reconcileMissingBirthdayGiftStarRecordsForTeacher(
+                            context = context,
+                            classId = classRoom.id,
+                            students = sortedStudents,
+                            trackingSnapshotOverride = trackingSnapshot,
                             force = true
                         )
                         BirthdayGiftPersistenceHelper.fetchBirthdayConfigIfStale(

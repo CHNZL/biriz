@@ -11283,5 +11283,130 @@ class ExampleUnitTest {
     assertFalse(noConflict.isDuplicate)
     assertNull(noConflict.authoritativeSubmission)
   }
+
+  @Test
+  fun testComputeMissingBirthdayGiftStarRecordsRecoversMissingPeersAndRespectsDeletions() {
+    val classId = "class_4d"
+    val ymd = "2026-12-21"
+    val bdayStudent = com.example.data.model.Student(id = "std_bday", studentNumber = "10", fullName = "Elif Kaya", gender = "Kız")
+    val friend1 = com.example.data.model.Student(id = "std_f1", studentNumber = "1", fullName = "Ali Yılmaz", gender = "Erkek")
+    val friend2 = com.example.data.model.Student(id = "std_f2", studentNumber = "2", fullName = "Ayşe Demir", gender = "Kız")
+    val friend3 = com.example.data.model.Student(id = "std_f3", studentNumber = "3", fullName = "Mehmet Çelik", gender = "Erkek")
+    val friend4 = com.example.data.model.Student(id = "std_f4", studentNumber = "4", fullName = "Zeynep Ak", gender = "Kız")
+    val studentsById = listOf(bdayStudent, friend1, friend2, friend3, friend4).associateBy { it.id }
+
+    val teacherClaim = com.example.data.model.BirthdayGiftClaim(
+      id = com.example.data.model.GiftEventEngine.birthdayClaimDocId(bdayStudent.id, ymd),
+      studentId = bdayStudent.id,
+      studentName = bdayStudent.fullName,
+      scheduledDateYmd = ymd,
+      awardedStars = 100,
+      openedAt = 1_000L
+    )
+    val peer1 = com.example.data.model.BirthdayPeerGiftRecord(
+      id = com.example.data.model.GiftEventEngine.birthdayPeerClaimDocId(ymd, bdayStudent.id, friend1.id),
+      recipientId = bdayStudent.id,
+      recipientName = bdayStudent.fullName,
+      senderId = friend1.id,
+      senderName = friend1.fullName,
+      scheduledDateYmd = ymd,
+      stars = 20,
+      wishNote = "İyi ki doğdun!",
+      sentAt = 2_000L
+    )
+    val peer2 = com.example.data.model.BirthdayPeerGiftRecord(
+      id = com.example.data.model.GiftEventEngine.birthdayPeerClaimDocId(ymd, bdayStudent.id, friend2.id),
+      recipientId = bdayStudent.id,
+      recipientName = "Öğrenci", // Old parent APK sent placeholder name; roster must supply real name
+      senderId = friend2.id,
+      senderName = friend2.fullName,
+      scheduledDateYmd = ymd,
+      stars = 15,
+      wishNote = "Mutlu yıllar!",
+      sentAt = 3_000L
+    )
+    val peer3 = com.example.data.model.BirthdayPeerGiftRecord(
+      id = com.example.data.model.GiftEventEngine.birthdayPeerClaimDocId(ymd, bdayStudent.id, friend3.id),
+      recipientId = bdayStudent.id,
+      recipientName = bdayStudent.fullName,
+      senderId = friend3.id,
+      senderName = friend3.fullName,
+      scheduledDateYmd = ymd,
+      stars = 10,
+      wishNote = "Nice yaşlara!",
+      sentAt = 4_000L
+    )
+    val peer4 = com.example.data.model.BirthdayPeerGiftRecord(
+      id = com.example.data.model.GiftEventEngine.birthdayPeerClaimDocId(ymd, bdayStudent.id, friend4.id),
+      recipientId = bdayStudent.id,
+      recipientName = bdayStudent.fullName,
+      senderId = friend4.id,
+      senderName = friend4.fullName,
+      scheduledDateYmd = ymd,
+      stars = 5,
+      wishNote = "Tebrikler",
+      sentAt = 5_000L
+    )
+
+    val tracking = com.example.data.model.TeacherGiftTrackingSnapshot(
+      birthdayClaims = listOf(teacherClaim),
+      birthdayPeerGifts = listOf(peer1, peer2, peer3, peer4)
+    )
+
+    val teacherStarId = com.example.data.model.GiftEventEngine.birthdayStarRecordId(bdayStudent.id, ymd)
+    val peer1CreditId = com.example.data.model.GiftEventEngine.birthdayPeerRecipientStarId(ymd, bdayStudent.id, friend1.id)
+    val peer1DebitId = com.example.data.model.GiftEventEngine.birthdayPeerSenderSpendStarId(ymd, bdayStudent.id, friend1.id)
+    val peer4CreditId = com.example.data.model.GiftEventEngine.birthdayPeerRecipientStarId(ymd, bdayStudent.id, friend4.id)
+    val peer4DebitId = com.example.data.model.GiftEventEngine.birthdayPeerSenderSpendStarId(ymd, bdayStudent.id, friend4.id)
+
+    val existingIds = setOf(teacherStarId, peer1CreditId, peer1DebitId, peer4DebitId)
+    val manuallyDeletedIds = setOf(peer4CreditId)
+
+    val missing = com.example.data.repository.BirthdayGiftPersistenceHelper.computeMissingBirthdayGiftStarRecords(
+      classId = classId,
+      trackingSnapshot = tracking,
+      existingStarIds = existingIds,
+      studentsById = studentsById,
+      manuallyDeletedIds = manuallyDeletedIds
+    )
+
+    // Only peer2 (credit+debit) and peer3 (credit+debit) should be recovered = 4 records
+    assertEquals(4, missing.size)
+    val missingById = missing.associateBy { it.id }
+
+    val peer2CreditId = com.example.data.model.GiftEventEngine.birthdayPeerRecipientStarId(ymd, bdayStudent.id, friend2.id)
+    val peer2DebitId = com.example.data.model.GiftEventEngine.birthdayPeerSenderSpendStarId(ymd, bdayStudent.id, friend2.id)
+    val peer3CreditId = com.example.data.model.GiftEventEngine.birthdayPeerRecipientStarId(ymd, bdayStudent.id, friend3.id)
+    val peer3DebitId = com.example.data.model.GiftEventEngine.birthdayPeerSenderSpendStarId(ymd, bdayStudent.id, friend3.id)
+
+    assertEquals(15, missingById[peer2CreditId]?.starCount)
+    assertEquals("Elif Kaya", missingById[peer2CreditId]?.studentName)
+    assertTrue(missingById[peer2CreditId]?.note?.contains("Ayşe Demir") == true)
+    assertEquals(-15, missingById[peer2DebitId]?.starCount)
+    assertEquals(friend2.id, missingById[peer2DebitId]?.studentId)
+
+    assertEquals(10, missingById[peer3CreditId]?.starCount)
+    assertTrue(missingById[peer3CreditId]?.note?.contains("Mehmet Çelik") == true)
+    assertEquals(-10, missingById[peer3DebitId]?.starCount)
+
+    // Teacher reward, friend1, and manually deleted friend4 credit must NOT be included
+    assertFalse(missingById.containsKey(teacherStarId))
+    assertFalse(missingById.containsKey(peer1CreditId))
+    assertFalse(missingById.containsKey(peer4CreditId))
+
+    // Chronological descending order (peer3 ts=4000 before peer2 ts=3000)
+    assertEquals(4_000L, missing.first().timestamp)
+    assertEquals(3_000L, missing.last().timestamp)
+
+    // Re-running after recovery is 100% idempotent (0 records)
+    val secondPass = com.example.data.repository.BirthdayGiftPersistenceHelper.computeMissingBirthdayGiftStarRecords(
+      classId = classId,
+      trackingSnapshot = tracking,
+      existingStarIds = existingIds + missing.map { it.id },
+      studentsById = studentsById,
+      manuallyDeletedIds = manuallyDeletedIds
+    )
+    assertTrue(secondPass.isEmpty())
+  }
 }
 
