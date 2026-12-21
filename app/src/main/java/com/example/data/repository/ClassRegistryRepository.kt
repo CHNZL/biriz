@@ -1072,10 +1072,11 @@ class ClassRegistryRepository(
     }
 
     /**
-     * Öğretmen cihazından KVKK-uyumlu tek belgelik öğrenci kadro özetini
-     * (`classrooms/{classId}/meta/students_roster`) yazar.
-     * Yalnızca öğrenci ID, numara ve cinsiyet bilgisi tutulur; çevrimiçi/veli alanları
-     * içermediği için veli giriş-çıkışları ek yazım veya 30x fan-out okuma üretmez.
+     * Sınıf kadro özetini (`classrooms/{classId}/meta/students_roster`) senkronize eder.
+     * Doğum günü ve hediyeleşme ekranlarında arkadaş isimlerinin mevcut veli APK'larında da
+     * güncelleme gerektirmeden görünmesi için `initializedByTeacher = false` yazılır; böylece
+     * veli istemcileri sınıf öğrenci listesini tam isimleriyle yüklerken yıldız sıralaması,
+     * oturma düzeni ve turnuva ekranları arayüz düzeyinde KVKK maskelemesini korur.
      */
     private fun scheduleStudentsRosterSummarySync(classroomId: String, students: List<Student>) {
         if (classroomId.isBlank() || classroomId == "default") return
@@ -1088,7 +1089,7 @@ class ClassRegistryRepository(
             if (lastSyncedRosterSignatureByClass[classroomId] == signature) return@launch
             try {
                 val payload = mapOf(
-                    "initializedByTeacher" to true,
+                    "initializedByTeacher" to ROSTER_SUMMARY_INITIALIZED_BY_TEACHER,
                     "studentCount" to students.size,
                     "rosterJson" to serializeStudentRosterSummaryJson(students),
                     "updatedAt" to System.currentTimeMillis()
@@ -1104,10 +1105,10 @@ class ClassRegistryRepository(
     }
 
     /**
-     * Veli rolü için 30 öğrencilik tam koleksiyon yerine:
-     * - 1 belgelik sınıf kadro özetini (`meta/students_roster`)
-     * - yalnızca kendi bağlı çocuğunun belgelerini (`students/{sId}` -> 1-2 belge)
-     * dinler. Öğretmen henüz yeni sürümü açmadıysa otomatik olarak tam koleksiyona düşer.
+     * Veli rolü için öğrenci listesini dinler:
+     * - Kendi bağlı çocuğunun belgelerini (`students/{sId}`) anlık dinler.
+     * - `meta/students_roster` üzerinde `initializedByTeacher == true` ise maskeli özet kullanır;
+     *   `false` veya yoksa doğum günü/hediyeleşme arkadaş isimlerinin görünmesi için tam koleksiyona geçer.
      */
     fun observeStudentsForParent(classroomId: String, linkedStudentIds: Collection<String>) {
         val cleanId = classroomId.trim()
@@ -1129,6 +1130,7 @@ class ClassRegistryRepository(
             val mergeLock = Any()
             val ownStudentsById = LinkedHashMap<String, Student>()
             var rosterPlaceholders: List<Student> = emptyList()
+            var fullCollectionStudents: List<Student> = emptyList()
             var legacyFallbackJob: kotlinx.coroutines.Job? = null
             val parentScope = this
 
@@ -1137,9 +1139,13 @@ class ClassRegistryRepository(
 
             fun publishMerged() {
                 val merged = synchronized(mergeLock) {
+                    val baseRoster = selectParentRosterBase(
+                        rosterPlaceholders = rosterPlaceholders,
+                        fullCollectionStudents = fullCollectionStudents
+                    )
                     mergeParentStudentsWithRoster(
                         linkedStudents = ownStudentsById.values.toList(),
-                        rosterPlaceholders = rosterPlaceholders
+                        rosterPlaceholders = baseRoster
                     )
                 }
                 if (merged.isNotEmpty()) {
@@ -1176,7 +1182,7 @@ class ClassRegistryRepository(
                 }
             }
 
-            // 2. Tek belgelik KVKK-maskeli sınıf kadro özetini dinle (1 okuma, 0 veli presence fan-out)
+            // 2. Sınıf kadro özetini dinle; pasifse arkadaş isimleri için tam koleksiyona geç
             launch {
                 db.collection("classrooms").document(cleanId)
                     .collection("meta").document("students_roster")
@@ -1189,30 +1195,38 @@ class ClassRegistryRepository(
                             legacyFallbackJob = null
                             val parsedRoster = parseStudentRosterSummaryJson(snap.getString("rosterJson"))
                             synchronized(mergeLock) {
+                                fullCollectionStudents = emptyList()
                                 rosterPlaceholders = parsedRoster
                             }
                             publishMerged()
-                        } else if (!isFromCache && legacyFallbackJob == null) {
-                            // Eski sürüm öğretmen henüz özet belge oluşturmadıysa yedek tam koleksiyon kanalı
-                            legacyFallbackJob = parentScope.launch {
-                                db.collection("classrooms").document(cleanId)
-                                    .collection("students")
-                                    .snapshots()
-                                    .onEach { fullSnap ->
-                                        val fullList = fullSnap.documents.mapNotNull { doc ->
-                                            val fullName = doc.getString("fullName") ?: return@mapNotNull null
-                                            parseStudentFromDoc(doc).copy(fullName = fullName)
-                                        }.sortedBy { it.studentNumber.toIntOrNull() ?: 9999 }
-                                        if (fullList.isNotEmpty()) {
-                                            _students.value = fullList
+                        } else {
+                            synchronized(mergeLock) {
+                                rosterPlaceholders = emptyList()
+                            }
+                            if ((!isFromCache || snap.exists()) && legacyFallbackJob == null) {
+                                legacyFallbackJob = parentScope.launch {
+                                    db.collection("classrooms").document(cleanId)
+                                        .collection("students")
+                                        .snapshots()
+                                        .onEach { fullSnap ->
+                                            val fullList = fullSnap.documents.mapNotNull { doc ->
+                                                val fullName = doc.getString("fullName") ?: return@mapNotNull null
+                                                parseStudentFromDoc(doc).copy(fullName = fullName)
+                                            }.sortedBy { it.studentNumber.toIntOrNull() ?: 9999 }
+                                            if (fullList.isNotEmpty()) {
+                                                synchronized(mergeLock) {
+                                                    fullCollectionStudents = fullList
+                                                }
+                                                publishMerged()
+                                            }
                                         }
-                                    }
-                                    .catch { error ->
-                                        if (error is Exception) {
-                                            handleFirestoreError(error, OperationType.LIST, "classrooms/$cleanId/students")
+                                        .catch { error ->
+                                            if (error is Exception) {
+                                                handleFirestoreError(error, OperationType.LIST, "classrooms/$cleanId/students")
+                                            }
                                         }
-                                    }
-                                    .collect {}
+                                        .collect {}
+                                }
                             }
                         }
                     }
@@ -4023,6 +4037,19 @@ class ClassRegistryRepository(
                 result.distinctBy { it.id }.sortedBy { it.studentNumber.toIntOrNull() ?: 9999 }
             } catch (_: Exception) {
                 emptyList()
+            }
+        }
+
+        internal const val ROSTER_SUMMARY_INITIALIZED_BY_TEACHER = false
+
+        fun selectParentRosterBase(
+            rosterPlaceholders: List<Student>,
+            fullCollectionStudents: List<Student>
+        ): List<Student> {
+            return if (rosterPlaceholders.isNotEmpty()) {
+                rosterPlaceholders
+            } else {
+                fullCollectionStudents
             }
         }
 

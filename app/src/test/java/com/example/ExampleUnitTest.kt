@@ -7202,6 +7202,52 @@ class ExampleUnitTest {
   }
 
   @Test
+  fun testParentBirthdayFriendNamesFallbackPreservesNamesWhilePrivacyHelperMasks() {
+    val s1 = com.example.data.model.Student(
+      id = "s1",
+      studentNumber = "1",
+      fullName = "Ali Kaya",
+      gender = "Erkek",
+      parentInviteCode = "AAA11111"
+    )
+    val s2 = com.example.data.model.Student(
+      id = "s2",
+      studentNumber = "2",
+      fullName = "Ayşe Demir",
+      gender = "Kız",
+      parentInviteCode = "BBB22222"
+    )
+
+    // Existing parent APKs fall back to full student names when initializedByTeacher == false
+    assertFalse(com.example.data.repository.ClassRegistryRepository.ROSTER_SUMMARY_INITIALIZED_BY_TEACHER)
+
+    // When rosterPlaceholders is empty, fallback fullCollectionStudents is preserved across linked-student updates
+    val base = com.example.data.repository.ClassRegistryRepository.selectParentRosterBase(
+      rosterPlaceholders = emptyList(),
+      fullCollectionStudents = listOf(s1, s2)
+    )
+    val merged = com.example.data.repository.ClassRegistryRepository.mergeParentStudentsWithRoster(
+      linkedStudents = listOf(s1.copy(parentIsOnline = true)),
+      rosterPlaceholders = base
+    )
+    assertEquals(2, merged.size)
+    assertEquals("Ali Kaya", merged[0].fullName)
+    assertEquals("Ayşe Demir", merged[1].fullName)
+
+    // UI-level KVKK masking for star ranking still hides classmates as "Öğrenci"
+    val maskedRanking = com.example.util.ParentPrivacyHelper.buildMaskedClassStarRanking(
+      allStudents = merged,
+      allClassStars = emptyList(),
+      linkedStudentIds = setOf("s1"),
+      activeStudentId = "s1",
+      studentTotalsOverride = mapOf("s1" to 10, "s2" to 15)
+    )
+    assertEquals(2, maskedRanking.size)
+    assertEquals("Öğrenci", maskedRanking.first { it.studentId == "s2" }.displayName)
+    assertTrue(maskedRanking.first { it.studentId == "s1" }.displayName.contains("Ali Kaya"))
+  }
+
+  @Test
   fun testStage4AnnouncementReceiptMergeAndHubCloseIdleChannels() {
     val commHelper = com.example.util.CommunicationPersistenceHelper
 
