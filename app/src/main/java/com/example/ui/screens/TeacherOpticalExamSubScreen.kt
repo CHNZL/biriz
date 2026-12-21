@@ -151,7 +151,7 @@ fun TeacherOpticalExamSubScreen(
     var keyBooklet by remember(activeExam?.id) { mutableStateOf("A") }
     var keySubjectIdx by remember(activeExam?.id) { mutableIntStateOf(0) }
 
-    // İlk açılışta buluttan sınavları çek (varsayılan ilk sınav yoksa 4. sınıf şablonu hazır gelir)
+    // İlk açılışta buluttan sınavları çek (yalnızca daha önce hiç şablon oluşturulmadıysa varsayılan sınavı ekle)
     LaunchedEffect(classRoom.id) {
         val remote = OpticalExamPersistenceHelper.fetchExamsIfStale(context, classRoom.id, force = false)
         if (remote.isNotEmpty()) {
@@ -159,7 +159,7 @@ fun TeacherOpticalExamSubScreen(
             if (selectedExamId.isBlank() || remote.none { it.id == selectedExamId }) {
                 selectedExamId = remote.first().id
             }
-        } else if (exams.isEmpty()) {
+        } else if (exams.isEmpty() && !OpticalExamPersistenceHelper.hasSeededDefaultExam(context, classRoom.id)) {
             val defaultPreset = when (classRoom.gradeLevel) {
                 1 -> OpticalExamPreset.GRADE_1_FULL
                 2 -> OpticalExamPreset.GRADE_2_FULL
@@ -261,51 +261,70 @@ fun TeacherOpticalExamSubScreen(
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // 1. Üst Sınav Seçici Şeridi (+ Yeni Sınav + Kayıtlı Sınavlar)
+        // 1. Üst Sınav Seçici Şeridi (+ Yeni Sınav + Kayıtlı Sınavlar + Seçili Sınavı Sil)
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Surface(
-                onClick = { showCreateExamDialog = true },
-                shape = RoundedCornerShape(12.dp),
-                color = crimson,
+            Row(
                 modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("optical_new_exam_button")
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                    Text("Yeni Sınav", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
-                }
-            }
-
-            exams.forEach { ex ->
-                val sel = ex.id == activeExam?.id
                 Surface(
-                    onClick = { selectedExamId = ex.id },
+                    onClick = { showCreateExamDialog = true },
                     shape = RoundedCornerShape(12.dp),
-                    color = if (sel) MaterialTheme.colorScheme.primary else surfaceColor,
-                    border = BorderStroke(1.dp, if (sel) MaterialTheme.colorScheme.primary else borderColor),
+                    color = crimson,
                     modifier = Modifier
                         .heightIn(min = 48.dp)
-                        .testTag("optical_exam_chip_${ex.id}")
+                        .testTag("optical_new_exam_button")
                 ) {
-                    Text(
-                        text = ex.title,
-                        color = if (sel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp)
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        Text("Yeni Sınav", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                    }
+                }
+
+                exams.forEach { ex ->
+                    val sel = ex.id == activeExam?.id
+                    Surface(
+                        onClick = { selectedExamId = ex.id },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (sel) MaterialTheme.colorScheme.primary else surfaceColor,
+                        border = BorderStroke(1.dp, if (sel) MaterialTheme.colorScheme.primary else borderColor),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("optical_exam_chip_${ex.id}")
+                    ) {
+                        Text(
+                            text = ex.title,
+                            color = if (sel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp)
+                        )
+                    }
+                }
+            }
+            if (activeExam != null) {
+                IconButton(
+                    onClick = { showDeleteExamConfirm = true },
+                    modifier = Modifier.testTag("optical_topbar_delete_exam_button")
+                ) {
+                    Icon(
+                        Icons.Default.Delete,
+                        contentDescription = "Seçili Sınavı Sil",
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
@@ -402,10 +421,11 @@ fun TeacherOpticalExamSubScreen(
                                     ) {
                                         Icon(Icons.Default.Edit, contentDescription = "Sınavı Düzenle", modifier = Modifier.size(20.dp))
                                     }
-                                    if (exams.size > 1) {
-                                        IconButton(onClick = { showDeleteExamConfirm = true }) {
-                                            Icon(Icons.Default.Delete, contentDescription = "Sınavı Sil", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
-                                        }
+                                    IconButton(
+                                        onClick = { showDeleteExamConfirm = true },
+                                        modifier = Modifier.testTag("optical_delete_exam_button")
+                                    ) {
+                                        Icon(Icons.Default.Delete, contentDescription = "Sınavı Sil", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
                                     }
                                 }
                             }
@@ -920,6 +940,12 @@ fun TeacherOpticalExamSubScreen(
                 showCreateExamDialog = false
                 examToEdit = null
                 persistExamChange(saved, "Optik sınav kaydedildi!")
+            },
+            onDeleteExam = { target ->
+                showCreateExamDialog = false
+                examToEdit = null
+                selectedExamId = target.id
+                showDeleteExamConfirm = true
             }
         )
     }
@@ -1071,12 +1097,18 @@ fun TeacherOpticalExamSubScreen(
                 Button(
                     onClick = {
                         val delId = activeExam.id
+                        val delTitle = activeExam.title
                         showDeleteExamConfirm = false
-                        exams = exams.filterNot { it.id == delId }
-                        selectedExamId = exams.firstOrNull()?.id.orEmpty()
+                        val remaining = exams.filterNot { it.id == delId }
+                        exams = remaining
+                        selectedExamId = remaining.firstOrNull()?.id.orEmpty()
                         results = emptyList()
-                        scope.launch { OpticalExamPersistenceHelper.deleteExam(context, classRoom.id, delId) }
-                    }
+                        scope.launch {
+                            OpticalExamPersistenceHelper.deleteExam(context, classRoom.id, delId)
+                            Toast.makeText(context, "'$delTitle' sınavı silindi.", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    modifier = Modifier.testTag("optical_confirm_delete_exam_button")
                 ) { Text("Sil") }
             },
             dismissButton = {

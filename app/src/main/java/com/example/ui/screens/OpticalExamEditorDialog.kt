@@ -63,7 +63,8 @@ fun OpticalExamEditorDialog(
     classRoom: ClassRoom,
     initialExam: OpticalExamDefinition?,
     onDismiss: () -> Unit,
-    onSave: (OpticalExamDefinition) -> Unit
+    onSave: (OpticalExamDefinition) -> Unit,
+    onDeleteExam: ((OpticalExamDefinition) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val isEditing = initialExam != null
@@ -482,44 +483,73 @@ fun OpticalExamEditorDialog(
 
                 Spacer(modifier = Modifier.height(2.dp))
 
-                Button(
-                    onClick = {
-                        val now = System.currentTimeMillis()
-                        val cleanedSubjects = subjects.mapIndexed { i, s ->
-                            s.copy(
-                                id = s.id.ifBlank { "ders_$i" },
-                                name = s.name.trim().ifBlank { "DERS ${i + 1}" },
-                                questionCount = s.questionCount.coerceIn(5, 40)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (isEditing && initialExam != null && onDeleteExam != null) {
+                        OutlinedButton(
+                            onClick = { onDeleteExam(initialExam) },
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.7f)),
+                            modifier = Modifier
+                                .heightIn(min = 50.dp)
+                                .testTag("optical_exam_delete_in_editor_button")
+                        ) {
+                            Icon(
+                                Icons.Default.Delete,
+                                contentDescription = "Sınavı Sil",
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Sil",
+                                color = MaterialTheme.colorScheme.error,
+                                fontWeight = FontWeight.ExtraBold
                             )
                         }
-                        val result = (initialExam ?: OpticalExamDefinition(
-                            id = "opt_${now}_${(100..999).random()}",
-                            classId = classRoom.id,
-                            title = title.trim().ifBlank { "OPTİK SINAV" },
-                            createdAt = now
-                        )).copy(
-                            title = title.trim().ifBlank { "OPTİK SINAV" },
-                            gradeBadge = gradeBadge.trim().ifBlank { defaultGradeBadge },
-                            examDateYmd = examDateYmd,
-                            subjects = cleanedSubjects,
-                            choiceCount = choiceCount,
-                            bookletCount = bookletCount,
-                            penaltyRule = penaltyRule,
-                            layoutType = layoutType,
-                            updatedAt = now
+                    }
+                    Button(
+                        onClick = {
+                            val now = System.currentTimeMillis()
+                            val cleanedSubjects = subjects.mapIndexed { i, s ->
+                                s.copy(
+                                    id = s.id.ifBlank { "ders_$i" },
+                                    name = s.name.trim().ifBlank { "DERS ${i + 1}" },
+                                    questionCount = s.questionCount.coerceIn(5, 40)
+                                )
+                            }
+                            val result = (initialExam ?: OpticalExamDefinition(
+                                id = "opt_${now}_${(100..999).random()}",
+                                classId = classRoom.id,
+                                title = title.trim().ifBlank { "OPTİK SINAV" },
+                                createdAt = now
+                            )).copy(
+                                title = title.trim().ifBlank { "OPTİK SINAV" },
+                                gradeBadge = gradeBadge.trim().ifBlank { defaultGradeBadge },
+                                examDateYmd = examDateYmd,
+                                subjects = cleanedSubjects,
+                                choiceCount = choiceCount,
+                                bookletCount = bookletCount,
+                                penaltyRule = penaltyRule,
+                                layoutType = layoutType,
+                                updatedAt = now
+                            )
+                            onSave(result)
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 50.dp)
+                            .testTag("optical_exam_save_button")
+                    ) {
+                        Text(
+                            text = if (isEditing) "Değişiklikleri Kaydet" else "Optik Sınavı Oluştur",
+                            fontWeight = FontWeight.ExtraBold
                         )
-                        onSave(result)
-                    },
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 50.dp)
-                        .testTag("optical_exam_save_button")
-                ) {
-                    Text(
-                        text = if (isEditing) "Değişiklikleri Kaydet" else "Optik Sınavı Oluştur",
-                        fontWeight = FontWeight.ExtraBold
-                    )
+                    }
                 }
             }
         }

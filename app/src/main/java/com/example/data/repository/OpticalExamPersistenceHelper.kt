@@ -7,11 +7,13 @@ import com.example.data.model.OpticalPenaltyRule
 import com.example.data.model.OpticalSheetLayoutType
 import com.example.data.model.OpticalStudentScanResult
 import com.example.data.model.OpticalSubjectConfig
+import com.example.util.FirestoreProvider
 import com.example.util.FirestoreQuotaGuard
-import com.google.firebase.FirebaseApp
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -28,6 +30,9 @@ object OpticalExamPersistenceHelper {
     private const val PREFS_NAME = "biriz_optical_exams_prefs"
     private const val KEY_EXAMS_PREFIX = "exams_"
     private const val KEY_RESULTS_PREFIX = "results_"
+    private const val KEY_DELETED_EXAMS_PREFIX = "deleted_exams_"
+    private const val KEY_PENDING_DELETE_EXAMS_PREFIX = "pending_del_exams_"
+    private const val KEY_SEEDED_DEFAULT_PREFIX = "seeded_default_"
     private const val COLL_EXAMS = "optical_exams"
     private const val COLL_RESULTS = "optical_results"
     private const val FETCH_COOLDOWN_MS = 30_000L
@@ -38,11 +43,97 @@ object OpticalExamPersistenceHelper {
 
     private fun getFirestore(context: Context): FirebaseFirestore? {
         return try {
-            if (FirebaseApp.getApps(context).isEmpty()) return null
-            FirebaseFirestore.getInstance()
+            FirestoreProvider.get(context)
         } catch (_: Exception) {
             null
         }
+    }
+
+    fun hasSeededDefaultExam(context: Context, classId: String): Boolean {
+        if (classId.isBlank() || classId == "default") return false
+        return synchronized(prefsLock) {
+            try {
+                context.applicationContext
+                    .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .getBoolean("$KEY_SEEDED_DEFAULT_PREFIX$classId", false)
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
+
+    fun markDefaultExamSeeded(context: Context, classId: String) {
+        if (classId.isBlank() || classId == "default") return
+        synchronized(prefsLock) {
+            try {
+                context.applicationContext
+                    .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean("$KEY_SEEDED_DEFAULT_PREFIX$classId", true)
+                    .apply()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun loadStringSet(context: Context, key: String): Set<String> {
+        return synchronized(prefsLock) {
+            try {
+                context.applicationContext
+                    .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .getStringSet(key, emptySet())
+                    ?.toSet()
+                    .orEmpty()
+            } catch (_: Exception) {
+                emptySet()
+            }
+        }
+    }
+
+    private fun saveStringSet(context: Context, key: String, values: Set<String>) {
+        synchronized(prefsLock) {
+            try {
+                context.applicationContext
+                    .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putStringSet(key, values.toSet())
+                    .apply()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun loadDeletedExamIds(context: Context, classId: String): Set<String> {
+        if (classId.isBlank() || classId == "default") return emptySet()
+        return loadStringSet(context, "$KEY_DELETED_EXAMS_PREFIX$classId")
+    }
+
+    /**
+     * Saf birim test edilebilir birleştirici:
+     * - Silinmiş (tombstone) sınav ID'lerini her iki listeden de kesin olarak çıkarır.
+     * - Buluta henüz yüklenememiş (ör. çevrimdışı/kota) yerel sınavları silmeden korur.
+     * - Aynı ID'de daha güncel `updatedAt` sürümünü tercih eder.
+     */
+    fun mergeRemoteAndLocalExams(
+        local: List<OpticalExamDefinition>,
+        remote: List<OpticalExamDefinition>,
+        deletedIds: Set<String>
+    ): List<OpticalExamDefinition> {
+        val byId = LinkedHashMap<String, OpticalExamDefinition>()
+        local.forEach { ex ->
+            if (ex.id.isNotBlank() && ex.id !in deletedIds) {
+                byId[ex.id] = ex
+            }
+        }
+        remote.forEach { ex ->
+            if (ex.id.isNotBlank() && ex.id !in deletedIds) {
+                val existing = byId[ex.id]
+                if (existing == null || ex.updatedAt >= existing.updatedAt) {
+                    byId[ex.id] = ex
+                }
+            }
+        }
+        return byId.values.sortedByDescending { it.updatedAt }
     }
 
     // =========================================================================
@@ -92,13 +183,32 @@ object OpticalExamPersistenceHelper {
     ): List<OpticalExamDefinition> {
         if (classId.isBlank() || classId == "default") return emptyList()
         val appCtx = context.applicationContext ?: context
-        val local = loadExamsLocal(appCtx, classId)
+        val deletedIds = loadDeletedExamIds(appCtx, classId)
+        val local = loadExamsLocal(appCtx, classId).filterNot { it.id in deletedIds }
         val now = System.currentTimeMillis()
         if (!force && now - (lastExamsFetchMs[classId] ?: 0L) < FETCH_COOLDOWN_MS) {
             return local
         }
         if (FirestoreQuotaGuard.isForegroundCoolingDown()) return local
         val db = getFirestore(appCtx) ?: return local
+
+        // Önce bekleyen bulut silme işlemlerini sessizce temizlemeyi dene
+        val pendingDeletes = loadStringSet(appCtx, "$KEY_PENDING_DELETE_EXAMS_PREFIX$classId")
+        if (pendingDeletes.isNotEmpty()) {
+            val remainingPending = pendingDeletes.toMutableSet()
+            for (delId in pendingDeletes) {
+                try {
+                    deleteExamFromCloudOnly(db, classId, delId)
+                    remainingPending.remove(delId)
+                } catch (e: Exception) {
+                    if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                        FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "opt_exam_del:$delId", classId, "optical")
+                        break
+                    }
+                }
+            }
+            saveStringSet(appCtx, "$KEY_PENDING_DELETE_EXAMS_PREFIX$classId", remainingPending)
+        }
 
         return try {
             val snap = db.collection("classrooms").document(classId)
@@ -107,13 +217,12 @@ object OpticalExamPersistenceHelper {
                 .await()
             lastExamsFetchMs[classId] = System.currentTimeMillis()
             val remote = snap.documents.mapNotNull { parseExamFromSnapshot(it, classId) }
-                .sortedByDescending { it.updatedAt }
-            if (remote.isNotEmpty() || local.isEmpty()) {
-                saveExamsLocal(appCtx, classId, remote)
-                remote
-            } else {
-                local
+            val merged = mergeRemoteAndLocalExams(local, remote, loadDeletedExamIds(appCtx, classId))
+            saveExamsLocal(appCtx, classId, merged)
+            if (merged.isNotEmpty()) {
+                markDefaultExamSeeded(appCtx, classId)
             }
+            merged
         } catch (e: Exception) {
             if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
                 FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "opt_exams:$classId", classId, "optical")
@@ -132,15 +241,26 @@ object OpticalExamPersistenceHelper {
         if (classId.isBlank() || classId == "default") return false
         val appCtx = context.applicationContext ?: context
         val stamped = exam.copy(classId = classId, updatedAt = System.currentTimeMillis())
+        markDefaultExamSeeded(appCtx, classId)
+        val deletedIds = loadDeletedExamIds(appCtx, classId)
+        if (stamped.id in deletedIds) {
+            saveStringSet(appCtx, "$KEY_DELETED_EXAMS_PREFIX$classId", deletedIds - stamped.id)
+        }
+        val pendingDeletes = loadStringSet(appCtx, "$KEY_PENDING_DELETE_EXAMS_PREFIX$classId")
+        if (stamped.id in pendingDeletes) {
+            saveStringSet(appCtx, "$KEY_PENDING_DELETE_EXAMS_PREFIX$classId", pendingDeletes - stamped.id)
+        }
         val current = loadExamsLocal(appCtx, classId).filterNot { it.id == stamped.id }
         saveExamsLocal(appCtx, classId, listOf(stamped) + current)
 
         val db = getFirestore(appCtx) ?: return true
         return try {
-            db.collection("classrooms").document(classId)
-                .collection(COLL_EXAMS).document(stamped.id)
-                .set(examToFirestoreMap(stamped))
-                .await()
+            withContext(NonCancellable) {
+                db.collection("classrooms").document(classId)
+                    .collection(COLL_EXAMS).document(stamped.id)
+                    .set(examToFirestoreMap(stamped))
+                    .await()
+            }
             true
         } catch (e: Exception) {
             if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
@@ -152,6 +272,29 @@ object OpticalExamPersistenceHelper {
         }
     }
 
+    private suspend fun deleteExamFromCloudOnly(
+        db: FirebaseFirestore,
+        classId: String,
+        examId: String
+    ) {
+        db.collection("classrooms").document(classId)
+            .collection(COLL_EXAMS).document(examId)
+            .delete()
+            .await()
+        val resSnap = db.collection("classrooms").document(classId)
+            .collection(COLL_RESULTS)
+            .whereEqualTo("examId", examId)
+            .get()
+            .await()
+        if (resSnap.documents.isNotEmpty()) {
+            resSnap.documents.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { batch.delete(it.reference) }
+                batch.commit().await()
+            }
+        }
+    }
+
     suspend fun deleteExam(
         context: Context,
         classId: String,
@@ -159,27 +302,33 @@ object OpticalExamPersistenceHelper {
     ): Boolean {
         if (classId.isBlank() || examId.isBlank()) return false
         val appCtx = context.applicationContext ?: context
+        // 1. Mezar taşı (tombstone) yaz ve varsayılan şablonun tekrar otomatik üretilmesini engelle
+        markDefaultExamSeeded(appCtx, classId)
+        val nextDeleted = loadDeletedExamIds(appCtx, classId) + examId
+        saveStringSet(appCtx, "$KEY_DELETED_EXAMS_PREFIX$classId", nextDeleted)
+        val nextPending = loadStringSet(appCtx, "$KEY_PENDING_DELETE_EXAMS_PREFIX$classId") + examId
+        saveStringSet(appCtx, "$KEY_PENDING_DELETE_EXAMS_PREFIX$classId", nextPending)
+
+        // 2. Yerel sınav ve sonuçları anında sil
         val remaining = loadExamsLocal(appCtx, classId).filterNot { it.id == examId }
         saveExamsLocal(appCtx, classId, remaining)
         saveResultsLocal(appCtx, classId, examId, emptyList())
 
         val db = getFirestore(appCtx) ?: return true
+        if (FirestoreQuotaGuard.isForegroundCoolingDown()) return false
         return try {
-            db.collection("classrooms").document(classId)
-                .collection(COLL_EXAMS).document(examId)
-                .delete()
-                .await()
-            val resSnap = db.collection("classrooms").document(classId)
-                .collection(COLL_RESULTS)
-                .whereEqualTo("examId", examId)
-                .get()
-                .await()
-            val batch = db.batch()
-            resSnap.documents.forEach { batch.delete(it.reference) }
-            if (resSnap.documents.isNotEmpty()) batch.commit().await()
+            withContext(NonCancellable) {
+                deleteExamFromCloudOnly(db, classId, examId)
+            }
+            val cleanedPending = loadStringSet(appCtx, "$KEY_PENDING_DELETE_EXAMS_PREFIX$classId") - examId
+            saveStringSet(appCtx, "$KEY_PENDING_DELETE_EXAMS_PREFIX$classId", cleanedPending)
             true
         } catch (e: Exception) {
-            Log.w(TAG, "deleteExam hatası: ${e.message}")
+            if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "opt_exam_del:$examId", classId, "optical")
+            } else {
+                Log.w(TAG, "deleteExam hatası: ${e.message}")
+            }
             false
         }
     }

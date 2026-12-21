@@ -64,7 +64,7 @@ object BirthdayGiftPersistenceHelper {
     private const val COLL_CLAIMS = "gift_event_claims"
 
     const val CONFIG_TTL_MS = 30L * 60_000L
-    const val HISTORY_TTL_MS = 10L * 60_000L
+    const val HISTORY_TTL_MS = 30L * 60_000L
     const val TEACHER_REFRESH_COOLDOWN_MS = 30_000L
 
     private val lastBdayCfgFetchMs = ConcurrentHashMap<String, Long>()
@@ -77,7 +77,7 @@ object BirthdayGiftPersistenceHelper {
     private val prefsLock = Any()
     private val appSyncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    private const val BIRTHDAY_STAR_RECONCILE_COOLDOWN_MS = 20_000L
+    private const val BIRTHDAY_STAR_RECONCILE_COOLDOWN_MS = 5L * 60_000L
 
     private fun isLocalParentRole(context: Context): Boolean {
         return try {
@@ -122,6 +122,8 @@ object BirthdayGiftPersistenceHelper {
                     "🎂 $recoveredCount eksik doğum günü hediyesi yıldız geçmişine aktarıldı!"
                 syncedFromCloudCount > 0 ->
                     "⭐ $syncedFromCloudCount doğum günü hediyesi buluttan yıldız geçmişine eşitlendi!"
+                failedCount > 0 && errorMessage?.contains("kota", ignoreCase = true) == true ->
+                    "⚠️ Günlük bulut kotası dolduğu için aktarım bekliyor. Hiçbir hediye kaybolmadı; kota sıfırlandığında otomatik aktarılacak."
                 failedCount > 0 ->
                     "⚠️ Yıldız aktarımı tamamlanamadı: ${errorMessage ?: "Bağlantıyı kontrol edip tekrar deneyin."}"
                 !errorMessage.isNullOrBlank() ->
@@ -1540,10 +1542,131 @@ object BirthdayGiftPersistenceHelper {
     }
 
     /**
-     * Veli "Hediyelerim" sekmesine girdiğinde tek seferlik (10 dk TTL korumalı) olarak:
-     * - Çocuğa gelen tüm hediye yıldız kayıtlarını (Doğum günü + Öğretmen sürprizleri + Arkadaş hediyeleri)
+     * Saf birim test edilebilir birleştirici:
+     * Öğrencinin `stars` alt koleksiyonundaki yüzlerce yıllık ders/ödev kaydını okumadan,
+     * yalnızca küçük `gift_event_claims` belgelerinden ve yerel önbellekten
+     * "Gelen Hediyeler" (`StarRewardRecord`) listesini deterministik kimliklerle oluşturur.
+     */
+    fun buildReceivedGiftStarsFromClaims(
+        classId: String,
+        studentId: String,
+        birthdayClaims: List<BirthdayGiftClaim>,
+        receivedBirthdayPeers: List<BirthdayPeerGiftRecord>,
+        campaignClaims: List<GiftEventClaim>,
+        existingReceivedRecords: List<StarRewardRecord> = emptyList(),
+        summaryRecentStars: List<StarRewardRecord> = emptyList()
+    ): List<StarRewardRecord> {
+        val cleanStudentId = studentId.trim()
+        if (classId.isBlank() || cleanStudentId.isBlank()) return emptyList()
+        val byId = LinkedHashMap<String, StarRewardRecord>()
+
+        existingReceivedRecords
+            .filter {
+                it.categoryId == GiftEventEngine.GIFT_CATEGORY_ID &&
+                    it.starCount > 0 &&
+                    it.studentId.trim() == cleanStudentId
+            }
+            .forEach { byId[it.id] = it }
+
+        summaryRecentStars
+            .filter {
+                it.categoryId == GiftEventEngine.GIFT_CATEGORY_ID &&
+                    it.starCount > 0 &&
+                    it.studentId.trim() == cleanStudentId
+            }
+            .forEach { byId[it.id] = it }
+
+        birthdayClaims
+            .filter { it.studentId.trim() == cleanStudentId && it.awardedStars > 0 && it.scheduledDateYmd.isNotBlank() }
+            .forEach { claim ->
+                val studentStub = Student(
+                    id = cleanStudentId,
+                    studentNumber = "",
+                    fullName = claim.studentName.trim().ifBlank { "Öğrenci" },
+                    gender = ""
+                )
+                val entryStub = BirthdayGiftEntry(
+                    studentId = cleanStudentId,
+                    scheduledDateYmd = claim.scheduledDateYmd.trim(),
+                    starCount = claim.awardedStars
+                )
+                val rec = GiftEventEngine.buildBirthdayGiftStarRecord(
+                    classId = classId,
+                    student = studentStub,
+                    entry = entryStub,
+                    timestampMs = claim.openedAt
+                )
+                byId[rec.id] = rec
+            }
+
+        receivedBirthdayPeers
+            .filter {
+                it.recipientId.trim() == cleanStudentId &&
+                    it.stars > 0 &&
+                    it.scheduledDateYmd.isNotBlank() &&
+                    it.senderId.isNotBlank()
+            }
+            .forEach { peer ->
+                val senderStub = Student(
+                    id = peer.senderId.trim(),
+                    studentNumber = "",
+                    fullName = peer.senderName.trim().ifBlank { "Sınıf Arkadaşın" },
+                    gender = ""
+                )
+                val recipientStub = Student(
+                    id = cleanStudentId,
+                    studentNumber = "",
+                    fullName = peer.recipientName.trim().ifBlank { "Öğrenci" },
+                    gender = ""
+                )
+                val (recipientCredit, _) = GiftEventEngine.buildBirthdayPeerGiftStarRecords(
+                    classId = classId,
+                    sender = senderStub,
+                    recipient = recipientStub,
+                    scheduledDateYmd = peer.scheduledDateYmd.trim(),
+                    stars = peer.stars,
+                    wishNote = peer.wishNote,
+                    timestampMs = peer.sentAt
+                )
+                byId[recipientCredit.id] = recipientCredit
+            }
+
+        campaignClaims
+            .filter {
+                it.studentId.trim() == cleanStudentId &&
+                    it.isOpened &&
+                    it.wonStars > 0 &&
+                    it.campaignId.isNotBlank()
+            }
+            .forEach { claim ->
+                val recId = GiftEventEngine.teacherGiftStarRecordId(claim.campaignId, cleanStudentId)
+                if (!byId.containsKey(recId)) {
+                    val label = claim.eventLabel.trim().ifBlank { "🎁 Sürpriz Hediye" }
+                    byId[recId] = StarRewardRecord(
+                        id = recId,
+                        classId = classId,
+                        studentId = cleanStudentId,
+                        studentName = claim.studentName,
+                        studentNumber = "",
+                        categoryId = GiftEventEngine.GIFT_CATEGORY_ID,
+                        categoryName = label,
+                        starCount = claim.wonStars,
+                        note = "$label (Öğretmen Sürpriz Kutusu)",
+                        isLuckyBonus = true,
+                        timestamp = claim.openedAt
+                    )
+                }
+            }
+
+        return byId.values.sortedByDescending { it.timestamp }
+    }
+
+    /**
+     * Veli "Hediyelerim" sekmesine girdiğinde tek seferlik (30 dk TTL korumalı) olarak:
+     * - Çocuğa gelen tüm hediye kayıtlarını (Doğum günü öğretmen + arkadaş hediyeleri + kampanya sürprizleri)
      * - Çocuğun tüm kampanyalarda arkadaşlarına gönderdiği hediyeleri
-     * buluttan tazeler ve yerel önbelleğe yazar.
+     * KOTA DOSTU şekilde yalnızca küçük `gift_event_claims` koleksiyonundan (2 hafif sorgu,
+     * composite index gerektirmez; ~160+ yıllık `stars` belgesini TARAMAZ!) tazeler ve önbelleğe yazar.
      */
     suspend fun fetchParentGiftHistoryIfStale(
         context: Context,
@@ -1566,42 +1689,52 @@ object BirthdayGiftPersistenceHelper {
         val db = getFirestore(appCtx) ?: return localReceived to localSent
 
         return try {
-            // 1. Çocuğun yıldız kayıtlarından yalnızca hediye kategorisini süz (composite index gerektirmez!)
-            val starsSnap = db.collection("classrooms").document(classId)
-                .collection("stars")
-                .whereEqualTo("studentId", studentId)
-                .get()
-                .await()
-            val received = starsSnap.documents.mapNotNull { doc ->
-                val catId = doc.getString("categoryId").orEmpty()
-                val count = (doc.getLong("starCount") ?: 0L).toInt()
-                if (catId != GiftEventEngine.GIFT_CATEGORY_ID || count <= 0) return@mapNotNull null
-                StarRewardRecord(
-                    id = doc.id,
-                    classId = classId,
-                    studentId = studentId,
-                    studentName = doc.getString("studentName").orEmpty(),
-                    studentNumber = doc.getString("studentNumber").orEmpty(),
-                    categoryId = catId,
-                    categoryName = doc.getString("categoryName").orEmpty(),
-                    starCount = count,
-                    note = doc.getString("note").orEmpty(),
-                    isLuckyBonus = doc.getBoolean("isLuckyBonus") ?: false,
-                    timestamp = doc.getLong("timestamp") ?: 0L
-                )
-            }.sortedByDescending { it.timestamp }
+            val collClaims = db.collection("classrooms").document(classId).collection(COLL_CLAIMS)
 
-            // 2. Çocuğun tüm kampanyalardaki gönderim kayıtları (yıl boyu en fazla 1-6 belge!)
-            val claimsSnap = db.collection("classrooms").document(classId)
-                .collection(COLL_CLAIMS)
+            // 1. Çocuğun aldığı arkadaş doğum günü hediyeleri (yıl boyu en fazla ~0-25 küçük belge!)
+            val receivedPeersSnap = collClaims
+                .whereEqualTo("recipientId", studentId)
+                .get()
+                .await()
+            val receivedBirthdayPeers = receivedPeersSnap.documents.mapNotNull { doc ->
+                if (doc.getString("claimType") != "birthday_peer") return@mapNotNull null
+                parseBirthdayPeerGiftFromSnapshot(doc)
+            }
+
+            // 2. Çocuğun kendi açtığı doğum günü ve kampanya kayıtları (yıl boyu en fazla ~1-8 belge!)
+            val ownClaimsSnap = collClaims
                 .whereEqualTo("studentId", studentId)
                 .get()
                 .await()
-            val sentClaims = claimsSnap.documents.mapNotNull { doc ->
-                if (doc.getString("claimType") == "birthday") return@mapNotNull null
-                GiftEventPersistenceHelper.parseClaimSnapshotPublic(doc)
-                    ?.takeIf { it.sharedAllocations.isNotEmpty() }
-            }.sortedByDescending { it.lastSharedAt.takeIf { ts -> ts > 0L } ?: it.openedAt }
+            val birthdayClaims = mutableListOf<BirthdayGiftClaim>()
+            val allOwnCampaignClaims = mutableListOf<GiftEventClaim>()
+            ownClaimsSnap.documents.forEach { doc ->
+                when (doc.getString("claimType")) {
+                    "birthday" -> parseBirthdayClaimFromSnapshot(doc)?.let { birthdayClaims.add(it) }
+                    "birthday_peer" -> Unit
+                    else -> GiftEventPersistenceHelper.parseClaimSnapshotPublic(doc)?.let {
+                        allOwnCampaignClaims.add(it)
+                    }
+                }
+            }
+            val sentClaims = allOwnCampaignClaims
+                .filter { it.sharedAllocations.isNotEmpty() }
+                .sortedByDescending { it.lastSharedAt.takeIf { ts -> ts > 0L } ?: it.openedAt }
+
+            val summaryRecentStars = StarRewardPersistenceHelper
+                .loadStudentStarSummary(appCtx, classId, studentId)
+                ?.recentStars
+                .orEmpty()
+
+            val received = buildReceivedGiftStarsFromClaims(
+                classId = classId,
+                studentId = studentId,
+                birthdayClaims = birthdayClaims,
+                receivedBirthdayPeers = receivedBirthdayPeers,
+                campaignClaims = allOwnCampaignClaims,
+                existingReceivedRecords = localReceived,
+                summaryRecentStars = summaryRecentStars
+            )
 
             lastHistoryFetchMs[cacheKey] = System.currentTimeMillis()
             saveCachedReceivedGiftStars(appCtx, classId, studentId, received)

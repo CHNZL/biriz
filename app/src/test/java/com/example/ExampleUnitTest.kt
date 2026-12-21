@@ -11458,5 +11458,237 @@ class ExampleUnitTest {
     assertTrue(missing.any { it.studentId == "st_metin" && it.starCount == 5 })
     assertTrue(missing.any { it.studentId == "st_zehra" && it.starCount == -5 })
   }
+
+  @Test
+  fun testDeltaStarsSyncAndMerge() {
+    val dayMs = 24L * 60L * 60_000L
+    val nowMs = 1_797_900_000_000L
+
+    // Without local cache or sync timestamp -> full sync (null)
+    assertNull(
+      com.example.data.repository.StarRewardPersistenceHelper.computeDeltaStarsSinceMs(
+        hasLocalCache = false,
+        lastFullSyncAtMs = nowMs - 10_000L,
+        watermarkMs = nowMs - 5_000L,
+        nowMs = nowMs
+      )
+    )
+    assertNull(
+      com.example.data.repository.StarRewardPersistenceHelper.computeDeltaStarsSinceMs(
+        hasLocalCache = true,
+        lastFullSyncAtMs = 0L,
+        watermarkMs = nowMs - 5_000L,
+        nowMs = nowMs
+      )
+    )
+    // Expired (> 7 days) -> full sync (null)
+    assertNull(
+      com.example.data.repository.StarRewardPersistenceHelper.computeDeltaStarsSinceMs(
+        hasLocalCache = true,
+        lastFullSyncAtMs = nowMs - (8L * dayMs),
+        watermarkMs = nowMs - 5_000L,
+        nowMs = nowMs
+      )
+    )
+    // Valid local cache within 7 days -> watermark - 24h overlap
+    val watermark = nowMs - 60_000L
+    val deltaSince = com.example.data.repository.StarRewardPersistenceHelper.computeDeltaStarsSinceMs(
+      hasLocalCache = true,
+      lastFullSyncAtMs = nowMs - (2L * dayMs),
+      watermarkMs = watermark,
+      nowMs = nowMs
+    )
+    assertEquals(watermark - dayMs, deltaSince)
+
+    val oldRec = com.example.data.model.StarRewardRecord(
+      id = "star_old",
+      classId = "c1",
+      studentId = "s1",
+      studentName = "Ali",
+      studentNumber = "1",
+      categoryId = "cat1",
+      categoryName = "Ödev",
+      starCount = 5,
+      note = "",
+      timestamp = deltaSince!! - 10_000L
+    )
+    val staleWindowRec = com.example.data.model.StarRewardRecord(
+      id = "star_deleted_on_server",
+      classId = "c1",
+      studentId = "s1",
+      studentName = "Ali",
+      studentNumber = "1",
+      categoryId = "cat1",
+      categoryName = "Ödev",
+      starCount = 3,
+      note = "",
+      timestamp = deltaSince + 10_000L
+    )
+    val cloudNewRec = com.example.data.model.StarRewardRecord(
+      id = "star_new_cloud",
+      classId = "c1",
+      studentId = "s1",
+      studentName = "Ali",
+      studentNumber = "1",
+      categoryId = "cat_hediye_etkinligi",
+      categoryName = "🎂 Arkadaştan Doğum Günü Hediyesi",
+      starCount = 10,
+      note = "",
+      timestamp = deltaSince + 50_000L
+    )
+    val pendingOutboxRec = com.example.data.model.StarRewardRecord(
+      id = "star_pending_outbox",
+      classId = "c1",
+      studentId = "s1",
+      studentName = "Ali",
+      studentNumber = "1",
+      categoryId = "cat1",
+      categoryName = "Okuma",
+      starCount = 2,
+      note = "",
+      timestamp = deltaSince + 60_000L
+    )
+    val manuallyDeletedRec = com.example.data.model.StarRewardRecord(
+      id = "star_manual_del",
+      classId = "c1",
+      studentId = "s1",
+      studentName = "Ali",
+      studentNumber = "1",
+      categoryId = "cat1",
+      categoryName = "Silinen",
+      starCount = 4,
+      note = "",
+      timestamp = deltaSince + 20_000L
+    )
+
+    val (merged, confirmedIds) = com.example.data.repository.StarRewardPersistenceHelper.mergeDeltaCloudStars(
+      localRecords = listOf(oldRec, staleWindowRec),
+      outboxRecords = listOf(cloudNewRec, pendingOutboxRec),
+      deltaCloudRecords = listOf(cloudNewRec, manuallyDeletedRec),
+      deltaSinceMs = deltaSince,
+      isFromCache = false,
+      manuallyDeletedIds = setOf("star_manual_del")
+    )
+
+    assertEquals(setOf("star_new_cloud"), confirmedIds)
+    assertEquals(listOf("star_pending_outbox", "star_new_cloud", "star_old"), merged.map { it.id })
+  }
+
+  @Test
+  fun testBuildReceivedGiftStarsFromClaimsAndQuotaFeedback() {
+    val classId = "class_gift_hist"
+    val studentId = "st_metin"
+    val bdayClaim = com.example.data.model.BirthdayGiftClaim(
+      id = "bday_st_metin_2026-12-21",
+      studentId = studentId,
+      studentName = "METİN BARIŞ DUMAN",
+      scheduledDateYmd = "2026-12-21",
+      awardedStars = 100,
+      openedAt = 1_000L
+    )
+    val peerGift = com.example.data.model.BirthdayPeerGiftRecord(
+      id = "bdaypeer_2026-12-21_st_metin_from_st_aras",
+      recipientId = studentId,
+      recipientName = "METİN BARIŞ DUMAN",
+      senderId = "st_aras",
+      senderName = "ARAS GÖKKAYA",
+      scheduledDateYmd = "2026-12-21",
+      stars = 10,
+      wishNote = "İyi ki doğdun!",
+      sentAt = 2_000L
+    )
+    val campaignClaim = com.example.data.model.GiftEventClaim(
+      campaignId = "camp_yilbasi",
+      studentId = studentId,
+      studentName = "METİN BARIŞ DUMAN",
+      selectedBoxIndex = 0,
+      wonStars = 25,
+      openedAt = 500L,
+      eventLabel = "🎄 Yılbaşı Hediyesi"
+    )
+    val existingCampaignPeer = com.example.data.model.StarRewardRecord(
+      id = "giftshare_camp_yilbasi_st_zehra_to_st_metin_b1",
+      classId = classId,
+      studentId = studentId,
+      studentName = "METİN BARIŞ DUMAN",
+      studentNumber = "5",
+      categoryId = com.example.data.model.GiftEventEngine.GIFT_CATEGORY_ID,
+      categoryName = "🎄 Arkadaştan Yılbaşı Hediyesi",
+      starCount = 5,
+      note = "🎁 ZEHRA CEYLAN'dan sana Yılbaşı Hediyesi",
+      timestamp = 1_500L
+    )
+    val nonGiftHomework = com.example.data.model.StarRewardRecord(
+      id = "hw_1",
+      classId = classId,
+      studentId = studentId,
+      studentName = "METİN BARIŞ DUMAN",
+      studentNumber = "5",
+      categoryId = "cat_odev",
+      categoryName = "Ödev",
+      starCount = 10,
+      note = "",
+      timestamp = 3_000L
+    )
+
+    val result = com.example.data.repository.BirthdayGiftPersistenceHelper.buildReceivedGiftStarsFromClaims(
+      classId = classId,
+      studentId = studentId,
+      birthdayClaims = listOf(bdayClaim),
+      receivedBirthdayPeers = listOf(peerGift),
+      campaignClaims = listOf(campaignClaim),
+      existingReceivedRecords = listOf(existingCampaignPeer),
+      summaryRecentStars = listOf(nonGiftHomework)
+    )
+
+    assertEquals(4, result.size)
+    assertEquals(listOf(2_000L, 1_500L, 1_000L, 500L), result.map { it.timestamp })
+    assertEquals(140, result.sumOf { it.starCount })
+    assertFalse(result.any { it.id == "hw_1" })
+
+    val quotaMsg = com.example.data.repository.BirthdayGiftPersistenceHelper
+      .BirthdayStarReconcileResult(failedCount = 9, errorMessage = "Günlük kullanım kotası doldu")
+      .buildUserFeedbackMessage()
+    assertTrue(quotaMsg.contains("kota", ignoreCase = true))
+    assertTrue(quotaMsg.contains("kaybolmadı", ignoreCase = true))
+  }
+
+  @Test
+  fun testOpticalExamDeleteTombstoneAndMerge() {
+    val examDeletedInLocal = com.example.data.model.OpticalExamDefinition(
+      id = "opt_deleted",
+      classId = "c1",
+      title = "Silinen Deneme",
+      updatedAt = 2_000L
+    )
+    val examLocalOnly = com.example.data.model.OpticalExamDefinition(
+      id = "opt_local_new",
+      classId = "c1",
+      title = "Yeni Yerel Deneme",
+      updatedAt = 5_000L
+    )
+    val examSharedOld = com.example.data.model.OpticalExamDefinition(
+      id = "opt_shared",
+      classId = "c1",
+      title = "Eski Başlık",
+      updatedAt = 1_000L
+    )
+    val examSharedNewerRemote = examSharedOld.copy(
+      title = "Güncel Bulut Başlığı",
+      updatedAt = 4_000L
+    )
+
+    val merged = com.example.data.repository.OpticalExamPersistenceHelper.mergeRemoteAndLocalExams(
+      local = listOf(examLocalOnly, examSharedOld),
+      remote = listOf(examDeletedInLocal, examSharedNewerRemote),
+      deletedIds = setOf("opt_deleted")
+    )
+
+    assertEquals(listOf("opt_local_new", "opt_shared"), merged.map { it.id })
+    assertEquals("Güncel Bulut Başlığı", merged.first { it.id == "opt_shared" }.title)
+    assertFalse(merged.any { it.id == "opt_deleted" })
+  }
 }
+
+
 

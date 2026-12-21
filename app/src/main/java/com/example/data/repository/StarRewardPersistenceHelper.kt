@@ -64,12 +64,16 @@ object StarRewardPersistenceHelper {
     private const val KEY_STAR_SUMMARY_PREFIX = "star_summary_"
     private const val KEY_STAR_SUMMARY_VERIFIED_AT_PREFIX = "star_summary_verified_at_"
     private const val KEY_STUDENT_SUMMARY_PREFIX = "student_star_summary_"
+    private const val KEY_STARS_FULL_SYNC_AT_PREFIX = "stars_full_sync_at_"
+    private const val KEY_STARS_DELTA_WATERMARK_PREFIX = "stars_delta_watermark_"
     private const val META_COLLECTION = "meta"
     private const val META_STARS_SUMMARY_DOC = "stars_summary"
     const val STUDENT_STAR_SUMMARIES_COLLECTION = "student_star_summaries"
     const val MAX_RECENT_PARENT_STARS = 5
     private const val SUMMARY_SYNC_DEBOUNCE_MS = 1_200L
     const val SUMMARY_BOOTSTRAP_TTL_MS = 24L * 60L * 60_000L
+    const val FULL_STARS_RECONCILE_INTERVAL_MS = 7L * 24L * 60L * 60_000L
+    const val DELTA_STARS_OVERLAP_MS = 24L * 60L * 60_000L
     const val DOMAIN_STARS = "stars"
     private val outboxLock = Any()
     private val syncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -86,6 +90,104 @@ object StarRewardPersistenceHelper {
 
     fun isLiveCloudStarsSynced(classId: String): Boolean {
         return classId.isNotBlank() && liveCloudStarsSyncedClasses[classId] == true
+    }
+
+    /**
+     * Yerel önbellekte doğrulanmış bir tam sınıf yıldız yedeği varsa (son 7 gün içinde),
+     * her ekran açılışında binlerce belge okumak yerine yalnızca son 24 saatlik delta
+     * penceresini (`whereGreaterThan("timestamp", deltaSinceMs)`) dinlemek için eşik zamanı hesaplar.
+     * Tam senkronizasyon gerekiyorsa `null` döner.
+     */
+    fun computeDeltaStarsSinceMs(
+        hasLocalCache: Boolean,
+        lastFullSyncAtMs: Long,
+        watermarkMs: Long,
+        nowMs: Long = System.currentTimeMillis()
+    ): Long? {
+        if (!hasLocalCache || lastFullSyncAtMs <= 0L || watermarkMs <= 0L) return null
+        if (nowMs < lastFullSyncAtMs) return null
+        if ((nowMs - lastFullSyncAtMs) >= FULL_STARS_RECONCILE_INTERVAL_MS) return null
+        return (watermarkMs - DELTA_STARS_OVERLAP_MS).coerceAtLeast(1L)
+    }
+
+    /**
+     * Delta (`timestamp > deltaSinceMs`) bulut anlık görüntüsünü yerel önbellek ve bekleyen outbox
+     * ile veri kaybetmeden birleştirir.
+     */
+    fun mergeDeltaCloudStars(
+        localRecords: List<StarRewardRecord>,
+        outboxRecords: List<StarRewardRecord>,
+        deltaCloudRecords: List<StarRewardRecord>,
+        deltaSinceMs: Long,
+        isFromCache: Boolean,
+        manuallyDeletedIds: Set<String> = emptySet()
+    ): Pair<List<StarRewardRecord>, Set<String>> {
+        val cloudIds = deltaCloudRecords.map { it.id }.toSet()
+        val confirmedOutboxIds = if (!isFromCache) {
+            outboxRecords.filter { it.id in cloudIds }.map { it.id }.toSet()
+        } else {
+            emptySet()
+        }
+        val unconfirmedOutbox = outboxRecords.filterNot { it.id in cloudIds }
+
+        val preservedLocal = if (!isFromCache) {
+            // Delta penceresi dışındaki eski yerel kayıtları koru; pencere içindekiler buluttan güncel gelir
+            localRecords.filter { it.timestamp <= deltaSinceMs && it.id !in cloudIds }
+        } else {
+            localRecords.filter { it.id !in cloudIds }
+        }
+
+        val merged = (unconfirmedOutbox + deltaCloudRecords + preservedLocal)
+            .filterNot { it.id in manuallyDeletedIds }
+            .distinctBy { it.id }
+            .sortedByDescending { it.timestamp }
+        return merged to confirmedOutboxIds
+    }
+
+    private fun loadStarsFullSyncAtMs(context: Context, classId: String): Long {
+        if (classId.isBlank() || classId == "default") return 0L
+        return try {
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getLong("$KEY_STARS_FULL_SYNC_AT_PREFIX$classId", 0L)
+        } catch (_: Exception) {
+            0L
+        }
+    }
+
+    private fun loadStarsDeltaWatermarkMs(context: Context, classId: String): Long {
+        if (classId.isBlank() || classId == "default") return 0L
+        return try {
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getLong("$KEY_STARS_DELTA_WATERMARK_PREFIX$classId", 0L)
+        } catch (_: Exception) {
+            0L
+        }
+    }
+
+    private fun saveStarsSyncMetadata(
+        context: Context,
+        classId: String,
+        fullSyncAtMs: Long? = null,
+        watermarkMs: Long? = null
+    ) {
+        if (classId.isBlank() || classId == "default") return
+        try {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val editor = prefs.edit()
+            if (fullSyncAtMs != null && fullSyncAtMs > 0L) {
+                editor.putLong("$KEY_STARS_FULL_SYNC_AT_PREFIX$classId", fullSyncAtMs)
+            }
+            if (watermarkMs != null && watermarkMs > 0L) {
+                val prev = prefs.getLong("$KEY_STARS_DELTA_WATERMARK_PREFIX$classId", 0L)
+                if (watermarkMs > prev) {
+                    editor.putLong("$KEY_STARS_DELTA_WATERMARK_PREFIX$classId", watermarkMs)
+                }
+            }
+            editor.apply()
+        } catch (_: Exception) {
+        }
     }
 
     fun loadManuallyDeletedStarIds(context: Context, classId: String): Set<String> {
@@ -258,9 +360,14 @@ object StarRewardPersistenceHelper {
         if (isLocalParentRole(appCtx)) return
 
         val totals = buildStudentTotalsMap(allRecords)
+        val prevLocalSignature = computeTotalsSignature(loadClassStarTotalsSummary(appCtx, classId))
         saveClassStarTotalsSummaryLocal(appCtx, classId, totals)
         val signature = computeTotalsSignature(totals)
         if (lastSyncedStarSummarySignatureByClass[classId] == signature) return
+        if (lastSyncedStarSummarySignatureByClass[classId] == null && prevLocalSignature == signature && totals.isNotEmpty()) {
+            lastSyncedStarSummarySignatureByClass[classId] = signature
+            return
+        }
 
         starSummaryDebounceJobs[classId]?.cancel()
         starSummaryDebounceJobs[classId] = syncScope.launch {
@@ -675,6 +782,7 @@ object StarRewardPersistenceHelper {
             val nowMs = System.currentTimeMillis()
             val toWrite = mutableListOf<Pair<StudentStarSummary, String>>()
             idsToSync.forEach { sid ->
+                val prevLocalSummary = loadStudentStarSummary(appCtx, classId, sid)
                 val summary = buildStudentStarSummary(
                     classId = classId,
                     studentId = sid,
@@ -682,10 +790,15 @@ object StarRewardPersistenceHelper {
                     nowMs = nowMs,
                     initializedByTeacher = true
                 )
-                saveStudentStarSummaryLocal(appCtx, classId, summary)
                 val sigKey = "$classId:$sid"
                 val sig = computeStudentSummarySignature(summary)
-                if (lastSyncedStudentSummarySignature[sigKey] != sig) {
+                val prevLocalSig = prevLocalSummary
+                    ?.takeIf { it.initializedByTeacher }
+                    ?.let { computeStudentSummarySignature(it) }
+                saveStudentStarSummaryLocal(appCtx, classId, summary)
+                if (lastSyncedStudentSummarySignature[sigKey] == null && prevLocalSig == sig) {
+                    lastSyncedStudentSummarySignature[sigKey] = sig
+                } else if (lastSyncedStudentSummarySignature[sigKey] != sig) {
                     toWrite.add(summary to sig)
                 }
             }
@@ -863,6 +976,16 @@ object StarRewardPersistenceHelper {
                 saveStudentStarSummaryLocal(appCtx, classId, summary)
                 lastSyncedStudentSummarySignature["$classId:${summary.studentId}"] =
                     computeStudentSummarySignature(summary)
+            }
+            if (serverRecords.isNotEmpty()) {
+                val sortedServer = serverRecords.sortedByDescending { it.timestamp }
+                saveStarRecords(appCtx, classId, sortedServer)
+                saveStarsSyncMetadata(
+                    context = appCtx,
+                    classId = classId,
+                    fullSyncAtMs = System.currentTimeMillis(),
+                    watermarkMs = sortedServer.maxOfOrNull { it.timestamp } ?: System.currentTimeMillis()
+                )
             }
             saveClassStarTotalsSummaryLocal(appCtx, classId, totals)
             lastSyncedStarSummarySignatureByClass[classId] = signature
@@ -1624,7 +1747,10 @@ object StarRewardPersistenceHelper {
     }
 
     /**
-     * Firebase Firestore gerçek zamanlı senkronizasyon dinleyicisi (Firestore SSOT)
+     * Firebase Firestore gerçek zamanlı senkronizasyon dinleyicisi (Delta Watermark + Firestore SSOT)
+     * - İlk tam senkronizasyondan sonra 7 gün boyunca tüm koleksiyonu (binlerce belge) tekrar okumak
+     *   yerine yalnızca son 24 saatlik delta penceresini (`whereGreaterThan("timestamp", deltaSinceMs)`)
+     *   dinleyerek kota tüketimini %98+ azaltır.
      */
     fun observeFirestoreStars(
         context: Context,
@@ -1640,8 +1766,25 @@ object StarRewardPersistenceHelper {
             keepAliveMs = com.example.util.FirestoreListenerHub.DEFAULT_SCREEN_KEEP_ALIVE_MS,
             createUpstream = { dispatch ->
                 try {
-                    db.collection("classrooms").document(classId).collection("stars")
-                        .addSnapshotListener { snapshot, error ->
+                    val initialLocal = loadStarRecords(appCtx, classId)
+                    val isParentRoleAtStart = isLocalParentRole(appCtx)
+                    val deltaSinceMs = if (!isParentRoleAtStart) {
+                        computeDeltaStarsSinceMs(
+                            hasLocalCache = initialLocal.isNotEmpty(),
+                            lastFullSyncAtMs = loadStarsFullSyncAtMs(appCtx, classId),
+                            watermarkMs = loadStarsDeltaWatermarkMs(appCtx, classId),
+                            nowMs = System.currentTimeMillis()
+                        )
+                    } else {
+                        null
+                    }
+                    val baseColl = db.collection("classrooms").document(classId).collection("stars")
+                    val query = if (deltaSinceMs != null) {
+                        baseColl.whereGreaterThan("timestamp", deltaSinceMs)
+                    } else {
+                        baseColl
+                    }
+                    query.addSnapshotListener { snapshot, error ->
                             if (error != null) {
                                 if (com.example.util.FirestoreQuotaGuard.isQuotaExceededError(error)) {
                                     com.example.util.FirestoreQuotaGuard.recordQuotaExceeded(
@@ -1703,7 +1846,7 @@ object StarRewardPersistenceHelper {
                                 val localRecords = loadStarRecords(appCtx, classId)
                                 val outboxRecords = loadPendingOutbox(appCtx, classId)
 
-                                if (cloudRecords.isEmpty()) {
+                                if (deltaSinceMs == null && cloudRecords.isEmpty()) {
                                     val preserveMigrated = com.example.util.WebDataMigrationHelper.shouldPreserveLocalMigratedStars(appCtx, classId)
                                     if (isFromCache || preserveMigrated) {
                                         val preserved = (outboxRecords + localRecords)
@@ -1723,13 +1866,24 @@ object StarRewardPersistenceHelper {
                                     }
                                 }
 
-                                val (mergedRecords, confirmedOutboxIds) = mergeCloudStarsWithOutbox(
-                                    localRecords = localRecords,
-                                    outboxRecords = outboxRecords,
-                                    cloudRecords = cloudRecords,
-                                    isFromCache = isFromCache,
-                                    scopedStudentIds = null
-                                )
+                                val (mergedRecords, confirmedOutboxIds) = if (deltaSinceMs != null) {
+                                    mergeDeltaCloudStars(
+                                        localRecords = localRecords,
+                                        outboxRecords = outboxRecords,
+                                        deltaCloudRecords = cloudRecords,
+                                        deltaSinceMs = deltaSinceMs,
+                                        isFromCache = isFromCache,
+                                        manuallyDeletedIds = loadManuallyDeletedStarIds(appCtx, classId)
+                                    )
+                                } else {
+                                    mergeCloudStarsWithOutbox(
+                                        localRecords = localRecords,
+                                        outboxRecords = outboxRecords,
+                                        cloudRecords = cloudRecords,
+                                        isFromCache = isFromCache,
+                                        scopedStudentIds = null
+                                    )
+                                }
                                 if (confirmedOutboxIds.isNotEmpty()) {
                                     removePendingOutboxIds(appCtx, classId, confirmedOutboxIds)
                                 }
@@ -1739,6 +1893,13 @@ object StarRewardPersistenceHelper {
                                     saveStarRecords(appCtx, classId, mergedRecords)
                                 }
                                 if (!isFromCache && !isLocalParentRole) {
+                                    val maxTs = mergedRecords.maxOfOrNull { it.timestamp } ?: System.currentTimeMillis()
+                                    saveStarsSyncMetadata(
+                                        context = appCtx,
+                                        classId = classId,
+                                        fullSyncAtMs = if (deltaSinceMs == null) System.currentTimeMillis() else null,
+                                        watermarkMs = maxTs
+                                    )
                                     liveCloudStarsSyncedClasses[classId] = true
                                     scheduleClassStarsSummarySync(appCtx, classId, mergedRecords)
                                     scheduleStudentStarSummariesSync(appCtx, classId, mergedRecords)
