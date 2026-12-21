@@ -11168,8 +11168,74 @@ class ExampleUnitTest {
     assertEquals(15, miniExam.requiredA4PageCount(30, com.example.data.model.OpticalFormPrintMode.PREFILLED_BUBBLED))
     assertEquals(13, miniExam.requiredA4PageCount(25, com.example.data.model.OpticalFormPrintMode.PREFILLED_TEXT_ONLY))
   }
+
+  @Test
+  fun testDailyQuizDuplicateSubmissionConflictPreservesFirstSubmission() {
+    val motherSubmission = com.example.data.model.DailyQuizSubmission(
+      id = "quiz_2025_12_18_omer1",
+      quizId = "quiz_2025_12_18",
+      classId = "class_1",
+      publishDateKey = "2025-12-18",
+      studentId = "omer1",
+      studentName = "Ömer Yılmaz",
+      studentNumber = "12",
+      submittedByParentEmail = "anne@example.com",
+      submittedByParentName = "Ayşe Yılmaz",
+      correctCount = 5,
+      wrongCount = 0,
+      totalQuestions = 5,
+      questionStarsEarned = 5,
+      bonusStarsEarned = 2,
+      totalStarsEarned = 7,
+      isLateSubmission = false,
+      completedAt = 1766050000000L
+    )
+
+    // Scenario 1: Second parent's phone has empty local cache, but cloud already has mother's submission
+    val cloudConflict = com.example.util.DailyQuizPersistenceHelper.resolveSubmissionConflict(
+      submissionId = "quiz_2025_12_18_omer1",
+      localSubmissions = emptyList(),
+      cloudExisting = motherSubmission
+    )
+    assertTrue(cloudConflict.isDuplicate)
+    assertEquals(motherSubmission, cloudConflict.authoritativeSubmission)
+
+    val dupResult = com.example.util.DailyQuizPersistenceHelper.buildDuplicateSubmissionResult(motherSubmission)
+    assertTrue(dupResult.success)
+    assertTrue(dupResult.alreadySubmitted)
+    assertEquals(5, dupResult.submission?.correctCount)
+    assertEquals(0, dupResult.submission?.wrongCount)
+    assertEquals(7, dupResult.awardedStars)
+    assertTrue(dupResult.message.contains("Ayşe Yılmaz"))
+    assertTrue(dupResult.message.contains("5 Doğru / 0 Yanlış"))
+
+    // Scenario 2: Even if a different wrong local submission somehow existed, cloud submission stays authoritative
+    val wrongLocalSubmission = motherSubmission.copy(
+      submittedByParentEmail = "baba@example.com",
+      submittedByParentName = "Mehmet Yılmaz",
+      correctCount = 1,
+      wrongCount = 4,
+      questionStarsEarned = 1,
+      bonusStarsEarned = 0,
+      totalStarsEarned = 1
+    )
+    val cloudBeatsLocal = com.example.util.DailyQuizPersistenceHelper.resolveSubmissionConflict(
+      submissionId = "quiz_2025_12_18_omer1",
+      localSubmissions = listOf(wrongLocalSubmission),
+      cloudExisting = motherSubmission
+    )
+    assertTrue(cloudBeatsLocal.isDuplicate)
+    assertEquals("anne@example.com", cloudBeatsLocal.authoritativeSubmission?.submittedByParentEmail)
+    assertEquals(5, cloudBeatsLocal.authoritativeSubmission?.correctCount)
+
+    // Scenario 3: Fresh quiz not yet solved locally or in cloud -> allowed
+    val noConflict = com.example.util.DailyQuizPersistenceHelper.resolveSubmissionConflict(
+      submissionId = "quiz_2025_12_19_omer1",
+      localSubmissions = listOf(motherSubmission),
+      cloudExisting = null
+    )
+    assertFalse(noConflict.isDuplicate)
+    assertNull(noConflict.authoritativeSubmission)
+  }
 }
-
-
-
 

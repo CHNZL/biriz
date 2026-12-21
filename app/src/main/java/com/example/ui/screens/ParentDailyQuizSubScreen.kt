@@ -68,10 +68,12 @@ import com.example.data.model.Student
 import com.example.ui.components.DailyQuizStartDateFilterBar
 import com.example.ui.components.QuizAudioPlayerChip
 import com.example.ui.components.QuizPhotoAttachmentView
+import com.example.util.CloudSubmissionCheckResult
 import com.example.util.DailyQuizAnalyticsHelper
 import com.example.util.DailyQuizPersistenceHelper
 import com.example.util.DailyQuizSubmitResult
 import com.example.util.QuizMediaHelper
+import kotlinx.coroutines.launch
 import kotlin.random.Random
 
 /**
@@ -97,10 +99,15 @@ fun ParentDailyQuizSubScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val actionScope = rememberCoroutineScope()
     var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab) }
     var activeQuizToRun by remember { mutableStateOf<DailyQuiz?>(null) }
     var reviewPair by remember { mutableStateOf<Pair<DailyQuiz, DailyQuizSubmission>?>(null) }
     var draftRefreshTick by remember { mutableIntStateOf(0) }
+    var checkingQuizId by remember(student.id) { mutableStateOf<String?>(null) }
+    var alreadySolvedNoticePair by remember(student.id) {
+        mutableStateOf<Pair<DailyQuiz, DailyQuizSubmission>?>(null)
+    }
 
     val isQuizFullscreenActive = activeQuizToRun != null
     LaunchedEffect(isQuizFullscreenActive) {
@@ -171,6 +178,103 @@ fun ParentDailyQuizSubScreen(
     }
     val subByQuizId = remember(studentSubmissions) {
         studentSubmissions.associateBy { it.quizId }
+    }
+
+    fun startQuizAfterCloudCheck(quiz: DailyQuiz) {
+        if (checkingQuizId != null) return
+        val localExisting = subByQuizId[quiz.id]
+        if (localExisting != null) {
+            DailyQuizPersistenceHelper.clearQuizDraft(context, classId, quiz.id, student.id)
+            draftRefreshTick += 1
+            alreadySolvedNoticePair = quiz to localExisting
+            return
+        }
+        actionScope.launch {
+            checkingQuizId = quiz.id
+            try {
+                when (
+                    val cloudCheck = DailyQuizPersistenceHelper.checkSubmissionExistsOnCloud(
+                        context = context,
+                        classId = classId,
+                        quizId = quiz.id,
+                        studentId = student.id
+                    )
+                ) {
+                    is CloudSubmissionCheckResult.Found -> {
+                        draftRefreshTick += 1
+                        onSubmissionSaved(cloudCheck.submission)
+                        alreadySolvedNoticePair = quiz to cloudCheck.submission
+                    }
+                    is CloudSubmissionCheckResult.NotFound,
+                    is CloudSubmissionCheckResult.OfflineOrError -> {
+                        activeQuizToRun = quiz
+                    }
+                }
+            } finally {
+                checkingQuizId = null
+            }
+        }
+    }
+
+    val activeAlreadySolvedNotice = alreadySolvedNoticePair
+    if (activeAlreadySolvedNotice != null) {
+        val (noticeQuiz, noticeSub) = activeAlreadySolvedNotice
+        val solverText = noticeSub.submittedByParentName.trim()
+            .takeIf { it.isNotBlank() }
+            ?.let { " ($it hesabından)" }
+            .orEmpty()
+        AlertDialog(
+            onDismissRequest = { alreadySolvedNoticePair = null },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.CheckCircle,
+                    contentDescription = null,
+                    tint = Color(0xFF10B981),
+                    modifier = Modifier.size(34.dp)
+                )
+            },
+            title = {
+                Text(
+                    text = "Bu Görev Zaten Tamamlanmış",
+                    fontWeight = FontWeight.ExtraBold,
+                    textAlign = TextAlign.Center
+                )
+            },
+            text = {
+                Text(
+                    text = "${student.fullName} için \"${noticeQuiz.title}\" görevi daha önce$solverText çözülmüş.\n\n" +
+                        "İlk çözüm sonucu korunmaktadır: ${noticeSub.correctCount} Doğru • ${noticeSub.wrongCount} Yanlış (%${noticeSub.accuracyPercent})" +
+                        if (!noticeSub.isLateSubmission && noticeSub.totalStarsEarned > 0) {
+                            " • +${noticeSub.totalStarsEarned} ⭐"
+                        } else {
+                            ""
+                        },
+                    fontSize = 13.5.sp,
+                    lineHeight = 19.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        alreadySolvedNoticePair = null
+                        reviewPair = noticeQuiz to noticeSub
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Cevapları İncele", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { alreadySolvedNoticePair = null },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Tamam", fontWeight = FontWeight.Bold)
+                }
+            }
+        )
     }
     val todayKey = DailyQuizAnalyticsHelper.todayDateKey()
     val statusPartitions = remember(quizzes, todayKey, subByQuizId) {
@@ -475,7 +579,9 @@ fun ParentDailyQuizSubScreen(
                                 isToday = true,
                                 todayKey = todayKey,
                                 isDarkTheme = isDarkTheme,
-                                onStart = { activeQuizToRun = quiz },
+                                isCheckingStart = checkingQuizId == quiz.id,
+                                startEnabled = checkingQuizId == null,
+                                onStart = { startQuizAfterCloudCheck(quiz) },
                                 onReview = {}
                             )
                         }
@@ -533,7 +639,9 @@ fun ParentDailyQuizSubScreen(
                                 isToday = false,
                                 todayKey = todayKey,
                                 isDarkTheme = isDarkTheme,
-                                onStart = { activeQuizToRun = quiz },
+                                isCheckingStart = checkingQuizId == quiz.id,
+                                startEnabled = checkingQuizId == null,
+                                onStart = { startQuizAfterCloudCheck(quiz) },
                                 onReview = {}
                             )
                         }
@@ -798,6 +906,8 @@ private fun ParentDailyQuizCard(
     isToday: Boolean,
     todayKey: String = DailyQuizAnalyticsHelper.todayDateKey(),
     isDarkTheme: Boolean,
+    isCheckingStart: Boolean = false,
+    startEnabled: Boolean = true,
     onStart: () -> Unit,
     onReview: () -> Unit
 ) {
@@ -1068,6 +1178,7 @@ private fun ParentDailyQuizCard(
                 } else if (isStarEarningToday) {
                     Button(
                         onClick = onStart,
+                        enabled = startEnabled,
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
                         modifier = Modifier
@@ -1075,21 +1186,36 @@ private fun ParentDailyQuizCard(
                             .heightIn(min = 52.dp)
                             .testTag("start_daily_quiz_button_${quiz.id}")
                     ) {
-                        Icon(Icons.Default.PlayArrow, contentDescription = null)
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = if (restoredPreview?.wasRestored == true) {
-                                "Kaldığın Yerden Devam Et (${restoredPreview.currentIndex + 1}/${quiz.questions.size}) ⭐"
-                            } else {
-                                "Yıldız Kazanmaya Başla ⭐"
-                            },
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.ExtraBold
-                        )
+                        if (isCheckingStart) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.2.dp,
+                                color = Color.White
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Kontrol ediliyor...",
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        } else {
+                            Icon(Icons.Default.PlayArrow, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (restoredPreview?.wasRestored == true) {
+                                    "Kaldığın Yerden Devam Et (${restoredPreview.currentIndex + 1}/${quiz.questions.size}) ⭐"
+                                } else {
+                                    "Yıldız Kazanmaya Başla ⭐"
+                                },
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
                     }
                 } else {
                     FilledTonalButton(
                         onClick = onStart,
+                        enabled = startEnabled,
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.filledTonalButtonColors(
                             containerColor = Color(0xFF475569).copy(alpha = if (isDarkTheme) 0.35f else 0.14f),
@@ -1100,17 +1226,30 @@ private fun ParentDailyQuizCard(
                             .heightIn(min = 48.dp)
                             .testTag("start_makeup_quiz_button_${quiz.id}")
                     ) {
-                        Icon(Icons.Default.School, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = if (restoredPreview?.wasRestored == true) {
-                                "Telafiye Kaldığın Yerden Devam Et (${restoredPreview.currentIndex + 1}/${quiz.questions.size})"
-                            } else {
-                                "Telafi Çözümü Yap"
-                            },
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                        if (isCheckingStart) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.2.dp
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Kontrol ediliyor...",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        } else {
+                            Icon(Icons.Default.School, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = if (restoredPreview?.wasRestored == true) {
+                                    "Telafiye Kaldığın Yerden Devam Et (${restoredPreview.currentIndex + 1}/${quiz.questions.size})"
+                                } else {
+                                    "Telafi Çözümü Yap"
+                                },
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
             }
@@ -1177,13 +1316,15 @@ private fun ParentQuizRunnerView(
             addAll(initialRestored.answers)
         }
     }
+    val submitScope = rememberCoroutineScope()
     var submitResult by remember(quiz.id, student.id) { mutableStateOf<DailyQuizSubmitResult?>(null) }
+    var isSubmittingQuiz by remember(quiz.id, student.id) { mutableStateOf(false) }
 
     val safeIndex = currentIndex.coerceIn(0, questions.lastIndex)
     val question = questions[safeIndex]
 
     fun persistCurrentDraft() {
-        if (submitResult != null) return
+        if (submitResult != null || isSubmittingQuiz) return
         DailyQuizPersistenceHelper.saveQuizDraft(
             context = context,
             draft = DailyQuizDraftProgress(
@@ -1227,6 +1368,7 @@ private fun ParentQuizRunnerView(
 
     // Sistem geri tuşu / kenardan geri kaydırma hareketini yakala -> doğrudan çıkış YASAK!
     BackHandler {
+        if (isSubmittingQuiz) return@BackHandler
         if (submitResult != null) {
             onClose()
         } else if (showExitConfirmDialog) {
@@ -1244,6 +1386,7 @@ private fun ParentQuizRunnerView(
             quiz = quiz,
             submission = finished.submission,
             message = finished.message,
+            alreadySubmitted = finished.alreadySubmitted,
             isDarkTheme = isDarkTheme,
             onDone = onClose
         )
@@ -1793,6 +1936,7 @@ private fun ParentQuizRunnerView(
                     if (isAnswerChecked) {
                         Button(
                             onClick = {
+                                if (isSubmittingQuiz) return@Button
                                 QuizMediaHelper.stopAudioPlayback()
                                 if (!isLastQuestion) {
                                     selectedOptionId = null
@@ -1802,18 +1946,26 @@ private fun ParentQuizRunnerView(
                                     showRestoredPill = false
                                     currentIndex = safeIndex + 1
                                 } else {
-                                    val res = DailyQuizPersistenceHelper.submitStudentQuiz(
-                                        context = context,
-                                        quiz = quiz,
-                                        student = student,
-                                        answers = collectedAnswers.toList(),
-                                        parentEmail = parentEmail,
-                                        parentName = parentName
-                                    )
-                                    submitResult = res
-                                    onCompleted(res)
+                                    submitScope.launch {
+                                        isSubmittingQuiz = true
+                                        try {
+                                            val res = DailyQuizPersistenceHelper.submitStudentQuizCheckingCloud(
+                                                context = context,
+                                                quiz = quiz,
+                                                student = student,
+                                                answers = collectedAnswers.toList(),
+                                                parentEmail = parentEmail,
+                                                parentName = parentName
+                                            )
+                                            submitResult = res
+                                            onCompleted(res)
+                                        } finally {
+                                            isSubmittingQuiz = false
+                                        }
+                                    }
                                 }
                             },
+                            enabled = !isSubmittingQuiz,
                             shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = when {
@@ -1827,20 +1979,36 @@ private fun ParentQuizRunnerView(
                                 .heightIn(min = 54.dp)
                                 .testTag("quiz_next_or_finish_button")
                         ) {
-                            Text(
-                                text = when {
-                                    isLastQuestion && isLateMode -> "Telafiyi Tamamla ✓"
-                                    isLastQuestion -> "Bitir ve Yıldızları Al ⭐"
-                                    else -> "Sonraki Soru"
-                                },
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (!isLastQuestion) {
-                                Spacer(Modifier.width(4.dp))
-                                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
+                            if (isSubmittingQuiz) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.2.dp,
+                                    color = Color.White
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "Kontrol Ediliyor...",
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            } else {
+                                Text(
+                                    text = when {
+                                        isLastQuestion && isLateMode -> "Telafiyi Tamamla ✓"
+                                        isLastQuestion -> "Bitir ve Yıldızları Al ⭐"
+                                        else -> "Sonraki Soru"
+                                    },
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (!isLastQuestion) {
+                                    Spacer(Modifier.width(4.dp))
+                                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
+                                }
                             }
                         }
                     }
@@ -1959,6 +2127,7 @@ private fun ParentQuizCelebrationScreen(
     quiz: DailyQuiz,
     submission: DailyQuizSubmission,
     message: String,
+    alreadySubmitted: Boolean = false,
     isDarkTheme: Boolean,
     onDone: () -> Unit
 ) {
@@ -1988,16 +2157,20 @@ private fun ParentQuizCelebrationScreen(
                 .size(84.dp)
                 .clip(CircleShape)
                 .background(
-                    if (isLate) {
-                        Brush.linearGradient(listOf(Color(0xFF0D9488), Color(0xFF0EA5E9)))
-                    } else {
-                        Brush.linearGradient(listOf(Color(0xFFF59E0B), Color(0xFFFB923C)))
+                    when {
+                        alreadySubmitted -> Brush.linearGradient(listOf(Color(0xFF0EA5E9), Color(0xFF6366F1)))
+                        isLate -> Brush.linearGradient(listOf(Color(0xFF0D9488), Color(0xFF0EA5E9)))
+                        else -> Brush.linearGradient(listOf(Color(0xFFF59E0B), Color(0xFFFB923C)))
                     }
                 ),
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = if (isLate) Icons.Default.School else Icons.Default.EmojiEvents,
+                imageVector = when {
+                    alreadySubmitted -> Icons.Default.CheckCircle
+                    isLate -> Icons.Default.School
+                    else -> Icons.Default.EmojiEvents
+                },
                 contentDescription = null,
                 tint = Color.White,
                 modifier = Modifier.size(46.dp)
@@ -2005,10 +2178,15 @@ private fun ParentQuizCelebrationScreen(
         }
 
         Text(
-            text = if (isLate) "Telafi Çözümü Tamamlandı!" else "Görev Tamamlandı! 🎉",
+            text = when {
+                alreadySubmitted -> "Görev Daha Önce Tamamlanmış"
+                isLate -> "Telafi Çözümü Tamamlandı!"
+                else -> "Görev Tamamlandı! 🎉"
+            },
             fontSize = 22.sp,
             fontWeight = FontWeight.ExtraBold,
-            color = textPrimary
+            color = textPrimary,
+            textAlign = TextAlign.Center
         )
         Text(
             text = message,

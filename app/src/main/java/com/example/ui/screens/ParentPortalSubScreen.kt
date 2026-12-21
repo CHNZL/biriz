@@ -296,6 +296,7 @@ fun ParentPortalSubScreen(
     var dismissedAnnouncementKeysByStudent by remember {
         mutableStateOf<Map<String, Set<String>>>(emptyMap())
     }
+    var foregroundResumeTick by remember { mutableIntStateOf(0) }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         var wasStopped = false
@@ -307,6 +308,7 @@ fun ParentPortalSubScreen(
                 Lifecycle.Event.ON_START -> {
                     if (wasStopped) {
                         dismissedAnnouncementKeysByStudent = emptyMap()
+                        foregroundResumeTick += 1
                         wasStopped = false
                     }
                 }
@@ -722,13 +724,28 @@ fun ParentPortalSubScreen(
         }
     }
 
-    LaunchedEffect(classRoom?.id, linkedStudentIdsKey, activeTab == ParentPortalTab.DAILY_QUIZ) {
+    LaunchedEffect(
+        classRoom?.id,
+        linkedStudentIdsKey,
+        activeTab,
+        classDailyQuizzes.isNotEmpty(),
+        foregroundResumeTick
+    ) {
         val cid = classRoom?.id
-        if (!cid.isNullOrBlank() && activeTab == ParentPortalTab.DAILY_QUIZ && linkedStudentIds.isNotEmpty()) {
+        if (cid.isNullOrBlank() || linkedStudentIds.isEmpty()) return@LaunchedEffect
+        val shouldSyncForDailyQuiz = activeTab == ParentPortalTab.DAILY_QUIZ
+        val shouldSyncForHome = activeTab == ParentPortalTab.HOME && classDailyQuizzes.isNotEmpty()
+        if (shouldSyncForDailyQuiz || shouldSyncForHome) {
+            val ttl = if (shouldSyncForDailyQuiz) {
+                com.example.util.DailyQuizPersistenceHelper.PARENT_DAILY_QUIZ_ENTRY_TTL_MS
+            } else {
+                com.example.util.DailyQuizPersistenceHelper.PARENT_SUBMISSIONS_TTL_MS
+            }
             com.example.util.DailyQuizPersistenceHelper.fetchSubmissionsForStudentsIfStale(
                 context = context,
                 classId = cid,
                 studentIds = linkedStudentIds,
+                ttlMs = ttl,
                 force = false
             ).onSuccess { updated ->
                 classDailyQuizSubmissions = updated

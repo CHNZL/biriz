@@ -10,7 +10,9 @@ service cloud.firestore {
     }
 
     function hasAuthEmail() {
-      return isSignedIn() && request.auth.token.email != null;
+      return isSignedIn() &&
+        'email' in request.auth.token &&
+        request.auth.token.email != null;
     }
 
     function isClassroomOwnerData(data) {
@@ -125,10 +127,11 @@ service cloud.firestore {
         allow write: if isClassroomTeacher(classId);
       }
 
-      // Günün Soruları Öğrenci Teslimleri: Veliler çözüm gönderir, öğretmen okuyabilir/temizleyebilir
+      // Günün Soruları Öğrenci Teslimleri: İlk çözüm yalnızca bir kez oluşturulabilir (farklı cihaz üzerine yazamaz).
+      // Güncelleme (ör. öğretmen onarımı) ve silme yalnızca sınıf öğretmenine açıktır.
       match /daily_quiz_submissions/{submissionId} {
-        allow read, create, update: if isSignedIn();
-        allow delete: if isClassroomTeacher(classId);
+        allow read, create: if isSignedIn();
+        allow update, delete: if isClassroomTeacher(classId);
       }
 
       // Duyurular: Oluşturma ve silme yalnızca öğretmen; anket oylama güncellemesi oturum açmışlara açık

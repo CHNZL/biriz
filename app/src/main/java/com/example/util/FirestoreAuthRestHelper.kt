@@ -38,6 +38,12 @@ object FirestoreAuthRestHelper {
         data class Error(val httpCode: Int = 0, val detail: String = "") : RestFetchResult<Nothing>()
     }
 
+    sealed class RestCreateResult {
+        object Created : RestCreateResult()
+        object AlreadyExists : RestCreateResult()
+        data class Error(val httpCode: Int = 0, val detail: String = "") : RestCreateResult()
+    }
+
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(6, TimeUnit.SECONDS)
@@ -76,6 +82,17 @@ object FirestoreAuthRestHelper {
         val encodedPath = pathSegments.joinToString("/") { Uri.encode(it) }
         return "https://firestore.googleapis.com/v1/projects/${Uri.encode(cfg.projectId)}" +
             "/databases/${Uri.encode(cfg.dbId)}/documents/$encodedPath?key=${Uri.encode(cfg.apiKey)}"
+    }
+
+    private fun buildCreateDocumentUrl(
+        cfg: RestConfig,
+        collectionPathSegments: List<String>,
+        documentId: String
+    ): String {
+        val encodedCollectionPath = collectionPathSegments.joinToString("/") { Uri.encode(it) }
+        return "https://firestore.googleapis.com/v1/projects/${Uri.encode(cfg.projectId)}" +
+            "/databases/${Uri.encode(cfg.dbId)}/documents/$encodedCollectionPath" +
+            "?documentId=${Uri.encode(documentId)}&key=${Uri.encode(cfg.apiKey)}"
     }
 
     private fun buildRunQueryUrl(cfg: RestConfig, parentPathSegments: List<String> = emptyList()): String {
@@ -460,6 +477,41 @@ object FirestoreAuthRestHelper {
         return JSONObject().put("structuredQuery", structuredQuery).toString()
     }
 
+    internal fun buildStringFieldFilterQueryPayload(
+        collectionId: String,
+        fieldPath: String,
+        values: List<String>,
+        limit: Int = 100
+    ): String {
+        val cleanValues = values.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(10)
+        val fromEntry = JSONObject().put("collectionId", collectionId)
+        val structuredQuery = JSONObject()
+            .put("from", JSONArray().put(fromEntry))
+            .put("limit", limit.coerceIn(1, 300))
+        if (cleanValues.size == 1) {
+            val fieldFilter = JSONObject()
+                .put("field", JSONObject().put("fieldPath", fieldPath))
+                .put("op", "EQUAL")
+                .put("value", JSONObject().put("stringValue", cleanValues.first()))
+            structuredQuery.put("where", JSONObject().put("fieldFilter", fieldFilter))
+        } else if (cleanValues.size > 1) {
+            val arrValues = JSONArray()
+            cleanValues.forEach { v -> arrValues.put(JSONObject().put("stringValue", v)) }
+            val fieldFilter = JSONObject()
+                .put("field", JSONObject().put("fieldPath", fieldPath))
+                .put("op", "IN")
+                .put(
+                    "value",
+                    JSONObject().put(
+                        "arrayValue",
+                        JSONObject().put("values", arrValues)
+                    )
+                )
+            structuredQuery.put("where", JSONObject().put("fieldFilter", fieldFilter))
+        }
+        return JSONObject().put("structuredQuery", structuredQuery).toString()
+    }
+
     // ---- Ağ Çağrıları ----
 
     suspend fun fetchUserProfile(
@@ -806,6 +858,77 @@ object FirestoreAuthRestHelper {
         } catch (e: Exception) {
             Log.w(TAG, "patchDocumentFields network error: ${e.message}")
             RestFetchResult.Error(0, e.message ?: "network_error")
+        }
+    }
+
+    suspend fun fetchSubcollectionFilteredByStringField(
+        context: Context,
+        pathSegments: List<String>,
+        fieldPath: String,
+        values: List<String>,
+        limit: Int = 100,
+        bearerToken: String? = null
+    ): RestFetchResult<List<JSONObject>> = withContext(Dispatchers.IO) {
+        val cleanValues = values.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(10)
+        if (pathSegments.isEmpty() || cleanValues.isEmpty()) {
+            return@withContext RestFetchResult.NotFound
+        }
+        if (FirestoreQuotaGuard.isForegroundCoolingDown()) {
+            return@withContext RestFetchResult.Error(429, "quota_cooldown")
+        }
+        val cfg = resolveConfig(context) ?: return@withContext RestFetchResult.Error(0, "config_missing")
+        val collectionId = pathSegments.last()
+        val parentSegments = pathSegments.dropLast(1)
+        val url = buildRunQueryUrl(cfg, parentSegments)
+        val payload = buildStringFieldFilterQueryPayload(
+            collectionId = collectionId,
+            fieldPath = fieldPath,
+            values = cleanValues,
+            limit = limit
+        )
+        try {
+            val (code, body) = executePostJson(url, payload, bearerToken)
+            if (code == 404) return@withContext RestFetchResult.NotFound
+            if (code !in 200..299) {
+                Log.w(TAG, "fetchSubcollectionFiltered(${pathSegments.joinToString("/")}) HTTP $code")
+                if (FirestoreQuotaGuard.isQuotaRestError(code, body)) {
+                    FirestoreQuotaGuard.recordQuotaExceeded(context, "REST-subcol-filter-$collectionId-$code")
+                }
+                return@withContext RestFetchResult.Error(code, body.take(180))
+            }
+            RestFetchResult.Found(parseRunQueryDocuments(body))
+        } catch (e: Exception) {
+            Log.w(TAG, "fetchSubcollectionFiltered network error: ${e.message}")
+            RestFetchResult.Error(0, e.message ?: "network_error")
+        }
+    }
+
+    suspend fun createDocumentIfAbsent(
+        context: Context,
+        collectionPathSegments: List<String>,
+        documentId: String,
+        fieldsJson: JSONObject,
+        bearerToken: String? = null
+    ): RestCreateResult = withContext(Dispatchers.IO) {
+        if (collectionPathSegments.isEmpty() || documentId.isBlank()) {
+            return@withContext RestCreateResult.Error(0, "invalid_path")
+        }
+        val cfg = resolveConfig(context) ?: return@withContext RestCreateResult.Error(0, "config_missing")
+        val url = buildCreateDocumentUrl(cfg, collectionPathSegments, documentId)
+        val payload = JSONObject().put("fields", fieldsJson).toString()
+        try {
+            val (code, body) = executePostJson(url, payload, bearerToken)
+            when {
+                code in 200..299 -> RestCreateResult.Created
+                code == 409 -> RestCreateResult.AlreadyExists
+                else -> {
+                    Log.w(TAG, "createDocumentIfAbsent(${collectionPathSegments.joinToString("/")}/$documentId) HTTP $code: ${body.take(180)}")
+                    RestCreateResult.Error(code, body.take(180))
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "createDocumentIfAbsent network error: ${e.message}")
+            RestCreateResult.Error(0, e.message ?: "network_error")
         }
     }
 

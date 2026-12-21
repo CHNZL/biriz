@@ -18,10 +18,12 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.Source
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -41,6 +43,17 @@ data class DailyQuizSubmitResult(
     val awardedStars: Int = 0,
     val bonusStars: Int = 0,
     val message: String = ""
+)
+
+sealed class CloudSubmissionCheckResult {
+    data class Found(val submission: DailyQuizSubmission) : CloudSubmissionCheckResult()
+    object NotFound : CloudSubmissionCheckResult()
+    data class OfflineOrError(val reason: String) : CloudSubmissionCheckResult()
+}
+
+data class DuplicateSubmissionConflictCheck(
+    val isDuplicate: Boolean,
+    val authoritativeSubmission: DailyQuizSubmission?
 )
 
 /**
@@ -65,6 +78,7 @@ object DailyQuizPersistenceHelper {
 
     private const val MIN_CLOUD_REFRESH_COOLDOWN_MS = 60_000L
     const val PARENT_SUBMISSIONS_TTL_MS = 5L * 60_000L
+    const val PARENT_DAILY_QUIZ_ENTRY_TTL_MS = 15_000L
     const val INCREMENTAL_WATERMARK_OVERLAP_MS = 5_000L
     private const val GRPC_FALLBACK_WAIT_MS = 30_000L
     private const val MISSING_MEDIA_CACHE_MS = 2 * 60_000L
@@ -669,10 +683,407 @@ object DailyQuizPersistenceHelper {
         }
     }
 
+    private fun upsertSubmissionLocalOnly(context: Context, classId: String, submission: DailyQuizSubmission) {
+        if (classId.isBlank()) return
+        val existing = loadSubmissions(context, classId)
+        val updated = listOf(submission) + existing.filterNot { it.id == submission.id }
+        saveSubmissionsLocalOnly(context, classId, updated)
+    }
+
+    fun resolveSubmissionConflict(
+        submissionId: String,
+        localSubmissions: List<DailyQuizSubmission>,
+        cloudExisting: DailyQuizSubmission?
+    ): DuplicateSubmissionConflictCheck {
+        if (cloudExisting != null) {
+            return DuplicateSubmissionConflictCheck(
+                isDuplicate = true,
+                authoritativeSubmission = cloudExisting
+            )
+        }
+        val localExisting = localSubmissions.firstOrNull { it.id == submissionId }
+        if (localExisting != null) {
+            return DuplicateSubmissionConflictCheck(
+                isDuplicate = true,
+                authoritativeSubmission = localExisting
+            )
+        }
+        return DuplicateSubmissionConflictCheck(
+            isDuplicate = false,
+            authoritativeSubmission = null
+        )
+    }
+
+    fun buildDuplicateSubmissionResult(existing: DailyQuizSubmission): DailyQuizSubmitResult {
+        val solverInfo = existing.submittedByParentName.trim()
+            .takeIf { it.isNotBlank() }
+            ?.let { " ($it hesabından)" }
+            .orEmpty()
+        val scoreInfo = if (existing.isLateSubmission) {
+            "${existing.correctCount} Doğru / ${existing.wrongCount} Yanlış (%${existing.accuracyPercent} • Telafi)"
+        } else {
+            "${existing.correctCount} Doğru / ${existing.wrongCount} Yanlış (%${existing.accuracyPercent} • +${existing.totalStarsEarned} ⭐)"
+        }
+        return DailyQuizSubmitResult(
+            success = true,
+            alreadySubmitted = true,
+            submission = existing,
+            awardedStars = existing.totalStarsEarned,
+            bonusStars = existing.bonusStarsEarned,
+            message = "Bu görev daha önce$solverInfo tamamlanmış. İlk çözüm sonucu ($scoreInfo) korunmaktadır."
+        )
+    }
+
     /**
-     * Öğrencinin tamamladığı Günün Soruları yanıtlarını kaydeder ve her sorunun kendi
-     * kategorisine (+ tam puan bonusu varsa bonus kategorisine) yıldızları anında işler.
-     * Belirleyici kimlik ("${quiz.id}_${student.id}") sayesinde mükerrer yıldız kazanımı önlenir.
+     * Başka bir veli/cihaz aynı öğrenci için bu görevi daha önce tamamlamış mı diye
+     * yalnızca TEK BELGELİK (`daily_quiz_submissions/{quizId}_{studentId}`) sunucu kontrolü yapar.
+     * Bulunursa yerel önbelleği günceller ve yarım kalan taslağı temizler.
+     */
+    suspend fun checkSubmissionExistsOnCloud(
+        context: Context,
+        classId: String,
+        quizId: String,
+        studentId: String
+    ): CloudSubmissionCheckResult = withContext(Dispatchers.IO) {
+        if (classId.isBlank() || quizId.isBlank() || studentId.isBlank()) {
+            return@withContext CloudSubmissionCheckResult.NotFound
+        }
+        val appCtx = context.applicationContext ?: context
+        val submissionId = "${quizId}_${studentId}"
+        val localExisting = loadSubmissions(appCtx, classId).firstOrNull { it.id == submissionId }
+        if (localExisting != null) {
+            clearQuizDraft(appCtx, classId, quizId, studentId)
+            return@withContext CloudSubmissionCheckResult.Found(localExisting)
+        }
+        if (classId == "default") {
+            return@withContext CloudSubmissionCheckResult.NotFound
+        }
+        if (FirestoreQuotaGuard.isForegroundCoolingDown()) {
+            return@withContext CloudSubmissionCheckResult.OfflineOrError(FirestoreQuotaGuard.QUOTA_USER_MESSAGE)
+        }
+
+        // 1) Doğrudan Firestore SDK Source.SERVER (tek belge)
+        var sdkNetworkError: String? = null
+        try {
+            val db = getFirestore(appCtx)
+            if (db != null) {
+                val snap = withTimeoutOrNull(4500L) {
+                    db.collection("classrooms").document(classId)
+                        .collection(COLL_SUBMISSIONS).document(submissionId)
+                        .get(Source.SERVER)
+                        .await()
+                }
+                if (snap != null) {
+                    if (snap.exists()) {
+                        val parsed = parseSubmissionDocument(snap, classId)
+                        if (parsed != null) {
+                            upsertSubmissionLocalOnly(appCtx, classId, parsed)
+                            clearQuizDraft(appCtx, classId, quizId, studentId)
+                            return@withContext CloudSubmissionCheckResult.Found(parsed)
+                        }
+                    } else {
+                        return@withContext CloudSubmissionCheckResult.NotFound
+                    }
+                } else {
+                    sdkNetworkError = "timeout"
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "DailyQuiz.checkSubmissionSDK")
+                return@withContext CloudSubmissionCheckResult.OfflineOrError(FirestoreQuotaGuard.QUOTA_USER_MESSAGE)
+            }
+            sdkNetworkError = e.message ?: "sdk_error"
+            Log.w(TAG, "Tekil çözüm kontrolü SDK hatası ($submissionId): $sdkNetworkError")
+        }
+
+        // 2) Hızlı HTTPS REST v1 yedek kontrolü
+        return@withContext when (
+            val restRes = FirestoreAuthRestHelper.fetchDocumentRawJson(
+                context = appCtx,
+                pathSegments = listOf("classrooms", classId, COLL_SUBMISSIONS, submissionId),
+                bearerToken = getQuickBearerToken()
+            )
+        ) {
+            is FirestoreAuthRestHelper.RestFetchResult.Found -> {
+                val parsed = parseSubmissionRestDocument(restRes.data, classId)
+                if (parsed != null) {
+                    upsertSubmissionLocalOnly(appCtx, classId, parsed)
+                    clearQuizDraft(appCtx, classId, quizId, studentId)
+                    CloudSubmissionCheckResult.Found(parsed)
+                } else {
+                    CloudSubmissionCheckResult.NotFound
+                }
+            }
+            is FirestoreAuthRestHelper.RestFetchResult.NotFound -> CloudSubmissionCheckResult.NotFound
+            is FirestoreAuthRestHelper.RestFetchResult.Error -> {
+                if (FirestoreQuotaGuard.isQuotaRestError(restRes.httpCode, restRes.detail)) {
+                    FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "DailyQuiz.checkSubmissionREST")
+                }
+                CloudSubmissionCheckResult.OfflineOrError(
+                    restRes.detail.ifBlank { sdkNetworkError ?: "HTTP ${restRes.httpCode}" }
+                )
+            }
+        }
+    }
+
+    private sealed class CreateSubmissionCloudResult {
+        object Created : CreateSubmissionCloudResult()
+        data class AlreadyExists(val existing: DailyQuizSubmission?) : CreateSubmissionCloudResult()
+        data class OfflineOrError(val reason: String) : CreateSubmissionCloudResult()
+    }
+
+    private fun buildSubmissionFirestoreMap(classId: String, submission: DailyQuizSubmission): HashMap<String, Any?> {
+        val answersJsonStr = serializeAnswers(submission.answers).toString()
+        return hashMapOf(
+            "id" to submission.id,
+            "quizId" to submission.quizId,
+            "classId" to classId,
+            "publishDateKey" to submission.publishDateKey,
+            "studentId" to submission.studentId,
+            "studentName" to submission.studentName,
+            "studentNumber" to submission.studentNumber,
+            "submittedByParentEmail" to submission.submittedByParentEmail,
+            "submittedByParentName" to submission.submittedByParentName,
+            "correctCount" to submission.correctCount,
+            "wrongCount" to submission.wrongCount,
+            "totalQuestions" to submission.totalQuestions,
+            "questionStarsEarned" to submission.questionStarsEarned,
+            "bonusStarsEarned" to submission.bonusStarsEarned,
+            "totalStarsEarned" to submission.totalStarsEarned,
+            "isLateSubmission" to submission.isLateSubmission,
+            "completedAt" to submission.completedAt,
+            "answersJson" to answersJsonStr
+        )
+    }
+
+    private fun buildSubmissionRestFields(classId: String, submission: DailyQuizSubmission): JSONObject {
+        val answersJsonStr = serializeAnswers(submission.answers).toString()
+        return JSONObject()
+            .put("id", FirestoreAuthRestHelper.restStringValue(submission.id))
+            .put("quizId", FirestoreAuthRestHelper.restStringValue(submission.quizId))
+            .put("classId", FirestoreAuthRestHelper.restStringValue(classId))
+            .put("publishDateKey", FirestoreAuthRestHelper.restStringValue(submission.publishDateKey))
+            .put("studentId", FirestoreAuthRestHelper.restStringValue(submission.studentId))
+            .put("studentName", FirestoreAuthRestHelper.restStringValue(submission.studentName))
+            .put("studentNumber", FirestoreAuthRestHelper.restStringValue(submission.studentNumber))
+            .put("submittedByParentEmail", FirestoreAuthRestHelper.restStringValue(submission.submittedByParentEmail))
+            .put("submittedByParentName", FirestoreAuthRestHelper.restStringValue(submission.submittedByParentName))
+            .put("correctCount", FirestoreAuthRestHelper.restIntValue(submission.correctCount.toLong()))
+            .put("wrongCount", FirestoreAuthRestHelper.restIntValue(submission.wrongCount.toLong()))
+            .put("totalQuestions", FirestoreAuthRestHelper.restIntValue(submission.totalQuestions.toLong()))
+            .put("questionStarsEarned", FirestoreAuthRestHelper.restIntValue(submission.questionStarsEarned.toLong()))
+            .put("bonusStarsEarned", FirestoreAuthRestHelper.restIntValue(submission.bonusStarsEarned.toLong()))
+            .put("totalStarsEarned", FirestoreAuthRestHelper.restIntValue(submission.totalStarsEarned.toLong()))
+            .put("isLateSubmission", FirestoreAuthRestHelper.restBoolValue(submission.isLateSubmission))
+            .put("completedAt", FirestoreAuthRestHelper.restIntValue(submission.completedAt))
+            .put("answersJson", FirestoreAuthRestHelper.restStringValue(answersJsonStr))
+    }
+
+    /**
+     * Velinin yeni quiz çözümünü YALNIZCA sunucuda henüz yoksa atomik olarak oluşturur;
+     * başka bir cihaz/veli daha önce oluşturmuşsa kesinlikle üzerine yazmaz ve mevcut kaydı döndürür.
+     */
+    private suspend fun createSubmissionInFirestoreIfAbsent(
+        context: Context,
+        classId: String,
+        submission: DailyQuizSubmission
+    ): CreateSubmissionCloudResult = withContext(Dispatchers.IO) {
+        if (classId.isBlank() || classId == "default") {
+            return@withContext CreateSubmissionCloudResult.Created
+        }
+        val appCtx = context.applicationContext ?: context
+        if (FirestoreQuotaGuard.isForegroundCoolingDown()) {
+            return@withContext CreateSubmissionCloudResult.OfflineOrError(FirestoreQuotaGuard.QUOTA_USER_MESSAGE)
+        }
+
+        // 1) Firestore Transaction: Sadece belge yoksa oluştur, varsa mevcut belgeyi döndür
+        var sdkError: String? = null
+        try {
+            val db = getFirestore(appCtx)
+            if (db != null) {
+                val docRef = db.collection("classrooms").document(classId)
+                    .collection(COLL_SUBMISSIONS).document(submission.id)
+                val data = buildSubmissionFirestoreMap(classId, submission)
+                val existingFromTx = withTimeoutOrNull(5500L) {
+                    db.runTransaction { tx ->
+                        val snap = tx.get(docRef)
+                        if (snap.exists()) {
+                            parseSubmissionDocument(snap, classId) to true
+                        } else {
+                            tx.set(docRef, data)
+                            null to false
+                        }
+                    }.await()
+                }
+                if (existingFromTx != null) {
+                    if (existingFromTx.second) {
+                        return@withContext CreateSubmissionCloudResult.AlreadyExists(existingFromTx.first)
+                    }
+                    return@withContext CreateSubmissionCloudResult.Created
+                }
+                sdkError = "timeout"
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "DailyQuiz.createSubmissionTx")
+                return@withContext CreateSubmissionCloudResult.OfflineOrError(FirestoreQuotaGuard.QUOTA_USER_MESSAGE)
+            }
+            val code = (e as? FirebaseFirestoreException)?.code
+            if (code == FirebaseFirestoreException.Code.ALREADY_EXISTS || code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                val check = checkSubmissionExistsOnCloud(appCtx, classId, submission.quizId, submission.studentId)
+                if (check is CloudSubmissionCheckResult.Found) {
+                    return@withContext CreateSubmissionCloudResult.AlreadyExists(check.submission)
+                }
+            }
+            sdkError = e.message ?: "tx_error"
+            Log.w(TAG, "Quiz çözümü transaction hatası (${submission.id}): $sdkError")
+        }
+
+        // 2) REST v1 Create-Only (POST ?documentId=... -> belge varsa HTTP 409 döner, asla üzerine yazmaz)
+        val fields = buildSubmissionRestFields(classId, submission)
+        return@withContext when (
+            val restCreate = FirestoreAuthRestHelper.createDocumentIfAbsent(
+                context = appCtx,
+                collectionPathSegments = listOf("classrooms", classId, COLL_SUBMISSIONS),
+                documentId = submission.id,
+                fieldsJson = fields,
+                bearerToken = getQuickBearerToken()
+            )
+        ) {
+            is FirestoreAuthRestHelper.RestCreateResult.Created -> CreateSubmissionCloudResult.Created
+            is FirestoreAuthRestHelper.RestCreateResult.AlreadyExists -> {
+                val fetched = when (
+                    val check = checkSubmissionExistsOnCloud(appCtx, classId, submission.quizId, submission.studentId)
+                ) {
+                    is CloudSubmissionCheckResult.Found -> check.submission
+                    else -> null
+                }
+                CreateSubmissionCloudResult.AlreadyExists(fetched)
+            }
+            is FirestoreAuthRestHelper.RestCreateResult.Error -> {
+                if (restCreate.httpCode == 403) {
+                    val check = checkSubmissionExistsOnCloud(appCtx, classId, submission.quizId, submission.studentId)
+                    if (check is CloudSubmissionCheckResult.Found) {
+                        return@withContext CreateSubmissionCloudResult.AlreadyExists(check.submission)
+                    }
+                }
+                if (FirestoreQuotaGuard.isQuotaRestError(restCreate.httpCode, restCreate.detail)) {
+                    FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "DailyQuiz.createSubmissionREST")
+                }
+                CreateSubmissionCloudResult.OfflineOrError(
+                    restCreate.detail.ifBlank { sdkError ?: "HTTP ${restCreate.httpCode}" }
+                )
+            }
+        }
+    }
+
+    /**
+     * Öğrencinin tamamladığı Günün Soruları yanıtlarını bulut kontrolüyle atomik olarak kaydeder.
+     * Başka bir cihaz/veli bu öğrenci için aynı görevi daha önce tamamlamışsa kesinlikle üzerine yazmaz,
+     * tekrar yıldız eklemez ve ilk çözüme ait sonucu döndürür.
+     */
+    suspend fun submitStudentQuizCheckingCloud(
+        context: Context,
+        quiz: DailyQuiz,
+        student: Student,
+        answers: List<DailyQuestionAnswerRecord>,
+        parentEmail: String,
+        parentName: String
+    ): DailyQuizSubmitResult {
+        val appCtx = context.applicationContext ?: context
+        val classId = quiz.classId
+        val submissionId = "${quiz.id}_${student.id}"
+
+        // 1) Yerel + tek belgelik sunucu kontrolü
+        val localList = loadSubmissions(appCtx, classId)
+        val cloudCheck = checkSubmissionExistsOnCloud(appCtx, classId, quiz.id, student.id)
+        val cloudExisting = (cloudCheck as? CloudSubmissionCheckResult.Found)?.submission
+        val preConflict = resolveSubmissionConflict(
+            submissionId = submissionId,
+            localSubmissions = localList,
+            cloudExisting = cloudExisting
+        )
+        if (preConflict.isDuplicate && preConflict.authoritativeSubmission != null) {
+            upsertSubmissionLocalOnly(appCtx, classId, preConflict.authoritativeSubmission)
+            clearQuizDraft(appCtx, classId, quiz.id, student.id)
+            return buildDuplicateSubmissionResult(preConflict.authoritativeSubmission)
+        }
+
+        // 2) Çözüm ve yıldız planını hazırla
+        val plan = DailyQuizAnalyticsHelper.buildSubmissionAndStarPlan(
+            quiz = quiz,
+            student = student,
+            answers = answers,
+            parentEmail = parentEmail,
+            parentName = parentName
+        )
+
+        // 3) Bulutta create-only atomik yazım (yarış durumunda bile ikinci cihaz üzerine yazamaz)
+        when (val createRes = createSubmissionInFirestoreIfAbsent(appCtx, classId, plan.submission)) {
+            is CreateSubmissionCloudResult.AlreadyExists -> {
+                clearQuizDraft(appCtx, classId, quiz.id, student.id)
+                val authSub = createRes.existing
+                if (authSub != null) {
+                    upsertSubmissionLocalOnly(appCtx, classId, authSub)
+                    return buildDuplicateSubmissionResult(authSub)
+                }
+                return DailyQuizSubmitResult(
+                    success = true,
+                    alreadySubmitted = true,
+                    submission = loadSubmissions(appCtx, classId).firstOrNull { it.id == submissionId },
+                    message = "Bu görev başka bir cihazdan daha önce tamamlanmış."
+                )
+            }
+            is CreateSubmissionCloudResult.OfflineOrError -> {
+                // Çevrimdışıysa yerel kaydet; arka planda da yalnızca yoksa oluşturmayı dene (asla overwrite etme)
+                upsertSubmissionLocalOnly(appCtx, classId, plan.submission)
+                clearQuizDraft(appCtx, classId, quiz.id, student.id)
+                syncScope.launch {
+                    val retryRes = createSubmissionInFirestoreIfAbsent(appCtx, classId, plan.submission)
+                    if (retryRes is CreateSubmissionCloudResult.AlreadyExists && retryRes.existing != null) {
+                        upsertSubmissionLocalOnly(appCtx, classId, retryRes.existing)
+                    }
+                }
+            }
+            is CreateSubmissionCloudResult.Created -> {
+                upsertSubmissionLocalOnly(appCtx, classId, plan.submission)
+                clearQuizDraft(appCtx, classId, quiz.id, student.id)
+            }
+        }
+
+        // 4) Kazanılan yıldızları ilgili ders/değer kategorilerine + varsa bonus kategorisine işle
+        if (plan.starRecords.isNotEmpty()) {
+            StarRewardPersistenceHelper.addStarRecords(appCtx, classId, plan.starRecords)
+        }
+
+        val msg = when {
+            plan.submission.isLateSubmission ->
+                "Telafi çözümü tamamlandı! Cevapların başarı istatistiklerine işlendi (süresi geçtiği için yıldız eklenmedi)."
+            plan.submission.bonusStarsEarned > 0 ->
+                "Tebrikler! Tüm soruları doğru bildin ve bonusla birlikte +${plan.submission.totalStarsEarned} ⭐ kazandın!"
+            plan.submission.totalStarsEarned > 0 ->
+                "Harika! +${plan.submission.totalStarsEarned} ⭐ hesabına eklendi."
+            else ->
+                "Cevapların kaydedildi. Bir sonraki sorularda başarılar!"
+        }
+
+        return DailyQuizSubmitResult(
+            success = true,
+            alreadySubmitted = false,
+            submission = plan.submission,
+            awardedStars = plan.submission.totalStarsEarned,
+            bonusStars = plan.submission.bonusStarsEarned,
+            message = msg
+        )
+    }
+
+    /**
+     * Senkron yerel kaydetme yedeği (yalnızca tek cihaz / test uyumluluğu için).
      */
     fun submitStudentQuiz(
         context: Context,
@@ -687,14 +1098,7 @@ object DailyQuizPersistenceHelper {
         val existing = loadSubmissions(context, classId).firstOrNull { it.id == submissionId }
         if (existing != null) {
             clearQuizDraft(context, classId, quiz.id, student.id)
-            return DailyQuizSubmitResult(
-                success = true,
-                alreadySubmitted = true,
-                submission = existing,
-                awardedStars = existing.totalStarsEarned,
-                bonusStars = existing.bonusStarsEarned,
-                message = "Bu günün soruları daha önce tamamlanmış."
-            )
+            return buildDuplicateSubmissionResult(existing)
         }
 
         val plan = DailyQuizAnalyticsHelper.buildSubmissionAndStarPlan(
@@ -705,10 +1109,14 @@ object DailyQuizPersistenceHelper {
             parentName = parentName
         )
 
-        val updatedList = listOf(plan.submission) + loadSubmissions(context, classId).filterNot { it.id == submissionId }
-        saveSubmissionsLocalOnly(context, classId, updatedList)
+        upsertSubmissionLocalOnly(context, classId, plan.submission)
         clearQuizDraft(context, classId, quiz.id, student.id)
-        uploadSubmissionToFirestore(context, classId, plan.submission)
+        syncScope.launch {
+            val res = createSubmissionInFirestoreIfAbsent(context.applicationContext ?: context, classId, plan.submission)
+            if (res is CreateSubmissionCloudResult.AlreadyExists && res.existing != null) {
+                upsertSubmissionLocalOnly(context.applicationContext ?: context, classId, res.existing)
+            }
+        }
 
         // Kazanılan yıldızları ilgili ders/değer kategorilerine + varsa bonus kategorisine işle
         if (plan.starRecords.isNotEmpty()) {
@@ -827,27 +1235,7 @@ object DailyQuizPersistenceHelper {
         if (classId.isBlank() || classId == "default") return
         val appCtx = context.applicationContext ?: context
         syncScope.launch {
-            val answersJsonStr = serializeAnswers(submission.answers).toString()
-            val data = hashMapOf<String, Any?>(
-                "id" to submission.id,
-                "quizId" to submission.quizId,
-                "classId" to classId,
-                "publishDateKey" to submission.publishDateKey,
-                "studentId" to submission.studentId,
-                "studentName" to submission.studentName,
-                "studentNumber" to submission.studentNumber,
-                "submittedByParentEmail" to submission.submittedByParentEmail,
-                "submittedByParentName" to submission.submittedByParentName,
-                "correctCount" to submission.correctCount,
-                "wrongCount" to submission.wrongCount,
-                "totalQuestions" to submission.totalQuestions,
-                "questionStarsEarned" to submission.questionStarsEarned,
-                "bonusStarsEarned" to submission.bonusStarsEarned,
-                "totalStarsEarned" to submission.totalStarsEarned,
-                "isLateSubmission" to submission.isLateSubmission,
-                "completedAt" to submission.completedAt,
-                "answersJson" to answersJsonStr
-            )
+            val data = buildSubmissionFirestoreMap(classId, submission)
             val sdkOk = try {
                 val db = getFirestore(appCtx)
                 if (db != null) {
@@ -865,25 +1253,7 @@ object DailyQuizPersistenceHelper {
             }
 
             if (!sdkOk) {
-                val fields = JSONObject()
-                    .put("id", FirestoreAuthRestHelper.restStringValue(submission.id))
-                    .put("quizId", FirestoreAuthRestHelper.restStringValue(submission.quizId))
-                    .put("classId", FirestoreAuthRestHelper.restStringValue(classId))
-                    .put("publishDateKey", FirestoreAuthRestHelper.restStringValue(submission.publishDateKey))
-                    .put("studentId", FirestoreAuthRestHelper.restStringValue(submission.studentId))
-                    .put("studentName", FirestoreAuthRestHelper.restStringValue(submission.studentName))
-                    .put("studentNumber", FirestoreAuthRestHelper.restStringValue(submission.studentNumber))
-                    .put("submittedByParentEmail", FirestoreAuthRestHelper.restStringValue(submission.submittedByParentEmail))
-                    .put("submittedByParentName", FirestoreAuthRestHelper.restStringValue(submission.submittedByParentName))
-                    .put("correctCount", FirestoreAuthRestHelper.restIntValue(submission.correctCount.toLong()))
-                    .put("wrongCount", FirestoreAuthRestHelper.restIntValue(submission.wrongCount.toLong()))
-                    .put("totalQuestions", FirestoreAuthRestHelper.restIntValue(submission.totalQuestions.toLong()))
-                    .put("questionStarsEarned", FirestoreAuthRestHelper.restIntValue(submission.questionStarsEarned.toLong()))
-                    .put("bonusStarsEarned", FirestoreAuthRestHelper.restIntValue(submission.bonusStarsEarned.toLong()))
-                    .put("totalStarsEarned", FirestoreAuthRestHelper.restIntValue(submission.totalStarsEarned.toLong()))
-                    .put("isLateSubmission", FirestoreAuthRestHelper.restBoolValue(submission.isLateSubmission))
-                    .put("completedAt", FirestoreAuthRestHelper.restIntValue(submission.completedAt))
-                    .put("answersJson", FirestoreAuthRestHelper.restStringValue(answersJsonStr))
+                val fields = buildSubmissionRestFields(classId, submission)
                 FirestoreAuthRestHelper.patchDocumentFields(
                     context = appCtx,
                     pathSegments = listOf("classrooms", classId, COLL_SUBMISSIONS, submission.id),
@@ -1393,16 +1763,51 @@ object DailyQuizPersistenceHelper {
         }
 
         try {
-            val db = getFirestore(appCtx) ?: return@withContext Result.failure(IllegalStateException("Firestore hazır değil"))
-            val snap = withTimeoutOrNull(6000L) {
-                db.collection("classrooms").document(classId)
-                    .collection(COLL_SUBMISSIONS)
-                    .whereIn("studentId", cleanIds)
-                    .get(Source.SERVER)
-                    .await()
+            val db = getFirestore(appCtx)
+            if (db != null) {
+                val snap = withTimeoutOrNull(6000L) {
+                    db.collection("classrooms").document(classId)
+                        .collection(COLL_SUBMISSIONS)
+                        .whereIn("studentId", cleanIds)
+                        .get(Source.SERVER)
+                        .await()
+                }
+                if (snap != null) {
+                    val list = snap.documents.mapNotNull { parseSubmissionDocument(it, classId) }
+                        .distinctBy { it.id }
+                        .sortedByDescending { it.completedAt }
+                    val scopedSet = cleanIds.toSet()
+                    val mergedLocal = (
+                        loadSubmissions(appCtx, classId).filterNot { it.studentId in scopedSet } + list
+                        ).distinctBy { it.id }.sortedByDescending { it.completedAt }
+                    saveSubmissionsLocalOnly(appCtx, classId, mergedLocal)
+                    lastSubCloudRefreshAtMs[cacheKey] = System.currentTimeMillis()
+                    return@withContext Result.success(list)
+                }
             }
-            if (snap != null) {
-                val list = snap.documents.mapNotNull { parseSubmissionDocument(it, classId) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "DailyQuiz.refreshScopedSubmissionsSDK")
+                return@withContext Result.failure(IllegalStateException(FirestoreQuotaGuard.QUOTA_USER_MESSAGE))
+            }
+            Log.w(TAG, "SDK scoped submissions fetch error: ${e.message}")
+        }
+
+        // gRPC SDK zaman aşımına uğrarsa HTTPS REST v1 ile öğrencinin çözümlerini çek
+        when (
+            val restRes = FirestoreAuthRestHelper.fetchSubcollectionFilteredByStringField(
+                context = appCtx,
+                pathSegments = listOf("classrooms", classId, COLL_SUBMISSIONS),
+                fieldPath = "studentId",
+                values = cleanIds,
+                limit = 200,
+                bearerToken = getQuickBearerToken()
+            )
+        ) {
+            is FirestoreAuthRestHelper.RestFetchResult.Found -> {
+                val list = restRes.data.mapNotNull { parseSubmissionRestDocument(it, classId) }
                     .distinctBy { it.id }
                     .sortedByDescending { it.completedAt }
                 val scopedSet = cleanIds.toSet()
@@ -1413,12 +1818,17 @@ object DailyQuizPersistenceHelper {
                 lastSubCloudRefreshAtMs[cacheKey] = System.currentTimeMillis()
                 return@withContext Result.success(list)
             }
-        } catch (e: Exception) {
-            if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
-                FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "DailyQuiz.refreshScopedSubmissionsSDK")
-                return@withContext Result.failure(IllegalStateException(FirestoreQuotaGuard.QUOTA_USER_MESSAGE))
+            is FirestoreAuthRestHelper.RestFetchResult.NotFound -> {
+                lastSubCloudRefreshAtMs[cacheKey] = System.currentTimeMillis()
+                return@withContext Result.success(emptyList())
             }
-            Log.w(TAG, "SDK scoped submissions fetch error: ${e.message}")
+            is FirestoreAuthRestHelper.RestFetchResult.Error -> {
+                if (FirestoreQuotaGuard.isQuotaRestError(restRes.httpCode, restRes.detail)) {
+                    FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "DailyQuiz.refreshScopedSubmissionsREST")
+                    return@withContext Result.failure(IllegalStateException(FirestoreQuotaGuard.QUOTA_USER_MESSAGE))
+                }
+                Log.w(TAG, "REST scoped submissions fetch error (${restRes.httpCode}): ${restRes.detail}")
+            }
         }
         Result.failure(IllegalStateException("Çözümler sunucudan alınamadı"))
     }

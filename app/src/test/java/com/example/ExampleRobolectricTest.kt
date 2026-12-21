@@ -886,6 +886,123 @@ class ExampleRobolectricTest {
         assertFalse(afterClear.containsKey("ann_1"))
         assertEquals(mapOf("Mehmet Veli" to 3_000L), afterClear["ann_2"])
     }
+
+    @Test
+    fun `test daily quiz scoped student rest query payload and duplicate submission guard`() {
+        val singlePayload = com.example.util.FirestoreAuthRestHelper.buildStringFieldFilterQueryPayload(
+            collectionId = "daily_quiz_submissions",
+            fieldPath = "studentId",
+            values = listOf("omer1"),
+            limit = 200
+        )
+        val singleJson = org.json.JSONObject(singlePayload).getJSONObject("structuredQuery")
+        assertEquals(
+            "daily_quiz_submissions",
+            singleJson.getJSONArray("from").getJSONObject(0).getString("collectionId")
+        )
+        val singleFilter = singleJson.getJSONObject("where").getJSONObject("fieldFilter")
+        assertEquals("studentId", singleFilter.getJSONObject("field").getString("fieldPath"))
+        assertEquals("EQUAL", singleFilter.getString("op"))
+        assertEquals("omer1", singleFilter.getJSONObject("value").getString("stringValue"))
+
+        val multiPayload = com.example.util.FirestoreAuthRestHelper.buildStringFieldFilterQueryPayload(
+            collectionId = "daily_quiz_submissions",
+            fieldPath = "studentId",
+            values = listOf("omer1", "elif2", "omer1"),
+            limit = 200
+        )
+        val multiFilter = org.json.JSONObject(multiPayload)
+            .getJSONObject("structuredQuery")
+            .getJSONObject("where")
+            .getJSONObject("fieldFilter")
+        assertEquals("IN", multiFilter.getString("op"))
+        val multiValues = multiFilter.getJSONObject("value").getJSONObject("arrayValue").getJSONArray("values")
+        assertEquals(2, multiValues.length())
+        assertEquals("omer1", multiValues.getJSONObject(0).getString("stringValue"))
+        assertEquals("elif2", multiValues.getJSONObject(1).getString("stringValue"))
+
+        // Duplicate submission guard with real Robolectric Context & StarRewardPersistenceHelper
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val classId = "default" // skips cloud network call in unit test while exercising local + star ledger
+        val student = com.example.data.model.Student(
+            id = "omer1",
+            studentNumber = "12",
+            fullName = "Ömer Yılmaz",
+            gender = "Erkek"
+        )
+        val q1 = com.example.data.model.DailyQuizQuestion(
+            id = "q1",
+            type = com.example.data.model.DailyQuestionType.MULTIPLE_CHOICE,
+            prompt = "3 + 5 kaç eder?",
+            options = listOf(
+                com.example.data.model.DailyQuizOption("o1", "7"),
+                com.example.data.model.DailyQuizOption("o2", "8")
+            ),
+            correctOptionId = "o2",
+            categoryId = "matematik",
+            starReward = 2
+        )
+        val quiz = com.example.data.model.DailyQuiz(
+            id = "quiz_2025_12_18",
+            classId = classId,
+            title = "18 Aralık Cuma",
+            publishDateKey = com.example.util.DailyQuizAnalyticsHelper.todayDateKey(),
+            questions = listOf(q1),
+            bonusEnabled = true,
+            bonusStars = 2,
+            bonusCategoryId = "ogretmen_ozel"
+        )
+
+        val firstResult = com.example.util.DailyQuizPersistenceHelper.submitStudentQuiz(
+            context = context,
+            quiz = quiz,
+            student = student,
+            answers = listOf(
+                com.example.data.model.DailyQuestionAnswerRecord(
+                    questionId = "q1",
+                    categoryId = "matematik",
+                    selectedOptionId = "o2",
+                    isCorrect = true,
+                    earnedStars = 2
+                )
+            ),
+            parentEmail = "anne@example.com",
+            parentName = "Ayşe Yılmaz"
+        )
+        assertTrue(firstResult.success)
+        assertFalse(firstResult.alreadySubmitted)
+        assertEquals(4, firstResult.awardedStars)
+
+        // Second attempt with wrong answer must be blocked and first submission + stars preserved
+        val secondResult = com.example.util.DailyQuizPersistenceHelper.submitStudentQuiz(
+            context = context,
+            quiz = quiz,
+            student = student,
+            answers = listOf(
+                com.example.data.model.DailyQuestionAnswerRecord(
+                    questionId = "q1",
+                    categoryId = "matematik",
+                    selectedOptionId = "o1",
+                    isCorrect = false,
+                    earnedStars = 0
+                )
+            ),
+            parentEmail = "baba@example.com",
+            parentName = "Mehmet Yılmaz"
+        )
+        assertTrue(secondResult.success)
+        assertTrue(secondResult.alreadySubmitted)
+        assertEquals(1, secondResult.submission?.correctCount)
+        assertEquals(0, secondResult.submission?.wrongCount)
+        assertEquals("anne@example.com", secondResult.submission?.submittedByParentEmail)
+
+        val stored = com.example.util.DailyQuizPersistenceHelper.loadSubmissions(context, classId)
+            .filter { it.quizId == quiz.id && it.studentId == student.id }
+        assertEquals(1, stored.size)
+        assertEquals(1, stored.first().correctCount)
+
+        val starRecords = com.example.data.repository.StarRewardPersistenceHelper.loadStarRecords(context, classId)
+            .filter { it.studentId == student.id }
+        assertEquals(4, starRecords.sumOf { it.starCount })
+    }
 }
-
-
