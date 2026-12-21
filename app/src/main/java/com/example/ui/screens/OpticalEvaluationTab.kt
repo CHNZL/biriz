@@ -95,7 +95,7 @@ fun OpticalEvaluationTab(
     var selectedSection by remember(exam.id) { mutableStateOf("TÜMÜ") }
     var viewMode by remember { mutableIntStateOf(0) } // 0=Sıralama, 1=Dersler, 2=Sorular, 3=Şubeler
     var selectedItemSubjectId by remember(exam.id) { mutableStateOf(exam.subjects.firstOrNull()?.id.orEmpty()) }
-    var detailEvaluation by remember { mutableStateOf<OpticalStudentEvaluation?>(null) }
+    var detailResultId by remember { mutableStateOf<String?>(null) }
     var isExportingPdf by remember { mutableStateOf(false) }
 
     val availableSections = remember(results) {
@@ -347,7 +347,7 @@ fun OpticalEvaluationTab(
                         else -> crimson
                     }
                     Surface(
-                        onClick = { detailEvaluation = ev },
+                        onClick = { detailResultId = ev.result.id },
                         color = surfaceColor,
                         shape = RoundedCornerShape(14.dp),
                         border = BorderStroke(1.dp, borderColor),
@@ -617,19 +617,20 @@ fun OpticalEvaluationTab(
         }
     }
 
-    // Bireysel Öğrenci Sınav Sonuç Karnesi Modalı
-    detailEvaluation?.let { eval ->
+    // Bireysel Öğrenci Sınav Sonuç Karnesi Modalı (her zaman en güncel değerlendirmeyi okur)
+    val activeDetailEval = detailResultId?.let { id -> report.evaluations.firstOrNull { it.result.id == id } }
+    activeDetailEval?.let { eval ->
         StudentOpticalReportCardDialog(
             report = report,
             eval = eval,
-            onDismiss = { detailEvaluation = null },
+            onDismiss = { detailResultId = null },
             onExportPdf = { shareOnly -> exportIndividualPdf(listOf(eval), shareOnly) },
             onEdit = {
-                detailEvaluation = null
+                detailResultId = null
                 onEditResult(eval.result)
             },
             onDelete = {
-                detailEvaluation = null
+                detailResultId = null
                 onDeleteResult(eval.result)
             }
         )

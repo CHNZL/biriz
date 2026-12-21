@@ -216,6 +216,8 @@ fun OpticalCameraScannerDialog(
     var sectionInput by remember { mutableStateOf(defaultGradeSection) }
     var selectedBooklet by remember { mutableStateOf(if (isAnswerKeyMode) targetAnswerKeyBooklet else "A") }
     var editableAnswers by remember { mutableStateOf<Map<String, List<String>>>(emptyMap()) }
+    var editableFlagged by remember { mutableStateOf<Map<String, Set<Int>>>(emptyMap()) }
+    var editingAlreadySavedBanner by remember { mutableStateOf(false) }
     var showStudentDropdown by remember { mutableStateOf(false) }
 
     val autoCaptureBusy = remember { AtomicBoolean(false) }
@@ -272,9 +274,12 @@ fun OpticalCameraScannerDialog(
 
     fun populateReviewFieldsFromAnalysis(
         res: OpticalOmrScannerEngine.ScanAnalysisResult,
-        identity: OpticalOmrScannerEngine.ResolvedStudentIdentity
+        identity: OpticalOmrScannerEngine.ResolvedStudentIdentity,
+        fromSavedBanner: Boolean = false
     ) {
-        editableAnswers = res.answersBySubject
+        editableAnswers = res.answersBySubject.mapValues { it.value.toList() }
+        editableFlagged = res.flaggedQuestions.mapValues { it.value.toSet() }
+        editingAlreadySavedBanner = fromSavedBanner
         selectedBooklet = if (isAnswerKeyMode) {
             targetAnswerKeyBooklet
         } else if (res.decodedBooklet in exam.bookletLetters) {
@@ -307,7 +312,7 @@ fun OpticalCameraScannerDialog(
             val normNo = OpticalOmrScannerEngine.normalizeSchoolNumber(cleanNo)
             if (normNo.isNotBlank()) "ext_$normNo" else "ext_${System.currentTimeMillis()}"
         }
-        return OpticalStudentScanResult(
+        val rawRecord = OpticalStudentScanResult(
             id = "${exam.id}_$idKey",
             examId = exam.id,
             classId = classRoom.id,
@@ -316,10 +321,15 @@ fun OpticalCameraScannerDialog(
             studentNumber = cleanNo,
             gradeSectionLabel = resolvedSection.trim().ifBlank { defaultGradeSection },
             booklet = resolvedBooklet,
-            answersBySubject = resolvedAnswers,
-            flaggedQuestions = resolvedFlagged,
+            answersBySubject = resolvedAnswers.mapValues { it.value.toList() },
+            flaggedQuestions = resolvedFlagged.filterValues { it.isNotEmpty() }.mapValues { it.value.toSet() },
             scannedAt = System.currentTimeMillis(),
             scanSource = source
+        )
+        return OpticalOmrScannerEngine.enrichResultWithRoster(
+            result = rawRecord,
+            students = students,
+            defaultGradeSection = defaultGradeSection
         )
     }
 
@@ -957,8 +967,9 @@ fun OpticalCameraScannerDialog(
                                                 defaultGradeSection = defaultGradeSection
                                             )
                                             lastAnalyzedBitmap = banner.sourceBitmap
-                                            populateReviewFieldsFromAnalysis(banner.analysis, identity)
-                                            editableAnswers = banner.savedResult.answersBySubject
+                                            populateReviewFieldsFromAnalysis(banner.analysis, identity, fromSavedBanner = true)
+                                            editableAnswers = banner.savedResult.answersBySubject.mapValues { it.value.toList() }
+                                            editableFlagged = banner.savedResult.flaggedQuestions.mapValues { it.value.toSet() }
                                             scanAnalysis = banner.analysis
                                         },
                                         shape = RoundedCornerShape(10.dp),
@@ -1198,7 +1209,23 @@ fun OpticalCameraScannerDialog(
                             IconButton(onClick = { resetCameraTracking() }) {
                                 Icon(Icons.Default.Refresh, contentDescription = "Yeniden Tara", modifier = Modifier.size(22.dp))
                             }
-                            IconButton(onClick = onDismiss) {
+                            IconButton(onClick = {
+                                if (!isAnswerKeyMode && editingAlreadySavedBanner && canSaveIdentifiedStudent) {
+                                    val updated = buildScanResultRecord(
+                                        resolvedStudentId = matchedStudentId,
+                                        resolvedName = studentNameInput,
+                                        resolvedNumber = studentNumberInput,
+                                        resolvedSection = sectionInput,
+                                        resolvedBooklet = selectedBooklet,
+                                        resolvedAnswers = editableAnswers,
+                                        resolvedFlagged = editableFlagged,
+                                        source = scanSource
+                                    )
+                                    onResultSaved(updated, false)
+                                } else {
+                                    onDismiss()
+                                }
+                            }) {
                                 Icon(Icons.Default.Close, contentDescription = "Kapat", modifier = Modifier.size(22.dp))
                             }
                         }
@@ -1340,18 +1367,21 @@ fun OpticalCameraScannerDialog(
                                     OutlinedTextField(
                                         value = studentNumberInput,
                                         onValueChange = { newNo ->
-                                            studentNumberInput = newNo.take(6)
-                                            val norm = OpticalOmrScannerEngine.normalizeSchoolNumber(newNo)
-                                            val hit = if (norm.isNotBlank()) {
-                                                students.firstOrNull {
-                                                    OpticalOmrScannerEngine.normalizeSchoolNumber(it.studentNumber) == norm
-                                                }
-                                            } else null
+                                            val cleanNo = newNo.take(6)
+                                            studentNumberInput = cleanNo
+                                            val hit = OpticalOmrScannerEngine.findRegisteredStudent(
+                                                students = students,
+                                                studentNumber = cleanNo
+                                            )
                                             if (hit != null) {
                                                 matchedStudentId = hit.id
                                                 matchedByFastPath = true
                                                 studentNameInput = hit.fullName
+                                                studentNumberInput = hit.studentNumber.ifBlank { cleanNo }
                                                 sectionInput = defaultGradeSection
+                                            } else if (matchedStudentId.isNotBlank()) {
+                                                matchedStudentId = ""
+                                                matchedByFastPath = false
                                             }
                                         },
                                         label = { Text("Okul No") },
@@ -1421,8 +1451,17 @@ fun OpticalCameraScannerDialog(
                                 exam = exam,
                                 booklet = selectedBooklet,
                                 answersBySubject = editableAnswers,
-                                flaggedQuestions = activeScan.flaggedQuestions,
+                                flaggedQuestions = editableFlagged,
                                 isAnswerKeyMode = isAnswerKeyMode,
+                                onQuestionEdited = { subjId, qIdx ->
+                                    val curSet = editableFlagged[subjId]
+                                    if (curSet != null && qIdx in curSet) {
+                                        val nextFlags = editableFlagged.toMutableMap()
+                                        val remaining = curSet - qIdx
+                                        if (remaining.isEmpty()) nextFlags.remove(subjId) else nextFlags[subjId] = remaining
+                                        editableFlagged = nextFlags.toMap()
+                                    }
+                                },
                                 onAnswersChanged = { editableAnswers = it }
                             )
                         }
@@ -1462,7 +1501,7 @@ fun OpticalCameraScannerDialog(
                                         resolvedSection = sectionInput,
                                         resolvedBooklet = selectedBooklet,
                                         resolvedAnswers = editableAnswers,
-                                        resolvedFlagged = activeScan.flaggedQuestions,
+                                        resolvedFlagged = editableFlagged,
                                         source = scanSource
                                     )
 

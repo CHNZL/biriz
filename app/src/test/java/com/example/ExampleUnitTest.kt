@@ -11879,6 +11879,82 @@ class ExampleUnitTest {
     val unknownId = com.example.util.OpticalOmrScannerEngine.resolveStudentIdentityFromScan(unknownScan, roster, "4/A")
     assertFalse(unknownId.isClearlyIdentified)
   }
+
+  @Test
+  fun testOpticalAnswerEditRecalculationAndRosterAutoComplete() {
+    val roster = listOf(
+      com.example.data.model.Student(id = "st_104", studentNumber = "104", fullName = "Zeynep Aksoy", gender = "KIZ"),
+      com.example.data.model.Student(id = "st_205", studentNumber = "0205", fullName = "Kerem Yıldız", gender = "ERKEK")
+    )
+
+    // 1. Registered student with only School Number (leading zeros, empty name/studentId) MUST auto-complete!
+    val rawUnenriched = com.example.data.model.OpticalStudentScanResult(
+      id = "exam_live_ext_104",
+      examId = "exam_live",
+      classId = "cls_4a",
+      studentId = "",
+      studentName = "Öğrenci #0104",
+      studentNumber = "0104",
+      gradeSectionLabel = "",
+      booklet = "A",
+      answersBySubject = mapOf("mat" to listOf("B", "A", "C", "D")),
+      scannedAt = 1000L
+    )
+    val enriched = com.example.util.OpticalOmrScannerEngine.enrichResultWithRoster(rawUnenriched, roster, "4/A")
+    assertEquals("exam_live_st_104", enriched.id)
+    assertEquals("st_104", enriched.studentId)
+    assertEquals("Zeynep Aksoy", enriched.studentName)
+    assertEquals("104", enriched.studentNumber)
+    assertEquals("4/A", enriched.gradeSectionLabel)
+
+    // Unregistered student must remain untouched
+    val guestResult = rawUnenriched.copy(
+      id = "exam_live_ext_999",
+      studentNumber = "999",
+      studentName = "Dış Öğrenci",
+      gradeSectionLabel = "4/B"
+    )
+    val untouched = com.example.util.OpticalOmrScannerEngine.enrichResultWithRoster(guestResult, roster, "4/A")
+    assertEquals("", untouched.studentId)
+    assertEquals("Dış Öğrenci", untouched.studentName)
+    assertEquals("4/B", untouched.gradeSectionLabel)
+
+    // 2. Editing an answer on a saved result MUST immediately update all class analytics
+    val exam = com.example.data.model.OpticalExamDefinition(
+      id = "exam_live",
+      classId = "cls_4a",
+      title = "Deneme",
+      subjects = listOf(com.example.data.model.OpticalSubjectConfig("mat", "MATEMATİK", 4)),
+      choiceCount = 4,
+      bookletCount = 1,
+      penaltyRule = com.example.data.model.OpticalPenaltyRule.NONE,
+      answerKeysByBooklet = mapOf("A" to mapOf("mat" to listOf("A", "B", "C", "D")))
+    )
+    val beforeReport = com.example.data.model.OpticalExamAnalyticsEngine.evaluateClass(exam, listOf(enriched))
+    assertEquals(2, beforeReport.evaluations.first().totalCorrect) // C, D correct
+    assertEquals(2, beforeReport.evaluations.first().totalWrong)   // B, A wrong
+    assertEquals(50.0, beforeReport.avgScore100, 0.01)
+
+    // Teacher taps Q1 -> A and Q2 -> B
+    val edited = enriched.copy(
+      answersBySubject = mapOf("mat" to listOf("A", "B", "C", "D")),
+      scannedAt = 1000L
+    )
+    val afterReport = com.example.data.model.OpticalExamAnalyticsEngine.evaluateClass(exam, listOf(edited))
+    assertEquals(4, afterReport.evaluations.first().totalCorrect)
+    assertEquals(0, afterReport.evaluations.first().totalWrong)
+    assertEquals(100.0, afterReport.avgScore100, 0.01)
+    assertEquals(100.0, afterReport.subjectSummaries.first().successPercent, 0.01)
+    assertEquals(1, afterReport.itemAnalyses.first().correctCount)
+
+    // 3. Equal-timestamp merge MUST preserve the local edited answers (never revert to remote scanned version!)
+    val mergedTie = com.example.data.repository.OpticalExamPersistenceHelper.mergeRemoteAndLocalResults(
+      local = listOf(edited),
+      remote = listOf(enriched.copy(scannedAt = 1000L)),
+      deletedIds = emptySet()
+    )
+    assertEquals(listOf("A", "B", "C", "D"), mergedTie.first().answersBySubject["mat"])
+  }
 }
 
 

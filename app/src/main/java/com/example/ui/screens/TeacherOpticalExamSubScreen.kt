@@ -130,9 +130,28 @@ fun TeacherOpticalExamSubScreen(
         exams.firstOrNull { it.id == selectedExamId } ?: exams.firstOrNull()
     }
 
+    val defaultSectionLabel = remember(classRoom.gradeLevel, classRoom.section) {
+        "${classRoom.gradeLevel}/${classRoom.section}"
+    }
+
+    fun enrichListWithRoster(raw: List<OpticalStudentScanResult>): List<OpticalStudentScanResult> {
+        if (sortedStudents.isEmpty() || raw.isEmpty()) return raw
+        val byId = LinkedHashMap<String, OpticalStudentScanResult>()
+        raw.forEach { item ->
+            val enriched = OpticalOmrScannerEngine.enrichResultWithRoster(item, sortedStudents, defaultSectionLabel)
+            val prev = byId[enriched.id]
+            if (prev == null || enriched.scannedAt >= prev.scannedAt) {
+                byId[enriched.id] = enriched
+            }
+        }
+        return byId.values.sortedByDescending { it.scannedAt }
+    }
+
     var results by remember(classRoom.id, activeExam?.id) {
         mutableStateOf(
-            activeExam?.let { OpticalExamPersistenceHelper.loadResultsLocal(context, classRoom.id, it.id) }.orEmpty()
+            activeExam?.let {
+                enrichListWithRoster(OpticalExamPersistenceHelper.loadResultsLocal(context, classRoom.id, it.id))
+            }.orEmpty()
         )
     }
 
@@ -180,7 +199,32 @@ fun TeacherOpticalExamSubScreen(
 
     LaunchedEffect(classRoom.id, activeExam?.id) {
         val eid = activeExam?.id ?: return@LaunchedEffect
-        results = OpticalExamPersistenceHelper.fetchResultsForExamIfStale(context, classRoom.id, eid, force = false)
+        val fetched = OpticalExamPersistenceHelper.fetchResultsForExamIfStale(context, classRoom.id, eid, force = false)
+        results = enrichListWithRoster(fetched)
+    }
+
+    // Sınıf listesi yüklendiğinde/güncellendiğinde okul numarası kayıtlı tüm kağıtların bilgilerini otomatik tamamla
+    LaunchedEffect(sortedStudents, activeExam?.id) {
+        val eid = activeExam?.id ?: return@LaunchedEffect
+        if (sortedStudents.isEmpty() || results.isEmpty()) return@LaunchedEffect
+        var anyChanged = false
+        val enriched = results.map { orig ->
+            val next = OpticalOmrScannerEngine.enrichResultWithRoster(orig, sortedStudents, defaultSectionLabel)
+            if (next != orig) {
+                anyChanged = true
+                OpticalExamPersistenceHelper.saveScanResultLocalOnly(
+                    context = context,
+                    classId = classRoom.id,
+                    result = next,
+                    replacedOldId = if (next.id != orig.id) orig.id else null
+                )
+            } else {
+                orig
+            }
+        }
+        if (anyChanged) {
+            results = enriched.distinctBy { it.id }.sortedByDescending { it.scannedAt }
+        }
     }
 
     // Canlı Optik Form Önizleme Bitmap'i (aktif sınav veya çıktı modu değişince arka planda güncellenir)
@@ -1021,14 +1065,28 @@ fun TeacherOpticalExamSubScreen(
                 showCameraScanner = false
                 scannerPhotoUri = null
             },
-            onResultSaved = { scanResult, continueScanning ->
-                results = (listOf(scanResult) + results.filterNot {
-                    it.id == scanResult.id || (scanResult.studentId.isNotBlank() && it.studentId == scanResult.studentId)
+            onResultSaved = { rawScanResult, continueScanning ->
+                val enriched = OpticalOmrScannerEngine.enrichResultWithRoster(
+                    result = rawScanResult,
+                    students = sortedStudents,
+                    defaultGradeSection = defaultSectionLabel
+                )
+                val replacedId = if (enriched.id != rawScanResult.id) rawScanResult.id else null
+                val stamped = OpticalExamPersistenceHelper.saveScanResultLocalOnly(
+                    context = context,
+                    classId = classRoom.id,
+                    result = enriched,
+                    replacedOldId = replacedId
+                )
+                results = (listOf(stamped) + results.filterNot {
+                    it.id == stamped.id ||
+                        (replacedId != null && it.id == replacedId) ||
+                        (stamped.studentId.isNotBlank() && it.studentId == stamped.studentId)
                 }).sortedByDescending { it.scannedAt }
                 scope.launch {
-                    OpticalExamPersistenceHelper.saveScanResult(context, classRoom.id, scanResult)
+                    OpticalExamPersistenceHelper.saveScanResult(context, classRoom.id, stamped, replacedOldId = replacedId)
                 }
-                Toast.makeText(context, "${scanResult.studentName} analize kaydedildi!", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "${stamped.studentName} analize kaydedildi!", Toast.LENGTH_SHORT).show()
                 if (!continueScanning) {
                     showCameraScanner = false
                     scannerPhotoUri = null
@@ -1053,21 +1111,60 @@ fun TeacherOpticalExamSubScreen(
                 exam = activeExam,
                 students = sortedStudents,
                 initial = target,
-                onDismiss = { manualEntryTarget = null },
-                onSave = { saved ->
-                    manualEntryTarget = null
-                    results = (listOf(saved) + results.filterNot {
-                        it.id == saved.id ||
+                isExistingResult = results.any { it.id == target.id },
+                onLiveUpdate = { updated, replacedOldId ->
+                    val enriched = OpticalOmrScannerEngine.enrichResultWithRoster(
+                        result = updated,
+                        students = sortedStudents,
+                        defaultGradeSection = defaultSectionLabel
+                    )
+                    val oldIdToReplace = replacedOldId ?: if (enriched.id != updated.id) updated.id else null
+                    val stamped = OpticalExamPersistenceHelper.saveScanResultLocalOnly(
+                        context = context,
+                        classId = classRoom.id,
+                        result = enriched,
+                        replacedOldId = oldIdToReplace
+                    )
+                    results = (listOf(stamped) + results.filterNot {
+                        it.id == stamped.id ||
                             it.id == target.id ||
-                            (saved.studentId.isNotBlank() && it.studentId == saved.studentId)
+                            (oldIdToReplace != null && it.id == oldIdToReplace) ||
+                            (stamped.studentId.isNotBlank() && it.studentId == stamped.studentId)
                     }).sortedByDescending { it.scannedAt }
-                    scope.launch {
-                        if (saved.id != target.id) {
-                            OpticalExamPersistenceHelper.deleteScanResult(context, classRoom.id, activeExam.id, target.id)
+                },
+                onCloseAndCommit = { finalRecord, replacedOldId, showSavedToast ->
+                    manualEntryTarget = null
+                    if (finalRecord != null) {
+                        val enriched = OpticalOmrScannerEngine.enrichResultWithRoster(
+                            result = finalRecord,
+                            students = sortedStudents,
+                            defaultGradeSection = defaultSectionLabel
+                        )
+                        val oldIdToReplace = replacedOldId ?: if (enriched.id != target.id) target.id else null
+                        val stamped = OpticalExamPersistenceHelper.saveScanResultLocalOnly(
+                            context = context,
+                            classId = classRoom.id,
+                            result = enriched,
+                            replacedOldId = oldIdToReplace
+                        )
+                        results = (listOf(stamped) + results.filterNot {
+                            it.id == stamped.id ||
+                                it.id == target.id ||
+                                (oldIdToReplace != null && it.id == oldIdToReplace) ||
+                                (stamped.studentId.isNotBlank() && it.studentId == stamped.studentId)
+                        }).sortedByDescending { it.scannedAt }
+                        scope.launch {
+                            OpticalExamPersistenceHelper.saveScanResult(
+                                context = context,
+                                classId = classRoom.id,
+                                result = stamped,
+                                replacedOldId = oldIdToReplace
+                            )
                         }
-                        OpticalExamPersistenceHelper.saveScanResult(context, classRoom.id, saved)
+                        if (showSavedToast) {
+                            Toast.makeText(context, "${stamped.studentName} kaydedildi — analizler güncel!", Toast.LENGTH_SHORT).show()
+                        }
                     }
-                    Toast.makeText(context, "${saved.studentName} güncellendi — analizler yenilendi!", Toast.LENGTH_SHORT).show()
                 }
             )
         }
@@ -1192,37 +1289,139 @@ private fun ManualOpticalEntryDialog(
     exam: OpticalExamDefinition,
     students: List<Student>,
     initial: OpticalStudentScanResult,
-    onDismiss: () -> Unit,
-    onSave: (OpticalStudentScanResult) -> Unit
+    isExistingResult: Boolean,
+    onLiveUpdate: (updated: OpticalStudentScanResult, replacedOldId: String?) -> Unit,
+    onCloseAndCommit: (finalRecord: OpticalStudentScanResult?, replacedOldId: String?, showSavedToast: Boolean) -> Unit
 ) {
     val defaultSection = remember(classRoom.gradeLevel, classRoom.section) {
         "${classRoom.gradeLevel}/${classRoom.section}"
     }
-    var studentId by remember(initial.id) { mutableStateOf(initial.studentId) }
-    var name by remember(initial.id) { mutableStateOf(initial.studentName) }
-    var number by remember(initial.id) { mutableStateOf(initial.studentNumber) }
-    var section by remember(initial.id) { mutableStateOf(initial.gradeSectionLabel.ifBlank { defaultSection }) }
-    var booklet by remember(initial.id) { mutableStateOf(initial.booklet.ifBlank { exam.bookletLetters.firstOrNull() ?: "A" }) }
-    var answers by remember(initial.id) { mutableStateOf(initial.answersBySubject) }
+    // Açılışta okul numarası sınıf listesinde kayıtlıysa tüm öğrenci bilgilerini otomatik tamamla
+    val enrichedInitial = remember(initial.id, initial.scannedAt, students, defaultSection) {
+        OpticalOmrScannerEngine.enrichResultWithRoster(initial, students, defaultSection)
+    }
+
+    var trackedRecordId by remember(initial.id, initial.scannedAt) { mutableStateOf(enrichedInitial.id) }
+    var studentId by remember(initial.id, initial.scannedAt) { mutableStateOf(enrichedInitial.studentId) }
+    var name by remember(initial.id, initial.scannedAt) { mutableStateOf(enrichedInitial.studentName) }
+    var number by remember(initial.id, initial.scannedAt) { mutableStateOf(enrichedInitial.studentNumber) }
+    var section by remember(initial.id, initial.scannedAt) { mutableStateOf(enrichedInitial.gradeSectionLabel.ifBlank { defaultSection }) }
+    var booklet by remember(initial.id, initial.scannedAt) { mutableStateOf(enrichedInitial.booklet.ifBlank { exam.bookletLetters.firstOrNull() ?: "A" }) }
+    var answers by remember(initial.id, initial.scannedAt) {
+        mutableStateOf(enrichedInitial.answersBySubject.mapValues { it.value.toList() })
+    }
+    var flaggedQuestions by remember(initial.id, initial.scannedAt) {
+        mutableStateOf(enrichedInitial.flaggedQuestions.mapValues { it.value.toSet() })
+    }
+    var hasUserEdited by remember(initial.id, initial.scannedAt) { mutableStateOf(enrichedInitial != initial) }
+    var autoCompletedStudentName by remember(initial.id, initial.scannedAt) {
+        mutableStateOf(if (enrichedInitial.studentId.isNotBlank()) enrichedInitial.studentName else "")
+    }
     var showStudentPicker by remember { mutableStateOf(false) }
+
+    fun buildCurrentRecord(
+        curStudentId: String = studentId,
+        curName: String = name,
+        curNumber: String = number,
+        curSection: String = section,
+        curBooklet: String = booklet,
+        curAnswers: Map<String, List<String>> = answers,
+        curFlags: Map<String, Set<Int>> = flaggedQuestions
+    ): OpticalStudentScanResult {
+        val cleanNo = curNumber.trim()
+        val matched = OpticalOmrScannerEngine.findRegisteredStudent(
+            students = students,
+            studentId = curStudentId,
+            studentNumber = cleanNo
+        )
+        val finalStudentId = matched?.id ?: curStudentId
+        val finalName = matched?.fullName?.trim()?.ifBlank { curName.trim() }
+            ?: curName.trim().ifBlank { "Öğrenci #$cleanNo" }
+        val finalNumber = matched?.studentNumber?.trim()?.ifBlank { cleanNo } ?: cleanNo
+        val finalSection = if (matched != null) defaultSection else curSection.trim().ifBlank { defaultSection }
+        val resolvedId = if (finalStudentId.isNotBlank()) {
+            "${exam.id}_$finalStudentId"
+        } else {
+            trackedRecordId
+        }
+        return initial.copy(
+            id = resolvedId,
+            studentId = finalStudentId,
+            studentName = finalName,
+            studentNumber = finalNumber,
+            gradeSectionLabel = finalSection,
+            booklet = curBooklet,
+            answersBySubject = curAnswers.mapValues { it.value.toList() },
+            flaggedQuestions = curFlags.filterValues { it.isNotEmpty() }.mapValues { it.value.toSet() },
+            scannedAt = System.currentTimeMillis()
+        )
+    }
+
+    fun canCommitWith(curStudentId: String, curName: String, curNumber: String): Boolean {
+        return curStudentId.isNotBlank() || curName.trim().isNotBlank() || curNumber.trim().isNotBlank()
+    }
+
+    fun emitLiveChange(
+        curStudentId: String = studentId,
+        curName: String = name,
+        curNumber: String = number,
+        curSection: String = section,
+        curBooklet: String = booklet,
+        curAnswers: Map<String, List<String>> = answers,
+        curFlags: Map<String, Set<Int>> = flaggedQuestions
+    ) {
+        hasUserEdited = true
+        if (!canCommitWith(curStudentId, curName, curNumber)) return
+        val prevId = trackedRecordId
+        val record = buildCurrentRecord(
+            curStudentId = curStudentId,
+            curName = curName,
+            curNumber = curNumber,
+            curSection = curSection,
+            curBooklet = curBooklet,
+            curAnswers = curAnswers,
+            curFlags = curFlags
+        )
+        val replacedOldId = when {
+            record.id != prevId -> prevId
+            record.id != initial.id -> initial.id
+            else -> null
+        }
+        trackedRecordId = record.id
+        onLiveUpdate(record, replacedOldId)
+    }
+
+    // Açılışta okul numarasından otomatik tamamlandıysa mevcut kaydı anında güncelle
+    LaunchedEffect(enrichedInitial.id, enrichedInitial.studentId) {
+        if (isExistingResult && enrichedInitial != initial) {
+            emitLiveChange()
+        }
+    }
 
     val liveEval = remember(exam, answers, booklet, name, number, studentId, section) {
         OpticalExamAnalyticsEngine.evaluateStudent(
             exam = exam,
-            result = initial.copy(
-                studentId = studentId,
-                studentName = name.ifBlank { "Öğrenci" },
-                studentNumber = number,
-                gradeSectionLabel = section,
-                booklet = booklet,
-                answersBySubject = answers
-            )
+            result = buildCurrentRecord()
         )
     }
-    val canSave = studentId.isNotBlank() || name.trim().isNotBlank() || number.trim().isNotBlank()
+    val canSave = canCommitWith(studentId, name, number)
+
+    fun handleClose(showSavedToast: Boolean) {
+        if (canSave && (hasUserEdited || isExistingResult)) {
+            val record = buildCurrentRecord()
+            val replacedOldId = when {
+                record.id != trackedRecordId -> trackedRecordId
+                record.id != initial.id -> initial.id
+                else -> null
+            }
+            onCloseAndCommit(record, replacedOldId, showSavedToast)
+        } else {
+            onCloseAndCommit(null, null, false)
+        }
+    }
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { handleClose(showSavedToast = false) },
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
             decorFitsSystemWindows = false
@@ -1252,14 +1451,19 @@ private fun ManualOpticalEntryDialog(
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
-                            text = "${exam.title} • Yaptığınız değişiklikler analizi anında günceller",
+                            text = if (hasUserEdited && canSave) {
+                                "✓ Değişiklikler anında kaydedildi • Analizler güncel"
+                            } else {
+                                "${exam.title} • Her dokunuş analizi anında günceller"
+                            },
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (hasUserEdited && canSave) Color(0xFF15803D) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = if (hasUserEdited && canSave) FontWeight.Bold else FontWeight.Normal,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    IconButton(onClick = onDismiss) {
+                    IconButton(onClick = { handleClose(showSavedToast = false) }) {
                         Icon(Icons.Default.Close, contentDescription = "Kapat", modifier = Modifier.size(22.dp))
                     }
                 }
@@ -1274,6 +1478,22 @@ private fun ManualOpticalEntryDialog(
                 ) {
                     // Canlı Puan / Net / Yeşil Doğru / Kırmızı Yanlış / Boş Özeti
                     OpticalLiveScoreHeader(eval = liveEval)
+
+                    // Okul No eşleştiğinde otomatik tamamlama bilgisi
+                    if (autoCompletedStudentName.isNotBlank() && studentId.isNotBlank()) {
+                        Surface(
+                            color = Color(0xFFDCFCE7),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text(
+                                text = "⚡ Okul no sınıf listesinde kayıtlı — $autoCompletedStudentName ($section) bilgileri otomatik tamamlandı.",
+                                color = Color(0xFF166534),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
 
                     // Sınıf Listesinden Öğrenci Eşleştirme
                     Box(modifier = Modifier.fillMaxWidth()) {
@@ -1306,7 +1526,14 @@ private fun ManualOpticalEntryDialog(
                                         name = st.fullName
                                         number = st.studentNumber
                                         section = defaultSection
+                                        autoCompletedStudentName = st.fullName
                                         showStudentPicker = false
+                                        emitLiveChange(
+                                            curStudentId = st.id,
+                                            curName = st.fullName,
+                                            curNumber = st.studentNumber,
+                                            curSection = defaultSection
+                                        )
                                     }
                                 )
                             }
@@ -1316,9 +1543,15 @@ private fun ManualOpticalEntryDialog(
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         OutlinedTextField(
                             value = name,
-                            onValueChange = {
-                                name = it
-                                studentId = ""
+                            onValueChange = { newName ->
+                                name = newName
+                                // İsim elle değiştirilirse ve kayıtlı öğrenciyle uyuşmuyorsa bağlantıyı gevşet
+                                val matched = students.firstOrNull { it.id == studentId }
+                                if (matched != null && matched.fullName != newName) {
+                                    studentId = ""
+                                    autoCompletedStudentName = ""
+                                }
+                                emitLiveChange(curStudentId = studentId, curName = newName)
                             },
                             label = { Text("Adı Soyadı") },
                             singleLine = true,
@@ -1326,18 +1559,31 @@ private fun ManualOpticalEntryDialog(
                         )
                         OutlinedTextField(
                             value = number,
-                            onValueChange = { newNo ->
-                                number = newNo.take(6)
-                                val norm = OpticalOmrScannerEngine.normalizeSchoolNumber(newNo)
-                                val hit = if (norm.isNotBlank()) {
-                                    students.firstOrNull {
-                                        OpticalOmrScannerEngine.normalizeSchoolNumber(it.studentNumber) == norm
-                                    }
-                                } else null
+                            onValueChange = { rawNo ->
+                                val trimmedNo = rawNo.take(6)
+                                number = trimmedNo
+                                val hit = OpticalOmrScannerEngine.findRegisteredStudent(
+                                    students = students,
+                                    studentNumber = trimmedNo
+                                )
                                 if (hit != null) {
                                     studentId = hit.id
                                     name = hit.fullName
+                                    number = hit.studentNumber.ifBlank { trimmedNo }
                                     section = defaultSection
+                                    autoCompletedStudentName = hit.fullName
+                                    emitLiveChange(
+                                        curStudentId = hit.id,
+                                        curName = hit.fullName,
+                                        curNumber = hit.studentNumber.ifBlank { trimmedNo },
+                                        curSection = defaultSection
+                                    )
+                                } else {
+                                    if (studentId.isNotBlank()) {
+                                        studentId = ""
+                                        autoCompletedStudentName = ""
+                                    }
+                                    emitLiveChange(curStudentId = "", curNumber = trimmedNo)
                                 }
                             },
                             label = { Text("Okul No") },
@@ -1346,7 +1592,11 @@ private fun ManualOpticalEntryDialog(
                         )
                         OutlinedTextField(
                             value = section,
-                            onValueChange = { section = it.take(8) },
+                            onValueChange = { newSec ->
+                                val cleanSec = newSec.take(8)
+                                section = cleanSec
+                                emitLiveChange(curSection = cleanSec)
+                            },
                             label = { Text("Şube") },
                             singleLine = true,
                             modifier = Modifier.weight(0.7f)
@@ -1361,7 +1611,10 @@ private fun ManualOpticalEntryDialog(
                             Text("Kitapçık:", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                             exam.bookletLetters.forEach { b ->
                                 Surface(
-                                    onClick = { booklet = b },
+                                    onClick = {
+                                        booklet = b
+                                        emitLiveChange(curBooklet = b)
+                                    },
                                     shape = RoundedCornerShape(10.dp),
                                     color = if (booklet == b) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
                                     modifier = Modifier.heightIn(min = 48.dp)
@@ -1382,9 +1635,21 @@ private fun ManualOpticalEntryDialog(
                         exam = exam,
                         booklet = booklet,
                         answersBySubject = answers,
-                        flaggedQuestions = initial.flaggedQuestions,
+                        flaggedQuestions = flaggedQuestions,
                         isAnswerKeyMode = false,
-                        onAnswersChanged = { answers = it }
+                        onQuestionEdited = { subjId, qIdx ->
+                            val curSet = flaggedQuestions[subjId]
+                            if (curSet != null && qIdx in curSet) {
+                                val nextFlags = flaggedQuestions.toMutableMap()
+                                val remaining = curSet - qIdx
+                                if (remaining.isEmpty()) nextFlags.remove(subjId) else nextFlags[subjId] = remaining
+                                flaggedQuestions = nextFlags.toMap()
+                            }
+                        },
+                        onAnswersChanged = { nextAnswers ->
+                            answers = nextAnswers
+                            emitLiveChange(curAnswers = nextAnswers, curFlags = flaggedQuestions)
+                        }
                     )
                 }
 
@@ -1409,27 +1674,7 @@ private fun ManualOpticalEntryDialog(
                             )
                         }
                         Button(
-                            onClick = {
-                                val cleanNo = number.trim()
-                                val cleanName = name.trim().ifBlank { "Öğrenci #$cleanNo" }
-                                val resolvedId = if (studentId.isNotBlank()) {
-                                    "${exam.id}_$studentId"
-                                } else {
-                                    initial.id
-                                }
-                                onSave(
-                                    initial.copy(
-                                        id = resolvedId,
-                                        studentId = studentId,
-                                        studentName = cleanName,
-                                        studentNumber = cleanNo,
-                                        gradeSectionLabel = section.trim().ifBlank { defaultSection },
-                                        booklet = booklet,
-                                        answersBySubject = answers,
-                                        scannedAt = System.currentTimeMillis()
-                                    )
-                                )
-                            },
+                            onClick = { handleClose(showSavedToast = true) },
                             enabled = canSave,
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
@@ -1439,7 +1684,7 @@ private fun ManualOpticalEntryDialog(
                         ) {
                             Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Kaydet ve Analizi Güncelle", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                            Text("Tamamlandı & Kapat", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
                         }
                     }
                 }

@@ -88,6 +88,52 @@ object OpticalOmrScannerEngine {
     }
 
     /**
+     * Sınıf listesinde öğrenci ID veya normalize edilmiş Okul Numarası ile kayıtlı öğrenciyi bulur.
+     */
+    fun findRegisteredStudent(
+        students: List<Student>,
+        studentId: String = "",
+        studentNumber: String = ""
+    ): Student? {
+        val cleanId = studentId.trim()
+        if (cleanId.isNotBlank()) {
+            students.firstOrNull { it.id == cleanId }?.let { return it }
+        }
+        val normNo = normalizeSchoolNumber(studentNumber)
+        if (normNo.isNotBlank()) {
+            students.firstOrNull { normalizeSchoolNumber(it.studentNumber) == normNo }?.let { return it }
+        }
+        return null
+    }
+
+    /**
+     * Kaydedilmiş veya düzenlenmekte olan bir optik sonucu sınıf listesiyle eşleştirerek
+     * okul numarası kayıtlı olan öğrencinin Ad Soyad, Okul No, Şube ve ID bilgilerini otomatik tamamlar.
+     */
+    fun enrichResultWithRoster(
+        result: com.example.data.model.OpticalStudentScanResult,
+        students: List<Student>,
+        defaultGradeSection: String
+    ): com.example.data.model.OpticalStudentScanResult {
+        val matched = findRegisteredStudent(
+            students = students,
+            studentId = result.studentId,
+            studentNumber = result.studentNumber
+        ) ?: return result
+
+        val canonicalId = if (result.examId.isNotBlank()) "${result.examId}_${matched.id}" else result.id
+        val resolvedNumber = matched.studentNumber.trim().ifBlank { result.studentNumber.trim() }
+        val resolvedSection = defaultGradeSection.trim().ifBlank { result.gradeSectionLabel.trim() }
+        return result.copy(
+            id = canonicalId,
+            studentId = matched.id,
+            studentName = matched.fullName.trim().ifBlank { result.studentName },
+            studentNumber = resolvedNumber,
+            gradeSectionLabel = resolvedSection
+        )
+    }
+
+    /**
      * Okunan optik formdan öğrenci kimliğini tek merkezden çözer:
      * 1) QR öğrenci ID veya Okul No ile kayıtlı sınıf listesinde anında eşleşir (en hızlı yol).
      * 2) Kayıtlı değilse kağıttan okunan Adı Soyadı + Okul No + Sınıf/Şube bilgilerini birleştirir.
@@ -100,16 +146,12 @@ object OpticalOmrScannerEngine {
         defaultGradeSection: String
     ): ResolvedStudentIdentity {
         val qrStudentId = scan.qrPayload?.studentId.orEmpty().trim()
-        val byQr = if (qrStudentId.isNotBlank()) {
-            students.firstOrNull { it.id == qrStudentId }
-        } else null
-
         val normNo = normalizeSchoolNumber(scan.decodedSchoolNumber)
-        val byNo = if (byQr == null && normNo.isNotBlank()) {
-            students.firstOrNull { normalizeSchoolNumber(it.studentNumber) == normNo }
-        } else null
-
-        val matched = byQr ?: byNo
+        val matched = findRegisteredStudent(
+            students = students,
+            studentId = qrStudentId,
+            studentNumber = normNo
+        )
         if (matched != null) {
             return ResolvedStudentIdentity(
                 matchedStudent = matched,

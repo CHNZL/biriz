@@ -142,6 +142,7 @@ fun OpticalColorCodedAnswerEditor(
     flaggedQuestions: Map<String, Set<Int>> = emptyMap(),
     isAnswerKeyMode: Boolean = false,
     onAnswersChanged: (Map<String, List<String>>) -> Unit,
+    onQuestionEdited: ((subjectId: String, questionIndex: Int) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var selectedSubjectIdx by remember(exam.id) { mutableIntStateOf(0) }
@@ -403,8 +404,9 @@ fun OpticalColorCodedAnswerEditor(
                                             while (nextList.size < curSubj.questionCount) nextList.add("")
                                             nextList[i] = if (isSel) "" else letter
                                             val nextMap = answersBySubject.toMutableMap().apply {
-                                                put(curSubj.id, nextList)
-                                            }
+                                                put(curSubj.id, nextList.toList())
+                                            }.toMap()
+                                            onQuestionEdited?.invoke(curSubj.id, i)
                                             onAnswersChanged(nextMap)
                                         },
                                         shape = CircleShape,

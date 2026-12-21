@@ -360,7 +360,8 @@ object OpticalExamPersistenceHelper {
         remote.forEach { r ->
             if (r.id.isNotBlank() && r.id !in deletedIds) {
                 val existing = byId[r.id]
-                if (existing == null || r.scannedAt >= existing.scannedAt) {
+                // Eşit zaman damgasında yerel düzenleme her zaman korunur; yalnızca daha yeni bulut kaydı ezer
+                if (existing == null || r.scannedAt > existing.scannedAt) {
                     byId[r.id] = r
                 }
             }
@@ -408,10 +409,53 @@ object OpticalExamPersistenceHelper {
                     .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                     .edit()
                     .putString("$KEY_RESULTS_PREFIX${classId}_$examId", arr.toString())
-                    .apply()
+                    .commit()
             } catch (_: Exception) {
             }
         }
+    }
+
+    /**
+     * Cevap düzenleme sırasında her şık dokunuşunda Firestore kotası harcamadan
+     * yerel depolamayı anında ve senkron olarak günceller.
+     */
+    fun saveScanResultLocalOnly(
+        context: Context,
+        classId: String,
+        result: OpticalStudentScanResult,
+        replacedOldId: String? = null
+    ): OpticalStudentScanResult {
+        if (classId.isBlank() || result.examId.isBlank()) return result
+        val appCtx = context.applicationContext ?: context
+        val deletedKey = "$KEY_DELETED_RESULTS_PREFIX${classId}_${result.examId}"
+        val pendingDelKey = "$KEY_PENDING_DELETE_RESULTS_PREFIX${classId}_${result.examId}"
+
+        val currentLocal = loadResultsLocal(appCtx, classId, result.examId)
+        val prevSame = currentLocal.firstOrNull {
+            it.id == result.id || (replacedOldId != null && it.id == replacedOldId)
+        }
+        val nextTimestamp = maxOf(System.currentTimeMillis(), (prevSame?.scannedAt ?: 0L) + 1L)
+        val stamped = result.copy(classId = classId, scannedAt = nextTimestamp)
+
+        val deletedIds = loadStringSet(appCtx, deletedKey).toMutableSet()
+        deletedIds.remove(stamped.id)
+        if (!replacedOldId.isNullOrBlank() && replacedOldId != stamped.id) {
+            deletedIds.add(replacedOldId)
+            val pendingDeletes = loadStringSet(appCtx, pendingDelKey) + replacedOldId
+            saveStringSet(appCtx, pendingDelKey, pendingDeletes)
+        }
+        saveStringSet(appCtx, deletedKey, deletedIds)
+
+        val pendingDeletesClean = loadStringSet(appCtx, pendingDelKey) - stamped.id
+        saveStringSet(appCtx, pendingDelKey, pendingDeletesClean)
+
+        val existing = currentLocal.filterNot {
+            it.id == stamped.id ||
+                (!replacedOldId.isNullOrBlank() && it.id == replacedOldId) ||
+                (stamped.studentId.isNotBlank() && it.studentId == stamped.studentId)
+        }
+        saveResultsLocal(appCtx, classId, stamped.examId, listOf(stamped) + existing)
+        return stamped
     }
 
     suspend fun fetchResultsForExamIfStale(
@@ -463,8 +507,10 @@ object OpticalExamPersistenceHelper {
                 .await()
             lastResultsFetchMs[key] = System.currentTimeMillis()
             val remote = snap.documents.mapNotNull { parseResultFromSnapshot(it, classId, examId) }
-            // Yerel kaydedilmiş (henüz buluta gitmemiş) sonuçları ASLA silmeden birleştir!
-            val merged = mergeRemoteAndLocalResults(local, remote, loadStringSet(appCtx, deletedKey))
+            // Ağ isteği sürerken yapılmış yerel düzenlemeleri kaybetmemek için yereli TAZE oku!
+            val freshDeletedIds = loadStringSet(appCtx, deletedKey)
+            val freshLocal = loadResultsLocal(appCtx, classId, examId).filterNot { it.id in freshDeletedIds }
+            val merged = mergeRemoteAndLocalResults(freshLocal, remote, freshDeletedIds)
             saveResultsLocal(appCtx, classId, examId, merged)
             merged
         } catch (e: Exception) {
@@ -473,41 +519,32 @@ object OpticalExamPersistenceHelper {
             } else {
                 Log.w(TAG, "fetchResultsForExamIfStale hatası: ${e.message}")
             }
-            local
+            loadResultsLocal(appCtx, classId, examId)
         }
     }
 
     suspend fun saveScanResult(
         context: Context,
         classId: String,
-        result: OpticalStudentScanResult
+        result: OpticalStudentScanResult,
+        replacedOldId: String? = null
     ): Boolean {
         if (classId.isBlank() || result.examId.isBlank()) return false
         val appCtx = context.applicationContext ?: context
-        val stamped = result.copy(classId = classId, scannedAt = System.currentTimeMillis())
-
-        // Daha önce silinmiş aynı ID yeniden okutulursa mezar taşından çıkar
-        val deletedKey = "$KEY_DELETED_RESULTS_PREFIX${classId}_${stamped.examId}"
-        val pendingDelKey = "$KEY_PENDING_DELETE_RESULTS_PREFIX${classId}_${stamped.examId}"
-        val deletedIds = loadStringSet(appCtx, deletedKey)
-        if (stamped.id in deletedIds) {
-            saveStringSet(appCtx, deletedKey, deletedIds - stamped.id)
-        }
-        val pendingDeletes = loadStringSet(appCtx, pendingDelKey)
-        if (stamped.id in pendingDeletes) {
-            saveStringSet(appCtx, pendingDelKey, pendingDeletes - stamped.id)
-        }
-
-        // Aynı öğrenciye ait eski kaydı da (id veya studentId eşleşmesiyle) tekilleştir
-        val existing = loadResultsLocal(appCtx, classId, stamped.examId).filterNot {
-            it.id == stamped.id || (stamped.studentId.isNotBlank() && it.studentId == stamped.studentId)
-        }
-        saveResultsLocal(appCtx, classId, stamped.examId, listOf(stamped) + existing)
+        val stamped = saveScanResultLocalOnly(appCtx, classId, result, replacedOldId)
 
         val db = getFirestore(appCtx) ?: return true
         if (FirestoreQuotaGuard.isForegroundCoolingDown()) return true
         return try {
             withContext(NonCancellable) {
+                if (!replacedOldId.isNullOrBlank() && replacedOldId != stamped.id) {
+                    runCatching {
+                        db.collection("classrooms").document(classId)
+                            .collection(COLL_RESULTS).document(replacedOldId)
+                            .delete()
+                            .await()
+                    }
+                }
                 db.collection("classrooms").document(classId)
                     .collection(COLL_RESULTS).document(stamped.id)
                     .set(resultToFirestoreMap(stamped))
