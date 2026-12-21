@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import com.example.data.model.OpticalExamAnalyticsEngine
 import com.example.data.model.OpticalExamDefinition
+import com.example.data.model.Student
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
@@ -58,14 +59,89 @@ object OpticalOmrScannerEngine {
         val corners: DetectedCorners?,
         val qrPayload: OpticalSheetGeometry.DecodedFormQr? = null,
         val decodedSchoolNumber: String = "",
+        val decodedStudentName: String = "",
         val decodedBooklet: String = "A",
         val decodedGrade: String = "",
         val decodedSection: String = "",
+        val matchedRegisteredStudentId: String = "",
+        val matchedByFastSchoolNo: Boolean = false,
         val answersBySubject: Map<String, List<String>> = emptyMap(),
         val flaggedQuestions: Map<String, Set<Int>> = emptyMap(),
         val averageConfidence: Float = 0f,
         val annotatedPreview: Bitmap? = null
     )
+
+    data class ResolvedStudentIdentity(
+        val matchedStudent: Student?,
+        val studentId: String,
+        val studentName: String,
+        val studentNumber: String,
+        val gradeSectionLabel: String,
+        val isClearlyIdentified: Boolean,
+        val matchedByFastPath: Boolean
+    )
+
+    fun normalizeSchoolNumber(raw: String): String {
+        val digits = raw.filter { it.isDigit() }
+        if (digits.isEmpty()) return ""
+        return digits.trimStart('0').ifEmpty { "0" }
+    }
+
+    /**
+     * Okunan optik formdan öğrenci kimliğini tek merkezden çözer:
+     * 1) QR öğrenci ID veya Okul No ile kayıtlı sınıf listesinde anında eşleşir (en hızlı yol).
+     * 2) Kayıtlı değilse kağıttan okunan Adı Soyadı + Okul No + Sınıf/Şube bilgilerini birleştirir.
+     * 3) Kime ait olduğu belli olmayan (hem listede eşleşmeyen hem adı/numarası eksik) kağıtlar için
+     *    `isClearlyIdentified = false` döner — otomatik analize ASLA kaydedilmez!
+     */
+    fun resolveStudentIdentityFromScan(
+        scan: ScanAnalysisResult,
+        students: List<Student>,
+        defaultGradeSection: String
+    ): ResolvedStudentIdentity {
+        val qrStudentId = scan.qrPayload?.studentId.orEmpty().trim()
+        val byQr = if (qrStudentId.isNotBlank()) {
+            students.firstOrNull { it.id == qrStudentId }
+        } else null
+
+        val normNo = normalizeSchoolNumber(scan.decodedSchoolNumber)
+        val byNo = if (byQr == null && normNo.isNotBlank()) {
+            students.firstOrNull { normalizeSchoolNumber(it.studentNumber) == normNo }
+        } else null
+
+        val matched = byQr ?: byNo
+        if (matched != null) {
+            return ResolvedStudentIdentity(
+                matchedStudent = matched,
+                studentId = matched.id,
+                studentName = matched.fullName,
+                studentNumber = matched.studentNumber.ifBlank { normNo },
+                gradeSectionLabel = defaultGradeSection,
+                isClearlyIdentified = true,
+                matchedByFastPath = true
+            )
+        }
+
+        // Kayıtlı olmayan / başka şube öğrenci: kağıttan okunan Ad-Soyad, Okul No ve Sınıf/Şube kullanılır
+        val cleanName = scan.decodedStudentName.trim()
+        val decodedSec = when {
+            scan.decodedGrade.isNotBlank() && scan.decodedSection.isNotBlank() ->
+                "${scan.decodedGrade}/${scan.decodedSection}"
+            scan.decodedGrade.isNotBlank() -> "${scan.decodedGrade}. Sınıf"
+            else -> defaultGradeSection
+        }
+        // Harici öğrenci ancak Ad-Soyad + Okul No birlikte okunabildiyse tanımlı sayılır
+        val hasClearGuestIdentity = cleanName.length >= 3 && normNo.isNotBlank()
+        return ResolvedStudentIdentity(
+            matchedStudent = null,
+            studentId = "",
+            studentName = cleanName,
+            studentNumber = normNo,
+            gradeSectionLabel = decodedSec,
+            isClearlyIdentified = hasClearGuestIdentity,
+            matchedByFastPath = false
+        )
+    }
 
     private data class FiducialCandidate(
         val x: Float,
@@ -192,7 +268,8 @@ object OpticalOmrScannerEngine {
         bitmap: Bitmap,
         exam: OpticalExamDefinition,
         manualCorners: DetectedCorners? = null,
-        generatePreview: Boolean = true
+        generatePreview: Boolean = true,
+        registeredStudents: List<Student> = emptyList()
     ): ScanAnalysisResult {
         if (bitmap.width < 120 || bitmap.height < 120) {
             return ScanAnalysisResult(false, "Görüntü çözünürlüğü çok düşük. Lütfen daha net çekin.", null)
@@ -235,7 +312,7 @@ object OpticalOmrScannerEngine {
                 ?: return ScanAnalysisResult(false, "Perspektif hizalaması çözümlenemedi. Formu biraz daha düz tutun.", rawCorners)
         }
 
-        // 2. Okul Numarası (4 sütun x 10 rakam)
+        // 2. HIZLI TANIMLAMA: Önce QR ve Okul Numarası (4 sütun x 10 rakam) okunur
         val schoolDigits = StringBuilder()
         layout.okulNoBubblesByDigit.forEach { digitCol ->
             val (choice, _) = classifyBubbleGroup(pixels, w, h, homography, digitCol)
@@ -243,17 +320,35 @@ object OpticalOmrScannerEngine {
                 schoolDigits.append(choice)
             }
         }
-        val decodedNo = schoolDigits.toString().trimStart('0').ifBlank {
-            if (schoolDigits.isNotEmpty()) "0" else ""
+        val decodedNo = normalizeSchoolNumber(schoolDigits.toString())
+        val finalNo = normalizeSchoolNumber(qrDecoded?.studentNumber.orEmpty()).ifBlank { decodedNo }
+
+        // Okul no veya QR ile sınıf listesinde kayıtlı öğrenci varsa 580 baloncuklu isim ızgarasını ATLA!
+        val fastMatchedStudent = registeredStudents.firstOrNull { st ->
+            val qrId = qrDecoded?.studentId.orEmpty()
+            (qrId.isNotBlank() && st.id == qrId) ||
+                (finalNo.isNotBlank() && normalizeSchoolNumber(st.studentNumber) == finalNo)
         }
 
-        // 3. Sınıf & Şube (Mini yarım formda yazılıdır, tam sayfada baloncuk okunur)
-        val gradeChoice = if (layout.gradeBubbles.isNotEmpty()) {
-            classifyBubbleGroup(pixels, w, h, homography, layout.gradeBubbles).first
-        } else ""
-        val sectionChoice = if (layout.sectionBubbles.isNotEmpty()) {
-            classifyBubbleGroup(pixels, w, h, homography, layout.sectionBubbles).first
-        } else ""
+        // 3. Kayıtlı öğrenci BULUNAMADIYSA: Sınıf, Şube ve Adı Soyadı baloncuklarını tam oku
+        val gradeChoice: String
+        val sectionChoice: String
+        val decodedName: String
+        if (fastMatchedStudent != null) {
+            gradeChoice = ""
+            sectionChoice = ""
+            decodedName = fastMatchedStudent.fullName
+        } else {
+            gradeChoice = if (layout.gradeBubbles.isNotEmpty()) {
+                classifyBubbleGroup(pixels, w, h, homography, layout.gradeBubbles).first
+            } else ""
+            sectionChoice = if (layout.sectionBubbles.isNotEmpty()) {
+                classifyBubbleGroup(pixels, w, h, homography, layout.sectionBubbles).first
+            } else ""
+            decodedName = if (layout.nameBubblesByCol.isNotEmpty()) {
+                decodeNameBubbles(pixels, w, h, homography, layout.nameBubblesByCol)
+            } else ""
+        }
 
         // 4. Kitapçık Türü
         val decodedBooklet = if (exam.bookletLetters.size == 1) {
@@ -309,12 +404,14 @@ object OpticalOmrScannerEngine {
             null
         }
 
-        val finalNo = qrDecoded?.studentNumber?.ifBlank { null } ?: decodedNo
         val flaggedTotal = cleanFlagged.values.sumOf { it.size }
-        val msg = if (flaggedTotal == 0) {
-            "Optik form yüksek doğrulukla okundu."
-        } else {
-            "Optik form okundu ($flaggedTotal şüpheli/çift işaretli soru kontrol için vurgulandı)."
+        val msg = when {
+            fastMatchedStudent != null && flaggedTotal == 0 ->
+                "${fastMatchedStudent.fullName} (No: $finalNo) hızlı tanımlandı."
+            flaggedTotal == 0 ->
+                "Optik form yüksek doğrulukla okundu."
+            else ->
+                "Optik form okundu ($flaggedTotal şüpheli/çift işaretli soru kontrol için vurgulandı)."
         }
 
         return ScanAnalysisResult(
@@ -323,14 +420,45 @@ object OpticalOmrScannerEngine {
             corners = corners,
             qrPayload = qrDecoded,
             decodedSchoolNumber = finalNo,
+            decodedStudentName = decodedName,
             decodedBooklet = decodedBooklet,
             decodedGrade = gradeChoice,
             decodedSection = sectionChoice,
+            matchedRegisteredStudentId = fastMatchedStudent?.id.orEmpty(),
+            matchedByFastSchoolNo = fastMatchedStudent != null,
             answersBySubject = cleanAnswers,
             flaggedQuestions = cleanFlagged,
             averageConfidence = avgConf,
             annotatedPreview = preview
         )
+    }
+
+    /**
+     * Kayıtlı olmayan öğrenciler için 20 sütun x 29 Türkçe harf Adı Soyadı ızgarasını okur.
+     * Harfler arasındaki boş sütunları tek boşluğa çevirir.
+     */
+    private fun decodeNameBubbles(
+        pixels: IntArray,
+        w: Int,
+        h: Int,
+        homography: ProjectiveHomography,
+        nameCols: List<List<OpticalSheetGeometry.BubbleSpec>>
+    ): String {
+        val sb = StringBuilder()
+        var pendingSpace = false
+        nameCols.forEach { col ->
+            val (letter, _) = classifyBubbleGroup(pixels, w, h, homography, col)
+            if (letter.length == 1 && letter != OpticalExamAnalyticsEngine.DOUBLE_MARK_TOKEN) {
+                if (pendingSpace && sb.isNotEmpty()) {
+                    sb.append(' ')
+                }
+                sb.append(letter)
+                pendingSpace = false
+            } else if (sb.isNotEmpty()) {
+                pendingSpace = true
+            }
+        }
+        return sb.toString().trim()
     }
 
     /**

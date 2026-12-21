@@ -384,10 +384,17 @@ fun OpticalEvaluationTab(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "No: ${ev.result.studentNumber.ifBlank { "-" }} • ${ev.result.gradeSectionLabel} • Kitapçık ${ev.result.booklet} • ${ev.totalCorrect}D ${ev.totalWrong}Y ${ev.totalBlank}B",
+                                    text = "No: ${ev.result.studentNumber.ifBlank { "-" }} • ${ev.result.gradeSectionLabel} • Kitapçık ${ev.result.booklet}",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("${ev.totalCorrect} Doğru", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = emerald)
+                                    Text("${ev.totalWrong} Yanlış", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFDC2626))
+                                    Text("${ev.totalBlank} Boş", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = slate)
+                                }
                             }
                             Column(horizontalAlignment = Alignment.End) {
                                 Text(
@@ -400,6 +407,17 @@ fun OpticalEvaluationTab(
                                     text = "${OpticalExamAnalyticsEngine.formatDecimalTr(ev.totalNet, 1)} net",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = slate
+                                )
+                            }
+                            IconButton(
+                                onClick = { onEditResult(ev.result) },
+                                modifier = Modifier.testTag("optical_eval_edit_${ev.result.id}")
+                            ) {
+                                Icon(
+                                    Icons.Default.Edit,
+                                    contentDescription = "Kağıdı Kontrol Et ve Düzenle",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                             Icon(Icons.Default.ChevronRight, contentDescription = "Karne Detayı", tint = slate, modifier = Modifier.size(20.dp))
@@ -752,6 +770,19 @@ private fun StudentOpticalReportCardDialog(
                             }
                         }
                     }
+                }
+
+                OutlinedButton(
+                    onClick = onEdit,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("student_optical_report_edit_button")
+                ) {
+                    Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Kağıdı Kontrol Et / Cevapları Düzenle", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
                 }
 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

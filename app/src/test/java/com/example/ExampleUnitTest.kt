@@ -11795,6 +11795,90 @@ class ExampleUnitTest {
     assertTrue(com.example.util.OpticalOmrScannerEngine.areCornersStable(detA5, slightMove, uprightW, uprightH))
     assertFalse(com.example.util.OpticalOmrScannerEngine.areCornersStable(detA5, bigShake, uprightW, uprightH))
   }
+
+  @Test
+  fun testOpticalResultsMergeAndSmartStudentIdentity() {
+    // 1. Local unsynced scan result must NEVER be wiped by an empty or stale remote Firestore list
+    val localSaved = com.example.data.model.OpticalStudentScanResult(
+      id = "exam1_st1",
+      examId = "exam1",
+      classId = "cls1",
+      studentId = "st1",
+      studentName = "Ali Yılmaz",
+      studentNumber = "104",
+      gradeSectionLabel = "4/A",
+      booklet = "A",
+      answersBySubject = mapOf("mat" to listOf("A", "B", "C")),
+      scannedAt = 2000L
+    )
+    val remoteStale = localSaved.copy(
+      answersBySubject = mapOf("mat" to listOf("A", "D", "C")),
+      scannedAt = 1000L
+    )
+    val deletedGhost = localSaved.copy(id = "exam1_st_del", studentId = "st_del", scannedAt = 3000L)
+
+    val mergedEmptyRemote = com.example.data.repository.OpticalExamPersistenceHelper.mergeRemoteAndLocalResults(
+      local = listOf(localSaved),
+      remote = emptyList(),
+      deletedIds = emptySet()
+    )
+    assertEquals(1, mergedEmptyRemote.size)
+    assertEquals("Ali Yılmaz", mergedEmptyRemote.first().studentName)
+
+    val mergedWithTombstone = com.example.data.repository.OpticalExamPersistenceHelper.mergeRemoteAndLocalResults(
+      local = listOf(localSaved, deletedGhost),
+      remote = listOf(remoteStale, deletedGhost),
+      deletedIds = setOf("exam1_st_del")
+    )
+    assertEquals(1, mergedWithTombstone.size)
+    assertEquals(listOf("A", "B", "C"), mergedWithTombstone.first().answersBySubject["mat"])
+
+    // 2. Smart Student Identity: Registered student matched fast by leading-zero School No
+    val roster = listOf(
+      com.example.data.model.Student(id = "st1", studentNumber = "104", fullName = "Ali Yılmaz", gender = "ERKEK"),
+      com.example.data.model.Student(id = "st2", studentNumber = "205", fullName = "Ayşe Demir", gender = "KIZ")
+    )
+    val fastScan = com.example.util.OpticalOmrScannerEngine.ScanAnalysisResult(
+      success = true,
+      message = "OK",
+      corners = null,
+      decodedSchoolNumber = "0104"
+    )
+    val fastId = com.example.util.OpticalOmrScannerEngine.resolveStudentIdentityFromScan(fastScan, roster, "4/A")
+    assertTrue(fastId.isClearlyIdentified)
+    assertTrue(fastId.matchedByFastPath)
+    assertEquals("st1", fastId.studentId)
+    assertEquals("Ali Yılmaz", fastId.studentName)
+
+    // 3. Unregistered / external student with decoded Name + School No + Grade + Section
+    val guestScan = com.example.util.OpticalOmrScannerEngine.ScanAnalysisResult(
+      success = true,
+      message = "OK",
+      corners = null,
+      decodedSchoolNumber = "777",
+      decodedStudentName = "MEHMET KAYA",
+      decodedGrade = "4",
+      decodedSection = "B"
+    )
+    val guestId = com.example.util.OpticalOmrScannerEngine.resolveStudentIdentityFromScan(guestScan, roster, "4/A")
+    assertTrue(guestId.isClearlyIdentified)
+    assertFalse(guestId.matchedByFastPath)
+    assertEquals("", guestId.studentId)
+    assertEquals("MEHMET KAYA", guestId.studentName)
+    assertEquals("777", guestId.studentNumber)
+    assertEquals("4/B", guestId.gradeSectionLabel)
+
+    // 4. Unknown / anonymous sheet MUST NOT be marked clearly identified (never auto-saved!)
+    val unknownScan = com.example.util.OpticalOmrScannerEngine.ScanAnalysisResult(
+      success = true,
+      message = "OK",
+      corners = null,
+      decodedSchoolNumber = "",
+      decodedStudentName = ""
+    )
+    val unknownId = com.example.util.OpticalOmrScannerEngine.resolveStudentIdentityFromScan(unknownScan, roster, "4/A")
+    assertFalse(unknownId.isClearlyIdentified)
+  }
 }
 
 

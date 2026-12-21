@@ -30,10 +30,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -41,8 +41,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -50,10 +52,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CropFree
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.PhotoLibrary
@@ -76,6 +80,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -97,6 +102,7 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -106,6 +112,7 @@ import androidx.core.content.ContextCompat
 import com.example.data.model.ClassRoom
 import com.example.data.model.OpticalExamAnalyticsEngine
 import com.example.data.model.OpticalExamDefinition
+import com.example.data.model.OpticalStudentEvaluation
 import com.example.data.model.OpticalStudentScanResult
 import com.example.data.model.Student
 import com.example.util.OpticalOmrScannerEngine
@@ -120,13 +127,24 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 
+private data class ExpressSavedBannerData(
+    val savedResult: OpticalStudentScanResult,
+    val evaluation: OpticalStudentEvaluation,
+    val analysis: OpticalOmrScannerEngine.ScanAnalysisResult,
+    val sourceBitmap: Bitmap,
+    val matchedByFastPath: Boolean
+)
+
 /**
- * Tam Ekran Canlı AR Köşe Takipli + Otomatik Yakalamalı Optik Form Tarayıcı ve Doğrulama Diyaloğu.
+ * Tam Ekran Canlı AR Köşe Takipli + Otomatik/Manuel Çekimli + Hızlı Seri Kayıtlı Optik Tarayıcı.
  *
- * - Serbest açı & mesafe: Kağıdı ekran kenarlarına %100 oturtmak gerekmez! 4 köşe ekranda
- *   görüldüğü anda canlı yeşil çerçeve gerçek kağıda yapışır ve ~0.3 sn sabitlikte otomatik okur.
- * - Hem canlı kamera hem galeriden fotoğraf seçiminde EXIF yönelimini tam uygular (Tam A4 + A5 Mini).
- * - Gölge/parmak gibi zorlu fotoğraflarda sıfır çıkmaz sokak: etkileşimli 4-köşe sürükleme desteği.
+ * - Serbest açı & mesafe: Kağıdı ekran köşelerine %100 oturtma zorunluluğu yoktur.
+ * - Hem Otomatik hem Manuel modda alt barda her zaman erişilebilir büyük çekim tuşu bulunur.
+ * - Okul No / QR ile kayıtlı öğrenci anında tanımlanır; kayıtlı değilse Sınıf, Şube, Okul No ve
+ *   Adı Soyadı baloncukları okunur.
+ * - Hızlı Seri Kayıt açıkken kimliği net tanımlanan kağıt anında analize kaydedilir; kime ait
+ *   olduğu belli olmayan kağıt ASLA otomatik kaydedilmez, doğrulama ekranına açılır.
+ * - Kontrol & Düzenleme ekranında doğru cevaplar YEŞİL, yanlış cevaplar KIRMIZI vurgulanır.
  */
 @Composable
 fun OpticalCameraScannerDialog(
@@ -144,6 +162,10 @@ fun OpticalCameraScannerDialog(
     val lifecycleOwner = LocalLifecycleOwner.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
+
+    val defaultGradeSection = remember(classRoom.gradeLevel, classRoom.section) {
+        "${classRoom.gradeLevel}/${classRoom.section}"
+    }
 
     val expectedFormAspect = remember(exam.layoutType) {
         if (exam.isHalfSheetTwoUp) {
@@ -164,6 +186,7 @@ fun OpticalCameraScannerDialog(
 
     var isProcessing by remember { mutableStateOf(false) }
     var autoCaptureEnabled by remember { mutableStateOf(true) }
+    var expressAutoSaveEnabled by remember { mutableStateOf(!isAnswerKeyMode) }
     var statusText by remember { mutableStateOf("Kağıdın 4 köşesi ekranda görünsün — otomatik okur") }
     var liveDetectedCorners by remember { mutableStateOf<OpticalOmrScannerEngine.DetectedCorners?>(null) }
     var stableLockSteps by remember { mutableIntStateOf(0) } // 0..2
@@ -174,6 +197,11 @@ fun OpticalCameraScannerDialog(
     var previewViewRef by remember { mutableStateOf<PreviewView?>(null) }
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
 
+    // Hızlı Seri Kayıt sonrası son kaydedilen kağıt şeridi & çift tarama önleme beklemesi
+    var expressSavedBanner by remember { mutableStateOf<ExpressSavedBannerData?>(null) }
+    var expressCooldownUntilMs by remember { mutableLongStateOf(0L) }
+    var expressSavedCount by remember { mutableIntStateOf(0) }
+
     var lastAnalyzedBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var manualAdjustBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var manualAdjustInitialCorners by remember { mutableStateOf<OpticalOmrScannerEngine.DetectedCorners?>(null) }
@@ -182,21 +210,31 @@ fun OpticalCameraScannerDialog(
 
     // Doğrulama ekranı düzenlenebilir alanları
     var matchedStudentId by remember { mutableStateOf("") }
+    var matchedByFastPath by remember { mutableStateOf(false) }
     var studentNameInput by remember { mutableStateOf("") }
     var studentNumberInput by remember { mutableStateOf("") }
-    var sectionInput by remember { mutableStateOf("${classRoom.gradeLevel}/${classRoom.section}") }
+    var sectionInput by remember { mutableStateOf(defaultGradeSection) }
     var selectedBooklet by remember { mutableStateOf(if (isAnswerKeyMode) targetAnswerKeyBooklet else "A") }
     var editableAnswers by remember { mutableStateOf<Map<String, List<String>>>(emptyMap()) }
-    var selectedReviewSubjectIdx by remember { mutableIntStateOf(0) }
     var showStudentDropdown by remember { mutableStateOf(false) }
 
     val autoCaptureBusy = remember { AtomicBoolean(false) }
     val autoCaptureEnabledRef = remember { AtomicBoolean(true) }
     val prevLiveCornersRef = remember { mutableStateOf<OpticalOmrScannerEngine.DetectedCorners?>(null) }
     val consecutiveStableLocks = remember { mutableIntStateOf(0) }
+    val expressCooldownRef = remember { mutableLongStateOf(0L) }
 
     LaunchedEffect(autoCaptureEnabled) {
         autoCaptureEnabledRef.set(autoCaptureEnabled)
+        if (!autoCaptureEnabled) {
+            statusText = "Manuel mod — alttaki büyük çekim tuşuna dokunarak okuyun"
+        } else {
+            statusText = "Kağıdın 4 köşesi ekranda görünsün — otomatik okur"
+        }
+    }
+
+    LaunchedEffect(expressCooldownUntilMs) {
+        expressCooldownRef.longValue = expressCooldownUntilMs
     }
 
     LaunchedEffect(focusTapPoint) {
@@ -213,7 +251,7 @@ fun OpticalCameraScannerDialog(
         }
     }
 
-    fun resetCameraTracking() {
+    fun resetCameraTracking(keepExpressBanner: Boolean = false) {
         scanAnalysis = null
         manualAdjustBitmap = null
         manualAdjustInitialCorners = null
@@ -222,7 +260,67 @@ fun OpticalCameraScannerDialog(
         consecutiveStableLocks.intValue = 0
         stableLockSteps = 0
         autoCaptureBusy.set(false)
-        statusText = "Kağıdın 4 köşesi ekranda görünsün — otomatik okur"
+        if (!keepExpressBanner) {
+            expressSavedBanner = null
+        }
+        statusText = if (autoCaptureEnabled) {
+            "Sıradaki kağıdı gösterin — 4 köşe yakalanınca otomatik okur"
+        } else {
+            "Manuel mod — alttaki çekim tuşuna dokunarak okuyun"
+        }
+    }
+
+    fun populateReviewFieldsFromAnalysis(
+        res: OpticalOmrScannerEngine.ScanAnalysisResult,
+        identity: OpticalOmrScannerEngine.ResolvedStudentIdentity
+    ) {
+        editableAnswers = res.answersBySubject
+        selectedBooklet = if (isAnswerKeyMode) {
+            targetAnswerKeyBooklet
+        } else if (res.decodedBooklet in exam.bookletLetters) {
+            res.decodedBooklet
+        } else {
+            exam.bookletLetters.firstOrNull() ?: "A"
+        }
+        if (!isAnswerKeyMode) {
+            matchedStudentId = identity.studentId
+            matchedByFastPath = identity.matchedByFastPath
+            studentNameInput = identity.studentName
+            studentNumberInput = identity.studentNumber
+            sectionInput = identity.gradeSectionLabel
+        }
+    }
+
+    fun buildScanResultRecord(
+        resolvedStudentId: String,
+        resolvedName: String,
+        resolvedNumber: String,
+        resolvedSection: String,
+        resolvedBooklet: String,
+        resolvedAnswers: Map<String, List<String>>,
+        resolvedFlagged: Map<String, Set<Int>>,
+        source: String
+    ): OpticalStudentScanResult {
+        val cleanNo = resolvedNumber.trim()
+        val cleanName = resolvedName.trim().ifBlank { "Öğrenci #$cleanNo" }
+        val idKey = resolvedStudentId.ifBlank {
+            val normNo = OpticalOmrScannerEngine.normalizeSchoolNumber(cleanNo)
+            if (normNo.isNotBlank()) "ext_$normNo" else "ext_${System.currentTimeMillis()}"
+        }
+        return OpticalStudentScanResult(
+            id = "${exam.id}_$idKey",
+            examId = exam.id,
+            classId = classRoom.id,
+            studentId = resolvedStudentId,
+            studentName = cleanName,
+            studentNumber = cleanNo,
+            gradeSectionLabel = resolvedSection.trim().ifBlank { defaultGradeSection },
+            booklet = resolvedBooklet,
+            answersBySubject = resolvedAnswers,
+            flaggedQuestions = resolvedFlagged,
+            scannedAt = System.currentTimeMillis(),
+            scanSource = source
+        )
     }
 
     fun applyScanAnalysis(
@@ -248,9 +346,13 @@ fun OpticalCameraScannerDialog(
         }
         manualAdjustBitmap = null
         manualAdjustInitialCorners = null
-        scanAnalysis = res
-        editableAnswers = res.answersBySubject
-        selectedBooklet = if (isAnswerKeyMode) {
+
+        val identity = OpticalOmrScannerEngine.resolveStudentIdentityFromScan(
+            scan = res,
+            students = students,
+            defaultGradeSection = defaultGradeSection
+        )
+        val resolvedBooklet = if (isAnswerKeyMode) {
             targetAnswerKeyBooklet
         } else if (res.decodedBooklet in exam.bookletLetters) {
             res.decodedBooklet
@@ -258,29 +360,43 @@ fun OpticalCameraScannerDialog(
             exam.bookletLetters.firstOrNull() ?: "A"
         }
 
-        if (!isAnswerKeyMode) {
-            val qrStudentId = res.qrPayload?.studentId.orEmpty()
-            val byQr = students.firstOrNull { qrStudentId.isNotBlank() && it.id == qrStudentId }
-            val byNo = if (byQr == null && res.decodedSchoolNumber.isNotBlank()) {
-                students.firstOrNull {
-                    it.studentNumber.trim().trimStart('0') == res.decodedSchoolNumber.trim().trimStart('0')
-                }
-            } else null
-            val matched = byQr ?: byNo
-            matchedStudentId = matched?.id.orEmpty()
-            studentNameInput = matched?.fullName ?: if (res.decodedSchoolNumber.isNotBlank()) {
-                "Öğrenci #${res.decodedSchoolNumber}"
-            } else {
-                ""
-            }
-            studentNumberInput = matched?.studentNumber ?: res.decodedSchoolNumber
-            val decodedSec = if (res.decodedGrade.isNotBlank() && res.decodedSection.isNotBlank()) {
-                "${res.decodedGrade}/${res.decodedSection}"
-            } else {
-                "${classRoom.gradeLevel}/${classRoom.section}"
-            }
-            sectionInput = if (matched != null) "${classRoom.gradeLevel}/${classRoom.section}" else decodedSec
+        // HIZLI SERİ KAYIT: Öğrenci net tanımlıysa (Okul No/QR eşleşti veya harici Ad+No okundu)
+        // vakit kaybetmeden ANINDA analize kaydet ve sıradaki kağıda hazır ol!
+        // Kime ait olduğu belli olmayan kağıt ASLA otomatik kaydedilmez!
+        if (!isAnswerKeyMode && expressAutoSaveEnabled && identity.isClearlyIdentified) {
+            val savedRecord = buildScanResultRecord(
+                resolvedStudentId = identity.studentId,
+                resolvedName = identity.studentName,
+                resolvedNumber = identity.studentNumber,
+                resolvedSection = identity.gradeSectionLabel,
+                resolvedBooklet = resolvedBooklet,
+                resolvedAnswers = res.answersBySubject,
+                resolvedFlagged = res.flaggedQuestions,
+                source = source
+            )
+            val evaluation = OpticalExamAnalyticsEngine.evaluateStudent(exam, savedRecord)
+            onResultSaved(savedRecord, true)
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            expressSavedCount += 1
+            expressSavedBanner = ExpressSavedBannerData(
+                savedResult = savedRecord,
+                evaluation = evaluation,
+                analysis = res,
+                sourceBitmap = sourceBitmap,
+                matchedByFastPath = identity.matchedByFastPath
+            )
+            val cooldownTarget = System.currentTimeMillis() + 2100L
+            expressCooldownUntilMs = cooldownTarget
+            expressCooldownRef.longValue = cooldownTarget
+            resetCameraTracking(keepExpressBanner = true)
+            statusText = "✅ ${savedRecord.studentName} kaydedildi! Sıradaki kağıdı gösterin"
+            return
         }
+
+        // Öğrenci tanınamadıysa veya Seri Kayıt kapalıysa (ya da Cevap Anahtarı moduysa)
+        // yeşil/kırmızı renkli Kontrol & Düzenleme ekranını aç
+        populateReviewFieldsFromAnalysis(res, identity)
+        scanAnalysis = res
     }
 
     fun analyzeBitmapAsync(
@@ -296,7 +412,8 @@ fun OpticalCameraScannerDialog(
                     bitmap = scaled,
                     exam = exam,
                     manualCorners = manualCorners,
-                    generatePreview = true
+                    generatePreview = true,
+                    registeredStudents = students
                 )
                 scaled to res
             }
@@ -335,7 +452,12 @@ fun OpticalCameraScannerDialog(
     }
 
     fun triggerShutterCapture() {
-        val cap = imageCapture ?: return
+        val cap = imageCapture
+        if (cap == null) {
+            autoCaptureBusy.set(false)
+            Toast.makeText(context, "Kamera henüz hazırlanıyor, bir saniye sonra tekrar deneyin.", Toast.LENGTH_SHORT).show()
+            return
+        }
         if (isProcessing || scanAnalysis != null || manualAdjustBitmap != null) return
         isProcessing = true
         flashFeedback = true
@@ -373,7 +495,10 @@ fun OpticalCameraScannerDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
         Surface(
             modifier = Modifier
@@ -415,34 +540,42 @@ fun OpticalCameraScannerDialog(
                 }
             } else if (activeScan == null) {
                 // =============================================================
-                // AŞAMA 1: CANLI AR KÖŞE TAKİPLİ & OTOMATİK YAKALAMALI TARAYICI
+                // AŞAMA 1: CANLI AR KÖŞE TAKİPLİ & OTOMATİK/MANUEL TARAYICI
                 // =============================================================
                 Column(modifier = Modifier.fillMaxSize()) {
-                    // Üst Bar
+                    // Üst Bar (Status Bar güvenli alanlı)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(Color(0xFF0F172A))
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                            .statusBarsPadding()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (isAnswerKeyMode) "🔑 Cevap Anahtarı Tara ($targetAnswerKeyBooklet)" else "📷 Akıllı Optik Tarayıcı",
+                                text = if (isAnswerKeyMode) "🔑 Cevap Anahtarı ($targetAnswerKeyBooklet)" else "📷 Akıllı Optik Tarayıcı",
                                 color = Color.White,
                                 fontWeight = FontWeight.ExtraBold,
-                                fontSize = 15.sp
+                                fontSize = 14.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = exam.title,
+                                text = if (expressSavedCount > 0) {
+                                    "${exam.title} • $expressSavedCount kağıt kaydedildi"
+                                } else {
+                                    exam.title
+                                },
                                 color = Color(0xFF94A3B8),
                                 fontSize = 11.sp,
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
 
-                        // Otomatik Yakalama Anahtarı
+                        // Otomatik / Manuel Yakalama Anahtarı
                         Surface(
                             onClick = {
                                 autoCaptureEnabled = !autoCaptureEnabled
@@ -450,7 +583,7 @@ fun OpticalCameraScannerDialog(
                                 stableLockSteps = 0
                             },
                             shape = RoundedCornerShape(12.dp),
-                            color = if (autoCaptureEnabled) Color(0xFF059669) else Color(0xFF334155),
+                            color = if (autoCaptureEnabled) Color(0xFF059669) else Color(0xFFD97706),
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
                                 .testTag("optical_auto_capture_toggle")
@@ -461,8 +594,8 @@ fun OpticalCameraScannerDialog(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Icon(
-                                    Icons.Default.AutoAwesome,
-                                    contentDescription = "Otomatik Yakalama",
+                                    imageVector = if (autoCaptureEnabled) Icons.Default.AutoAwesome else Icons.Default.CameraAlt,
+                                    contentDescription = "Çekim Modu",
                                     tint = Color.White,
                                     modifier = Modifier.size(16.dp)
                                 )
@@ -571,6 +704,7 @@ fun OpticalCameraScannerDialog(
                                                     expectedAspectRatio = expectedFormAspect
                                                 )
                                                 val locked = det != null && det.confidence >= 0.36f
+                                                val inCooldown = now < expressCooldownRef.longValue
                                                 ContextCompat.getMainExecutor(ctx).execute {
                                                     liveDetectedCorners = if (locked) det else null
                                                     if (locked && det != null) {
@@ -582,32 +716,38 @@ fun OpticalCameraScannerDialog(
                                                             frameHeight = det.sourceHeight.coerceAtLeast(1)
                                                         )
                                                         prevLiveCornersRef.value = det
-                                                        if (isStable) {
+                                                        if (isStable && !inCooldown) {
                                                             consecutiveStableLocks.intValue = (consecutiveStableLocks.intValue + 1).coerceAtMost(3)
                                                         } else {
-                                                            consecutiveStableLocks.intValue = 1
+                                                            consecutiveStableLocks.intValue = if (inCooldown) 0 else 1
                                                         }
                                                         stableLockSteps = consecutiveStableLocks.intValue.coerceIn(0, 2)
 
                                                         if (autoCaptureEnabledRef.get()) {
-                                                            if (consecutiveStableLocks.intValue >= 2 && autoCaptureBusy.compareAndSet(false, true)) {
-                                                                statusText = "✅ 4 köşe kilitlendi — otomatik okunuyor!"
+                                                            if (inCooldown) {
+                                                                statusText = "✅ Kaydedildi! Yeni kağıdı yerleştirin..."
+                                                            } else if (consecutiveStableLocks.intValue >= 2 && autoCaptureBusy.compareAndSet(false, true)) {
+                                                                statusText = "✅ 4 köşe kilitlendi — okunuyor!"
                                                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                                                 triggerShutterCapture()
                                                             } else {
                                                                 statusText = "🎯 4 köşe yakalandı! Kısa an sabit tutun..."
                                                             }
                                                         } else {
-                                                            statusText = "✅ 4 köşe hazır — çekim butonuna dokunun"
+                                                            statusText = "✅ 4 köşe hazır — alttaki Çek tuşuna dokunun"
                                                         }
                                                     } else {
                                                         prevLiveCornersRef.value = null
                                                         consecutiveStableLocks.intValue = 0
                                                         stableLockSteps = 0
-                                                        statusText = if (exam.isHalfSheetTwoUp) {
-                                                            "Yarım formun 4 köşesi ekranda görünsün — serbest açı"
-                                                        } else {
-                                                            "Kağıdın 4 köşesi ekranda görünsün — serbest açı"
+                                                        if (!inCooldown) {
+                                                            statusText = if (!autoCaptureEnabledRef.get()) {
+                                                                "Manuel mod — kağıdı gösterip alttaki Çek tuşuna dokunun"
+                                                            } else if (exam.isHalfSheetTwoUp) {
+                                                                "Yarım formun 4 köşesi ekranda görünsün — serbest açı"
+                                                            } else {
+                                                                "Kağıdın 4 köşesi ekranda görünsün — serbest açı"
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -632,11 +772,10 @@ fun OpticalCameraScannerDialog(
                                 modifier = Modifier.fillMaxSize()
                             )
 
-                            // Canlı AR Köşe Takip Poligonu (köşeler yakalandığında gerçek kağıda yapışır!)
+                            // Canlı AR Köşe Takip Poligonu
                             Canvas(modifier = Modifier.fillMaxSize()) {
                                 val det = liveDetectedCorners
                                 if (det != null && det.sourceWidth > 0 && det.sourceHeight > 0) {
-                                    // PreviewView.ScaleType.FILL_CENTER dönüşümü
                                     val srcW = det.sourceWidth.toFloat()
                                     val srcH = det.sourceHeight.toFloat()
                                     val scale = max(size.width / srcW, size.height / srcH)
@@ -651,7 +790,7 @@ fun OpticalCameraScannerDialog(
                                     val pBl = mapPt(det.bottomLeft)
                                     val pBr = mapPt(det.bottomRight)
 
-                                    val quadColor = if (stableLockSteps >= 2) Color(0xFF10B981) else Color(0xFF38BDF8)
+                                    val quadColor = if (stableLockSteps >= 2 || !autoCaptureEnabled) Color(0xFF10B981) else Color(0xFF38BDF8)
                                     val poly = Path().apply {
                                         moveTo(pTl.x, pTl.y)
                                         lineTo(pTr.x, pTr.y)
@@ -668,12 +807,11 @@ fun OpticalCameraScannerDialog(
                                         drawCircle(color = Color.White, radius = 3.5.dp.toPx(), center = pt)
                                     }
                                 } else {
-                                    // Serbest görüş alanı — yalnızca hafif, baskısız köşe ipuçları
                                     val padX = size.width * 0.08f
                                     val padY = size.height * 0.12f
                                     val cornerLen = 22.dp.toPx()
                                     val stroke = 2.5.dp.toPx()
-                                    val hintColor = Color.White.copy(alpha = 0.42f)
+                                    val hintColor = Color.White.copy(alpha = 0.40f)
                                     val left = padX
                                     val right = size.width - padX
                                     val top = padY
@@ -689,7 +827,6 @@ fun OpticalCameraScannerDialog(
                                     }
                                 }
 
-                                // Dokunarak odaklama halkası
                                 focusTapPoint?.let { tap ->
                                     drawCircle(
                                         color = Color(0xFFFBBF24),
@@ -730,11 +867,12 @@ fun OpticalCameraScannerDialog(
                             }
                         }
 
-                        // Akıllı Durum Rozeti + Sabitlik Kilit Çubuğu
+                        // Üst Akıllı Durum Rozeti + Sabitlik Kilit Çubuğu
                         Surface(
                             color = when {
                                 stableLockSteps >= 2 -> Color(0xE6059669)
                                 liveDetectedCorners != null -> Color(0xE60284C7)
+                                !autoCaptureEnabled -> Color(0xE6B45309)
                                 else -> Color(0xCC0F172A)
                             },
                             shape = RoundedCornerShape(16.dp),
@@ -768,6 +906,80 @@ fun OpticalCameraScannerDialog(
                             }
                         }
 
+                        // Hızlı Seri Kayıt Sonuç Şeridi (1 tıkla Kontrol / Düzenleme ekranına açılır!)
+                        expressSavedBanner?.let { banner ->
+                            Surface(
+                                color = Color(0xF0064E3B),
+                                shape = RoundedCornerShape(16.dp),
+                                border = BorderStroke(1.5.dp, Color(0xFF10B981)),
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                                    .testTag("optical_express_saved_banner")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.CheckCircle,
+                                        contentDescription = null,
+                                        tint = Color(0xFF34D399),
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "${banner.savedResult.studentName} (No: ${banner.savedResult.studentNumber.ifBlank { "-" }})",
+                                            color = Color.White,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 13.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "Analize Kaydedildi • ${banner.evaluation.totalCorrect}D ${banner.evaluation.totalWrong}Y ${banner.evaluation.totalBlank}B • ${OpticalExamAnalyticsEngine.formatDecimalTr(banner.evaluation.score100, 1)} Puan",
+                                            color = Color(0xFFA7F3D0),
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Surface(
+                                        onClick = {
+                                            val identity = OpticalOmrScannerEngine.resolveStudentIdentityFromScan(
+                                                scan = banner.analysis,
+                                                students = students,
+                                                defaultGradeSection = defaultGradeSection
+                                            )
+                                            lastAnalyzedBitmap = banner.sourceBitmap
+                                            populateReviewFieldsFromAnalysis(banner.analysis, identity)
+                                            editableAnswers = banner.savedResult.answersBySubject
+                                            scanAnalysis = banner.analysis
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = Color(0xFF10B981),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("optical_express_edit_last_button")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(Icons.Default.Edit, contentDescription = "Kontrol Et", tint = Color.White, modifier = Modifier.size(15.dp))
+                                            Text("Kontrol", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 11.5.sp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         if (isProcessing) {
                             Box(
                                 modifier = Modifier
@@ -784,49 +996,142 @@ fun OpticalCameraScannerDialog(
                         }
                     }
 
-                    // Alt Kontrol Çubuğu (Fotoğraf Seç + Manuel Çekim)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(Color(0xFF0F172A))
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedButton(
-                            onClick = {
-                                photoPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
-                            },
-                            shape = RoundedCornerShape(14.dp),
+                    // Alt Kontrol Çubuğu (Navigation Bar güvenli alanlı + HER ZAMAN GÖRÜNÜR BÜYÜK ÇEKİM TUŞU!)
+                    Surface(color = Color(0xFF0F172A)) {
+                        Row(
                             modifier = Modifier
-                                .heightIn(min = 50.dp)
-                                .testTag("optical_scanner_gallery_button")
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.PhotoLibrary, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Galeriden Seç", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                        }
+                            // Sol: Galeriden Seç
+                            OutlinedButton(
+                                onClick = {
+                                    photoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, Color(0xFF475569)),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 50.dp)
+                                    .testTag("optical_scanner_gallery_button")
+                            ) {
+                                Icon(Icons.Default.PhotoLibrary, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Galeri", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                            }
 
-                        Button(
-                            onClick = {
-                                autoCaptureBusy.set(true)
-                                triggerShutterCapture()
-                            },
-                            enabled = hasCameraPermission && !isProcessing,
-                            shape = CircleShape,
-                            modifier = Modifier
-                                .size(64.dp)
-                                .testTag("optical_scanner_shutter_button")
-                        ) {
-                            Icon(Icons.Default.CameraAlt, contentDescription = "Formu Çek ve Oku", modifier = Modifier.size(28.dp))
+                            // Orta: BÜYÜK, BELİRGİN ÇEKİM TUŞU (Hem Manuel hem Oto modda anında çeker!)
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                val shutterReady = hasCameraPermission && !isProcessing
+                                val ringAccent = when {
+                                    liveDetectedCorners != null -> Color(0xFF10B981)
+                                    !autoCaptureEnabled -> Color(0xFFF59E0B)
+                                    else -> Color.White
+                                }
+                                Surface(
+                                    onClick = {
+                                        if (shutterReady) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            autoCaptureBusy.set(true)
+                                            triggerShutterCapture()
+                                        }
+                                    },
+                                    enabled = shutterReady,
+                                    shape = CircleShape,
+                                    color = Color.Transparent,
+                                    border = BorderStroke(3.5.dp, if (shutterReady) ringAccent else Color(0xFF475569)),
+                                    modifier = Modifier
+                                        .size(72.dp)
+                                        .testTag("optical_scanner_shutter_button")
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(6.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (shutterReady) {
+                                                    if (liveDetectedCorners != null) Color(0xFF10B981) else Color.White
+                                                } else {
+                                                    Color(0xFF334155)
+                                                }
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.CameraAlt,
+                                            contentDescription = "Formu Çek ve Oku",
+                                            tint = if (liveDetectedCorners != null) Color.White else Color(0xFF0F172A),
+                                            modifier = Modifier.size(30.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = if (!autoCaptureEnabled) "ÇEK VE OKU" else "ANINDA ÇEK",
+                                    color = ringAccent,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 10.sp
+                                )
+                            }
+
+                            // Sağ: Hızlı Seri Kayıt Anahtarı (Cevap Anahtarı modunda yer tutucu)
+                            if (!isAnswerKeyMode) {
+                                Surface(
+                                    onClick = {
+                                        expressAutoSaveEnabled = !expressAutoSaveEnabled
+                                        Toast.makeText(
+                                            context,
+                                            if (expressAutoSaveEnabled) {
+                                                "⚡ Hızlı Seri Kayıt AÇIK: Tanımlı kağıtlar anında analize kaydedilir."
+                                            } else {
+                                                "🔍 Kontrollü Mod: Her kağıtta önce Yeşil/Kırmızı doğrulama açılır."
+                                            },
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (expressAutoSaveEnabled) Color(0xFF059669) else Color(0xFF1E293B),
+                                    border = BorderStroke(1.dp, if (expressAutoSaveEnabled) Color(0xFF34D399) else Color(0xFF475569)),
+                                    modifier = Modifier
+                                        .heightIn(min = 50.dp)
+                                        .testTag("optical_express_save_toggle")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Bolt,
+                                            contentDescription = "Hızlı Seri Kayıt",
+                                            tint = if (expressAutoSaveEnabled) Color(0xFFFEF08A) else Color(0xFF94A3B8),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = if (expressAutoSaveEnabled) "Seri" else "Kontrol",
+                                            color = Color.White,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                }
+                            } else {
+                                Spacer(modifier = Modifier.width(84.dp))
+                            }
                         }
                     }
                 }
             } else {
                 // =============================================================
-                // AŞAMA 2: ANLIK GÖRSEL DOĞRULAMA & TEK TIKLA KAYIT
+                // AŞAMA 2: YEŞİL / KIRMIZI RENKLİ GÖRSEL DOĞRULAMA & DÜZENLEME
                 // =============================================================
                 val previewEval = remember(exam, editableAnswers, selectedBooklet, studentNameInput, studentNumberInput) {
                     if (isAnswerKeyMode) null else {
@@ -847,31 +1152,36 @@ fun OpticalCameraScannerDialog(
                     }
                 }
                 val flaggedTotal = activeScan.flaggedQuestions.values.sumOf { it.size }
+                val canSaveIdentifiedStudent = isAnswerKeyMode ||
+                    matchedStudentId.isNotBlank() ||
+                    studentNameInput.trim().isNotBlank() ||
+                    studentNumberInput.trim().isNotBlank()
 
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
                     Column(modifier = Modifier.fillMaxSize()) {
-                        // Üst Doğrulama Barı
+                        // Üst Doğrulama Barı (Status Bar güvenli alanlı)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .background(MaterialTheme.colorScheme.surface)
+                                .statusBarsPadding()
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = if (isAnswerKeyMode) "🔑 Okunan Cevap Anahtarı ($selectedBooklet)" else "✅ Okuma Doğrulama",
+                                    text = if (isAnswerKeyMode) "🔑 Okunan Cevap Anahtarı ($selectedBooklet)" else "✅ Okuma Kontrol & Düzenleme",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.ExtraBold
                                 )
                                 Text(
                                     text = "Güven: %${(activeScan.averageConfidence * 100).toInt()} • ${activeScan.message}",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (flaggedTotal == 0) Color(0xFF059669) else Color(0xFFD97706)
+                                    color = if (flaggedTotal == 0) Color(0xFF15803D) else Color(0xFFD97706)
                                 )
                             }
                             if (lastAnalyzedBitmap != null) {
@@ -918,46 +1228,61 @@ fun OpticalCameraScannerDialog(
                             }
 
                             if (!isAnswerKeyMode) {
-                                // Anlık Puan Özet Şeridi
+                                // Anlık Puan / Net / Yeşil Doğru / Kırmızı Yanlış / Boş Özeti
                                 previewEval?.let { ev ->
+                                    OpticalLiveScoreHeader(eval = ev)
+                                }
+
+                                // Kime ait olduğu belli olmayan kağıt uyarısı
+                                if (!canSaveIdentifiedStudent) {
                                     Surface(
-                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
-                                        shape = RoundedCornerShape(14.dp)
+                                        color = Color(0xFFFEE2E2),
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, Color(0xFFDC2626))
                                     ) {
                                         Row(
-                                            modifier = Modifier.fillMaxWidth().padding(12.dp),
-                                            horizontalArrangement = Arrangement.SpaceEvenly
+                                            modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                                Text("Puan", fontSize = 11.sp)
-                                                Text(
-                                                    OpticalExamAnalyticsEngine.formatDecimalTr(ev.score100, 1),
-                                                    fontWeight = FontWeight.Black,
-                                                    fontSize = 18.sp,
-                                                    color = MaterialTheme.colorScheme.primary
-                                                )
-                                            }
-                                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                                Text("Net", fontSize = 11.sp)
-                                                Text(
-                                                    OpticalExamAnalyticsEngine.formatDecimalTr(ev.totalNet, 2),
-                                                    fontWeight = FontWeight.Black,
-                                                    fontSize = 18.sp
-                                                )
-                                            }
-                                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                                Text("D / Y / B", fontSize = 11.sp)
-                                                Text(
-                                                    "${ev.totalCorrect} / ${ev.totalWrong} / ${ev.totalBlank}",
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    fontSize = 16.sp
-                                                )
-                                            }
+                                            Icon(Icons.Default.Warning, contentDescription = null, tint = Color(0xFFDC2626), modifier = Modifier.size(20.dp))
+                                            Text(
+                                                text = "Öğrenci kimliği tespit edilemedi! Kime ait olduğu belli olmayan kağıt analize kaydedilemez. Aşağıdan sınıf listesinden öğrenci seçin veya bilgilerini girin.",
+                                                color = Color(0xFF991B1B),
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
                                         }
+                                    }
+                                } else if (matchedByFastPath) {
+                                    Surface(
+                                        color = Color(0xFFDCFCE7),
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Text(
+                                            text = "⚡ Okul No / QR ile kayıtlı öğrenci anında tanımlandı.",
+                                            color = Color(0xFF166534),
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp)
+                                        )
+                                    }
+                                } else if (matchedStudentId.isBlank()) {
+                                    Surface(
+                                        color = Color(0xFFFEF3C7),
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Text(
+                                            text = "📝 Okul no sınıfta kayıtlı değil — kağıttaki Ad Soyad / Okul No / Şube okundu. Dilerseniz listeden eşleştirin.",
+                                            color = Color(0xFF92400E),
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp)
+                                        )
                                     }
                                 }
 
-                                // Öğrenci Eşleştirme + Şube & Kitapçık Seçimi
+                                // Öğrenci Eşleştirme Dropdown + Düzenlenebilir Ad/No/Şube
                                 Box(modifier = Modifier.fillMaxWidth()) {
                                     OutlinedButton(
                                         onClick = { showStudentDropdown = true },
@@ -965,6 +1290,7 @@ fun OpticalCameraScannerDialog(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .heightIn(min = 48.dp)
+                                            .testTag("optical_review_student_picker")
                                     ) {
                                         Text(
                                             text = if (matchedStudentId.isNotBlank()) {
@@ -985,9 +1311,10 @@ fun OpticalCameraScannerDialog(
                                                 text = { Text("${st.studentNumber} - ${st.fullName}") },
                                                 onClick = {
                                                     matchedStudentId = st.id
+                                                    matchedByFastPath = true
                                                     studentNameInput = st.fullName
                                                     studentNumberInput = st.studentNumber
-                                                    sectionInput = "${classRoom.gradeLevel}/${classRoom.section}"
+                                                    sectionInput = defaultGradeSection
                                                     showStudentDropdown = false
                                                 }
                                             )
@@ -1004,6 +1331,7 @@ fun OpticalCameraScannerDialog(
                                         onValueChange = {
                                             studentNameInput = it
                                             matchedStudentId = ""
+                                            matchedByFastPath = false
                                         },
                                         label = { Text("Öğrenci Adı Soyadı") },
                                         singleLine = true,
@@ -1011,14 +1339,28 @@ fun OpticalCameraScannerDialog(
                                     )
                                     OutlinedTextField(
                                         value = studentNumberInput,
-                                        onValueChange = { studentNumberInput = it.take(6) },
+                                        onValueChange = { newNo ->
+                                            studentNumberInput = newNo.take(6)
+                                            val norm = OpticalOmrScannerEngine.normalizeSchoolNumber(newNo)
+                                            val hit = if (norm.isNotBlank()) {
+                                                students.firstOrNull {
+                                                    OpticalOmrScannerEngine.normalizeSchoolNumber(it.studentNumber) == norm
+                                                }
+                                            } else null
+                                            if (hit != null) {
+                                                matchedStudentId = hit.id
+                                                matchedByFastPath = true
+                                                studentNameInput = hit.fullName
+                                                sectionInput = defaultGradeSection
+                                            }
+                                        },
                                         label = { Text("Okul No") },
                                         singleLine = true,
                                         modifier = Modifier.weight(0.8f)
                                     )
                                     OutlinedTextField(
                                         value = sectionInput,
-                                        onValueChange = { sectionInput = it.take(6) },
+                                        onValueChange = { sectionInput = it.take(8) },
                                         label = { Text("Şube") },
                                         singleLine = true,
                                         modifier = Modifier.weight(0.7f)
@@ -1074,165 +1416,83 @@ fun OpticalCameraScannerDialog(
                                 }
                             }
 
-                            // Ders Bazlı Hızlı Cevap Düzeltme Izgarası
+                            // Yeşil (Doğru) / Kırmızı (Yanlış) Renk Kodlu Cevap Düzeltme Izgarası
+                            OpticalColorCodedAnswerEditor(
+                                exam = exam,
+                                booklet = selectedBooklet,
+                                answersBySubject = editableAnswers,
+                                flaggedQuestions = activeScan.flaggedQuestions,
+                                isAnswerKeyMode = isAnswerKeyMode,
+                                onAnswersChanged = { editableAnswers = it }
+                            )
+                        }
+
+                        // Alt Kaydet Butonları (Navigation Bar güvenli alanlı!)
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 4.dp
+                        ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    .navigationBarsPadding()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                exam.subjects.forEachIndexed { idx, s ->
-                                    val sel = selectedReviewSubjectIdx == idx
-                                    val flagCnt = activeScan.flaggedQuestions[s.id]?.size ?: 0
-                                    Surface(
-                                        onClick = { selectedReviewSubjectIdx = idx },
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                                        modifier = Modifier.heightIn(min = 48.dp)
+                                if (isAnswerKeyMode) {
+                                    Button(
+                                        onClick = {
+                                            onAnswerKeyScanned?.invoke(selectedBooklet, editableAnswers)
+                                            onDismiss()
+                                        },
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 50.dp)
                                     ) {
-                                        Text(
-                                            text = if (flagCnt > 0) "${s.name} (⚠$flagCnt)" else s.name,
-                                            color = if (sel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 12.sp,
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp)
-                                        )
+                                        Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Cevap Anahtarını Uygula ($selectedBooklet)", fontWeight = FontWeight.ExtraBold)
                                     }
-                                }
-                            }
-
-                            val curSubj = exam.subjects.getOrNull(selectedReviewSubjectIdx) ?: exam.subjects.first()
-                            val curAnswers = editableAnswers[curSubj.id] ?: List(curSubj.questionCount) { "" }
-                            val curFlags = activeScan.flaggedQuestions[curSubj.id].orEmpty()
-
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                for (i in 0 until curSubj.questionCount) {
-                                    val given = curAnswers.getOrElse(i) { "" }
-                                    val isFlagged = i in curFlags
-                                    Surface(
-                                        color = if (isFlagged) Color(0x22F59E0B) else MaterialTheme.colorScheme.surface,
-                                        shape = RoundedCornerShape(10.dp),
-                                        border = BorderStroke(
-                                            1.dp,
-                                            if (isFlagged) Color(0xFFD97706) else MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
-                                        )
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 10.dp, vertical = 4.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Text(
-                                                text = "${i + 1}.",
-                                                fontWeight = FontWeight.ExtraBold,
-                                                fontSize = 13.sp,
-                                                modifier = Modifier.width(28.dp)
-                                            )
-                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                exam.choiceLetters.forEach { letter ->
-                                                    val isSel = given == letter
-                                                    Surface(
-                                                        onClick = {
-                                                            val nextList = curAnswers.toMutableList()
-                                                            while (nextList.size < curSubj.questionCount) nextList.add("")
-                                                            nextList[i] = if (isSel) "" else letter
-                                                            editableAnswers = editableAnswers.toMutableMap().apply {
-                                                                put(curSubj.id, nextList)
-                                                            }
-                                                        },
-                                                        shape = CircleShape,
-                                                        color = if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                                                        modifier = Modifier.heightIn(min = 48.dp)
-                                                    ) {
-                                                        Box(
-                                                            modifier = Modifier.padding(horizontal = 14.dp),
-                                                            contentAlignment = Alignment.Center
-                                                        ) {
-                                                            Text(
-                                                                text = letter,
-                                                                color = if (isSel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                                                                fontWeight = FontWeight.ExtraBold,
-                                                                fontSize = 13.sp
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Alt Kaydet Butonları
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(MaterialTheme.colorScheme.surface)
-                                .padding(14.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            if (isAnswerKeyMode) {
-                                Button(
-                                    onClick = {
-                                        onAnswerKeyScanned?.invoke(selectedBooklet, editableAnswers)
-                                        onDismiss()
-                                    },
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 50.dp)
-                                ) {
-                                    Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Cevap Anahtarını Uygula ($selectedBooklet)", fontWeight = FontWeight.ExtraBold)
-                                }
-                            } else {
-                                fun buildResult(): OpticalStudentScanResult {
-                                    val cleanName = studentNameInput.trim().ifBlank { "Öğrenci ${studentNumberInput.ifBlank { "Yeni" }}" }
-                                    val idKey = matchedStudentId.ifBlank {
-                                        "ext_${studentNumberInput.ifBlank { System.currentTimeMillis().toString() }}"
-                                    }
-                                    return OpticalStudentScanResult(
-                                        id = "${exam.id}_$idKey",
-                                        examId = exam.id,
-                                        classId = classRoom.id,
-                                        studentId = matchedStudentId,
-                                        studentName = cleanName,
-                                        studentNumber = studentNumberInput.trim(),
-                                        gradeSectionLabel = sectionInput.trim().ifBlank { "${classRoom.gradeLevel}/${classRoom.section}" },
-                                        booklet = selectedBooklet,
-                                        answersBySubject = editableAnswers,
-                                        flaggedQuestions = activeScan.flaggedQuestions,
-                                        scannedAt = System.currentTimeMillis(),
-                                        scanSource = scanSource
+                                } else {
+                                    fun buildCurrentRecord(): OpticalStudentScanResult = buildScanResultRecord(
+                                        resolvedStudentId = matchedStudentId,
+                                        resolvedName = studentNameInput,
+                                        resolvedNumber = studentNumberInput,
+                                        resolvedSection = sectionInput,
+                                        resolvedBooklet = selectedBooklet,
+                                        resolvedAnswers = editableAnswers,
+                                        resolvedFlagged = activeScan.flaggedQuestions,
+                                        source = scanSource
                                     )
-                                }
 
-                                OutlinedButton(
-                                    onClick = { onResultSaved(buildResult(), false) },
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 50.dp)
-                                ) {
-                                    Text("Kaydet & Bitir", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                }
-                                Button(
-                                    onClick = {
-                                        onResultSaved(buildResult(), true)
-                                        resetCameraTracking()
-                                    },
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier
-                                        .weight(1.2f)
-                                        .heightIn(min = 50.dp)
-                                ) {
-                                    Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Kaydet & Sıradaki", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+                                    OutlinedButton(
+                                        onClick = { onResultSaved(buildCurrentRecord(), false) },
+                                        enabled = canSaveIdentifiedStudent,
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 50.dp)
+                                            .testTag("optical_review_save_finish_button")
+                                    ) {
+                                        Text("Analize Kaydet", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    }
+                                    Button(
+                                        onClick = {
+                                            onResultSaved(buildCurrentRecord(), true)
+                                            resetCameraTracking()
+                                        },
+                                        enabled = canSaveIdentifiedStudent,
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier
+                                            .weight(1.2f)
+                                            .heightIn(min = 50.dp)
+                                            .testTag("optical_review_save_next_button")
+                                    ) {
+                                        Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Kaydet & Sıradaki", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+                                    }
                                 }
                             }
                         }

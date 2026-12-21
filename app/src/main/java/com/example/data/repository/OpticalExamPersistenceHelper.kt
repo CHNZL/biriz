@@ -337,8 +337,40 @@ object OpticalExamPersistenceHelper {
     // 2. Okunan Öğrenci Sonuçları (Anında Kayıt + Bulut Senkronizasyonu)
     // =========================================================================
 
+    private const val KEY_DELETED_RESULTS_PREFIX = "deleted_results_"
+    private const val KEY_PENDING_DELETE_RESULTS_PREFIX = "pending_del_results_"
+
+    /**
+     * Saf birim test edilebilir sonuç birleştirici:
+     * - Silinmiş (tombstone) sonuç ID'lerini her iki listeden de kesin çıkarır.
+     * - Buluta henüz yüklenememiş (kota/çevrimdışı) yerel taramaları ASLA silmez;
+     *   aynı ID'de daha güncel `scannedAt` sürümünü korur.
+     */
+    fun mergeRemoteAndLocalResults(
+        local: List<OpticalStudentScanResult>,
+        remote: List<OpticalStudentScanResult>,
+        deletedIds: Set<String>
+    ): List<OpticalStudentScanResult> {
+        val byId = LinkedHashMap<String, OpticalStudentScanResult>()
+        local.forEach { r ->
+            if (r.id.isNotBlank() && r.id !in deletedIds) {
+                byId[r.id] = r
+            }
+        }
+        remote.forEach { r ->
+            if (r.id.isNotBlank() && r.id !in deletedIds) {
+                val existing = byId[r.id]
+                if (existing == null || r.scannedAt >= existing.scannedAt) {
+                    byId[r.id] = r
+                }
+            }
+        }
+        return byId.values.sortedByDescending { it.scannedAt }
+    }
+
     fun loadResultsLocal(context: Context, classId: String, examId: String): List<OpticalStudentScanResult> {
         if (classId.isBlank() || examId.isBlank()) return emptyList()
+        val deletedIds = loadStringSet(context, "$KEY_DELETED_RESULTS_PREFIX${classId}_$examId")
         return synchronized(prefsLock) {
             try {
                 val raw = context.applicationContext
@@ -348,7 +380,11 @@ object OpticalExamPersistenceHelper {
                 val arr = JSONArray(raw)
                 val out = mutableListOf<OpticalStudentScanResult>()
                 for (i in 0 until arr.length()) {
-                    arr.optJSONObject(i)?.let { parseResultFromJson(it, classId, examId)?.let(out::add) }
+                    arr.optJSONObject(i)?.let {
+                        parseResultFromJson(it, classId, examId)
+                            ?.takeIf { r -> r.id !in deletedIds }
+                            ?.let(out::add)
+                    }
                 }
                 out.sortedByDescending { it.scannedAt }
             } catch (_: Exception) {
@@ -386,7 +422,10 @@ object OpticalExamPersistenceHelper {
     ): List<OpticalStudentScanResult> {
         if (classId.isBlank() || examId.isBlank()) return emptyList()
         val appCtx = context.applicationContext ?: context
-        val local = loadResultsLocal(appCtx, classId, examId)
+        val deletedKey = "$KEY_DELETED_RESULTS_PREFIX${classId}_$examId"
+        val pendingDelKey = "$KEY_PENDING_DELETE_RESULTS_PREFIX${classId}_$examId"
+        val deletedIds = loadStringSet(appCtx, deletedKey)
+        val local = loadResultsLocal(appCtx, classId, examId).filterNot { it.id in deletedIds }
         val key = "${classId}_$examId"
         val now = System.currentTimeMillis()
         if (!force && now - (lastResultsFetchMs[key] ?: 0L) < FETCH_COOLDOWN_MS) {
@@ -394,6 +433,27 @@ object OpticalExamPersistenceHelper {
         }
         if (FirestoreQuotaGuard.isForegroundCoolingDown()) return local
         val db = getFirestore(appCtx) ?: return local
+
+        // Bekleyen bulut silmelerini sessizce temizle
+        val pendingDeletes = loadStringSet(appCtx, pendingDelKey)
+        if (pendingDeletes.isNotEmpty()) {
+            val remainingPending = pendingDeletes.toMutableSet()
+            for (delId in pendingDeletes) {
+                try {
+                    db.collection("classrooms").document(classId)
+                        .collection(COLL_RESULTS).document(delId)
+                        .delete()
+                        .await()
+                    remainingPending.remove(delId)
+                } catch (e: Exception) {
+                    if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                        FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "opt_res_del:$delId", classId, "optical")
+                        break
+                    }
+                }
+            }
+            saveStringSet(appCtx, pendingDelKey, remainingPending)
+        }
 
         return try {
             val snap = db.collection("classrooms").document(classId)
@@ -403,9 +463,10 @@ object OpticalExamPersistenceHelper {
                 .await()
             lastResultsFetchMs[key] = System.currentTimeMillis()
             val remote = snap.documents.mapNotNull { parseResultFromSnapshot(it, classId, examId) }
-                .sortedByDescending { it.scannedAt }
-            saveResultsLocal(appCtx, classId, examId, remote)
-            remote
+            // Yerel kaydedilmiş (henüz buluta gitmemiş) sonuçları ASLA silmeden birleştir!
+            val merged = mergeRemoteAndLocalResults(local, remote, loadStringSet(appCtx, deletedKey))
+            saveResultsLocal(appCtx, classId, examId, merged)
+            merged
         } catch (e: Exception) {
             if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
                 FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "opt_res:$key", classId, "optical")
@@ -424,15 +485,34 @@ object OpticalExamPersistenceHelper {
         if (classId.isBlank() || result.examId.isBlank()) return false
         val appCtx = context.applicationContext ?: context
         val stamped = result.copy(classId = classId, scannedAt = System.currentTimeMillis())
-        val existing = loadResultsLocal(appCtx, classId, stamped.examId).filterNot { it.id == stamped.id }
+
+        // Daha önce silinmiş aynı ID yeniden okutulursa mezar taşından çıkar
+        val deletedKey = "$KEY_DELETED_RESULTS_PREFIX${classId}_${stamped.examId}"
+        val pendingDelKey = "$KEY_PENDING_DELETE_RESULTS_PREFIX${classId}_${stamped.examId}"
+        val deletedIds = loadStringSet(appCtx, deletedKey)
+        if (stamped.id in deletedIds) {
+            saveStringSet(appCtx, deletedKey, deletedIds - stamped.id)
+        }
+        val pendingDeletes = loadStringSet(appCtx, pendingDelKey)
+        if (stamped.id in pendingDeletes) {
+            saveStringSet(appCtx, pendingDelKey, pendingDeletes - stamped.id)
+        }
+
+        // Aynı öğrenciye ait eski kaydı da (id veya studentId eşleşmesiyle) tekilleştir
+        val existing = loadResultsLocal(appCtx, classId, stamped.examId).filterNot {
+            it.id == stamped.id || (stamped.studentId.isNotBlank() && it.studentId == stamped.studentId)
+        }
         saveResultsLocal(appCtx, classId, stamped.examId, listOf(stamped) + existing)
 
         val db = getFirestore(appCtx) ?: return true
+        if (FirestoreQuotaGuard.isForegroundCoolingDown()) return true
         return try {
-            db.collection("classrooms").document(classId)
-                .collection(COLL_RESULTS).document(stamped.id)
-                .set(resultToFirestoreMap(stamped))
-                .await()
+            withContext(NonCancellable) {
+                db.collection("classrooms").document(classId)
+                    .collection(COLL_RESULTS).document(stamped.id)
+                    .set(resultToFirestoreMap(stamped))
+                    .await()
+            }
             true
         } catch (e: Exception) {
             if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
@@ -452,18 +532,31 @@ object OpticalExamPersistenceHelper {
     ): Boolean {
         if (classId.isBlank() || examId.isBlank() || resultId.isBlank()) return false
         val appCtx = context.applicationContext ?: context
+        val deletedKey = "$KEY_DELETED_RESULTS_PREFIX${classId}_$examId"
+        val pendingDelKey = "$KEY_PENDING_DELETE_RESULTS_PREFIX${classId}_$examId"
+        saveStringSet(appCtx, deletedKey, loadStringSet(appCtx, deletedKey) + resultId)
+        saveStringSet(appCtx, pendingDelKey, loadStringSet(appCtx, pendingDelKey) + resultId)
+
         val remaining = loadResultsLocal(appCtx, classId, examId).filterNot { it.id == resultId }
         saveResultsLocal(appCtx, classId, examId, remaining)
 
         val db = getFirestore(appCtx) ?: return true
+        if (FirestoreQuotaGuard.isForegroundCoolingDown()) return false
         return try {
-            db.collection("classrooms").document(classId)
-                .collection(COLL_RESULTS).document(resultId)
-                .delete()
-                .await()
+            withContext(NonCancellable) {
+                db.collection("classrooms").document(classId)
+                    .collection(COLL_RESULTS).document(resultId)
+                    .delete()
+                    .await()
+            }
+            saveStringSet(appCtx, pendingDelKey, loadStringSet(appCtx, pendingDelKey) - resultId)
             true
         } catch (e: Exception) {
-            Log.w(TAG, "deleteScanResult hatası: ${e.message}")
+            if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "opt_res_del:$resultId", classId, "optical")
+            } else {
+                Log.w(TAG, "deleteScanResult hatası: ${e.message}")
+            }
             false
         }
     }
