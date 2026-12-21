@@ -173,17 +173,44 @@ fun StarsClassroomSubScreen(
         }
     }
 
-    LaunchedEffect(classRoom.id, hasLiveStarsSnapshot, students.size) {
-        if (hasLiveStarsSnapshot && classRoom.id.isNotBlank() && classRoom.id != "default") {
-            val recovered = com.example.data.repository.BirthdayGiftPersistenceHelper
-                .reconcileMissingBirthdayGiftStarRecordsForTeacher(
+    var reconciledAfterLiveSync by remember(classRoom.id) { mutableStateOf(false) }
+
+    LaunchedEffect(classRoom.id, students.size) {
+        if (classRoom.id.isNotBlank() && classRoom.id != "default" && students.isNotEmpty()) {
+            val result = com.example.data.repository.BirthdayGiftPersistenceHelper
+                .reconcileMissingBirthdayGiftStarRecordsForTeacherDetailed(
                     context = context,
                     classId = classRoom.id,
                     students = students,
-                    authoritativeExistingStarIds = starRecords.map { it.id }.toSet()
+                    authoritativeExistingStarIds = if (hasLiveStarsSnapshot) starRecords.map { it.id }.toSet() else null,
+                    force = false
                 )
-            if (recovered > 0) {
+            if (hasLiveStarsSnapshot) {
+                reconciledAfterLiveSync = true
+            }
+            if (result.totalVisibleRestored > 0) {
                 starRecords = StarRewardPersistenceHelper.loadStarRecords(context, classRoom.id)
+                Toast.makeText(context, result.buildUserFeedbackMessage(), Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    LaunchedEffect(classRoom.id, hasLiveStarsSnapshot) {
+        if (hasLiveStarsSnapshot && !reconciledAfterLiveSync &&
+            classRoom.id.isNotBlank() && classRoom.id != "default" && students.isNotEmpty()
+        ) {
+            reconciledAfterLiveSync = true
+            val result = com.example.data.repository.BirthdayGiftPersistenceHelper
+                .reconcileMissingBirthdayGiftStarRecordsForTeacherDetailed(
+                    context = context,
+                    classId = classRoom.id,
+                    students = students,
+                    authoritativeExistingStarIds = starRecords.map { it.id }.toSet(),
+                    force = true
+                )
+            if (result.totalVisibleRestored > 0) {
+                starRecords = StarRewardPersistenceHelper.loadStarRecords(context, classRoom.id)
+                Toast.makeText(context, result.buildUserFeedbackMessage(), Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -3668,8 +3695,12 @@ private fun StudentStarHistoryDialog(
                         }
                     }
 
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Default.Close, contentDescription = "Kapat")
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = "Kapat",
+                            modifier = Modifier.size(22.dp)
+                        )
                     }
                 }
 
@@ -3718,16 +3749,28 @@ private fun StudentStarHistoryDialog(
                                     Spacer(modifier = Modifier.width(8.dp))
 
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
                                             Text(
                                                 text = record.categoryName,
                                                 fontSize = 12.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = if (isDarkTheme) BirizDarkTextPrimary else BirizNavyPrimary
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                color = if (isDarkTheme) BirizDarkTextPrimary else BirizNavyPrimary,
+                                                modifier = Modifier.weight(1f, fill = false)
                                             )
                                             if (record.isLuckyBonus) {
-                                                Spacer(modifier = Modifier.width(4.dp))
-                                                Text("👑 Şanslı", fontSize = 10.sp, color = Color(0xFFEA580C))
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = "👑 Şanslı",
+                                                    fontSize = 10.sp,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    color = Color(0xFFEA580C)
+                                                )
                                             }
                                         }
                                         if (record.note.isNotBlank()) {
@@ -3744,24 +3787,25 @@ private fun StudentStarHistoryDialog(
                                         )
                                     }
 
+                                    Spacer(modifier = Modifier.width(6.dp))
+
                                     Text(
                                         text = if (record.starCount >= 0) "+${record.starCount} ⭐" else "${record.starCount} ⭐",
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Black,
+                                        maxLines = 1,
+                                        softWrap = false,
                                         color = if (record.starCount >= 0) BirizAmber else Color(0xFFE11D48)
                                     )
 
-                                    Spacer(modifier = Modifier.width(6.dp))
-
                                     IconButton(
-                                        onClick = { onDeleteRecord(record.id) },
-                                        modifier = Modifier.size(28.dp)
+                                        onClick = { onDeleteRecord(record.id) }
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.Delete,
                                             contentDescription = "Sil",
                                             tint = BirizError,
-                                            modifier = Modifier.size(16.dp)
+                                            modifier = Modifier.size(18.dp)
                                         )
                                     }
                                 }

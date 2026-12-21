@@ -125,6 +125,7 @@ fun TeacherGiftEventSubScreen(
     var isLoadingConfig by remember { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
     var isLoadingClaims by remember { mutableStateOf(false) }
+    var isSyncingBirthdayStars by remember { mutableStateOf(false) }
     var showPreviewSandbox by remember { mutableStateOf(false) }
     var showResetConfirmDialog by remember { mutableStateOf(false) }
     var showTestStudentMenu by remember { mutableStateOf(false) }
@@ -146,7 +147,7 @@ fun TeacherGiftEventSubScreen(
 
     // Birleşik Takip sekmesine geçildiğinde tek koleksiyon sorgusuyla (30 sn cooldown korumalı)
     // tüm etkinlikler + doğum günleri + arkadaş hediyelerini çek
-    LaunchedEffect(activeTab, classRoom.id, savedConfig.campaignId) {
+    LaunchedEffect(activeTab, classRoom.id) {
         if (activeTab == 2) {
             isLoadingClaims = true
             BirthdayGiftPersistenceHelper.loadBirthdayConfigLocal(context, classRoom.id)?.let {
@@ -157,13 +158,16 @@ fun TeacherGiftEventSubScreen(
                 classId = classRoom.id,
                 force = false
             )
-            BirthdayGiftPersistenceHelper.reconcileMissingBirthdayGiftStarRecordsForTeacher(
+            val reconcileResult = BirthdayGiftPersistenceHelper.reconcileMissingBirthdayGiftStarRecordsForTeacherDetailed(
                 context = context,
                 classId = classRoom.id,
                 students = sortedStudents,
                 trackingSnapshotOverride = trackingSnapshot,
                 force = true
             )
+            if (reconcileResult.totalVisibleRestored > 0 || reconcileResult.failedCount > 0) {
+                Toast.makeText(context, reconcileResult.buildUserFeedbackMessage(), Toast.LENGTH_LONG).show()
+            }
             BirthdayGiftPersistenceHelper.fetchBirthdayConfigIfStale(
                 context = context,
                 classId = classRoom.id,
@@ -1007,6 +1011,30 @@ fun TeacherGiftEventSubScreen(
                 trackingSnapshot = trackingSnapshot,
                 sortedStudents = sortedStudents,
                 isLoading = isLoadingClaims,
+                isSyncingStars = isSyncingBirthdayStars,
+                onSyncMissingStars = {
+                    if (isSyncingBirthdayStars) return@TeacherGiftTrackingTab
+                    isSyncingBirthdayStars = true
+                    scope.launch {
+                        val freshTracking = BirthdayGiftPersistenceHelper.fetchUnifiedTeacherGiftTracking(
+                            context = context,
+                            classId = classRoom.id,
+                            force = true,
+                            ignoreCooldown = true
+                        )
+                        trackingSnapshot = freshTracking
+                        val result = BirthdayGiftPersistenceHelper.reconcileMissingBirthdayGiftStarRecordsForTeacherDetailed(
+                            context = context,
+                            classId = classRoom.id,
+                            students = sortedStudents,
+                            trackingSnapshotOverride = freshTracking,
+                            force = true,
+                            ignoreCooldown = true
+                        )
+                        isSyncingBirthdayStars = false
+                        Toast.makeText(context, result.buildUserFeedbackMessage(), Toast.LENGTH_LONG).show()
+                    }
+                },
                 onRefreshAll = {
                     if (isLoadingClaims) return@TeacherGiftTrackingTab
                     isLoadingClaims = true
@@ -1014,15 +1042,20 @@ fun TeacherGiftEventSubScreen(
                         trackingSnapshot = BirthdayGiftPersistenceHelper.fetchUnifiedTeacherGiftTracking(
                             context = context,
                             classId = classRoom.id,
-                            force = true
+                            force = true,
+                            ignoreCooldown = true
                         )
-                        BirthdayGiftPersistenceHelper.reconcileMissingBirthdayGiftStarRecordsForTeacher(
+                        val result = BirthdayGiftPersistenceHelper.reconcileMissingBirthdayGiftStarRecordsForTeacherDetailed(
                             context = context,
                             classId = classRoom.id,
                             students = sortedStudents,
                             trackingSnapshotOverride = trackingSnapshot,
-                            force = true
+                            force = true,
+                            ignoreCooldown = true
                         )
+                        if (result.totalVisibleRestored > 0 || result.failedCount > 0) {
+                            Toast.makeText(context, result.buildUserFeedbackMessage(), Toast.LENGTH_LONG).show()
+                        }
                         BirthdayGiftPersistenceHelper.fetchBirthdayConfigIfStale(
                             context = context,
                             classId = classRoom.id,

@@ -18,10 +18,15 @@ import com.example.util.FirestoreQuotaGuard
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
+import com.google.firebase.firestore.Source
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
@@ -98,6 +103,34 @@ object BirthdayGiftPersistenceHelper {
         val alreadySent: Boolean = false,
         val message: String = ""
     )
+
+    data class BirthdayStarReconcileResult(
+        val recoveredCount: Int = 0,
+        val syncedFromCloudCount: Int = 0,
+        val alreadyPresentCount: Int = 0,
+        val candidateCount: Int = 0,
+        val failedCount: Int = 0,
+        val errorMessage: String? = null
+    ) {
+        val totalVisibleRestored: Int get() = recoveredCount + syncedFromCloudCount
+
+        fun buildUserFeedbackMessage(): String {
+            return when {
+                recoveredCount > 0 && syncedFromCloudCount > 0 ->
+                    "🎂 $recoveredCount eksik doğum günü hediyesi aktarıldı, $syncedFromCloudCount kayıt buluttan eşitlendi!"
+                recoveredCount > 0 ->
+                    "🎂 $recoveredCount eksik doğum günü hediyesi yıldız geçmişine aktarıldı!"
+                syncedFromCloudCount > 0 ->
+                    "⭐ $syncedFromCloudCount doğum günü hediyesi buluttan yıldız geçmişine eşitlendi!"
+                failedCount > 0 ->
+                    "⚠️ Yıldız aktarımı tamamlanamadı: ${errorMessage ?: "Bağlantıyı kontrol edip tekrar deneyin."}"
+                !errorMessage.isNullOrBlank() ->
+                    "⚠️ $errorMessage"
+                else ->
+                    "✅ Tüm doğum günü hediyeleri yıldız geçmişinde zaten mevcut."
+            }
+        }
+    }
 
     private fun getFirestore(context: Context): FirebaseFirestore? {
         return try {
@@ -579,7 +612,8 @@ object BirthdayGiftPersistenceHelper {
     suspend fun fetchUnifiedTeacherGiftTracking(
         context: Context,
         classId: String,
-        force: Boolean = false
+        force: Boolean = false,
+        ignoreCooldown: Boolean = false
     ): TeacherGiftTrackingSnapshot {
         if (classId.isBlank() || classId == "default") return TeacherGiftTrackingSnapshot()
         val appCtx = context.applicationContext ?: context
@@ -588,14 +622,22 @@ object BirthdayGiftPersistenceHelper {
         if (!force && !shouldFetch(lastTeacherUnifiedTrackFetchMs[classId] ?: 0L, nowMs, TEACHER_REFRESH_COOLDOWN_MS)) {
             return local
         }
-        if (FirestoreQuotaGuard.isForegroundCoolingDown()) return local
+        if (!ignoreCooldown && FirestoreQuotaGuard.isForegroundCoolingDown()) return local
         val db = getFirestore(appCtx) ?: return local
 
         return try {
-            val snap = db.collection("classrooms").document(classId)
-                .collection(COLL_CLAIMS)
-                .get()
-                .await()
+            val collRef = db.collection("classrooms").document(classId).collection(COLL_CLAIMS)
+            val snap = if (force) {
+                try {
+                    collRef.get(Source.SERVER).await()
+                } catch (serverErr: Exception) {
+                    if (serverErr is CancellationException) throw serverErr
+                    if (FirestoreQuotaGuard.isQuotaExceededError(serverErr)) throw serverErr
+                    collRef.get().await()
+                }
+            } else {
+                collRef.get().await()
+            }
             lastTeacherUnifiedTrackFetchMs[classId] = System.currentTimeMillis()
             lastTeacherBdayClaimsFetchMs[classId] = System.currentTimeMillis()
 
@@ -1075,26 +1117,33 @@ object BirthdayGiftPersistenceHelper {
     ): List<StarRewardRecord> {
         if (classId.isBlank() || classId == "default") return emptyList()
         val missing = LinkedHashMap<String, StarRewardRecord>()
-        val hasRoster = studentsById.isNotEmpty()
+        val normalizedStudents = studentsById.entries
+            .mapNotNull { (k, v) -> k.trim().takeIf { it.isNotBlank() }?.let { it to v } }
+            .toMap()
+        val normalizedExisting = existingStarIds.map { it.trim() }.toSet()
+        val normalizedDeleted = manuallyDeletedIds.map { it.trim() }.toSet()
+        val hasRoster = normalizedStudents.isNotEmpty()
 
         trackingSnapshot.birthdayClaims.forEach { claim ->
-            if (!claim.isOpened || claim.studentId.isBlank() || claim.scheduledDateYmd.isBlank() || claim.awardedStars <= 0) {
+            val sid = claim.studentId.trim()
+            val ymd = claim.scheduledDateYmd.trim()
+            if (!claim.isOpened || sid.isBlank() || ymd.isBlank() || claim.awardedStars <= 0) {
                 return@forEach
             }
-            if (hasRoster && claim.studentId !in studentsById) return@forEach
-            val starId = GiftEventEngine.birthdayStarRecordId(claim.studentId, claim.scheduledDateYmd)
-            if (starId in existingStarIds || starId in manuallyDeletedIds || starId in missing) {
+            if (hasRoster && sid !in normalizedStudents) return@forEach
+            val starId = GiftEventEngine.birthdayStarRecordId(sid, ymd)
+            if (starId in normalizedExisting || starId in normalizedDeleted || starId in missing) {
                 return@forEach
             }
-            val student = studentsById[claim.studentId] ?: Student(
-                id = claim.studentId,
+            val student = normalizedStudents[sid] ?: Student(
+                id = sid,
                 studentNumber = "",
                 fullName = claim.studentName.trim().ifBlank { "Öğrenci" },
                 gender = ""
             )
             val entry = BirthdayGiftEntry(
                 studentId = student.id,
-                scheduledDateYmd = claim.scheduledDateYmd,
+                scheduledDateYmd = ymd,
                 starCount = claim.awardedStars
             )
             val rec = GiftEventEngine.buildBirthdayGiftStarRecord(
@@ -1107,21 +1156,24 @@ object BirthdayGiftPersistenceHelper {
         }
 
         trackingSnapshot.birthdayPeerGifts.forEach { peer ->
-            if (peer.recipientId.isBlank() || peer.senderId.isBlank() || peer.scheduledDateYmd.isBlank() || peer.stars <= 0) {
+            val recipientId = peer.recipientId.trim()
+            val senderId = peer.senderId.trim()
+            val ymd = peer.scheduledDateYmd.trim()
+            if (recipientId.isBlank() || senderId.isBlank() || ymd.isBlank() || peer.stars <= 0) {
                 return@forEach
             }
-            val recipientValid = !hasRoster || peer.recipientId in studentsById
-            val senderValid = !hasRoster || peer.senderId in studentsById
+            val recipientValid = !hasRoster || recipientId in normalizedStudents
+            val senderValid = !hasRoster || senderId in normalizedStudents
             if (!recipientValid && !senderValid) return@forEach
 
-            val senderStudent = studentsById[peer.senderId] ?: Student(
-                id = peer.senderId,
+            val senderStudent = normalizedStudents[senderId] ?: Student(
+                id = senderId,
                 studentNumber = "",
                 fullName = peer.senderName.trim().ifBlank { "Öğrenci" },
                 gender = ""
             )
-            val recipientStudent = studentsById[peer.recipientId] ?: Student(
-                id = peer.recipientId,
+            val recipientStudent = normalizedStudents[recipientId] ?: Student(
+                id = recipientId,
                 studentNumber = "",
                 fullName = peer.recipientName.trim().ifBlank { "Öğrenci" },
                 gender = ""
@@ -1130,22 +1182,22 @@ object BirthdayGiftPersistenceHelper {
                 classId = classId,
                 sender = senderStudent,
                 recipient = recipientStudent,
-                scheduledDateYmd = peer.scheduledDateYmd,
+                scheduledDateYmd = ymd,
                 stars = peer.stars,
                 wishNote = peer.wishNote,
                 timestampMs = peer.sentAt.takeIf { it > 0L } ?: System.currentTimeMillis()
             )
 
             if (recipientValid &&
-                creditRecord.id !in existingStarIds &&
-                creditRecord.id !in manuallyDeletedIds &&
+                creditRecord.id !in normalizedExisting &&
+                creditRecord.id !in normalizedDeleted &&
                 creditRecord.id !in missing
             ) {
                 missing[creditRecord.id] = creditRecord
             }
             if (senderValid &&
-                debitRecord.id !in existingStarIds &&
-                debitRecord.id !in manuallyDeletedIds &&
+                debitRecord.id !in normalizedExisting &&
+                debitRecord.id !in normalizedDeleted &&
                 debitRecord.id !in missing
             ) {
                 missing[debitRecord.id] = debitRecord
@@ -1156,15 +1208,46 @@ object BirthdayGiftPersistenceHelper {
     }
 
     /**
+     * Mevcut bir Firestore `stars` belgesinin beklenen doğum günü hediyesi kaydıyla tutarlı olup
+     * olmadığını denetler. Tutarlıysa `StarRewardRecord` döner; eksik/bozuksa `null` döner (onarım tetiklenir).
+     */
+    internal fun parseValidExistingStarForCandidate(
+        classId: String,
+        candidate: StarRewardRecord,
+        snap: DocumentSnapshot
+    ): StarRewardRecord? {
+        if (!snap.exists()) return null
+        val sId = snap.getString("studentId")?.trim().orEmpty()
+        val catId = snap.getString("categoryId")?.trim().orEmpty()
+        val count = (snap.getLong("starCount") ?: 0L).toInt()
+        val ts = snap.getLong("timestamp") ?: 0L
+        if (sId != candidate.studentId.trim() ||
+            count != candidate.starCount ||
+            ts <= 0L ||
+            !GiftEventEngine.isValidStarDelta(snap.id, catId, count)
+        ) {
+            return null
+        }
+        return StarRewardRecord(
+            id = snap.id,
+            classId = classId,
+            studentId = sId,
+            studentName = snap.getString("studentName")?.ifBlank { candidate.studentName } ?: candidate.studentName,
+            studentNumber = snap.getString("studentNumber") ?: candidate.studentNumber,
+            categoryId = catId.ifBlank { candidate.categoryId },
+            categoryName = snap.getString("categoryName")?.ifBlank { candidate.categoryName } ?: candidate.categoryName,
+            starCount = count,
+            note = snap.getString("note")?.ifBlank { candidate.note } ?: candidate.note,
+            isLuckyBonus = snap.getBoolean("isLuckyBonus") ?: candidate.isLuckyBonus,
+            timestamp = ts
+        )
+    }
+
+    /**
      * Öğretmen `📊 Takip` veya `⭐ Yıldızlar Sınıfı` ekranını açtığında, daha önceki sürümlerden
      * veya bağlantı kesintilerinden dolayı `gift_event_claims`'te kayıtlı olup `stars` koleksiyonuna
      * ulaşamamış doğum günü ve arkadaş hediyesi yıldız kayıtlarını tek seferde ve sıfır kopyayla
      * Firestore'a ve özet belgelere kurtarır.
-     *
-     * Kota Koruması:
-     * - `authoritativeExistingStarIds` verilirse (Yıldızlar Sınıfı canlı dinleyicisi hazırsa) 0 ek okuma yapar.
-     * - Verilmezse yalnızca yerel önbellekte bulunmayan aday ID'leri tekil belge olarak sorgular (tüm koleksiyon taranmaz).
-     * - Eksik kayıt yoksa 0 yazma yapar.
      */
     suspend fun reconcileMissingBirthdayGiftStarRecordsForTeacher(
         context: Context,
@@ -1174,28 +1257,56 @@ object BirthdayGiftPersistenceHelper {
         authoritativeExistingStarIds: Set<String>? = null,
         force: Boolean = false
     ): Int {
-        if (classId.isBlank() || classId == "default") return 0
+        return reconcileMissingBirthdayGiftStarRecordsForTeacherDetailed(
+            context = context,
+            classId = classId,
+            students = students,
+            trackingSnapshotOverride = trackingSnapshotOverride,
+            authoritativeExistingStarIds = authoritativeExistingStarIds,
+            force = force
+        ).totalVisibleRestored
+    }
+
+    suspend fun reconcileMissingBirthdayGiftStarRecordsForTeacherDetailed(
+        context: Context,
+        classId: String,
+        students: List<Student>,
+        trackingSnapshotOverride: TeacherGiftTrackingSnapshot? = null,
+        authoritativeExistingStarIds: Set<String>? = null,
+        force: Boolean = false,
+        ignoreCooldown: Boolean = false
+    ): BirthdayStarReconcileResult {
+        if (classId.isBlank() || classId == "default") return BirthdayStarReconcileResult()
         val appCtx = context.applicationContext ?: context
-        if (isLocalParentRole(appCtx)) return 0
-        if (FirestoreQuotaGuard.isForegroundCoolingDown()) return 0
+        if (isLocalParentRole(appCtx)) return BirthdayStarReconcileResult()
+        if (!ignoreCooldown && FirestoreQuotaGuard.isForegroundCoolingDown()) {
+            return BirthdayStarReconcileResult(
+                errorMessage = if (force) FirestoreQuotaGuard.QUOTA_USER_MESSAGE else null
+            )
+        }
 
         val nowMs = System.currentTimeMillis()
-        if (!force && trackingSnapshotOverride == null &&
+        if (!force && !ignoreCooldown && trackingSnapshotOverride == null &&
             !shouldFetch(lastBirthdayStarReconcileMs[classId] ?: 0L, nowMs, BIRTHDAY_STAR_RECONCILE_COOLDOWN_MS)
         ) {
-            return 0
+            return BirthdayStarReconcileResult()
         }
 
-        val tracking = trackingSnapshotOverride ?: fetchUnifiedTeacherGiftTracking(appCtx, classId, force = false)
+        val tracking = trackingSnapshotOverride ?: fetchUnifiedTeacherGiftTracking(
+            context = appCtx,
+            classId = classId,
+            force = force,
+            ignoreCooldown = ignoreCooldown
+        )
         if (tracking.birthdayClaims.isEmpty() && tracking.birthdayPeerGifts.isEmpty()) {
             lastBirthdayStarReconcileMs[classId] = System.currentTimeMillis()
-            return 0
+            return BirthdayStarReconcileResult()
         }
 
-        val studentsById = students.filter { it.id.isNotBlank() }.associateBy { it.id }
+        val studentsById = students.filter { it.id.isNotBlank() }.associateBy { it.id.trim() }
         val manuallyDeletedIds = StarRewardPersistenceHelper.loadManuallyDeletedStarIds(appCtx, classId)
         val knownExistingIds = authoritativeExistingStarIds
-            ?: StarRewardPersistenceHelper.loadStarRecords(appCtx, classId).map { it.id }.toSet()
+            ?: StarRewardPersistenceHelper.loadStarRecords(appCtx, classId).map { it.id.trim() }.toSet()
 
         val candidates = computeMissingBirthdayGiftStarRecords(
             classId = classId,
@@ -1206,37 +1317,111 @@ object BirthdayGiftPersistenceHelper {
         )
         if (candidates.isEmpty()) {
             lastBirthdayStarReconcileMs[classId] = System.currentTimeMillis()
-            return 0
+            return BirthdayStarReconcileResult(alreadyPresentCount = knownExistingIds.size)
         }
 
-        val db = getFirestore(appCtx) ?: return 0
-        val toUpload = if (authoritativeExistingStarIds != null) {
-            candidates
+        val db = getFirestore(appCtx) ?: return BirthdayStarReconcileResult(
+            candidateCount = candidates.size,
+            failedCount = candidates.size,
+            errorMessage = "Bulut veritabanı bağlantısı başlatılamadı."
+        )
+
+        val toUpload = mutableListOf<StarRewardRecord>()
+        val existingValidCloudRecords = mutableListOf<StarRewardRecord>()
+        var checkQuotaError: String? = null
+        var checkErrorCount = 0
+
+        if (authoritativeExistingStarIds != null) {
+            toUpload.addAll(candidates)
         } else {
             val starsColl = db.collection("classrooms").document(classId).collection("stars")
-            val missingOnCloud = mutableListOf<StarRewardRecord>()
-            for (candidate in candidates) {
-                try {
-                    val snap = starsColl.document(candidate.id).get().await()
-                    if (!snap.exists()) {
-                        missingOnCloud.add(candidate)
-                    }
-                } catch (e: Exception) {
-                    if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
-                        FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "bday_reconcile:$classId", classId, "gift_event")
-                        return 0
-                    }
-                    Log.w(TAG, "reconcile candidate check error (${candidate.id}): ${e.message}")
+            for (chunk in candidates.chunked(8)) {
+                val results = coroutineScope {
+                    chunk.map { candidate ->
+                        async(Dispatchers.IO) {
+                            try {
+                                val docRef = starsColl.document(candidate.id)
+                                val snap = try {
+                                    docRef.get(Source.SERVER).await()
+                                } catch (serverErr: Exception) {
+                                    if (serverErr is CancellationException) throw serverErr
+                                    if (FirestoreQuotaGuard.isQuotaExceededError(serverErr)) throw serverErr
+                                    docRef.get().await()
+                                }
+                                if (!snap.exists()) {
+                                    Triple(candidate, null as StarRewardRecord?, null as Exception?)
+                                } else {
+                                    val validExisting = parseValidExistingStarForCandidate(classId, candidate, snap)
+                                    if (validExisting != null) {
+                                        Triple(null as StarRewardRecord?, validExisting, null as Exception?)
+                                    } else {
+                                        // Belge bozuk/eksik alanlı: deterministik doğru kayıtla onar
+                                        Triple(candidate, null as StarRewardRecord?, null as Exception?)
+                                    }
+                                }
+                            } catch (e: Exception) {
+                                if (e is CancellationException) throw e
+                                Triple(null as StarRewardRecord?, null as StarRewardRecord?, e)
+                            }
+                        }
+                    }.awaitAll()
                 }
+                for ((missingCandidate, validCloud, err) in results) {
+                    if (err != null) {
+                        checkErrorCount++
+                        if (FirestoreQuotaGuard.isQuotaExceededError(err)) {
+                            FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "bday_reconcile:$classId", classId, "gift_event")
+                            checkQuotaError = FirestoreQuotaGuard.QUOTA_USER_MESSAGE
+                        } else {
+                            Log.w(TAG, "reconcile candidate check error: ${err.message}")
+                        }
+                    } else if (missingCandidate != null) {
+                        toUpload.add(missingCandidate)
+                    } else if (validCloud != null) {
+                        existingValidCloudRecords.add(validCloud)
+                    }
+                }
+                if (checkQuotaError != null) break
             }
-            missingOnCloud
+        }
+
+        if (existingValidCloudRecords.isNotEmpty()) {
+            StarRewardPersistenceHelper.mergeExistingCloudStarRecordsLocally(
+                context = appCtx,
+                classId = classId,
+                cloudRecords = existingValidCloudRecords
+            )
+        }
+
+        if (checkQuotaError != null && toUpload.isEmpty()) {
+            return BirthdayStarReconcileResult(
+                syncedFromCloudCount = existingValidCloudRecords.size,
+                candidateCount = candidates.size,
+                failedCount = checkErrorCount,
+                errorMessage = checkQuotaError
+            )
         }
 
         lastBirthdayStarReconcileMs[classId] = System.currentTimeMillis()
-        if (toUpload.isEmpty()) return 0
+        if (toUpload.isEmpty()) {
+            return BirthdayStarReconcileResult(
+                syncedFromCloudCount = existingValidCloudRecords.size,
+                alreadyPresentCount = existingValidCloudRecords.size,
+                candidateCount = candidates.size,
+                failedCount = checkErrorCount,
+                errorMessage = if (checkErrorCount > 0) "Bazı hediye kayıtları buluttan doğrulanamadı." else null
+            )
+        }
 
-        val committed = StarRewardPersistenceHelper.addStarRecordsAndAwait(appCtx, classId, toUpload)
-        return if (committed) toUpload.size else 0
+        val uploadResult = StarRewardPersistenceHelper.addStarRecordsAndAwaitResult(appCtx, classId, toUpload)
+        val failedUploads = (toUpload.size - uploadResult.uploadedCount).coerceAtLeast(0)
+        return BirthdayStarReconcileResult(
+            recoveredCount = uploadResult.uploadedCount,
+            syncedFromCloudCount = existingValidCloudRecords.size,
+            candidateCount = candidates.size,
+            failedCount = failedUploads + checkErrorCount,
+            errorMessage = uploadResult.errorMessage ?: checkQuotaError
+        )
     }
 
     // =========================================================================

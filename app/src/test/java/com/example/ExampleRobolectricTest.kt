@@ -1123,5 +1123,22 @@ class ExampleRobolectricTest {
         helper.deleteStarRecord(context, classId, olderRecovered.id)
         val deletedIds = helper.loadManuallyDeletedStarIds(context, classId)
         assertTrue(deletedIds.contains(olderRecovered.id))
+
+        // Merging an already-existing cloud record locally must appear in cache without adding to outbox
+        val cloudPeer = com.example.data.model.StarRewardRecord(
+            id = "giftbdaypeer_2026-12-21_st_1_from_st_3",
+            classId = classId,
+            studentId = "st_1",
+            studentName = "Elif",
+            studentNumber = "10",
+            categoryId = com.example.data.model.GiftEventEngine.GIFT_CATEGORY_ID,
+            categoryName = "🎂 Arkadaştan Doğum Günü Hediyesi",
+            starCount = 10,
+            note = "Buluttan eşitlenen hediye",
+            timestamp = 9_000L
+        )
+        val merged = helper.mergeExistingCloudStarRecordsLocally(context, classId, listOf(cloudPeer))
+        assertEquals(cloudPeer.id, merged.first().id)
+        assertFalse(helper.loadPendingOutbox(context, classId).any { it.id == cloudPeer.id })
     }
 }

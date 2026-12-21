@@ -11408,5 +11408,55 @@ class ExampleUnitTest {
     )
     assertTrue(secondPass.isEmpty())
   }
+
+  @Test
+  fun testBirthdayStarReconcileResultFeedbackAndTrimmedIdMatching() {
+    val recoveredMsg = com.example.data.repository.BirthdayGiftPersistenceHelper
+      .BirthdayStarReconcileResult(recoveredCount = 9)
+      .buildUserFeedbackMessage()
+    assertTrue(recoveredMsg.contains("9"))
+
+    val syncedMsg = com.example.data.repository.BirthdayGiftPersistenceHelper
+      .BirthdayStarReconcileResult(syncedFromCloudCount = 4)
+      .buildUserFeedbackMessage()
+    assertTrue(syncedMsg.contains("4"))
+
+    val errorMsg = com.example.data.repository.BirthdayGiftPersistenceHelper
+      .BirthdayStarReconcileResult(failedCount = 2, errorMessage = "Ağ hatası")
+      .buildUserFeedbackMessage()
+    assertTrue(errorMsg.contains("Ağ hatası"))
+
+    val okMsg = com.example.data.repository.BirthdayGiftPersistenceHelper
+      .BirthdayStarReconcileResult(alreadyPresentCount = 11)
+      .buildUserFeedbackMessage()
+    assertTrue(okMsg.contains("mevcut"))
+
+    val bdayStudent = com.example.data.model.Student(id = "st_metin", studentNumber = "5", fullName = "METİN BARIŞ DUMAN", gender = "Erkek")
+    val senderStudent = com.example.data.model.Student(id = "st_zehra", studentNumber = "12", fullName = "ZEHRA CEYLAN", gender = "Kız")
+    val tracking = com.example.data.model.TeacherGiftTrackingSnapshot(
+      birthdayPeerGifts = listOf(
+        com.example.data.model.BirthdayPeerGiftRecord(
+          id = "bdaypeer_2026-12-21_st_metin_from_st_zehra",
+          recipientId = " st_metin ",
+          recipientName = "METİN BARIŞ DUMAN",
+          senderId = " st_zehra ",
+          senderName = "ZEHRA CEYLAN",
+          scheduledDateYmd = " 2026-12-21 ",
+          stars = 5,
+          wishNote = "İyi ki doğdun!",
+          sentAt = 10_000L
+        )
+      )
+    )
+    val missing = com.example.data.repository.BirthdayGiftPersistenceHelper.computeMissingBirthdayGiftStarRecords(
+      classId = "class_trim_test",
+      trackingSnapshot = tracking,
+      existingStarIds = emptySet(),
+      studentsById = mapOf("st_metin" to bdayStudent, "st_zehra" to senderStudent)
+    )
+    assertEquals(2, missing.size)
+    assertTrue(missing.any { it.studentId == "st_metin" && it.starCount == 5 })
+    assertTrue(missing.any { it.studentId == "st_zehra" && it.starCount == -5 })
+  }
 }
 

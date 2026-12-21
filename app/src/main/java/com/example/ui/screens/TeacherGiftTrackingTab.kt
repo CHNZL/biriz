@@ -100,6 +100,8 @@ fun TeacherGiftTrackingTab(
     sortedStudents: List<Student>,
     isLoading: Boolean,
     onRefreshAll: () -> Unit,
+    isSyncingStars: Boolean = false,
+    onSyncMissingStars: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -1087,6 +1089,8 @@ fun TeacherGiftTrackingTab(
     activeDetail?.let { detail ->
         StudentGiftTrackDetailDialog(
             detail = detail,
+            isSyncingStars = isSyncingStars,
+            onSyncMissingStars = onSyncMissingStars,
             onDismiss = { activeDetail = null }
         )
     }
