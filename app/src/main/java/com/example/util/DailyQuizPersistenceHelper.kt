@@ -56,6 +56,29 @@ data class DuplicateSubmissionConflictCheck(
     val authoritativeSubmission: DailyQuizSubmission?
 )
 
+data class QuizDeviceLockSnapshot(
+    val lockedByDeviceId: String = "",
+    val lockedByParentName: String = "",
+    val status: String = "",
+    val leaseExpiresAtMs: Long = 0L,
+    val cooldownUntilMs: Long = 0L,
+    val updatedAtMs: Long = 0L
+)
+
+sealed class QuizDeviceLockResult {
+    data class Acquired(val deviceId: String, val leaseExpiresAtMs: Long) : QuizDeviceLockResult()
+    data class BlockedActiveOnOtherDevice(
+        val holderName: String,
+        val remainingLeaseSeconds: Int
+    ) : QuizDeviceLockResult()
+    data class BlockedCooldown(
+        val holderName: String,
+        val completedByOtherDevice: Boolean,
+        val remainingCooldownSeconds: Int
+    ) : QuizDeviceLockResult()
+    data class OfflineOrError(val reason: String) : QuizDeviceLockResult()
+}
+
 /**
  * Günün Yıldızlı Soruları kalıcı depolama ve gerçek zamanlı Firestore yöneticisi.
  *
@@ -70,19 +93,28 @@ object DailyQuizPersistenceHelper {
     private const val KEY_QUIZZES_PREFIX = "dq_quizzes_"
     private const val KEY_SUBMISSIONS_PREFIX = "dq_submissions_"
     private const val KEY_SUB_FULL_SYNC_DONE_PREFIX = "dq_sub_full_sync_done_"
+    private const val KEY_SUB_STUDENT_FULL_SYNC_DONE_PREFIX = "dq_sub_student_full_sync_done_"
+    private const val KEY_SCOPED_SUB_DELTA_INDEX_MISSING_UNTIL = "dq_scoped_sub_delta_index_missing_until"
+    private const val KEY_QUIZ_DEVICE_ID = "dq_device_id"
     private const val KEY_DRAFT_PREFIX = "dq_draft_"
 
     private const val COLL_QUIZZES = "daily_quizzes"
     private const val COLL_SUBMISSIONS = "daily_quiz_submissions"
     private const val COLL_MEDIA = "daily_quiz_media"
+    private const val COLL_META = "meta"
+    private const val QUIZ_LOCK_DOC_PREFIX = "quiz_lock_"
 
     private const val MIN_CLOUD_REFRESH_COOLDOWN_MS = 60_000L
-    const val PARENT_SUBMISSIONS_TTL_MS = 5L * 60_000L
-    const val PARENT_DAILY_QUIZ_ENTRY_TTL_MS = 15_000L
+    const val PARENT_SUBMISSIONS_TTL_MS = 10L * 60_000L
+    const val PARENT_DAILY_QUIZ_ENTRY_TTL_MS = 5L * 60_000L
     const val INCREMENTAL_WATERMARK_OVERLAP_MS = 5_000L
+    const val QUIZ_LOCK_LEASE_MS = 4L * 60_000L
+    const val QUIZ_LOCK_HEARTBEAT_MS = 2L * 60_000L
+    const val QUIZ_LOCK_COOLDOWN_MS = 60_000L
+    private const val MISSING_INDEX_BACKOFF_MS = 12L * 60 * 60_000L
     private const val GRPC_FALLBACK_WAIT_MS = 30_000L
     private const val MISSING_MEDIA_CACHE_MS = 2 * 60_000L
-    private const val LIVE_QUIZZES_WINDOW_LIMIT = 30L
+    private const val LIVE_QUIZZES_WINDOW_LIMIT = 12L
     const val LIVE_HOME_QUIZZES_WINDOW_LIMIT = 5L
     const val LIVE_SUBMISSIONS_WINDOW_LIMIT = 90L
     const val LIVE_HOME_SUBMISSIONS_WINDOW_LIMIT = 60L
@@ -121,6 +153,43 @@ object DailyQuizPersistenceHelper {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .putBoolean("$KEY_SUB_FULL_SYNC_DONE_PREFIX$classId", true)
+                .apply()
+        }
+    }
+
+    private fun hasCompletedInitialStudentSubmissionSync(context: Context, cacheKey: String): Boolean {
+        if (cacheKey.isBlank()) return false
+        return synchronized(prefsLock) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean("$KEY_SUB_STUDENT_FULL_SYNC_DONE_PREFIX$cacheKey", false)
+        }
+    }
+
+    private fun markInitialStudentSubmissionSyncDone(context: Context, cacheKey: String) {
+        if (cacheKey.isBlank()) return
+        synchronized(prefsLock) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean("$KEY_SUB_STUDENT_FULL_SYNC_DONE_PREFIX$cacheKey", true)
+                .apply()
+        }
+    }
+
+    private fun isScopedSubDeltaIndexMissingCached(context: Context): Boolean {
+        val now = System.currentTimeMillis()
+        val until = synchronized(prefsLock) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getLong(KEY_SCOPED_SUB_DELTA_INDEX_MISSING_UNTIL, 0L)
+        }
+        return now < until
+    }
+
+    private fun markScopedSubDeltaIndexMissing(context: Context) {
+        val until = System.currentTimeMillis() + MISSING_INDEX_BACKOFF_MS
+        synchronized(prefsLock) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putLong(KEY_SCOPED_SUB_DELTA_INDEX_MISSING_UNTIL, until)
                 .apply()
         }
     }
@@ -825,6 +894,261 @@ object DailyQuizPersistenceHelper {
                 CloudSubmissionCheckResult.OfflineOrError(
                     restRes.detail.ifBlank { sdkNetworkError ?: "HTTP ${restRes.httpCode}" }
                 )
+            }
+        }
+    }
+
+    /**
+     * Aynı cihazı tanımlamak için kurulum başına kalıcı benzersiz kimlik üretir/okur.
+     */
+    fun getOrCreateQuizDeviceId(context: Context): String {
+        val appCtx = context.applicationContext ?: context
+        return synchronized(prefsLock) {
+            val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val existing = prefs.getString(KEY_QUIZ_DEVICE_ID, null)?.trim().orEmpty()
+            if (existing.isNotBlank()) {
+                existing
+            } else {
+                val created = "dev_${java.util.UUID.randomUUID().toString().replace("-", "").take(16)}"
+                prefs.edit().putString(KEY_QUIZ_DEVICE_ID, created).apply()
+                created
+            }
+        }
+    }
+
+    /**
+     * Saf kilit değerlendirme kuralı (birim testleri ve Firestore transaction içinde ortak kullanılır):
+     * - Başka bir cihazda aktif oturum varsa (leaseExpiresAtMs > nowMs) girişi engeller.
+     * - Aktif cihaz oturumu kapattıysa veya görevi tamamladıysa, 1 dakikalık güvenlik beklemesi
+     *   (cooldownUntilMs > nowMs) bitene kadar diğer cihazların girişini engeller.
+     * - Aynı cihaz, görev henüz tamamlanmadıysa kaldığı yerden hemen devam edebilir.
+     * - 4 dakikalık kiralama süresi dolduysa (pil bitmesi / uygulama çökmesi) kilit otomatik serbest kalır.
+     */
+    fun evaluateQuizDeviceLock(
+        existing: QuizDeviceLockSnapshot?,
+        requestingDeviceId: String,
+        nowMs: Long
+    ): QuizDeviceLockResult {
+        if (existing == null || existing.lockedByDeviceId.isBlank()) {
+            return QuizDeviceLockResult.Acquired(
+                deviceId = requestingDeviceId,
+                leaseExpiresAtMs = nowMs + QUIZ_LOCK_LEASE_MS
+            )
+        }
+        val isSameDevice = existing.lockedByDeviceId == requestingDeviceId
+        return when (existing.status) {
+            "COMPLETED" -> {
+                if (!isSameDevice && nowMs < existing.cooldownUntilMs) {
+                    val remainingSec = (((existing.cooldownUntilMs - nowMs) + 999L) / 1000L)
+                        .toInt()
+                        .coerceAtLeast(1)
+                    QuizDeviceLockResult.BlockedCooldown(
+                        holderName = existing.lockedByParentName,
+                        completedByOtherDevice = true,
+                        remainingCooldownSeconds = remainingSec
+                    )
+                } else {
+                    QuizDeviceLockResult.Acquired(
+                        deviceId = requestingDeviceId,
+                        leaseExpiresAtMs = nowMs + QUIZ_LOCK_LEASE_MS
+                    )
+                }
+            }
+            "ACTIVE" -> {
+                if (!isSameDevice && nowMs < existing.leaseExpiresAtMs) {
+                    val remainingSec = (((existing.leaseExpiresAtMs - nowMs) + 999L) / 1000L)
+                        .toInt()
+                        .coerceAtLeast(1)
+                    QuizDeviceLockResult.BlockedActiveOnOtherDevice(
+                        holderName = existing.lockedByParentName,
+                        remainingLeaseSeconds = remainingSec
+                    )
+                } else {
+                    QuizDeviceLockResult.Acquired(
+                        deviceId = requestingDeviceId,
+                        leaseExpiresAtMs = nowMs + QUIZ_LOCK_LEASE_MS
+                    )
+                }
+            }
+            "RELEASED" -> {
+                if (!isSameDevice && nowMs < existing.cooldownUntilMs) {
+                    val remainingSec = (((existing.cooldownUntilMs - nowMs) + 999L) / 1000L)
+                        .toInt()
+                        .coerceAtLeast(1)
+                    QuizDeviceLockResult.BlockedCooldown(
+                        holderName = existing.lockedByParentName,
+                        completedByOtherDevice = false,
+                        remainingCooldownSeconds = remainingSec
+                    )
+                } else {
+                    QuizDeviceLockResult.Acquired(
+                        deviceId = requestingDeviceId,
+                        leaseExpiresAtMs = nowMs + QUIZ_LOCK_LEASE_MS
+                    )
+                }
+            }
+            else -> QuizDeviceLockResult.Acquired(
+                deviceId = requestingDeviceId,
+                leaseExpiresAtMs = nowMs + QUIZ_LOCK_LEASE_MS
+            )
+        }
+    }
+
+    private fun quizLockDocId(quizId: String, studentId: String): String {
+        val safeQuiz = quizId.trim().replace("/", "_")
+        val safeStudent = studentId.trim().replace("/", "_")
+        return "${QUIZ_LOCK_DOC_PREFIX}${safeQuiz}_${safeStudent}"
+    }
+
+    /**
+     * Atomik Firestore Transaction ile tek cihaz kilidi alır.
+     * Maliyet: 1 okuma + (kilit alınırsa) 1 yazma. İnternet yoksa OfflineOrError döner.
+     */
+    suspend fun acquireQuizDeviceLock(
+        context: Context,
+        classId: String,
+        quizId: String,
+        studentId: String,
+        parentName: String
+    ): QuizDeviceLockResult = withContext(Dispatchers.IO) {
+        if (classId.isBlank() || quizId.isBlank() || studentId.isBlank()) {
+            return@withContext QuizDeviceLockResult.OfflineOrError("Geçersiz görev bilgisi")
+        }
+        val appCtx = context.applicationContext ?: context
+        val deviceId = getOrCreateQuizDeviceId(appCtx)
+        if (classId == "default") {
+            return@withContext QuizDeviceLockResult.Acquired(deviceId, System.currentTimeMillis() + QUIZ_LOCK_LEASE_MS)
+        }
+        if (FirestoreQuotaGuard.isForegroundCoolingDown()) {
+            return@withContext QuizDeviceLockResult.OfflineOrError(FirestoreQuotaGuard.QUOTA_USER_MESSAGE)
+        }
+        val db = getFirestore(appCtx)
+            ?: return@withContext QuizDeviceLockResult.OfflineOrError("Sunucu bağlantısı kurulamadı")
+        val lockRef = db.collection("classrooms").document(classId)
+            .collection(COLL_META).document(quizLockDocId(quizId, studentId))
+        val cleanParentName = parentName.trim()
+
+        try {
+            val txResult = withTimeoutOrNull(6_000L) {
+                db.runTransaction { tx ->
+                    val snap = tx.get(lockRef)
+                    val existing = if (snap.exists()) {
+                        QuizDeviceLockSnapshot(
+                            lockedByDeviceId = snap.getString("lockedByDeviceId").orEmpty(),
+                            lockedByParentName = snap.getString("lockedByParentName").orEmpty(),
+                            status = snap.getString("status").orEmpty(),
+                            leaseExpiresAtMs = snap.getLong("leaseExpiresAtMs") ?: 0L,
+                            cooldownUntilMs = snap.getLong("cooldownUntilMs") ?: 0L,
+                            updatedAtMs = snap.getLong("updatedAtMs") ?: 0L
+                        )
+                    } else {
+                        null
+                    }
+                    val nowMs = System.currentTimeMillis()
+                    val decision = evaluateQuizDeviceLock(existing, deviceId, nowMs)
+                    if (decision is QuizDeviceLockResult.Acquired) {
+                        val payload = hashMapOf<String, Any>(
+                            "quizId" to quizId,
+                            "studentId" to studentId,
+                            "lockedByDeviceId" to deviceId,
+                            "lockedByParentName" to cleanParentName,
+                            "status" to "ACTIVE",
+                            "leaseExpiresAtMs" to decision.leaseExpiresAtMs,
+                            "cooldownUntilMs" to 0L,
+                            "updatedAtMs" to nowMs
+                        )
+                        tx.set(lockRef, payload)
+                    }
+                    decision
+                }.await()
+            }
+            txResult ?: QuizDeviceLockResult.OfflineOrError("Sunucu yanıt vermedi. İnternet bağlantınızı kontrol edin.")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "DailyQuiz.acquireDeviceLock")
+                return@withContext QuizDeviceLockResult.OfflineOrError(FirestoreQuotaGuard.QUOTA_USER_MESSAGE)
+            }
+            Log.w(TAG, "Quiz cihaz kilidi alınamadı ($quizId/$studentId): ${e.message}")
+            QuizDeviceLockResult.OfflineOrError("İnternet bağlantısı sağlanamadı. Lütfen tekrar deneyin.")
+        }
+    }
+
+    /**
+     * Aktif çözüm sürerken 2 dakikada bir kiralama süresini uzatır (0 okuma, 1 yazma).
+     */
+    suspend fun renewQuizDeviceLock(
+        context: Context,
+        classId: String,
+        quizId: String,
+        studentId: String,
+        parentName: String
+    ) = withContext(Dispatchers.IO) {
+        if (classId.isBlank() || classId == "default" || quizId.isBlank() || studentId.isBlank()) return@withContext
+        val appCtx = context.applicationContext ?: context
+        if (FirestoreQuotaGuard.isForegroundCoolingDown()) return@withContext
+        val db = getFirestore(appCtx) ?: return@withContext
+        val deviceId = getOrCreateQuizDeviceId(appCtx)
+        val nowMs = System.currentTimeMillis()
+        try {
+            val payload = hashMapOf<String, Any>(
+                "quizId" to quizId,
+                "studentId" to studentId,
+                "lockedByDeviceId" to deviceId,
+                "lockedByParentName" to parentName.trim(),
+                "status" to "ACTIVE",
+                "leaseExpiresAtMs" to (nowMs + QUIZ_LOCK_LEASE_MS),
+                "updatedAtMs" to nowMs
+            )
+            withTimeoutOrNull(4_000L) {
+                db.collection("classrooms").document(classId)
+                    .collection(COLL_META).document(quizLockDocId(quizId, studentId))
+                    .set(payload, SetOptions.merge())
+                    .await()
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    /**
+     * Görev tamamlandığında veya kapatıldığında diğer cihazlar için 1 dakikalık (60 sn)
+     * güvenlik beklemesini (cooldown) başlatır (0 okuma, 1 yazma).
+     * Composable kapanışında iptal edilmemesi için uygulama IO kapsamından çalışır.
+     */
+    fun releaseQuizDeviceLockAsync(
+        context: Context,
+        classId: String,
+        quizId: String,
+        studentId: String,
+        parentName: String,
+        completed: Boolean
+    ) {
+        if (classId.isBlank() || classId == "default" || quizId.isBlank() || studentId.isBlank()) return
+        val appCtx = context.applicationContext ?: context
+        if (FirestoreQuotaGuard.isForegroundCoolingDown()) return
+        syncScope.launch {
+            val db = getFirestore(appCtx) ?: return@launch
+            val deviceId = getOrCreateQuizDeviceId(appCtx)
+            val nowMs = System.currentTimeMillis()
+            val payload = hashMapOf<String, Any>(
+                "quizId" to quizId,
+                "studentId" to studentId,
+                "lockedByDeviceId" to deviceId,
+                "lockedByParentName" to parentName.trim(),
+                "status" to if (completed) "COMPLETED" else "RELEASED",
+                "leaseExpiresAtMs" to 0L,
+                "cooldownUntilMs" to (nowMs + QUIZ_LOCK_COOLDOWN_MS),
+                "updatedAtMs" to nowMs
+            )
+            try {
+                withTimeoutOrNull(5_000L) {
+                    db.collection("classrooms").document(classId)
+                        .collection(COLL_META).document(quizLockDocId(quizId, studentId))
+                        .set(payload, SetOptions.merge())
+                        .await()
+                }
+            } catch (_: Exception) {
             }
         }
     }
@@ -1762,9 +2086,51 @@ object DailyQuizPersistenceHelper {
             return@withContext Result.success(loadSubmissions(appCtx, classId).filter { it.studentId in scopedSet })
         }
 
+        val scopedSet = cleanIds.toSet()
+        val cachedForStudents = loadSubmissions(appCtx, classId).filter { it.studentId in scopedSet }
+        val deltaWatermark = if (
+            hasCompletedInitialStudentSubmissionSync(appCtx, cacheKey) &&
+            !isScopedSubDeltaIndexMissingCached(appCtx)
+        ) {
+            computeIncrementalSubmissionWatermarkMs(cachedForStudents)
+        } else {
+            null
+        }
+
         try {
             val db = getFirestore(appCtx)
             if (db != null) {
+                if (deltaWatermark != null) {
+                    try {
+                        val deltaSnap = withTimeoutOrNull(6000L) {
+                            db.collection("classrooms").document(classId)
+                                .collection(COLL_SUBMISSIONS)
+                                .whereIn("studentId", cleanIds)
+                                .whereGreaterThan("completedAt", deltaWatermark)
+                                .get(Source.SERVER)
+                                .await()
+                        }
+                        if (deltaSnap != null) {
+                            val deltaList = deltaSnap.documents.mapNotNull { parseSubmissionDocument(it, classId) }
+                            val mergedLocal = mergeSubmissionsPreservingHistory(deltaList, loadSubmissions(appCtx, classId))
+                            saveSubmissionsLocalOnly(appCtx, classId, mergedLocal)
+                            lastSubCloudRefreshAtMs[cacheKey] = System.currentTimeMillis()
+                            return@withContext Result.success(mergedLocal.filter { it.studentId in scopedSet })
+                        }
+                    } catch (deltaEx: CancellationException) {
+                        throw deltaEx
+                    } catch (deltaEx: Exception) {
+                        if (FirestoreQuotaGuard.isQuotaExceededError(deltaEx)) {
+                            FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "DailyQuiz.refreshScopedSubmissionsDelta")
+                            return@withContext Result.failure(IllegalStateException(FirestoreQuotaGuard.QUOTA_USER_MESSAGE))
+                        }
+                        if (FirestoreQuotaGuard.isMissingIndexError(deltaEx)) {
+                            markScopedSubDeltaIndexMissing(appCtx)
+                        }
+                        Log.w(TAG, "Scoped delta submission query fallback: ${deltaEx.message}")
+                    }
+                }
+
                 val snap = withTimeoutOrNull(6000L) {
                     db.collection("classrooms").document(classId)
                         .collection(COLL_SUBMISSIONS)
@@ -1776,11 +2142,11 @@ object DailyQuizPersistenceHelper {
                     val list = snap.documents.mapNotNull { parseSubmissionDocument(it, classId) }
                         .distinctBy { it.id }
                         .sortedByDescending { it.completedAt }
-                    val scopedSet = cleanIds.toSet()
                     val mergedLocal = (
                         loadSubmissions(appCtx, classId).filterNot { it.studentId in scopedSet } + list
                         ).distinctBy { it.id }.sortedByDescending { it.completedAt }
                     saveSubmissionsLocalOnly(appCtx, classId, mergedLocal)
+                    markInitialStudentSubmissionSyncDone(appCtx, cacheKey)
                     lastSubCloudRefreshAtMs[cacheKey] = System.currentTimeMillis()
                     return@withContext Result.success(list)
                 }

@@ -12021,7 +12021,204 @@ class ExampleUnitTest {
     )
     assertEquals(listOf("D", "D", "D"), mergedNewer.first().answerKeysByBooklet["B"]?.get("mat"))
   }
+
+  @Test
+  fun testQuotaOpt_RosterSummaryV2PreservesFullNamesAndKeepsLegacyFlagFalse() {
+    // Legacy parent APKs rely on initializedByTeacher == false to avoid masked "Öğrenci" names in Birthday screen
+    assertFalse(com.example.data.repository.ClassRegistryRepository.ROSTER_SUMMARY_INITIALIZED_BY_TEACHER)
+
+    val s1 = com.example.data.model.Student(
+      id = "s1",
+      studentNumber = "12",
+      fullName = "Zeynep Yılmaz",
+      gender = "Kız",
+      parentInviteCode = "SECRET123",
+      parentEmail = "zeynep@example.com",
+      parentIsOnline = false
+    )
+    val s2 = com.example.data.model.Student(
+      id = "s2",
+      studentNumber = "5",
+      fullName = "Kerem Arslan",
+      gender = "Erkek",
+      parentInviteCode = "SECRET456"
+    )
+
+    // Signature stays stable across parent presence changes, but changes when fullName is edited
+    val sigOffline = com.example.data.repository.ClassRegistryRepository.buildStudentRosterSummarySignature(listOf(s1, s2))
+    val sigOnline = com.example.data.repository.ClassRegistryRepository.buildStudentRosterSummarySignature(
+      listOf(s2, s1.copy(parentIsOnline = true, parentLastActiveMillis = 999_999L))
+    )
+    assertEquals(sigOffline, sigOnline)
+
+    val sigRenamed = com.example.data.repository.ClassRegistryRepository.buildStudentRosterSummarySignature(
+      listOf(s1.copy(fullName = "Zeynep Kaya"), s2)
+    )
+    assertNotEquals(sigOffline, sigRenamed)
+
+    // V2 roster placeholders carry full classmate names without leaking parent invite codes or emails
+    val v2RosterEntries = listOf(
+      com.example.data.model.Student(id = "s1", studentNumber = "12", fullName = "Zeynep Yılmaz", gender = "Kız", parentInviteCode = ""),
+      com.example.data.model.Student(id = "s2", studentNumber = "5", fullName = "Kerem Arslan", gender = "Erkek", parentInviteCode = "")
+    )
+    val merged = com.example.data.repository.ClassRegistryRepository.mergeParentStudentsWithRoster(
+      linkedStudents = listOf(s1),
+      rosterPlaceholders = v2RosterEntries
+    )
+    assertEquals(2, merged.size)
+    // Sorted by studentNumber ascending (5 then 12)
+    assertEquals("Kerem Arslan", merged[0].fullName)
+    assertEquals("", merged[0].parentInviteCode)
+    assertNull(merged[0].parentEmail)
+    assertEquals("Zeynep Yılmaz", merged[1].fullName)
+    assertEquals("zeynep@example.com", merged[1].parentEmail)
+  }
+
+  @Test
+  fun testQuotaOpt_DailyQuizDeviceLockEnforcesSingleDeviceAndOneMinuteCooldown() {
+    val now = 1_700_000_000_000L
+    val devA = "dev_anne_001"
+    val devB = "dev_baba_002"
+
+    // 1. Fresh quiz -> Device A acquires active lock
+    val first = com.example.util.DailyQuizPersistenceHelper.evaluateQuizDeviceLock(
+      existing = null,
+      requestingDeviceId = devA,
+      nowMs = now
+    )
+    assertTrue(first is com.example.util.QuizDeviceLockResult.Acquired)
+    val acquired = first as com.example.util.QuizDeviceLockResult.Acquired
+    assertEquals(now + com.example.util.DailyQuizPersistenceHelper.QUIZ_LOCK_LEASE_MS, acquired.leaseExpiresAtMs)
+
+    val activeSnap = com.example.util.QuizDeviceLockSnapshot(
+      lockedByDeviceId = devA,
+      lockedByParentName = "Anne",
+      status = "ACTIVE",
+      leaseExpiresAtMs = acquired.leaseExpiresAtMs,
+      cooldownUntilMs = 0L,
+      updatedAtMs = now
+    )
+
+    // 2. While Device A is solving -> Device B is blocked
+    val blockedActive = com.example.util.DailyQuizPersistenceHelper.evaluateQuizDeviceLock(
+      existing = activeSnap,
+      requestingDeviceId = devB,
+      nowMs = now + 30_000L
+    )
+    assertTrue(blockedActive is com.example.util.QuizDeviceLockResult.BlockedActiveOnOtherDevice)
+    assertEquals("Anne", (blockedActive as com.example.util.QuizDeviceLockResult.BlockedActiveOnOtherDevice).holderName)
+
+    // 3. Same Device A can seamlessly resume while active
+    val sameResumes = com.example.util.DailyQuizPersistenceHelper.evaluateQuizDeviceLock(
+      existing = activeSnap,
+      requestingDeviceId = devA,
+      nowMs = now + 30_000L
+    )
+    assertTrue(sameResumes is com.example.util.QuizDeviceLockResult.Acquired)
+
+    // 4. After Device A closes early -> Device B blocked during 60s cooldown, Device A still allowed
+    val releaseTime = now + 45_000L
+    val releasedSnap = activeSnap.copy(
+      status = "RELEASED",
+      leaseExpiresAtMs = 0L,
+      cooldownUntilMs = releaseTime + com.example.util.DailyQuizPersistenceHelper.QUIZ_LOCK_COOLDOWN_MS,
+      updatedAtMs = releaseTime
+    )
+    val blockedReleaseCooldown = com.example.util.DailyQuizPersistenceHelper.evaluateQuizDeviceLock(
+      existing = releasedSnap,
+      requestingDeviceId = devB,
+      nowMs = releaseTime + 20_000L
+    )
+    assertTrue(blockedReleaseCooldown is com.example.util.QuizDeviceLockResult.BlockedCooldown)
+    val cd = blockedReleaseCooldown as com.example.util.QuizDeviceLockResult.BlockedCooldown
+    assertFalse(cd.completedByOtherDevice)
+    assertEquals(40, cd.remainingCooldownSeconds)
+
+    val sameDeviceAfterRelease = com.example.util.DailyQuizPersistenceHelper.evaluateQuizDeviceLock(
+      existing = releasedSnap,
+      requestingDeviceId = devA,
+      nowMs = releaseTime + 20_000L
+    )
+    assertTrue(sameDeviceAfterRelease is com.example.util.QuizDeviceLockResult.Acquired)
+
+    // 5. After 60s cooldown expires -> Device B is allowed
+    val allowedAfterCooldown = com.example.util.DailyQuizPersistenceHelper.evaluateQuizDeviceLock(
+      existing = releasedSnap,
+      requestingDeviceId = devB,
+      nowMs = releaseTime + com.example.util.DailyQuizPersistenceHelper.QUIZ_LOCK_COOLDOWN_MS + 1_000L
+    )
+    assertTrue(allowedAfterCooldown is com.example.util.QuizDeviceLockResult.Acquired)
+
+    // 6. After Device A completes quiz -> Device B sees completed cooldown
+    val completedSnap = releasedSnap.copy(status = "COMPLETED")
+    val blockedCompleted = com.example.util.DailyQuizPersistenceHelper.evaluateQuizDeviceLock(
+      existing = completedSnap,
+      requestingDeviceId = devB,
+      nowMs = releaseTime + 10_000L
+    )
+    assertTrue(blockedCompleted is com.example.util.QuizDeviceLockResult.BlockedCooldown)
+    assertTrue((blockedCompleted as com.example.util.QuizDeviceLockResult.BlockedCooldown).completedByOtherDevice)
+
+    // 7. Expired 4-minute lease (crash / dead battery) automatically recovers for Device B
+    val recoveredAfterCrash = com.example.util.DailyQuizPersistenceHelper.evaluateQuizDeviceLock(
+      existing = activeSnap,
+      requestingDeviceId = devB,
+      nowMs = acquired.leaseExpiresAtMs + 1_000L
+    )
+    assertTrue(recoveredAfterCrash is com.example.util.QuizDeviceLockResult.Acquired)
+  }
+
+  @Test
+  fun testQuotaOpt_ReadingRecordsDeltaWatermarkAndTightLimits() {
+    val now = 1_700_000_000_000L
+    val rec = com.example.data.model.ReadingRecord(
+      id = "r1",
+      bookId = "b1",
+      bookName = "Küçük Prens",
+      pageCount = 112,
+      studentId = "s1",
+      studentName = "Ali",
+      startDate = now - 86_400_000L,
+      endDate = now - 10_000L,
+      earnedStars = 2
+    )
+
+    // Before initial full sync -> null (full sync required once)
+    assertNull(
+      com.example.util.LibraryPersistenceHelper.computeDeltaReadingSinceMs(
+        cachedRecords = listOf(rec),
+        lastFullSyncAtMs = 0L,
+        savedWatermarkMs = 0L,
+        nowMs = now
+      )
+    )
+
+    // Within 7-day window -> returns incremental delta cursor (maxEndDate - 60s overlap)
+    val deltaSince = com.example.util.LibraryPersistenceHelper.computeDeltaReadingSinceMs(
+      cachedRecords = listOf(rec),
+      lastFullSyncAtMs = now - 3_600_000L,
+      savedWatermarkMs = 0L,
+      nowMs = now
+    )
+    assertEquals(rec.endDate - com.example.util.LibraryPersistenceHelper.READING_DELTA_OVERLAP_MS, deltaSince)
+
+    // Past 7-day reconcile interval -> null (triggers periodic full reconciliation)
+    assertNull(
+      com.example.util.LibraryPersistenceHelper.computeDeltaReadingSinceMs(
+        cachedRecords = listOf(rec),
+        lastFullSyncAtMs = now - com.example.util.LibraryPersistenceHelper.READING_FULL_RECONCILE_INTERVAL_MS - 1_000L,
+        savedWatermarkMs = rec.endDate,
+        nowMs = now
+      )
+    )
+
+    // Tightened quota constants
+    assertEquals(25L, com.example.util.LibraryRequestPersistenceHelper.FIRESTORE_REQUESTS_LIMIT)
+    assertEquals(5L * 60_000L, com.example.util.DailyQuizPersistenceHelper.PARENT_DAILY_QUIZ_ENTRY_TTL_MS)
+    assertEquals(10L * 60_000L, com.example.util.DailyQuizPersistenceHelper.PARENT_SUBMISSIONS_TTL_MS)
+  }
 }
+
 
 
 

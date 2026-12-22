@@ -59,7 +59,7 @@ object CommunicationPersistenceHelper {
     private const val NOTIFICATION_READ_SYNC_DEBOUNCE_MS = 2_500L
     const val CHAT_CLEAR_SYNC_TTL_MS = 15L * 60_000L
     const val NOTIF_READ_SYNC_TTL_MS = 5L * 60_000L
-    private const val LIVE_CHAT_WINDOW_LIMIT = 120L
+    private const val LIVE_CHAT_WINDOW_LIMIT = 40L
     const val LIVE_PARENT_CHAT_WINDOW_LIMIT = 40L
     const val LIVE_ANNOUNCEMENTS_WINDOW_LIMIT = 5L
     const val OLDER_ANNOUNCEMENTS_PAGE_SIZE = 5L

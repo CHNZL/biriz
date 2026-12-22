@@ -2538,7 +2538,8 @@ class BirizViewModel(
         evaluateActivityNotifications(classId, forceReloadViewerNotifications = true)
 
         val readStateKey = "$classId|$viewerDocKey"
-        if (classChanged || loadedReadStateKey != readStateKey || !hasCloudNotificationReadState) {
+        val readStateKeyChanged = loadedReadStateKey != readStateKey
+        if (classChanged || readStateKeyChanged || !hasCloudNotificationReadState) {
             notificationReadStateListener?.remove()
             notificationReadStateListener = null
             notificationReadStateGateJob?.cancel()
@@ -2570,7 +2571,7 @@ class BirizViewModel(
                             context = ctx,
                             classId = classId,
                             viewerDocKey = viewerDocKey,
-                            force = classChanged || loadedReadStateKey == readStateKey
+                            force = classChanged || readStateKeyChanged
                         )
                     if (loadedReadStateKey != readStateKey) return@launch
                     notificationReadStateGateJob?.cancel()
@@ -2783,7 +2784,8 @@ class BirizViewModel(
         }
 
         val isSmartBoardActiveForTeacher = currentRoleForSync != UserRole.PARENT &&
-            !SmartBoardHelper.getSavedSessionCode(ctx).isNullOrBlank()
+            !SmartBoardHelper.getSavedSessionCode(ctx).isNullOrBlank() &&
+            !SmartBoardHelper.isCloudflareActive(ctx)
 
         if (classChanged || observedStarsListenerScopeKey != desiredScopedKey ||
             (starsNotificationListener == null && (currentRoleForSync == UserRole.PARENT || isSmartBoardActiveForTeacher))

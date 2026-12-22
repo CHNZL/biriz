@@ -1090,8 +1090,10 @@ class ClassRegistryRepository(
             try {
                 val payload = mapOf(
                     "initializedByTeacher" to ROSTER_SUMMARY_INITIALIZED_BY_TEACHER,
+                    "rosterV2Ready" to true,
                     "studentCount" to students.size,
                     "rosterJson" to serializeStudentRosterSummaryJson(students),
+                    "rosterV2Json" to serializeStudentRosterSummaryV2Json(students),
                     "updatedAt" to System.currentTimeMillis()
                 )
                 db.collection("classrooms").document(classroomId)
@@ -1189,8 +1191,24 @@ class ClassRegistryRepository(
                     .snapshots()
                     .onEach { snap ->
                         val isFromCache = snap.metadata.isFromCache
+                        val v2Ready = snap.exists() && snap.getBoolean("rosterV2Ready") == true
+                        val parsedV2Roster = if (v2Ready) {
+                            parseStudentRosterSummaryV2Json(snap.getString("rosterV2Json"))
+                        } else {
+                            emptyList()
+                        }
+                        val v2StudentCount = snap.getLong("studentCount") ?: -1L
+                        val useV2Roster = v2Ready && (parsedV2Roster.isNotEmpty() || v2StudentCount == 0L)
                         val initialized = snap.exists() && snap.getBoolean("initializedByTeacher") == true
-                        if (initialized) {
+                        if (useV2Roster) {
+                            legacyFallbackJob?.cancel()
+                            legacyFallbackJob = null
+                            synchronized(mergeLock) {
+                                fullCollectionStudents = emptyList()
+                                rosterPlaceholders = parsedV2Roster
+                            }
+                            publishMerged()
+                        } else if (initialized) {
                             legacyFallbackJob?.cancel()
                             legacyFallbackJob = null
                             val parsedRoster = parseStudentRosterSummaryJson(snap.getString("rosterJson"))
@@ -3994,7 +4012,7 @@ class ClassRegistryRepository(
                 .distinctBy { it.id }
                 .sortedBy { it.id }
                 .joinToString("|") { s ->
-                    "${s.id}#${s.studentNumber}#${s.gender}"
+                    "${s.id}#${s.studentNumber}#${s.fullName}#${s.gender}"
                 }
         }
 
@@ -4029,6 +4047,56 @@ class ClassRegistryRepository(
                             id = id,
                             studentNumber = obj.optString("studentNumber", ""),
                             fullName = "Öğrenci",
+                            gender = obj.optString("gender", "Erkek"),
+                            parentInviteCode = ""
+                        )
+                    )
+                }
+                result.distinctBy { it.id }.sortedBy { it.studentNumber.toIntOrNull() ?: 9999 }
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+
+        /**
+         * V2 kadro özeti: Doğum günü ve hediyeleşme ekranlarında arkadaş isimlerinin
+         * tek Firestore okumasıyla (tüm students koleksiyonunu taramadan) eksiksiz
+         * gösterilmesi için tam ad bilgisini taşır; eski APK'lar ise
+         * `initializedByTeacher = false` kuralı sayesinde kesintisiz çalışmaya devam eder.
+         */
+        fun serializeStudentRosterSummaryV2Json(students: List<Student>): String {
+            val arr = org.json.JSONArray()
+            students
+                .distinctBy { it.id }
+                .sortedBy { it.studentNumber.toIntOrNull() ?: 9999 }
+                .forEach { s ->
+                    arr.put(
+                        org.json.JSONObject().apply {
+                            put("id", s.id)
+                            put("studentNumber", s.studentNumber)
+                            put("fullName", s.fullName)
+                            put("gender", s.gender)
+                        }
+                    )
+                }
+            return arr.toString()
+        }
+
+        fun parseStudentRosterSummaryV2Json(jsonStr: String?): List<Student> {
+            if (jsonStr.isNullOrBlank()) return emptyList()
+            return try {
+                val arr = org.json.JSONArray(jsonStr)
+                val result = mutableListOf<Student>()
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id", "").trim()
+                    if (id.isBlank()) continue
+                    val fullName = obj.optString("fullName", "").trim().ifBlank { "Öğrenci" }
+                    result.add(
+                        Student(
+                            id = id,
+                            studentNumber = obj.optString("studentNumber", ""),
+                            fullName = fullName,
                             gender = obj.optString("gender", "Erkek"),
                             parentInviteCode = ""
                         )

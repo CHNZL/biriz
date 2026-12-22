@@ -478,7 +478,23 @@ object BackgroundNotificationSyncHelper {
             calNow.get(Calendar.MONTH) + 1,
             calNow.get(Calendar.DAY_OF_MONTH)
         )
+        val cachedBooksForOverdue = if (wantsLibrary) {
+            LibraryPersistenceHelper.loadBooks(appCtx, classId)
+        } else {
+            emptyList()
+        }
+        val hasRelevantActiveLoan = when {
+            cachedBooksForOverdue.isEmpty() -> false
+            role == UserRole.PARENT -> cachedBooksForOverdue.any { book ->
+                book.activeAssignments.any { it.studentId in linkedIds } ||
+                    (!book.currentStudentId.isNullOrBlank() && book.currentStudentId in linkedIds)
+            }
+            else -> cachedBooksForOverdue.any { book ->
+                book.activeAssignments.isNotEmpty() || !book.currentStudentId.isNullOrBlank()
+            }
+        }
         val needsDailyOverdueBookCheck = wantsLibrary &&
+            hasRelevantActiveLoan &&
             guardPrefs.getString("$KEY_LAST_OVERDUE_CHECK_DAY_PREFIX$classId", "") != todayDayKey
 
         val activityPulse = if (!FirestoreQuotaGuard.isBackgroundCoolingDown()) {

@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -72,7 +73,9 @@ import com.example.util.CloudSubmissionCheckResult
 import com.example.util.DailyQuizAnalyticsHelper
 import com.example.util.DailyQuizPersistenceHelper
 import com.example.util.DailyQuizSubmitResult
+import com.example.util.QuizDeviceLockResult
 import com.example.util.QuizMediaHelper
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.random.Random
 
@@ -108,6 +111,12 @@ fun ParentDailyQuizSubScreen(
     var alreadySolvedNoticePair by remember(student.id) {
         mutableStateOf<Pair<DailyQuiz, DailyQuizSubmission>?>(null)
     }
+    var lockBlockedState by remember(student.id) {
+        mutableStateOf<Pair<DailyQuiz, QuizDeviceLockResult>?>(null)
+    }
+    var lockReleasedForCurrentQuiz by remember(activeQuizToRun?.id, student.id) {
+        mutableStateOf(false)
+    }
 
     val isQuizFullscreenActive = activeQuizToRun != null
     LaunchedEffect(isQuizFullscreenActive) {
@@ -128,10 +137,41 @@ fun ParentDailyQuizSubScreen(
         }
     }
 
-    // Aktif Soru Çözme Ekranı (Tam Ekran Odak Modu + Kazara Çıkış Koruması)
+    // Aktif Soru Çözme Ekranı (Tam Ekran Odak Modu + Tek Cihaz Kilidi + Kazara Çıkış Koruması)
     val runningQuiz = activeQuizToRun
     if (runningQuiz != null) {
         val latestRunningQuiz = quizzes.firstOrNull { it.id == runningQuiz.id } ?: runningQuiz
+        // 2 dakikada bir aktif kilit kiralama süresini yenile (0 okuma, 1 yazma)
+        LaunchedEffect(runningQuiz.id, student.id, lockReleasedForCurrentQuiz) {
+            while (!lockReleasedForCurrentQuiz) {
+                delay(DailyQuizPersistenceHelper.QUIZ_LOCK_HEARTBEAT_MS)
+                if (!lockReleasedForCurrentQuiz) {
+                    DailyQuizPersistenceHelper.renewQuizDeviceLock(
+                        context = context,
+                        classId = classId,
+                        quizId = runningQuiz.id,
+                        studentId = student.id,
+                        parentName = parentName
+                    )
+                }
+            }
+        }
+        // Ekran beklenmedik şekilde kapanırsa diğer cihazlar için 1 dk güvenlik beklemesi bırak
+        DisposableEffect(runningQuiz.id, student.id) {
+            onDispose {
+                if (!lockReleasedForCurrentQuiz) {
+                    lockReleasedForCurrentQuiz = true
+                    DailyQuizPersistenceHelper.releaseQuizDeviceLockAsync(
+                        context = context,
+                        classId = classId,
+                        quizId = runningQuiz.id,
+                        studentId = student.id,
+                        parentName = parentName,
+                        completed = false
+                    )
+                }
+            }
+        }
         ParentQuizRunnerView(
             classId = classId,
             quiz = latestRunningQuiz,
@@ -140,10 +180,30 @@ fun ParentDailyQuizSubScreen(
             parentName = parentName,
             isDarkTheme = isDarkTheme,
             onCompleted = { result ->
+                lockReleasedForCurrentQuiz = true
+                DailyQuizPersistenceHelper.releaseQuizDeviceLockAsync(
+                    context = context,
+                    classId = classId,
+                    quizId = latestRunningQuiz.id,
+                    studentId = student.id,
+                    parentName = parentName,
+                    completed = true
+                )
                 draftRefreshTick += 1
                 result.submission?.let { onSubmissionSaved(it) }
             },
             onClose = {
+                if (!lockReleasedForCurrentQuiz) {
+                    lockReleasedForCurrentQuiz = true
+                    DailyQuizPersistenceHelper.releaseQuizDeviceLockAsync(
+                        context = context,
+                        classId = classId,
+                        quizId = latestRunningQuiz.id,
+                        studentId = student.id,
+                        parentName = parentName,
+                        completed = false
+                    )
+                }
                 QuizMediaHelper.stopAudioPlayback()
                 draftRefreshTick += 1
                 activeQuizToRun = null
@@ -205,9 +265,27 @@ fun ParentDailyQuizSubScreen(
                         onSubmissionSaved(cloudCheck.submission)
                         alreadySolvedNoticePair = quiz to cloudCheck.submission
                     }
-                    is CloudSubmissionCheckResult.NotFound,
                     is CloudSubmissionCheckResult.OfflineOrError -> {
-                        activeQuizToRun = quiz
+                        lockBlockedState = quiz to QuizDeviceLockResult.OfflineOrError(cloudCheck.reason)
+                    }
+                    is CloudSubmissionCheckResult.NotFound -> {
+                        when (
+                            val lockRes = DailyQuizPersistenceHelper.acquireQuizDeviceLock(
+                                context = context,
+                                classId = classId,
+                                quizId = quiz.id,
+                                studentId = student.id,
+                                parentName = parentName
+                            )
+                        ) {
+                            is QuizDeviceLockResult.Acquired -> {
+                                lockReleasedForCurrentQuiz = false
+                                activeQuizToRun = quiz
+                            }
+                            else -> {
+                                lockBlockedState = quiz to lockRes
+                            }
+                        }
                     }
                 }
             } finally {
@@ -275,6 +353,209 @@ fun ParentDailyQuizSubScreen(
                 }
             }
         )
+    }
+
+    // Tek Cihaz Kilidi / 1 Dakikalık Güvenlik Beklemesi / Çevrimdışı Engeli Penceresi
+    val activeLockBlocked = lockBlockedState
+    if (activeLockBlocked != null) {
+        val (blockedQuiz, blockedReason) = activeLockBlocked
+        var cooldownRemainingSec by remember(activeLockBlocked) {
+            mutableIntStateOf(
+                when (blockedReason) {
+                    is QuizDeviceLockResult.BlockedCooldown -> blockedReason.remainingCooldownSeconds
+                    else -> 0
+                }
+            )
+        }
+        LaunchedEffect(activeLockBlocked) {
+            while (cooldownRemainingSec > 0) {
+                delay(1_000L)
+                cooldownRemainingSec = (cooldownRemainingSec - 1).coerceAtLeast(0)
+            }
+        }
+
+        when (blockedReason) {
+            is QuizDeviceLockResult.BlockedActiveOnOtherDevice -> {
+                val holderText = blockedReason.holderName.trim()
+                    .takeIf { it.isNotBlank() }
+                    ?.let { " ($it cihazında)" }
+                    .orEmpty()
+                AlertDialog(
+                    onDismissRequest = { lockBlockedState = null },
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = null,
+                            tint = Color(0xFFF59E0B),
+                            modifier = Modifier.size(34.dp)
+                        )
+                    },
+                    title = {
+                        Text(
+                            text = "Başka Bir Cihazda Çözülüyor",
+                            fontWeight = FontWeight.ExtraBold,
+                            textAlign = TextAlign.Center
+                        )
+                    },
+                    text = {
+                        Text(
+                            text = "${student.fullName} için \"${blockedQuiz.title}\" görevi şu anda başka bir cihazda$holderText açık durumda.\n\n" +
+                                "Çift çözümü ve karışıklığı önlemek için diğer cihazdaki oturum bitene kadar bu cihazdan giriş yapılamaz.",
+                            fontSize = 13.5.sp,
+                            lineHeight = 19.sp
+                        )
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = { lockBlockedState = null },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("quiz_lock_active_ok_button")
+                        ) {
+                            Text("Tamam", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                )
+            }
+            is QuizDeviceLockResult.BlockedCooldown -> {
+                val holderText = blockedReason.holderName.trim()
+                    .takeIf { it.isNotBlank() }
+                    ?.let { " ($it)" }
+                    .orEmpty()
+                val titleText = if (blockedReason.completedByOtherDevice) {
+                    "Görev Az Önce Tamamlandı"
+                } else {
+                    "Kısa Güvenlik Beklemesi"
+                }
+                val bodyText = if (blockedReason.completedByOtherDevice) {
+                    "${student.fullName} için \"${blockedQuiz.title}\" görevi başka bir cihazda$holderText az önce tamamlandı. " +
+                        "Sonuçların tüm cihazlara eşitlenmesi için lütfen kısa süre bekleyin."
+                } else {
+                    "${student.fullName} için \"${blockedQuiz.title}\" görevi başka bir cihazda$holderText az önce kapatıldı. " +
+                        "Çift çözüm riskini önlemek için 1 dakikalık güvenlik süresi uygulanmaktadır."
+                }
+                AlertDialog(
+                    onDismissRequest = { lockBlockedState = null },
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Default.Schedule,
+                            contentDescription = null,
+                            tint = Color(0xFF6366F1),
+                            modifier = Modifier.size(34.dp)
+                        )
+                    },
+                    title = {
+                        Text(
+                            text = titleText,
+                            fontWeight = FontWeight.ExtraBold,
+                            textAlign = TextAlign.Center
+                        )
+                    },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                text = bodyText,
+                                fontSize = 13.5.sp,
+                                lineHeight = 19.sp
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color(0xFF6366F1).copy(alpha = 0.12f)
+                            ) {
+                                Text(
+                                    text = if (cooldownRemainingSec > 0) {
+                                        "Kalan bekleme süresi: $cooldownRemainingSec saniye"
+                                    } else {
+                                        "Bekleme süresi doldu. Durumu tekrar kontrol edebilirsiniz."
+                                    },
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF4F46E5),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                )
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                lockBlockedState = null
+                                startQuizAfterCloudCheck(blockedQuiz)
+                            },
+                            enabled = cooldownRemainingSec == 0,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("quiz_lock_cooldown_retry_button")
+                        ) {
+                            Text("Tekrar Kontrol Et", fontWeight = FontWeight.Bold)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(
+                            onClick = { lockBlockedState = null },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Text("Kapat", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                )
+            }
+            is QuizDeviceLockResult.OfflineOrError -> {
+                AlertDialog(
+                    onDismissRequest = { lockBlockedState = null },
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Default.WifiOff,
+                            contentDescription = null,
+                            tint = Color(0xFFEF4444),
+                            modifier = Modifier.size(34.dp)
+                        )
+                    },
+                    title = {
+                        Text(
+                            text = "İnternet Bağlantısı Gerekli",
+                            fontWeight = FontWeight.ExtraBold,
+                            textAlign = TextAlign.Center
+                        )
+                    },
+                    text = {
+                        Text(
+                            text = "Günün Soruları görevine başlamadan önce diğer cihazlarla eşitleme yapılabilmesi için aktif internet bağlantısı gereklidir.\n\n" +
+                                "Lütfen internet bağlantınızı kontrol edip tekrar deneyin.",
+                            fontSize = 13.5.sp,
+                            lineHeight = 19.sp
+                        )
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                lockBlockedState = null
+                                startQuizAfterCloudCheck(blockedQuiz)
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("quiz_lock_offline_retry_button")
+                        ) {
+                            Text("Tekrar Dene", fontWeight = FontWeight.Bold)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(
+                            onClick = { lockBlockedState = null },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Text("Tamam", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                )
+            }
+            is QuizDeviceLockResult.Acquired -> {
+                lockBlockedState = null
+            }
+        }
     }
     val todayKey = DailyQuizAnalyticsHelper.todayDateKey()
     val statusPartitions = remember(quizzes, todayKey, subByQuizId) {

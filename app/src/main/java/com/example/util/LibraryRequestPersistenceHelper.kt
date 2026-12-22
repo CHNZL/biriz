@@ -75,7 +75,7 @@ object LibraryRequestPersistenceHelper {
     private const val KEY_PENDING_SYNC_PREFIX = "lib_requests_pending_sync_"
     private const val COLLECTION_NAME = "library_requests"
     const val DOMAIN_LIBRARY_REQUESTS = "library_requests"
-    const val FIRESTORE_REQUESTS_LIMIT = 150L
+    const val FIRESTORE_REQUESTS_LIMIT = 25L
 
     private val syncScope = CoroutineScope(Dispatchers.IO)
     private val prefsLock = Any()
@@ -1003,8 +1003,62 @@ object LibraryRequestPersistenceHelper {
             keepAliveMs = FirestoreListenerHub.DEFAULT_SCREEN_KEEP_ALIVE_MS,
             createUpstream = { dispatch ->
                 try {
-                    db.collection("classrooms").document(classId)
+                    val colRef = db.collection("classrooms").document(classId)
                         .collection(COLLECTION_NAME)
+                    val mergeLock = Any()
+                    var latestRecentList: List<LibraryBookRequest> = emptyList()
+                    var latestPendingList: List<LibraryBookRequest> = emptyList()
+                    var recentFromServer = false
+                    var pendingFromServer = false
+
+                    fun publishCombined() {
+                        val combinedCloud: List<LibraryBookRequest>
+                        val combinedIsFromCache: Boolean
+                        val hasAuthoritativePending: Boolean
+                        val recentCount: Int
+                        synchronized(mergeLock) {
+                            combinedCloud = (latestPendingList + latestRecentList)
+                                .distinctBy { it.id }
+                                .sortedByDescending { it.createdAt }
+                            combinedIsFromCache = !(recentFromServer && pendingFromServer)
+                            hasAuthoritativePending = pendingFromServer
+                            recentCount = latestRecentList.size
+                        }
+                        val localList = loadRequests(appCtx, classId)
+                        val outboxList = loadOutboxRequests(appCtx, classId)
+                        val (merged, confirmedOutboxIds) = mergeCloudRequestsWithLocalState(
+                            localRequests = localList,
+                            outboxRequests = outboxList,
+                            cloudRequests = combinedCloud,
+                            queryLimit = FIRESTORE_REQUESTS_LIMIT.toInt(),
+                            isFromCache = combinedIsFromCache,
+                            includesDedicatedPendingQuery = hasAuthoritativePending
+                        )
+                        if (confirmedOutboxIds.isNotEmpty()) {
+                            removeFromOutbox(appCtx, classId, confirmedOutboxIds)
+                        }
+                        saveRequestsLocalOnly(appCtx, classId, merged)
+                        notifyLocalListeners(classId, merged)
+                        dispatch(merged)
+
+                        if (!combinedIsFromCache) {
+                            val remainingOutbox = loadOutboxRequests(appCtx, classId)
+                            val stillNeedsRecovery = FirestoreQuotaGuard.hasDomainNeedsRecovery(
+                                appCtx,
+                                classId,
+                                DOMAIN_LIBRARY_REQUESTS
+                            )
+                            if (remainingOutbox.isNotEmpty() || (stillNeedsRecovery && recentCount >= FIRESTORE_REQUESTS_LIMIT.toInt())) {
+                                syncScope.launch {
+                                    syncPendingAndRecoverIfNeeded(appCtx, classId, force = false)
+                                }
+                            } else if (stillNeedsRecovery) {
+                                FirestoreQuotaGuard.clearDomainRecovery(appCtx, classId, DOMAIN_LIBRARY_REQUESTS)
+                            }
+                        }
+                    }
+
+                    val recentReg = colRef
                         .orderBy("createdAt", Query.Direction.DESCENDING)
                         .limit(FIRESTORE_REQUESTS_LIMIT)
                         .addSnapshotListener { snapshot, error ->
@@ -1021,46 +1075,56 @@ object LibraryRequestPersistenceHelper {
                                 return@addSnapshotListener
                             }
                             try {
-                                val cloudList = snapshot.documents.mapNotNull { parseDocument(it, classId) }
+                                val parsed = snapshot.documents.mapNotNull { parseDocument(it, classId) }
                                     .distinctBy { it.id }
                                     .sortedByDescending { it.createdAt }
-                                val isFromCache = snapshot.metadata.isFromCache
-                                val localList = loadRequests(appCtx, classId)
-                                val outboxList = loadOutboxRequests(appCtx, classId)
-                                val (merged, confirmedOutboxIds) = mergeCloudRequestsWithLocalState(
-                                    localRequests = localList,
-                                    outboxRequests = outboxList,
-                                    cloudRequests = cloudList,
-                                    queryLimit = FIRESTORE_REQUESTS_LIMIT.toInt(),
-                                    isFromCache = isFromCache,
-                                    includesDedicatedPendingQuery = false
-                                )
-                                if (confirmedOutboxIds.isNotEmpty()) {
-                                    removeFromOutbox(appCtx, classId, confirmedOutboxIds)
-                                }
-                                saveRequestsLocalOnly(appCtx, classId, merged)
-                                notifyLocalListeners(classId, merged)
-                                dispatch(merged)
-
-                                if (!isFromCache) {
-                                    val remainingOutbox = loadOutboxRequests(appCtx, classId)
-                                    val stillNeedsRecovery = FirestoreQuotaGuard.hasDomainNeedsRecovery(
-                                        appCtx,
-                                        classId,
-                                        DOMAIN_LIBRARY_REQUESTS
-                                    )
-                                    if (remainingOutbox.isNotEmpty() || (stillNeedsRecovery && cloudList.size >= FIRESTORE_REQUESTS_LIMIT.toInt())) {
-                                        syncScope.launch {
-                                            syncPendingAndRecoverIfNeeded(appCtx, classId, force = false)
-                                        }
-                                    } else if (stillNeedsRecovery) {
-                                        FirestoreQuotaGuard.clearDomainRecovery(appCtx, classId, DOMAIN_LIBRARY_REQUESTS)
+                                synchronized(mergeLock) {
+                                    latestRecentList = parsed
+                                    if (!snapshot.metadata.isFromCache) {
+                                        recentFromServer = true
                                     }
                                 }
+                                publishCombined()
                             } catch (e: Exception) {
-                                Log.e(TAG, "Error parsing library requests snapshot", e)
+                                Log.e(TAG, "Error parsing library recent requests snapshot", e)
                             }
                         }
+
+                    val pendingReg = colRef
+                        .whereEqualTo("status", LibraryRequestStatus.PENDING.name)
+                        .addSnapshotListener { snapshot, error ->
+                            if (error != null || snapshot == null) {
+                                FirestoreListenerHub.reportUpstreamError(channelKey, error)
+                                if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
+                                    FirestoreQuotaGuard.recordQuotaExceeded(
+                                        context = appCtx,
+                                        source = "$channelKey:pending",
+                                        classId = classId,
+                                        domain = DOMAIN_LIBRARY_REQUESTS
+                                    )
+                                }
+                                return@addSnapshotListener
+                            }
+                            try {
+                                val parsed = snapshot.documents.mapNotNull { parseDocument(it, classId) }
+                                    .distinctBy { it.id }
+                                    .sortedByDescending { it.createdAt }
+                                synchronized(mergeLock) {
+                                    latestPendingList = parsed
+                                    if (!snapshot.metadata.isFromCache) {
+                                        pendingFromServer = true
+                                    }
+                                }
+                                publishCombined()
+                            } catch (e: Exception) {
+                                Log.e(TAG, "Error parsing library pending requests snapshot", e)
+                            }
+                        }
+
+                    ListenerRegistration {
+                        recentReg.remove()
+                        pendingReg.remove()
+                    }
                 } catch (e: Exception) {
                     FirestoreListenerHub.reportUpstreamError(channelKey, e)
                     Log.e(TAG, "Error subscribing to library requests for $classId", e)

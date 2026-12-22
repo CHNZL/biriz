@@ -39,12 +39,16 @@ object LibraryPersistenceHelper {
     private const val KEY_READING_SUMMARY_COUNT_PREFIX = "lib_reading_summary_count_"
     private const val KEY_STUDENT_READING_SUMMARY_PREFIX = "lib_student_reading_summary_"
     private const val KEY_READING_SUMMARY_VERIFIED_AT_PREFIX = "lib_reading_summary_verified_at_"
+    private const val KEY_READING_FULL_SYNC_AT_PREFIX = "lib_reading_full_sync_at_"
+    private const val KEY_READING_DELTA_WATERMARK_PREFIX = "lib_reading_delta_wm_"
     private const val META_COLLECTION = "meta"
     private const val META_LIBRARY_CATALOG_DOC = "library_catalog"
     private const val META_READING_SUMMARY_DOC = "reading_summary"
     private const val STUDENT_READING_SUMMARIES_COLLECTION = "student_reading_summaries"
     private const val CATALOG_SUMMARY_SYNC_DEBOUNCE_MS = 1_200L
     private const val READING_SUMMARY_BOOTSTRAP_TTL_MS = 24L * 60L * 60L * 1000L
+    const val READING_FULL_RECONCILE_INTERVAL_MS = 7L * 24L * 60L * 60L * 1000L
+    const val READING_DELTA_OVERLAP_MS = 60_000L
     const val MAX_CATALOG_SUMMARY_BYTES = 750_000
     const val MAX_RECENT_PARENT_READING_RECORDS = 5
     private val syncScope = CoroutineScope(Dispatchers.IO)
@@ -2993,6 +2997,62 @@ object LibraryPersistenceHelper {
         )
     }
 
+    fun computeDeltaReadingSinceMs(
+        cachedRecords: List<ReadingRecord>,
+        lastFullSyncAtMs: Long,
+        savedWatermarkMs: Long,
+        nowMs: Long = System.currentTimeMillis(),
+        fullReconcileIntervalMs: Long = READING_FULL_RECONCILE_INTERVAL_MS,
+        overlapMs: Long = READING_DELTA_OVERLAP_MS
+    ): Long? {
+        if (lastFullSyncAtMs <= 0L) return null
+        if (nowMs - lastFullSyncAtMs > fullReconcileIntervalMs) return null
+        if (cachedRecords.isEmpty()) return null
+        val maxEndDate = cachedRecords.maxOfOrNull { it.endDate } ?: 0L
+        val baseWatermark = maxOf(savedWatermarkMs, maxEndDate)
+        if (baseWatermark <= 0L) return null
+        return (baseWatermark - overlapMs.coerceAtLeast(0L)).coerceAtLeast(1L)
+    }
+
+    private fun getReadingFullSyncAt(context: Context, classId: String): Long {
+        if (classId.isBlank()) return 0L
+        return synchronized(prefsLock) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getLong("$KEY_READING_FULL_SYNC_AT_PREFIX$classId", 0L)
+        }
+    }
+
+    private fun saveReadingFullSyncAt(context: Context, classId: String, timestampMs: Long) {
+        if (classId.isBlank() || timestampMs <= 0L) return
+        synchronized(prefsLock) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putLong("$KEY_READING_FULL_SYNC_AT_PREFIX$classId", timestampMs)
+                .apply()
+        }
+    }
+
+    private fun getReadingDeltaWatermark(context: Context, classId: String): Long {
+        if (classId.isBlank()) return 0L
+        return synchronized(prefsLock) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getLong("$KEY_READING_DELTA_WATERMARK_PREFIX$classId", 0L)
+        }
+    }
+
+    private fun saveReadingDeltaWatermark(context: Context, classId: String, watermarkMs: Long) {
+        if (classId.isBlank() || watermarkMs <= 0L) return
+        synchronized(prefsLock) {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val current = prefs.getLong("$KEY_READING_DELTA_WATERMARK_PREFIX$classId", 0L)
+            if (watermarkMs > current) {
+                prefs.edit()
+                    .putLong("$KEY_READING_DELTA_WATERMARK_PREFIX$classId", watermarkMs)
+                    .apply()
+            }
+        }
+    }
+
     fun observeFirestoreReadingRecords(
         context: Context,
         classId: String,
@@ -3006,8 +3066,25 @@ object LibraryPersistenceHelper {
             keepAliveMs = FirestoreListenerHub.DEFAULT_SCREEN_KEEP_ALIVE_MS,
             createUpstream = { dispatch ->
                 try {
-                    db.collection("classrooms").document(classId).collection("reading_records")
-                        .addSnapshotListener { snapshot, error ->
+                    val cachedAtStart = loadReadingRecords(appCtx, classId)
+                    val deltaSinceMs = computeDeltaReadingSinceMs(
+                        cachedRecords = cachedAtStart,
+                        lastFullSyncAtMs = getReadingFullSyncAt(appCtx, classId),
+                        savedWatermarkMs = getReadingDeltaWatermark(appCtx, classId)
+                    )
+                    val isDeltaMode = deltaSinceMs != null
+                    if (isDeltaMode && cachedAtStart.isNotEmpty()) {
+                        dispatch(cachedAtStart)
+                    }
+
+                    val baseCol = db.collection("classrooms").document(classId).collection("reading_records")
+                    val query = if (deltaSinceMs != null) {
+                        baseCol.whereGreaterThan("endDate", deltaSinceMs)
+                    } else {
+                        baseCol
+                    }
+
+                    query.addSnapshotListener { snapshot, error ->
                             if (error != null || snapshot == null) {
                                 FirestoreListenerHub.reportUpstreamError("reading:$classId", error)
                                 if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
@@ -3088,6 +3165,39 @@ object LibraryPersistenceHelper {
                                 }
 
                                 val cleanSorted = list.distinctBy { it.id }.sortedByDescending { it.endDate }
+                                if (isDeltaMode) {
+                                    if (isFromCache && cleanSorted.isEmpty()) {
+                                        return@addSnapshotListener
+                                    }
+                                    val mergedLocal = (cleanSorted + loadReadingRecords(appCtx, classId))
+                                        .distinctBy { it.id }
+                                        .sortedByDescending { it.endDate }
+                                    val pendingRecordIds = getPendingSyncIds(appCtx, KEY_PENDING_RECORD_SYNC_PREFIX, classId)
+                                    val effectiveRecords = if (pendingRecordIds.isNotEmpty()) {
+                                        val localPendingById = loadReadingRecords(appCtx, classId)
+                                            .filter { it.id in pendingRecordIds }
+                                            .associateBy { it.id }
+                                        mergedLocal.map { rec -> localPendingById[rec.id] ?: rec }
+                                            .distinctBy { it.id }
+                                            .sortedByDescending { it.endDate }
+                                    } else {
+                                        mergedLocal
+                                    }
+                                    if (!isFromCache || cleanSorted.isNotEmpty()) {
+                                        saveRecordsToLocalPrefsOnly(appCtx, classId, effectiveRecords)
+                                    }
+                                    val maxEnd = effectiveRecords.maxOfOrNull { it.endDate } ?: 0L
+                                    if (!isFromCache && maxEnd > 0L) {
+                                        saveReadingDeltaWatermark(appCtx, classId, maxEnd)
+                                    }
+                                    if (!isFromCache && !isLocalParentRole && cleanSorted.isNotEmpty()) {
+                                        scheduleReadingSummarySync(appCtx, classId, effectiveRecords)
+                                        scheduleStudentReadingSummariesSync(appCtx, classId, effectiveRecords)
+                                    }
+                                    dispatch(effectiveRecords)
+                                    return@addSnapshotListener
+                                }
+
                                 if (cleanSorted.isEmpty()) {
                                     val preserveMigrated = WebDataMigrationHelper.shouldPreserveLocalMigratedReadingRecords(appCtx, classId)
                                     if (isFromCache || preserveMigrated) {
@@ -3124,6 +3234,13 @@ object LibraryPersistenceHelper {
                                 // Firestore SSOT: Sunucu onaylıysa yerel önbelleği Firestore ile birebir eşitle (bekleyen yerel yazımlar korunarak)
                                 if (!isFromCache || effectiveRecords.isNotEmpty()) {
                                     saveRecordsToLocalPrefsOnly(appCtx, classId, effectiveRecords)
+                                }
+                                if (!isFromCache) {
+                                    saveReadingFullSyncAt(appCtx, classId, System.currentTimeMillis())
+                                    val maxEnd = effectiveRecords.maxOfOrNull { it.endDate } ?: 0L
+                                    if (maxEnd > 0L) {
+                                        saveReadingDeltaWatermark(appCtx, classId, maxEnd)
+                                    }
                                 }
                                 if (!isFromCache && !isLocalParentRole) {
                                     scheduleReadingSummarySync(appCtx, classId, effectiveRecords)

@@ -68,6 +68,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -100,7 +101,10 @@ import com.example.data.model.Student
 import com.example.data.repository.OpticalExamPersistenceHelper
 import com.example.util.OpticalOmrScannerEngine
 import com.example.util.OpticalSheetPdfGenerator
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -290,15 +294,48 @@ fun TeacherOpticalExamSubScreen(
         }
     }
 
-    fun persistExamChange(updated: OpticalExamDefinition, toastMsg: String? = null) {
+    var pendingExamCloudSaveJob by remember(classRoom.id) { mutableStateOf<Job?>(null) }
+    var pendingExamToFlush by remember(classRoom.id) { mutableStateOf<OpticalExamDefinition?>(null) }
+
+    DisposableEffect(classRoom.id) {
+        val appCtx = context.applicationContext ?: context
+        val cid = classRoom.id
+        onDispose {
+            pendingExamCloudSaveJob?.cancel()
+            val toFlush = pendingExamToFlush
+            pendingExamToFlush = null
+            if (toFlush != null) {
+                CoroutineScope(Dispatchers.IO).launch {
+                    OpticalExamPersistenceHelper.saveExam(appCtx, cid, toFlush)
+                }
+            }
+        }
+    }
+
+    fun persistExamChange(
+        updated: OpticalExamDefinition,
+        toastMsg: String? = null,
+        debounceCloud: Boolean = false
+    ) {
         val stamped = OpticalExamPersistenceHelper.saveExamLocalOnly(context, classRoom.id, updated)
         exams = (listOf(stamped) + exams.filterNot { it.id == stamped.id }).sortedByDescending { it.updatedAt }
         selectedExamId = stamped.id
         if (!toastMsg.isNullOrBlank()) {
             Toast.makeText(context, toastMsg, Toast.LENGTH_SHORT).show()
         }
-        scope.launch {
-            OpticalExamPersistenceHelper.saveExam(context, classRoom.id, stamped)
+        pendingExamCloudSaveJob?.cancel()
+        if (debounceCloud) {
+            pendingExamToFlush = stamped
+            pendingExamCloudSaveJob = scope.launch {
+                delay(1_500L)
+                pendingExamToFlush = null
+                OpticalExamPersistenceHelper.saveExam(context, classRoom.id, stamped)
+            }
+        } else {
+            pendingExamToFlush = null
+            scope.launch {
+                OpticalExamPersistenceHelper.saveExam(context, classRoom.id, stamped)
+            }
         }
     }
 
@@ -1414,7 +1451,10 @@ fun TeacherOpticalExamSubScreen(
                                                     bMap[curSubj.id] = nextList
                                                     val allMap = activeExam.answerKeysByBooklet.toMutableMap()
                                                     allMap[safeBooklet] = bMap
-                                                    persistExamChange(activeExam.copy(answerKeysByBooklet = allMap))
+                                                    persistExamChange(
+                                                        updated = activeExam.copy(answerKeysByBooklet = allMap),
+                                                        debounceCloud = true
+                                                    )
                                                 },
                                                 shape = CircleShape,
                                                 color = if (sel) emerald else OpticalDesignTokens.subtleFill(isDarkTheme),
