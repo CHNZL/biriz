@@ -420,6 +420,17 @@ fun OpticalEvaluationTab(
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
+                            IconButton(
+                                onClick = { onDeleteResult(ev.result) },
+                                modifier = Modifier.testTag("optical_eval_delete_${ev.result.id}")
+                            ) {
+                                Icon(
+                                    Icons.Default.Delete,
+                                    contentDescription = "Öğrenci Sonucunu Sil",
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                             Icon(Icons.Default.ChevronRight, contentDescription = "Karne Detayı", tint = slate, modifier = Modifier.size(20.dp))
                         }
                     }

@@ -128,7 +128,8 @@ object OpticalExamPersistenceHelper {
         remote.forEach { ex ->
             if (ex.id.isNotBlank() && ex.id !in deletedIds) {
                 val existing = byId[ex.id]
-                if (existing == null || ex.updatedAt >= existing.updatedAt) {
+                // Eşit zaman damgasında yerel değişiklik (cevap anahtarı vb.) her zaman korunur
+                if (existing == null || ex.updatedAt > existing.updatedAt) {
                     byId[ex.id] = ex
                 }
             }
@@ -170,10 +171,35 @@ object OpticalExamPersistenceHelper {
                     .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                     .edit()
                     .putString("$KEY_EXAMS_PREFIX$classId", arr.toString())
-                    .apply()
+                    .commit()
             } catch (_: Exception) {
             }
         }
+    }
+
+    fun saveExamLocalOnly(
+        context: Context,
+        classId: String,
+        exam: OpticalExamDefinition
+    ): OpticalExamDefinition {
+        if (classId.isBlank() || classId == "default") return exam
+        val appCtx = context.applicationContext ?: context
+        val current = loadExamsLocal(appCtx, classId)
+        val prevSame = current.firstOrNull { it.id == exam.id }
+        val nextTimestamp = maxOf(System.currentTimeMillis(), (prevSame?.updatedAt ?: 0L) + 1L)
+        val stamped = exam.copy(classId = classId, updatedAt = nextTimestamp)
+
+        markDefaultExamSeeded(appCtx, classId)
+        val deletedIds = loadDeletedExamIds(appCtx, classId)
+        if (stamped.id in deletedIds) {
+            saveStringSet(appCtx, "$KEY_DELETED_EXAMS_PREFIX$classId", deletedIds - stamped.id)
+        }
+        val pendingDeletes = loadStringSet(appCtx, "$KEY_PENDING_DELETE_EXAMS_PREFIX$classId")
+        if (stamped.id in pendingDeletes) {
+            saveStringSet(appCtx, "$KEY_PENDING_DELETE_EXAMS_PREFIX$classId", pendingDeletes - stamped.id)
+        }
+        saveExamsLocal(appCtx, classId, listOf(stamped) + current.filterNot { it.id == stamped.id })
+        return stamped
     }
 
     suspend fun fetchExamsIfStale(
@@ -217,7 +243,10 @@ object OpticalExamPersistenceHelper {
                 .await()
             lastExamsFetchMs[classId] = System.currentTimeMillis()
             val remote = snap.documents.mapNotNull { parseExamFromSnapshot(it, classId) }
-            val merged = mergeRemoteAndLocalExams(local, remote, loadDeletedExamIds(appCtx, classId))
+            // Ağ isteği sürerken kaydedilen cevap anahtarlarını ezmemek için yereli taze oku
+            val freshDeletedIds = loadDeletedExamIds(appCtx, classId)
+            val freshLocal = loadExamsLocal(appCtx, classId).filterNot { it.id in freshDeletedIds }
+            val merged = mergeRemoteAndLocalExams(freshLocal, remote, freshDeletedIds)
             saveExamsLocal(appCtx, classId, merged)
             if (merged.isNotEmpty()) {
                 markDefaultExamSeeded(appCtx, classId)
@@ -229,7 +258,7 @@ object OpticalExamPersistenceHelper {
             } else {
                 Log.w(TAG, "fetchExamsIfStale hatası: ${e.message}")
             }
-            local
+            loadExamsLocal(appCtx, classId).filterNot { it.id in loadDeletedExamIds(appCtx, classId) }
         }
     }
 
@@ -240,20 +269,10 @@ object OpticalExamPersistenceHelper {
     ): Boolean {
         if (classId.isBlank() || classId == "default") return false
         val appCtx = context.applicationContext ?: context
-        val stamped = exam.copy(classId = classId, updatedAt = System.currentTimeMillis())
-        markDefaultExamSeeded(appCtx, classId)
-        val deletedIds = loadDeletedExamIds(appCtx, classId)
-        if (stamped.id in deletedIds) {
-            saveStringSet(appCtx, "$KEY_DELETED_EXAMS_PREFIX$classId", deletedIds - stamped.id)
-        }
-        val pendingDeletes = loadStringSet(appCtx, "$KEY_PENDING_DELETE_EXAMS_PREFIX$classId")
-        if (stamped.id in pendingDeletes) {
-            saveStringSet(appCtx, "$KEY_PENDING_DELETE_EXAMS_PREFIX$classId", pendingDeletes - stamped.id)
-        }
-        val current = loadExamsLocal(appCtx, classId).filterNot { it.id == stamped.id }
-        saveExamsLocal(appCtx, classId, listOf(stamped) + current)
+        val stamped = saveExamLocalOnly(appCtx, classId, exam)
 
         val db = getFirestore(appCtx) ?: return true
+        if (FirestoreQuotaGuard.isForegroundCoolingDown()) return true
         return try {
             withContext(NonCancellable) {
                 db.collection("classrooms").document(classId)

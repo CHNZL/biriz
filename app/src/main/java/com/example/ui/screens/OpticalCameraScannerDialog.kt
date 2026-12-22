@@ -30,6 +30,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -62,8 +63,11 @@ import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -75,6 +79,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -214,10 +219,20 @@ fun OpticalCameraScannerDialog(
     var studentNameInput by remember { mutableStateOf("") }
     var studentNumberInput by remember { mutableStateOf("") }
     var sectionInput by remember { mutableStateOf(defaultGradeSection) }
-    var selectedBooklet by remember { mutableStateOf(if (isAnswerKeyMode) targetAnswerKeyBooklet else "A") }
+    var activeTargetBooklet by remember(exam.id, targetAnswerKeyBooklet) {
+        mutableStateOf(
+            targetAnswerKeyBooklet.takeIf { it in exam.bookletLetters }
+                ?: exam.bookletLetters.firstOrNull()
+                ?: "A"
+        )
+    }
+    var selectedBooklet by remember(exam.id, isAnswerKeyMode) {
+        mutableStateOf(if (isAnswerKeyMode) activeTargetBooklet else (exam.bookletLetters.firstOrNull() ?: "A"))
+    }
     var editableAnswers by remember { mutableStateOf<Map<String, List<String>>>(emptyMap()) }
     var editableFlagged by remember { mutableStateOf<Map<String, Set<Int>>>(emptyMap()) }
     var editingAlreadySavedBanner by remember { mutableStateOf(false) }
+    var showAnswerKeyDismissPrompt by remember { mutableStateOf(false) }
     var showStudentDropdown by remember { mutableStateOf(false) }
 
     val autoCaptureBusy = remember { AtomicBoolean(false) }
@@ -281,7 +296,11 @@ fun OpticalCameraScannerDialog(
         editableFlagged = res.flaggedQuestions.mapValues { it.value.toSet() }
         editingAlreadySavedBanner = fromSavedBanner
         selectedBooklet = if (isAnswerKeyMode) {
-            targetAnswerKeyBooklet
+            if (exam.bookletLetters.size > 1 && res.hasExplicitBookletMark && res.decodedBooklet in exam.bookletLetters) {
+                res.decodedBooklet
+            } else {
+                activeTargetBooklet
+            }
         } else if (res.decodedBooklet in exam.bookletLetters) {
             res.decodedBooklet
         } else {
@@ -363,7 +382,7 @@ fun OpticalCameraScannerDialog(
             defaultGradeSection = defaultGradeSection
         )
         val resolvedBooklet = if (isAnswerKeyMode) {
-            targetAnswerKeyBooklet
+            activeTargetBooklet
         } else if (res.decodedBooklet in exam.bookletLetters) {
             res.decodedBooklet
         } else {
@@ -503,8 +522,22 @@ fun OpticalCameraScannerDialog(
         )
     }
 
+    fun handleDialogDismissAttempt() {
+        val activeScanNow = scanAnalysis
+        if (isAnswerKeyMode && activeScanNow != null) {
+            val hasAnyScannedAnswer = editableAnswers.values.any { list ->
+                list.any { it.trim().uppercase() in exam.choiceLetters }
+            }
+            if (hasAnyScannedAnswer) {
+                showAnswerKeyDismissPrompt = true
+                return
+            }
+        }
+        onDismiss()
+    }
+
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { handleDialogDismissAttempt() },
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
             decorFitsSystemWindows = false
@@ -565,7 +598,7 @@ fun OpticalCameraScannerDialog(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (isAnswerKeyMode) "🔑 Cevap Anahtarı ($targetAnswerKeyBooklet)" else "📷 Akıllı Optik Tarayıcı",
+                                text = if (isAnswerKeyMode) "🔑 Cevap Anahtarı ($activeTargetBooklet)" else "📷 Akıllı Optik Tarayıcı",
                                 color = Color.White,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = 14.5.sp,
@@ -633,6 +666,58 @@ fun OpticalCameraScannerDialog(
                         }
                         IconButton(onClick = onDismiss) {
                             Icon(Icons.Default.Close, contentDescription = "Kapat", tint = Color.White, modifier = Modifier.size(22.dp))
+                        }
+                    }
+
+                    if (isAnswerKeyMode) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(Color(0xFF111C33))
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Kitapçık Seçimi:",
+                                color = Color(0xFFCBD5E1),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                exam.bookletLetters.forEach { b ->
+                                    val sel = activeTargetBooklet == b
+                                    Surface(
+                                        onClick = {
+                                            activeTargetBooklet = b
+                                            selectedBooklet = b
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (sel) Color(0xFF059669) else Color(0xFF1E293B),
+                                        border = BorderStroke(1.dp, if (sel) Color(0xFF34D399) else Color(0xFF475569)),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("optical_scanner_stage1_booklet_$b")
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.padding(horizontal = 12.dp)
+                                        ) {
+                                            Text(
+                                                text = if (exam.bookletLetters.size == 1) "$b Kitapçığı (Tek)" else "$b Kitapçığı",
+                                                color = Color.White,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                fontSize = 12.sp
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -1223,7 +1308,7 @@ fun OpticalCameraScannerDialog(
                                     )
                                     onResultSaved(updated, false)
                                 } else {
-                                    onDismiss()
+                                    handleDialogDismissAttempt()
                                 }
                             }) {
                                 Icon(Icons.Default.Close, contentDescription = "Kapat", modifier = Modifier.size(22.dp))
@@ -1398,28 +1483,134 @@ fun OpticalCameraScannerDialog(
                                 }
                             }
 
-                            // Kitapçık Seçici
-                            if (exam.bookletLetters.size > 1) {
+                            if (isAnswerKeyMode) {
+                                val readCount = editableAnswers.values.sumOf { list ->
+                                    list.count { it.trim().uppercase() in exam.choiceLetters }
+                                }
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                    shape = RoundedCornerShape(16.dp),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "🔑 Kaydedilecek Kitapçık Seçimi",
+                                                fontWeight = FontWeight.ExtraBold,
+                                                fontSize = 13.5.sp
+                                            )
+                                            Text(
+                                                text = "$readCount / ${exam.totalQuestions} soru",
+                                                fontWeight = FontWeight.ExtraBold,
+                                                fontSize = 12.5.sp,
+                                                color = if (readCount == exam.totalQuestions) Color(0xFF15803D) else Color(0xFFD97706)
+                                            )
+                                        }
+
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            exam.bookletLetters.forEach { b ->
+                                                val sel = selectedBooklet == b
+                                                Surface(
+                                                    onClick = {
+                                                        selectedBooklet = b
+                                                        activeTargetBooklet = b
+                                                    },
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    color = if (sel) Color(0xFF059669) else MaterialTheme.colorScheme.surface,
+                                                    border = BorderStroke(
+                                                        width = if (sel) 1.5.dp else 1.dp,
+                                                        color = if (sel) Color(0xFF059669) else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+                                                    ),
+                                                    modifier = Modifier
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("optical_review_key_booklet_$b")
+                                                ) {
+                                                    Box(
+                                                        contentAlignment = Alignment.Center,
+                                                        modifier = Modifier.padding(horizontal = 14.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = if (exam.bookletLetters.size == 1) "$b Kitapçığı (Tek)" else "$b Kitapçığı",
+                                                            color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface,
+                                                            fontWeight = FontWeight.ExtraBold,
+                                                            fontSize = 12.5.sp
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        if (exam.bookletLetters.size > 1 && activeScan.hasExplicitBookletMark) {
+                                            Text(
+                                                text = "📄 Kağıtta ${activeScan.decodedBooklet} kitapçığı kodlanmış olarak okundu — isterseniz yukarıdan değiştirebilirsiniz.",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        } else if (exam.bookletLetters.size == 1) {
+                                            Text(
+                                                text = "Bu sınav tek kitapçık (A) tanımlıdır; kaydedince A kitapçığı cevap anahtarı güncellenir.",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                // Öğrenci kağıdı doğrulamasında kitapçık seçici (her zaman görünür)
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text("Kitapçık:", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                    exam.bookletLetters.forEach { b ->
-                                        val sel = selectedBooklet == b
+                                    if (exam.bookletLetters.size == 1) {
                                         Surface(
-                                            onClick = { selectedBooklet = b },
                                             shape = RoundedCornerShape(10.dp),
-                                            color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                                            modifier = Modifier.heightIn(min = 48.dp)
+                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
                                         ) {
                                             Text(
-                                                text = b,
-                                                color = if (sel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                                text = "${exam.bookletLetters.first()} Kitapçığı (Tek)",
+                                                color = MaterialTheme.colorScheme.primary,
                                                 fontWeight = FontWeight.ExtraBold,
-                                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
+                                                fontSize = 12.sp,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                                             )
+                                        }
+                                    } else {
+                                        exam.bookletLetters.forEach { b ->
+                                            val sel = selectedBooklet == b
+                                            Surface(
+                                                onClick = { selectedBooklet = b },
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                                                modifier = Modifier.heightIn(min = 48.dp)
+                                            ) {
+                                                Box(
+                                                    contentAlignment = Alignment.Center,
+                                                    modifier = Modifier.padding(horizontal = 16.dp)
+                                                ) {
+                                                    Text(
+                                                        text = b,
+                                                        color = if (sel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                                        fontWeight = FontWeight.ExtraBold
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1479,19 +1670,27 @@ fun OpticalCameraScannerDialog(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 if (isAnswerKeyMode) {
+                                    val readCount = editableAnswers.values.sumOf { list ->
+                                        list.count { it.trim().uppercase() in exam.choiceLetters }
+                                    }
                                     Button(
                                         onClick = {
                                             onAnswerKeyScanned?.invoke(selectedBooklet, editableAnswers)
                                             onDismiss()
                                         },
                                         shape = RoundedCornerShape(14.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669)),
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .heightIn(min = 50.dp)
+                                            .heightIn(min = 52.dp)
+                                            .testTag("optical_save_scanned_answer_key_button")
                                     ) {
-                                        Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Cevap Anahtarını Uygula ($selectedBooklet)", fontWeight = FontWeight.ExtraBold)
+                                        Text(
+                                            text = "Cevap Anahtarını Kaydet ($selectedBooklet • $readCount Soru)",
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
                                     }
                                 } else {
                                     fun buildCurrentRecord(): OpticalStudentScanResult = buildScanResultRecord(
@@ -1539,6 +1738,36 @@ fun OpticalCameraScannerDialog(
                 }
             }
         }
+    }
+
+    if (showAnswerKeyDismissPrompt) {
+        val readCount = editableAnswers.values.sumOf { list ->
+            list.count { it.trim().uppercase() in exam.choiceLetters }
+        }
+        AlertDialog(
+            onDismissRequest = { showAnswerKeyDismissPrompt = false },
+            title = { Text("Okunan Cevap Anahtarı Kaydedilsin mi?", fontWeight = FontWeight.ExtraBold) },
+            text = {
+                Text("$selectedBooklet kitapçığı için $readCount soru optik formdan okundu. Çıkmadan önce cevap anahtarı olarak kaydetmek ister misiniz?")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showAnswerKeyDismissPrompt = false
+                        onAnswerKeyScanned?.invoke(selectedBooklet, editableAnswers)
+                        onDismiss()
+                    }
+                ) { Text("Evet, Kaydet") }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showAnswerKeyDismissPrompt = false
+                        onDismiss()
+                    }
+                ) { Text("Kaydetmeden Çık") }
+            }
+        )
     }
 }
 

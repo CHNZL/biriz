@@ -11955,6 +11955,72 @@ class ExampleUnitTest {
     )
     assertEquals(listOf("A", "B", "C", "D"), mergedTie.first().answersBySubject["mat"])
   }
+
+  @Test
+  fun testOpticalAnswerKeyMergePreservesLocalOnTie() {
+    val emptyExam = com.example.data.model.OpticalExamDefinition(
+      id = "exam_key_1",
+      classId = "cls_4a",
+      title = "1. Deneme",
+      subjects = listOf(
+        com.example.data.model.OpticalSubjectConfig("mat", "MATEMATİK", 3),
+        com.example.data.model.OpticalSubjectConfig("fen", "FEN BİLİMLERİ", 2)
+      ),
+      choiceCount = 4,
+      bookletCount = 2,
+      answerKeysByBooklet = emptyMap(),
+      updatedAt = 2000L
+    )
+    assertEquals(0, emptyExam.answeredKeyCount("B"))
+    assertFalse(emptyExam.hasCompleteAnswerKey("B"))
+
+    val scannedKeyExam = emptyExam.copy(
+      answerKeysByBooklet = mapOf(
+        "B" to mapOf(
+          "mat" to listOf("A", "C", "D"),
+          "fen" to listOf("B", "A")
+        )
+      ),
+      updatedAt = 2000L
+    )
+    assertEquals(5, scannedKeyExam.answeredKeyCount("B"))
+    assertTrue(scannedKeyExam.hasCompleteAnswerKey("B"))
+
+    // Equal-timestamp remote (pre-save cloud state) MUST NOT wipe locally saved answer key
+    val mergedTie = com.example.data.repository.OpticalExamPersistenceHelper.mergeRemoteAndLocalExams(
+      local = listOf(scannedKeyExam),
+      remote = listOf(emptyExam.copy(updatedAt = 2000L)),
+      deletedIds = emptySet()
+    )
+    assertEquals(1, mergedTie.size)
+    assertEquals(5, mergedTie.first().answeredKeyCount("B"))
+    assertEquals(listOf("A", "C", "D"), mergedTie.first().answerKeysByBooklet["B"]?.get("mat"))
+
+    // Older remote MUST NOT overwrite locally saved answer key
+    val mergedOlderRemote = com.example.data.repository.OpticalExamPersistenceHelper.mergeRemoteAndLocalExams(
+      local = listOf(scannedKeyExam),
+      remote = listOf(emptyExam.copy(updatedAt = 1500L)),
+      deletedIds = emptySet()
+    )
+    assertEquals(5, mergedOlderRemote.first().answeredKeyCount("B"))
+
+    // Strictly newer remote snapshot IS adopted unless tombstoned
+    val newerRemote = scannedKeyExam.copy(
+      answerKeysByBooklet = mapOf(
+        "B" to mapOf(
+          "mat" to listOf("D", "D", "D"),
+          "fen" to listOf("C", "C")
+        )
+      ),
+      updatedAt = 3000L
+    )
+    val mergedNewer = com.example.data.repository.OpticalExamPersistenceHelper.mergeRemoteAndLocalExams(
+      local = listOf(scannedKeyExam),
+      remote = listOf(newerRemote),
+      deletedIds = emptySet()
+    )
+    assertEquals(listOf("D", "D", "D"), mergedNewer.first().answerKeysByBooklet["B"]?.get("mat"))
+  }
 }
 
 

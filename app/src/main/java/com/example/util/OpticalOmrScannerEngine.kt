@@ -61,6 +61,7 @@ object OpticalOmrScannerEngine {
         val decodedSchoolNumber: String = "",
         val decodedStudentName: String = "",
         val decodedBooklet: String = "A",
+        val hasExplicitBookletMark: Boolean = false,
         val decodedGrade: String = "",
         val decodedSection: String = "",
         val matchedRegisteredStudentId: String = "",
@@ -393,10 +394,13 @@ object OpticalOmrScannerEngine {
         }
 
         // 4. Kitapçık Türü
+        val hasExplicitBookletMark: Boolean
         val decodedBooklet = if (exam.bookletLetters.size == 1) {
+            hasExplicitBookletMark = true
             exam.bookletLetters.first()
         } else {
             val (bChoice, _) = classifyBubbleGroup(pixels, w, h, homography, layout.bookletBubbles)
+            hasExplicitBookletMark = bChoice in exam.bookletLetters
             if (bChoice in exam.bookletLetters) bChoice else "A"
         }
 
@@ -464,6 +468,7 @@ object OpticalOmrScannerEngine {
             decodedSchoolNumber = finalNo,
             decodedStudentName = decodedName,
             decodedBooklet = decodedBooklet,
+            hasExplicitBookletMark = hasExplicitBookletMark,
             decodedGrade = gradeChoice,
             decodedSection = sectionChoice,
             matchedRegisteredStudentId = fastMatchedStudent?.id.orEmpty(),

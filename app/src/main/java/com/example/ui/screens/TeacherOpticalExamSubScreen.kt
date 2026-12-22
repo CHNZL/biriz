@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -48,11 +49,13 @@ import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -169,6 +172,7 @@ fun TeacherOpticalExamSubScreen(
     var scannerPhotoUri by remember { mutableStateOf<Uri?>(null) }
     var scannerIsAnswerKey by remember { mutableStateOf(false) }
     var manualEntryTarget by remember { mutableStateOf<OpticalStudentScanResult?>(null) }
+    var studentResultPendingDelete by remember { mutableStateOf<OpticalStudentScanResult?>(null) }
     var showPasteKeyDialog by remember { mutableStateOf(false) }
 
     // Cevap anahtarı düzenleme durumu
@@ -260,14 +264,25 @@ fun TeacherOpticalExamSubScreen(
         }
     }
 
+    val photoPickerForAnswerKey = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scannerPhotoUri = uri
+            scannerIsAnswerKey = true
+            showCameraScanner = true
+        }
+    }
+
     fun persistExamChange(updated: OpticalExamDefinition, toastMsg: String? = null) {
-        exams = (listOf(updated) + exams.filterNot { it.id == updated.id }).sortedByDescending { it.updatedAt }
-        selectedExamId = updated.id
+        val stamped = OpticalExamPersistenceHelper.saveExamLocalOnly(context, classRoom.id, updated)
+        exams = (listOf(stamped) + exams.filterNot { it.id == stamped.id }).sortedByDescending { it.updatedAt }
+        selectedExamId = stamped.id
+        if (!toastMsg.isNullOrBlank()) {
+            Toast.makeText(context, toastMsg, Toast.LENGTH_SHORT).show()
+        }
         scope.launch {
-            OpticalExamPersistenceHelper.saveExam(context, classRoom.id, updated)
-            if (!toastMsg.isNullOrBlank()) {
-                Toast.makeText(context, toastMsg, Toast.LENGTH_SHORT).show()
-            }
+            OpticalExamPersistenceHelper.saveExam(context, classRoom.id, stamped)
         }
     }
 
@@ -364,19 +379,6 @@ fun TeacherOpticalExamSubScreen(
                     }
                 }
             }
-            if (activeExam != null) {
-                IconButton(
-                    onClick = { showDeleteExamConfirm = true },
-                    modifier = Modifier.testTag("optical_topbar_delete_exam_button")
-                ) {
-                    Icon(
-                        Icons.Default.Delete,
-                        contentDescription = "Seçili Sınavı Sil",
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
         }
 
         // 2. 4 Ana Sekme: Form & PDF | Cevap Anahtarı | Optik Oku | Değerlendirme
@@ -470,11 +472,33 @@ fun TeacherOpticalExamSubScreen(
                                     ) {
                                         Icon(Icons.Default.Edit, contentDescription = "Sınavı Düzenle", modifier = Modifier.size(20.dp))
                                     }
-                                    IconButton(
-                                        onClick = { showDeleteExamConfirm = true },
-                                        modifier = Modifier.testTag("optical_delete_exam_button")
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = { examToEdit = activeExam },
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                                     ) {
-                                        Icon(Icons.Default.Delete, contentDescription = "Sınavı Sil", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
+                                        Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Sınavı Düzenle", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    OutlinedButton(
+                                        onClick = { showDeleteExamConfirm = true },
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("optical_delete_exam_button")
+                                    ) {
+                                        Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Sınavı Sil", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                     }
                                 }
                             }
@@ -623,7 +647,7 @@ fun TeacherOpticalExamSubScreen(
             }
 
             // =================================================================
-            // SEKME 1: CEVAP ANAHTARI (ELLE, HIZLI YAPIŞTIR VEYA OPTİKTEN OKU!)
+            // SEKME 1: CEVAP ANAHTARI (KİTAPÇIK SEÇİMİ, KAMERA, FOTOĞRAF, ELLE)
             // =================================================================
             1 -> {
                 val safeBooklet = if (keyBooklet in activeExam.bookletLetters) keyBooklet else activeExam.bookletLetters.first()
@@ -631,6 +655,8 @@ fun TeacherOpticalExamSubScreen(
                 val curSubj = activeExam.subjects[safeSubjIdx]
                 val curKeyList = activeExam.answerKeyFor(safeBooklet, curSubj.id)
                 val answeredCount = activeExam.answeredKeyCount(safeBooklet)
+                val totalQ = activeExam.totalQuestions.coerceAtLeast(1)
+                val progressFraction = (answeredCount.toFloat() / totalQ.toFloat()).coerceIn(0f, 1f)
 
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
@@ -652,7 +678,11 @@ fun TeacherOpticalExamSubScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text("🔑 Cevap Anahtarı ($safeBooklet)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                                    Text(
+                                        text = "🔑 Cevap Anahtarı ($safeBooklet Kitapçığı)",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
                                     Text(
                                         text = "$answeredCount / ${activeExam.totalQuestions} girildi",
                                         color = if (answeredCount == activeExam.totalQuestions) emerald else crimson,
@@ -661,28 +691,80 @@ fun TeacherOpticalExamSubScreen(
                                     )
                                 }
 
-                                if (activeExam.bookletLetters.size > 1) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        activeExam.bookletLetters.forEach { b ->
-                                            val sel = b == safeBooklet
-                                            Surface(
-                                                onClick = { keyBooklet = b },
-                                                shape = RoundedCornerShape(10.dp),
-                                                color = if (sel) crimson else MaterialTheme.colorScheme.surfaceVariant,
-                                                modifier = Modifier.heightIn(min = 48.dp)
+                                LinearProgressIndicator(
+                                    progress = { progressFraction },
+                                    color = if (answeredCount == activeExam.totalQuestions) emerald else crimson,
+                                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                )
+
+                                // Kitapçık Seçimi (Tek kitapçıkta bile her zaman görünür!)
+                                Text(
+                                    text = "Kitapçık Seçimi:",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    activeExam.bookletLetters.forEach { b ->
+                                        val sel = b == safeBooklet
+                                        val bCount = activeExam.answeredKeyCount(b)
+                                        Surface(
+                                            onClick = { keyBooklet = b },
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (sel) crimson else MaterialTheme.colorScheme.surfaceVariant,
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("optical_key_booklet_$b")
+                                        ) {
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier.padding(horizontal = 14.dp)
                                             ) {
                                                 Text(
-                                                    text = "$b Kitapçığı",
+                                                    text = if (activeExam.bookletLetters.size == 1) {
+                                                        "$b Kitapçığı (Tek • $bCount/${activeExam.totalQuestions})"
+                                                    } else {
+                                                        "$b Kitapçığı ($bCount/${activeExam.totalQuestions})"
+                                                    },
                                                     color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface,
                                                     fontWeight = FontWeight.Bold,
-                                                    fontSize = 12.sp,
-                                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp)
+                                                    fontSize = 12.sp
                                                 )
                                             }
                                         }
                                     }
+                                    if (activeExam.bookletCount == 1) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                keyBooklet = "B"
+                                                persistExamChange(
+                                                    activeExam.copy(bookletCount = 2),
+                                                    "A - B kitapçık seçeneği eklendi!"
+                                                )
+                                            },
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("optical_add_booklet_b_button")
+                                        ) {
+                                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("B Kitapçığı Ekle", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
                                 }
 
+                                // Okuma ve Hızlı Giriş Araçları
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -694,43 +776,118 @@ fun TeacherOpticalExamSubScreen(
                                             showCameraScanner = true
                                         },
                                         shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("optical_key_camera_scan_button")
                                     ) {
-                                        Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(17.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Optikten Oku", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        Text("Kameradan Oku", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                     }
                                     OutlinedButton(
-                                        onClick = { showPasteKeyDialog = true },
+                                        onClick = {
+                                            photoPickerForAnswerKey.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                            )
+                                        },
                                         shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("optical_key_photo_scan_button")
+                                    ) {
+                                        Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(17.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Fotoğraftan Oku", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = { showPasteKeyDialog = true },
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("optical_key_paste_button")
                                     ) {
                                         Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Text("Hızlı Yapıştır", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                     }
+                                    if (safeBooklet != "A" && activeExam.answeredKeyCount("A") > 0) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                val sourceMap = activeExam.answerKeysByBooklet["A"].orEmpty()
+                                                    .mapValues { it.value.toList() }
+                                                val allMap = activeExam.answerKeysByBooklet.toMutableMap()
+                                                allMap[safeBooklet] = sourceMap
+                                                persistExamChange(
+                                                    activeExam.copy(answerKeysByBooklet = allMap),
+                                                    "A kitapçığı cevapları $safeBooklet kitapçığına kopyalandı!"
+                                                )
+                                            },
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.heightIn(min = 48.dp)
+                                        ) {
+                                            Text("A'dan Kopyala", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                    if (curKeyList.any { it.isNotBlank() }) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                val bMap = activeExam.answerKeysByBooklet[safeBooklet].orEmpty().toMutableMap()
+                                                bMap[curSubj.id] = List(curSubj.questionCount) { "" }
+                                                val allMap = activeExam.answerKeysByBooklet.toMutableMap()
+                                                allMap[safeBooklet] = bMap
+                                                persistExamChange(
+                                                    activeExam.copy(answerKeysByBooklet = allMap),
+                                                    "${curSubj.name} cevap anahtarı temizlendi."
+                                                )
+                                            },
+                                            shape = RoundedCornerShape(10.dp),
+                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                            modifier = Modifier.heightIn(min = 48.dp)
+                                        ) {
+                                            Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Dersi Temizle", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
                                 }
 
-                                // Ders sekmeleri
+                                // Ders sekmeleri (tamamlanma sayaçlı)
                                 Row(
                                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     activeExam.subjects.forEachIndexed { idx, s ->
                                         val sel = idx == safeSubjIdx
+                                        val sList = activeExam.answerKeyFor(safeBooklet, s.id)
+                                        val sFilled = sList.count { it.isNotBlank() }
+                                        val sDone = sFilled == s.questionCount
                                         Surface(
                                             onClick = { keySubjectIdx = idx },
                                             shape = RoundedCornerShape(10.dp),
                                             color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
                                             modifier = Modifier.heightIn(min = 48.dp)
                                         ) {
-                                            Text(
-                                                text = s.name,
-                                                color = if (sel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 12.sp,
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp)
-                                            )
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier.padding(horizontal = 12.dp)
+                                            ) {
+                                                Text(
+                                                    text = if (sDone) "${s.name} ✓" else "${s.name} ($sFilled/${s.questionCount})",
+                                                    color = if (sel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 12.sp
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -740,23 +897,38 @@ fun TeacherOpticalExamSubScreen(
 
                     items(curSubj.questionCount, key = { "k_${safeBooklet}_${curSubj.id}_$it" }) { qIdx ->
                         val currentAns = curKeyList.getOrElse(qIdx) { "" }
+                        val hasAns = currentAns.isNotBlank()
                         Surface(
-                            color = surfaceColor,
+                            color = if (hasAns) emerald.copy(alpha = 0.08f) else surfaceColor,
                             shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, borderColor)
+                            border = BorderStroke(1.dp, if (hasAns) emerald.copy(alpha = 0.45f) else borderColor)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text("${qIdx + 1}. Soru", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Column(modifier = Modifier.width(66.dp)) {
+                                    Text(
+                                        text = "${qIdx + 1}. Soru",
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 13.sp,
+                                        color = if (hasAns) emerald else MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = if (hasAns) "✓ $currentAns" else "Boş",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (hasAns) emerald else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                     activeExam.choiceLetters.forEach { letter ->
                                         val sel = currentAns == letter
                                         Surface(
                                             onClick = {
                                                 val nextList = curKeyList.toMutableList()
+                                                while (nextList.size < curSubj.questionCount) nextList.add("")
                                                 nextList[qIdx] = if (sel) "" else letter
                                                 val bMap = activeExam.answerKeysByBooklet[safeBooklet].orEmpty().toMutableMap()
                                                 bMap[curSubj.id] = nextList
@@ -766,9 +938,11 @@ fun TeacherOpticalExamSubScreen(
                                             },
                                             shape = CircleShape,
                                             color = if (sel) emerald else MaterialTheme.colorScheme.surfaceVariant,
-                                            modifier = Modifier.heightIn(min = 48.dp)
+                                            modifier = Modifier
+                                                .widthIn(min = 48.dp)
+                                                .heightIn(min = 48.dp)
                                         ) {
-                                            Box(modifier = Modifier.padding(horizontal = 15.dp), contentAlignment = Alignment.Center) {
+                                            Box(contentAlignment = Alignment.Center) {
                                                 Text(
                                                     text = letter,
                                                     color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface,
@@ -812,10 +986,11 @@ fun TeacherOpticalExamSubScreen(
                                 modifier = Modifier.fillMaxWidth().padding(14.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                if (!activeExam.hasCompleteAnswerKey("A")) {
+                                val missingBooklets = activeExam.bookletLetters.filter { !activeExam.hasCompleteAnswerKey(it) }
+                                if (missingBooklets.isNotEmpty()) {
                                     Surface(color = Color(0xFFFEF3C7), shape = RoundedCornerShape(10.dp)) {
                                         Text(
-                                            text = "💡 İpucu: Anlık puanları tararken görmek için önce '🔑 Anahtar' sekmesinden cevap anahtarını girmeniz önerilir (sonradan girseniz de puanlar otomatik hesaplanır).",
+                                            text = "💡 İpucu: Anlık puanları görmek için '🔑 Anahtar' sekmesinden ${missingBooklets.joinToString(", ")} kitapçığı cevap anahtarını girmeniz önerilir (sonradan girseniz de puanlar otomatik güncellenir).",
                                             color = Color(0xFF78350F),
                                             fontSize = 11.5.sp,
                                             modifier = Modifier.padding(10.dp)
@@ -947,6 +1122,19 @@ fun TeacherOpticalExamSubScreen(
                                         color = if (eval != null) emerald else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
+                                if (existing != null) {
+                                    IconButton(
+                                        onClick = { studentResultPendingDelete = existing },
+                                        modifier = Modifier.testTag("optical_scan_delete_student_${st.id}")
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Delete,
+                                            contentDescription = "${st.fullName} sonucunu sil",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -1000,6 +1188,17 @@ fun TeacherOpticalExamSubScreen(
                                         )
                                     }
                                     Icon(Icons.Default.Edit, contentDescription = "Düzenle", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                    IconButton(
+                                        onClick = { studentResultPendingDelete = ext },
+                                        modifier = Modifier.testTag("optical_scan_delete_ext_${ext.id}")
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Delete,
+                                            contentDescription = "${ext.studentName} sonucunu sil",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1016,13 +1215,7 @@ fun TeacherOpticalExamSubScreen(
                     exam = activeExam,
                     results = results,
                     onEditResult = { manualEntryTarget = it },
-                    onDeleteResult = { target ->
-                        results = results.filterNot { it.id == target.id }
-                        scope.launch {
-                            OpticalExamPersistenceHelper.deleteScanResult(context, classRoom.id, activeExam.id, target.id)
-                            Toast.makeText(context, "${target.studentName} kaydı silindi.", Toast.LENGTH_SHORT).show()
-                        }
-                    },
+                    onDeleteResult = { target -> studentResultPendingDelete = target },
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -1093,11 +1286,26 @@ fun TeacherOpticalExamSubScreen(
                 }
             },
             onAnswerKeyScanned = { booklet, scannedAnswers ->
-                val allMap = activeExam.answerKeysByBooklet.toMutableMap()
-                allMap[booklet] = scannedAnswers
+                val targetExam = exams.firstOrNull { it.id == activeExam.id } ?: activeExam
+                val safeBooklet = booklet.trim().uppercase(Locale.US)
+                    .takeIf { it in targetExam.bookletLetters }
+                    ?: targetExam.bookletLetters.firstOrNull()
+                    ?: "A"
+                val validSet = targetExam.choiceLetters.toSet()
+                val sanitizedAnswers = targetExam.subjects.associate { subj ->
+                    val rawList = scannedAnswers[subj.id].orEmpty()
+                    subj.id to List(subj.questionCount) { idx ->
+                        val ch = rawList.getOrElse(idx) { "" }.trim().uppercase(Locale.US)
+                        if (ch in validSet) ch else ""
+                    }
+                }
+                val savedCount = sanitizedAnswers.values.sumOf { list -> list.count { it.isNotEmpty() } }
+                val allMap = targetExam.answerKeysByBooklet.toMutableMap()
+                allMap[safeBooklet] = sanitizedAnswers
+                keyBooklet = safeBooklet
                 persistExamChange(
-                    activeExam.copy(answerKeysByBooklet = allMap),
-                    "$booklet kitapçığı cevap anahtarı optikten aktarıldı!"
+                    targetExam.copy(answerKeysByBooklet = allMap.toMap()),
+                    "$safeBooklet kitapçığı cevap anahtarı ($savedCount/${targetExam.totalQuestions} soru) kaydedildi!"
                 )
             }
         )
@@ -1112,6 +1320,10 @@ fun TeacherOpticalExamSubScreen(
                 students = sortedStudents,
                 initial = target,
                 isExistingResult = results.any { it.id == target.id },
+                onDeleteExisting = { currentRec ->
+                    manualEntryTarget = null
+                    studentResultPendingDelete = currentRec
+                },
                 onLiveUpdate = { updated, replacedOldId ->
                     val enriched = OpticalOmrScannerEngine.enrichResultWithRoster(
                         result = updated,
@@ -1172,11 +1384,12 @@ fun TeacherOpticalExamSubScreen(
 
     // Hızlı Cevap Anahtarı Yapıştır Diyaloğu
     if (showPasteKeyDialog && activeExam != null) {
+        val safeBForTitle = if (keyBooklet in activeExam.bookletLetters) keyBooklet else activeExam.bookletLetters.first()
         val safeSubj = activeExam.subjects.getOrElse(keySubjectIdx) { activeExam.subjects.first() }
         var rawText by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showPasteKeyDialog = false },
-            title = { Text("Hızlı Cevap Anahtarı (${safeSubj.name})", fontWeight = FontWeight.ExtraBold) },
+            title = { Text("Hızlı Anahtar ($safeBForTitle • ${safeSubj.name})", fontWeight = FontWeight.ExtraBold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
@@ -1253,11 +1466,46 @@ fun TeacherOpticalExamSubScreen(
         }
     }
 
+    studentResultPendingDelete?.let { target ->
+        if (activeExam != null) {
+            AlertDialog(
+                onDismissRequest = { studentResultPendingDelete = null },
+                title = { Text("Öğrenci Sonucunu Sil", fontWeight = FontWeight.ExtraBold) },
+                text = {
+                    Text(
+                        "'${target.studentName}' (No: ${target.studentNumber.ifBlank { "-" }}) adlı öğrencinin '${activeExam.title}' sınavındaki okuma kaydı silinecek.\n\nSınavın kendisi ve diğer öğrenciler korunur."
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            studentResultPendingDelete = null
+                            results = results.filterNot { it.id == target.id }
+                            Toast.makeText(context, "${target.studentName} kaydı silindi.", Toast.LENGTH_SHORT).show()
+                            scope.launch {
+                                OpticalExamPersistenceHelper.deleteScanResult(context, classRoom.id, activeExam.id, target.id)
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                        modifier = Modifier.testTag("optical_confirm_delete_student_result_button")
+                    ) { Text("Öğrenci Kaydını Sil") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { studentResultPendingDelete = null }) { Text("Vazgeç") }
+                }
+            )
+        }
+    }
+
     if (showDeleteExamConfirm && activeExam != null) {
         AlertDialog(
             onDismissRequest = { showDeleteExamConfirm = false },
-            title = { Text("Optik Sınavı Sil", fontWeight = FontWeight.ExtraBold) },
-            text = { Text("'${activeExam.title}' sınavı ve bu sınava ait ${results.size} öğrenci sonucu kalıcı olarak silinecek.") },
+            title = { Text("⚠️ Tüm Sınavı Sil", fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.error) },
+            text = {
+                Text(
+                    "'${activeExam.title}' sınavı, cevap anahtarı ve bu sınava ait ${results.size} öğrencinin TÜM sonuçları kalıcı olarak silinecek.\n\nTek bir öğrenciyi silmek için öğrenci satırındaki çöp simgesini kullanın."
+                )
+            },
             confirmButton = {
                 Button(
                     onClick = {
@@ -1268,13 +1516,14 @@ fun TeacherOpticalExamSubScreen(
                         exams = remaining
                         selectedExamId = remaining.firstOrNull()?.id.orEmpty()
                         results = emptyList()
+                        Toast.makeText(context, "'$delTitle' sınavı silindi.", Toast.LENGTH_SHORT).show()
                         scope.launch {
                             OpticalExamPersistenceHelper.deleteExam(context, classRoom.id, delId)
-                            Toast.makeText(context, "'$delTitle' sınavı silindi.", Toast.LENGTH_SHORT).show()
                         }
                     },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                     modifier = Modifier.testTag("optical_confirm_delete_exam_button")
-                ) { Text("Sil") }
+                ) { Text("Tüm Sınavı Sil") }
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteExamConfirm = false }) { Text("Vazgeç") }
@@ -1290,6 +1539,7 @@ private fun ManualOpticalEntryDialog(
     students: List<Student>,
     initial: OpticalStudentScanResult,
     isExistingResult: Boolean,
+    onDeleteExisting: ((OpticalStudentScanResult) -> Unit)? = null,
     onLiveUpdate: (updated: OpticalStudentScanResult, replacedOldId: String?) -> Unit,
     onCloseAndCommit: (finalRecord: OpticalStudentScanResult?, replacedOldId: String?, showSavedToast: Boolean) -> Unit
 ) {
@@ -1463,6 +1713,19 @@ private fun ManualOpticalEntryDialog(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                    if (isExistingResult && onDeleteExisting != null) {
+                        IconButton(
+                            onClick = { onDeleteExisting(buildCurrentRecord()) },
+                            modifier = Modifier.testTag("optical_edit_delete_student_button")
+                        ) {
+                            Icon(
+                                Icons.Default.Delete,
+                                contentDescription = "Bu Öğrencinin Sonucunu Sil",
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+                    }
                     IconButton(onClick = { handleClose(showSavedToast = false) }) {
                         Icon(Icons.Default.Close, contentDescription = "Kapat", modifier = Modifier.size(22.dp))
                     }
@@ -1603,12 +1866,25 @@ private fun ManualOpticalEntryDialog(
                         )
                     }
 
-                    if (exam.bookletLetters.size > 1) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Kitapçık:", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Kitapçık:", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        if (exam.bookletLetters.size == 1) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                            ) {
+                                Text(
+                                    text = "${exam.bookletLetters.first()} Kitapçığı (Tek)",
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                )
+                            }
+                        } else {
                             exam.bookletLetters.forEach { b ->
                                 Surface(
                                     onClick = {
@@ -1619,12 +1895,16 @@ private fun ManualOpticalEntryDialog(
                                     color = if (booklet == b) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
                                     modifier = Modifier.heightIn(min = 48.dp)
                                 ) {
-                                    Text(
-                                        text = b,
-                                        color = if (booklet == b) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
-                                    )
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(horizontal = 16.dp)
+                                    ) {
+                                        Text(
+                                            text = b,
+                                            color = if (booklet == b) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                    }
                                 }
                             }
                         }
