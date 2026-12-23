@@ -2107,6 +2107,7 @@ object DailyQuizPersistenceHelper {
                                 .collection(COLL_SUBMISSIONS)
                                 .whereIn("studentId", cleanIds)
                                 .whereGreaterThan("completedAt", deltaWatermark)
+                                .orderBy("completedAt", Query.Direction.DESCENDING)
                                 .get(Source.SERVER)
                                 .await()
                         }

@@ -2,7 +2,8 @@
   "firestore": [
     {
       "database": "ai-studio-android-biriz-caa1dae7-0ec2-4613-b717-5606838b083e",
-      "rules": "firestore.rules"
+      "rules": "firestore.rules",
+      "indexes": "firestore.indexes.json"
     }
   ],
   "emulators": {

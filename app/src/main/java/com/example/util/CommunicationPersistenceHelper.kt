@@ -1551,10 +1551,12 @@ object CommunicationPersistenceHelper {
                 fun attachUnorderedFallback() {
                     if (disposed) return
                     activeReg?.remove()
+                    val fallbackLimit = (safeLimit * 2L).coerceIn(40L, 80L)
                     activeReg = try {
                         db.collection("classrooms").document(classId)
                             .collection("messages")
                             .whereIn("studentId", cleanIds)
+                            .limit(fallbackLimit)
                             .addSnapshotListener { snapshot, error ->
                                 if (error != null || snapshot == null) {
                                     if (FirestoreQuotaGuard.isQuotaExceededError(error)) {

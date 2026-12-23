@@ -1614,9 +1614,7 @@ class BirizViewModel(
     }
 
     fun onAppForegrounded() {
-        val wasInForeground = isAppInForeground
         isAppInForeground = true
-        val cancelledPendingOffline = backgroundPresenceOfflineJob?.isActive == true
         backgroundPresenceOfflineJob?.cancel()
         backgroundPresenceOfflineJob = null
         backgroundListenerPauseJob?.cancel()
@@ -1656,48 +1654,15 @@ class BirizViewModel(
         }
         evaluateDueScheduledMessages()
 
-        // WebSocket bağlıysa Firestore'a hiç presence yazması yapma; bağlı değilse WS el sıkışması için 6.5 sn bekle.
-        // Kullanıcı 10 sn içinde uygulamaya geri döndüyse çevrimdışı yazması zaten iptal edildiği için
-        // gereksiz Firestore yazması ve tüm velilerde okuma dalgası (fan-out) tetikleme.
         foregroundPresenceFallbackJob?.cancel()
-        val activeClassId = resolveActiveClassId()
-        val shouldSyncPresenceWrite = (!wasInForeground && !cancelledPendingOffline) ||
-            (now - lastForegroundPresenceMs >= PRESENCE_ONLINE_WRITE_COOLDOWN_MS)
+        foregroundPresenceFallbackJob = null
+        // Çevrimiçi (yeşil nokta) durumu artık yalnızca ücretsiz Cloudflare WebSocket üzerinden taşınır;
+        // Firestore'a online/offline yazması yaparak sınıf genelinde fan-out okuma dalgası oluşturulmaz.
         if (state.currentRole == UserRole.PARENT) {
-            if (shouldSyncPresenceWrite && !PresenceSocketManager.isLiveConnected(activeClassId)) {
-                foregroundPresenceFallbackJob = viewModelScope.launch {
-                    kotlinx.coroutines.delay(6_500L)
-                    if (isAppInForeground &&
-                        !_uiState.value.isDeleting &&
-                        !repository.isAccountDeleting &&
-                        _uiState.value.currentRole == UserRole.PARENT &&
-                        !PresenceSocketManager.isLiveConnected(resolveActiveClassId())
-                    ) {
-                        lastForegroundPresenceMs = System.currentTimeMillis()
-                        wroteFirestorePresenceThisSession = true
-                        updateParentPresence(isOnline = true)
-                    }
-                }
-            }
             if (isParentCommunicationTabActive && isParentChatSubTabActive && !state.activeParentStudentId.isNullOrBlank()) {
                 markChatMessagesAsRead(state.activeParentStudentId, viewerIsTeacher = false)
             }
         } else if (state.currentRole == UserRole.TEACHER) {
-            if (shouldSyncPresenceWrite && !PresenceSocketManager.isLiveConnected(activeClassId)) {
-                foregroundPresenceFallbackJob = viewModelScope.launch {
-                    kotlinx.coroutines.delay(6_500L)
-                    if (isAppInForeground &&
-                        !_uiState.value.isDeleting &&
-                        !repository.isAccountDeleting &&
-                        _uiState.value.currentRole == UserRole.TEACHER &&
-                        !PresenceSocketManager.isLiveConnected(resolveActiveClassId())
-                    ) {
-                        lastForegroundPresenceMs = System.currentTimeMillis()
-                        wroteFirestorePresenceThisSession = true
-                        updateTeacherPresence(isOnline = true)
-                    }
-                }
-            }
             if (state.currentScreen == ScreenState.TEACHER_DASHBOARD &&
                 state.currentSubPage == DashboardSubPage.ILETISIM_MESAJLAR &&
                 !state.activeChatStudentId.isNullOrBlank()
@@ -1708,7 +1673,6 @@ class BirizViewModel(
     }
 
     fun onAppBackgrounded() {
-        val wasInForeground = isAppInForeground
         isAppInForeground = false
         com.example.util.FirestoreListenerHub.onAppForegroundChanged(false)
         appContext?.let { ctx ->
@@ -1716,27 +1680,13 @@ class BirizViewModel(
         }
         foregroundPresenceFallbackJob?.cancel()
         foregroundPresenceFallbackJob = null
-        val wasWsLive = PresenceSocketManager.isLiveConnected(resolveActiveClassId())
+        backgroundPresenceOfflineJob?.cancel()
+        backgroundPresenceOfflineJob = null
+        wroteFirestorePresenceThisSession = false
         PresenceSocketManager.disconnect()
         if (_uiState.value.isDeleting || repository.isAccountDeleting) return
-        val now = System.currentTimeMillis()
-        // onPause -> onStop -> onDestroy art arda gelirken offline yazmasını iptal etmeden tek sefer çalıştır
-        if (!wasInForeground && (now - lastBackgroundPresenceMs < 4_000L)) return
-        lastBackgroundPresenceMs = now
-        val hadFirestorePresenceWrite = wroteFirestorePresenceThisSession
-        if (hadFirestorePresenceWrite && backgroundPresenceOfflineJob?.isActive != true) {
-            // Kısa (10 sn altı) uygulama geçişlerinde ve bildirim çubuğu açılışlarında
-            // gereksiz Firestore offline/online fan-out yazmasını önle.
-            backgroundPresenceOfflineJob = viewModelScope.launch {
-                kotlinx.coroutines.delay(PRESENCE_BACKGROUND_OFFLINE_DEBOUNCE_MS)
-                if (!isAppInForeground && !_uiState.value.isDeleting && !repository.isAccountDeleting && wroteFirestorePresenceThisSession) {
-                    wroteFirestorePresenceThisSession = false
-                    updateParentPresence(isOnline = false)
-                    updateTeacherPresence(isOnline = false)
-                }
-            }
-        }
-        // Uygulama 3 dakikadan uzun süre arka planda kalırsa tüm canlı Firestore dinleyicilerini uyut
+        lastBackgroundPresenceMs = System.currentTimeMillis()
+        // Uygulama arka planda kalırsa tüm canlı Firestore dinleyicilerini uyut
         // (ekran kapalıyken/ağ kopup gelirken sessiz tam yeniden okumaları ve arka plan fan-out'unu sıfırlar).
         val activeClassIdForBg = resolveActiveClassId()
         if (activeClassIdForBg.isNotBlank() && activeClassIdForBg != "default" &&
@@ -1754,36 +1704,25 @@ class BirizViewModel(
     fun sendTeacherPresenceHeartbeatIfNeeded() {
         val classId = resolveActiveClassId()
         if (PresenceSocketManager.isLiveConnected(classId)) return
-        // Önce ücretsiz Cloudflare WebSocket bağlantısını canlandırmayı dene; Firestore fan-out yazmasını azalt
+        // Yalnızca ücretsiz Cloudflare WebSocket bağlantısını canlı tut; Firestore'a yazma yapma.
         syncLivePresenceSocket()
-        if (PresenceSocketManager.isLiveConnected(classId)) return
-        wroteFirestorePresenceThisSession = true
-        updateTeacherPresence(isOnline = true)
     }
 
     fun sendParentPresenceHeartbeatIfNeeded() {
         val classId = resolveActiveClassId()
         if (PresenceSocketManager.isLiveConnected(classId)) return
         syncLivePresenceSocket()
-        if (PresenceSocketManager.isLiveConnected(classId)) return
-        wroteFirestorePresenceThisSession = true
-        updateParentPresence(isOnline = true)
     }
 
     /**
-     * Ekran dönüşü/çıkışında Cloudflare WebSocket canlı bağlantı yönetiyorsa ve bu oturumda
-     * Firestore presence yazması yapılmadıysa gereksiz Firestore yazmasını ve fan-out okumalarını atlar.
+     * Ekran dönüşü/çıkışında Cloudflare WebSocket kullanıldığından Firestore'a offline yazması yapılmaz.
      */
     fun markTeacherOfflineIfFirestoreUsed() {
-        val classId = resolveActiveClassId()
-        if (PresenceSocketManager.isLiveConnected(classId) && !wroteFirestorePresenceThisSession) return
-        updateTeacherPresence(isOnline = false)
+        wroteFirestorePresenceThisSession = false
     }
 
     fun markParentOfflineIfFirestoreUsed() {
-        val classId = resolveActiveClassId()
-        if (PresenceSocketManager.isLiveConnected(classId) && !wroteFirestorePresenceThisSession) return
-        updateParentPresence(isOnline = false)
+        wroteFirestorePresenceThisSession = false
     }
 
     fun updateTeacherPresence(isOnline: Boolean) {
@@ -2250,7 +2189,8 @@ class BirizViewModel(
         // - Veli ve diğer ekranlarda kalıcı snapshot listener yerine 30 dk TTL önbellekli tek seferlik `.get()` kullanılır.
         val stateSnapshot = _uiState.value
         val isSmartBoardActive = stateSnapshot.currentRole != UserRole.PARENT &&
-            !SmartBoardHelper.getSavedSessionCode(ctx).isNullOrBlank()
+            !SmartBoardHelper.getSavedSessionCode(ctx).isNullOrBlank() &&
+            !SmartBoardHelper.isCloudflareActive(ctx)
         val shouldAttachCloud = attachCloudListener ||
             (stateSnapshot.currentRole != UserRole.PARENT && stateSnapshot.currentSubPage == DashboardSubPage.DERS_PROGRAMI) ||
             isSmartBoardActive
@@ -2325,7 +2265,8 @@ class BirizViewModel(
         // - Veli rolünde kalıcı snapshot listener açmak yerine 30 dk TTL önbellekli tek seferlik `.get()` kullanılır.
         val stateSnapshot = _uiState.value
         val isSmartBoardActive = stateSnapshot.currentRole != UserRole.PARENT &&
-            !SmartBoardHelper.getSavedSessionCode(ctx).isNullOrBlank()
+            !SmartBoardHelper.getSavedSessionCode(ctx).isNullOrBlank() &&
+            !SmartBoardHelper.isCloudflareActive(ctx)
         val shouldAttachCloud = attachCloudListener ||
             (stateSnapshot.currentRole != UserRole.PARENT && stateSnapshot.currentSubPage == DashboardSubPage.OTURMA_PLANI) ||
             isSmartBoardActive
@@ -2390,7 +2331,8 @@ class BirizViewModel(
             observedGroupMakerClassId = null
             return
         }
-        val isSmartBoardActive = !SmartBoardHelper.getSavedSessionCode(ctx).isNullOrBlank()
+        val isSmartBoardActive = !SmartBoardHelper.getSavedSessionCode(ctx).isNullOrBlank() &&
+            !SmartBoardHelper.isCloudflareActive(ctx)
         val shouldAttachCloud = attachCloudListener ||
             stateSnapshot.currentSubPage == DashboardSubPage.GRUP_OLUSTURMA ||
             isSmartBoardActive
@@ -5140,20 +5082,6 @@ class BirizViewModel(
 
                 viewModelScope.launch {
                     try {
-                        kotlinx.coroutines.delay(6_500L)
-                        if (isAppInForeground &&
-                            combinedLinkedStudentIds.isNotEmpty() &&
-                            !PresenceSocketManager.isLiveConnected(parentClass.id)
-                        ) {
-                            wroteFirestorePresenceThisSession = true
-                            repository.updateParentPresence(
-                                classroomId = parentClass.id,
-                                studentIds = combinedLinkedStudentIds,
-                                parentEmail = userEmail,
-                                parentName = name,
-                                isOnline = true
-                            )
-                        }
                         if (shouldHealRoleInCloud) {
                             repository.updateUserRole(fbUser.uid, "PARENT")
                         }
