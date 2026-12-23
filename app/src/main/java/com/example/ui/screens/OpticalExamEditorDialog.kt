@@ -1,6 +1,11 @@
 package com.example.ui.screens
 
 import android.app.DatePickerDialog
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -8,6 +13,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -39,6 +45,7 @@ import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -48,6 +55,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -78,6 +86,34 @@ import com.example.data.model.OpticalSubjectConfig
 import java.util.Calendar
 import java.util.Locale
 
+internal data class OpticalExamEditorSnapshot(
+    val title: String,
+    val gradeBadge: String,
+    val examDateYmd: String,
+    val choiceCount: Int,
+    val bookletCount: Int,
+    val penaltyRule: OpticalPenaltyRule,
+    val layoutType: OpticalSheetLayoutType,
+    val subjects: List<OpticalSubjectConfig>
+)
+
+internal fun hasOpticalExamEditorChanges(
+    baseline: OpticalExamEditorSnapshot,
+    current: OpticalExamEditorSnapshot
+): Boolean {
+    if (baseline.title.trim() != current.title.trim()) return true
+    if (baseline.gradeBadge.trim() != current.gradeBadge.trim()) return true
+    if (baseline.examDateYmd.trim() != current.examDateYmd.trim()) return true
+    if (baseline.choiceCount != current.choiceCount) return true
+    if (baseline.bookletCount != current.bookletCount) return true
+    if (baseline.penaltyRule != current.penaltyRule) return true
+    if (baseline.layoutType != current.layoutType) return true
+    if (baseline.subjects.size != current.subjects.size) return true
+    return baseline.subjects.zip(current.subjects).any { (a, b) ->
+        a.id != b.id || a.name.trim() != b.name.trim() || a.questionCount != b.questionCount
+    }
+}
+
 @Composable
 fun OpticalExamEditorDialog(
     classRoom: ClassRoom,
@@ -91,32 +127,90 @@ fun OpticalExamEditorDialog(
     val isEditing = initialExam != null
     val defaultGradeBadge = "${classRoom.gradeLevel.coerceIn(1, 8)}. SINIF"
 
-    var title by remember {
-        mutableStateOf(
-            initialExam?.title ?: "İLKOKUL $defaultGradeBadge OPTİK CEVAP FORMU"
+    val baseline = remember(initialExam?.id, initialExam?.updatedAt) {
+        OpticalExamEditorSnapshot(
+            title = initialExam?.title ?: "İLKOKUL $defaultGradeBadge OPTİK CEVAP FORMU",
+            gradeBadge = initialExam?.gradeBadge ?: defaultGradeBadge,
+            examDateYmd = initialExam?.examDateYmd?.ifBlank { OpticalExamAnalyticsEngine.todayYmd() }
+                ?: OpticalExamAnalyticsEngine.todayYmd(),
+            choiceCount = initialExam?.choiceCount ?: 4,
+            bookletCount = initialExam?.bookletCount ?: 2,
+            penaltyRule = initialExam?.penaltyRule ?: OpticalPenaltyRule.NONE,
+            layoutType = initialExam?.layoutType ?: OpticalSheetLayoutType.FULL_A4,
+            subjects = (initialExam?.subjects ?: OpticalExamPreset.GRADE_4_FULL.subjects).toList()
         )
     }
-    var gradeBadge by remember { mutableStateOf(initialExam?.gradeBadge ?: defaultGradeBadge) }
-    var examDateYmd by remember {
-        mutableStateOf(initialExam?.examDateYmd?.ifBlank { OpticalExamAnalyticsEngine.todayYmd() } ?: OpticalExamAnalyticsEngine.todayYmd())
-    }
-    var choiceCount by remember { mutableIntStateOf(initialExam?.choiceCount ?: 4) }
-    var bookletCount by remember { mutableIntStateOf(initialExam?.bookletCount ?: 2) }
-    var penaltyRule by remember { mutableStateOf(initialExam?.penaltyRule ?: OpticalPenaltyRule.NONE) }
-    var layoutType by remember { mutableStateOf(initialExam?.layoutType ?: OpticalSheetLayoutType.FULL_A4) }
-    var selectedPreset by remember { mutableStateOf<OpticalExamPreset?>(null) }
 
-    val subjects = remember {
+    var title by remember(baseline) { mutableStateOf(baseline.title) }
+    var gradeBadge by remember(baseline) { mutableStateOf(baseline.gradeBadge) }
+    var examDateYmd by remember(baseline) { mutableStateOf(baseline.examDateYmd) }
+    var choiceCount by remember(baseline) { mutableIntStateOf(baseline.choiceCount) }
+    var bookletCount by remember(baseline) { mutableIntStateOf(baseline.bookletCount) }
+    var penaltyRule by remember(baseline) { mutableStateOf(baseline.penaltyRule) }
+    var layoutType by remember(baseline) { mutableStateOf(baseline.layoutType) }
+    var selectedPreset by remember(baseline) { mutableStateOf<OpticalExamPreset?>(null) }
+    var showUnsavedExitDialog by remember { mutableStateOf(false) }
+
+    val subjects = remember(baseline) {
         mutableStateListOf<OpticalSubjectConfig>().apply {
-            addAll(initialExam?.subjects ?: OpticalExamPreset.GRADE_4_FULL.subjects)
+            addAll(baseline.subjects)
         }
     }
+
+    val currentSnapshot = OpticalExamEditorSnapshot(
+        title = title,
+        gradeBadge = gradeBadge,
+        examDateYmd = examDateYmd,
+        choiceCount = choiceCount,
+        bookletCount = bookletCount,
+        penaltyRule = penaltyRule,
+        layoutType = layoutType,
+        subjects = subjects.toList()
+    )
+    val hasUnsavedChanges = hasOpticalExamEditorChanges(baseline, currentSnapshot)
 
     val totalQuestions = subjects.sumOf { it.questionCount }
     val bookletSummary = when (bookletCount) {
         1 -> "Tek (A)"
         2 -> "A - B"
         else -> "A - B - C - D"
+    }
+
+    fun performSave() {
+        val now = System.currentTimeMillis()
+        val cleanedSubjects = subjects.mapIndexed { i, s ->
+            s.copy(
+                id = s.id.ifBlank { "ders_$i" },
+                name = s.name.trim().ifBlank { "DERS ${i + 1}" },
+                questionCount = s.questionCount.coerceIn(5, 40)
+            )
+        }
+        val result = (initialExam ?: OpticalExamDefinition(
+            id = "opt_${now}_${(100..999).random()}",
+            classId = classRoom.id,
+            title = title.trim().ifBlank { "OPTİK SINAV" },
+            createdAt = now
+        )).copy(
+            title = title.trim().ifBlank { "OPTİK SINAV" },
+            gradeBadge = gradeBadge.trim().ifBlank { defaultGradeBadge },
+            examDateYmd = examDateYmd,
+            subjects = cleanedSubjects,
+            choiceCount = choiceCount,
+            bookletCount = bookletCount,
+            penaltyRule = penaltyRule,
+            layoutType = layoutType,
+            updatedAt = now
+        )
+        showUnsavedExitDialog = false
+        onSave(result)
+    }
+
+    fun attemptDismiss() {
+        if (hasUnsavedChanges) {
+            showUnsavedExitDialog = true
+        } else {
+            onDismiss()
+        }
     }
 
     fun applyPreset(preset: OpticalExamPreset) {
@@ -146,10 +240,12 @@ fun OpticalExamEditorDialog(
     )
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { attemptDismiss() },
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
+            decorFitsSystemWindows = false,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = false
         )
     ) {
         Surface(
@@ -177,7 +273,7 @@ fun OpticalExamEditorDialog(
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
@@ -191,10 +287,41 @@ fun OpticalExamEditorDialog(
                                     text = if (isEditing) "Optik Sınavı Düzenle" else "Optik Sınav & Form Oluştur",
                                     color = Color.White,
                                     style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.ExtraBold
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            IconButton(onClick = onDismiss) {
+                            if (hasUnsavedChanges) {
+                                Button(
+                                    onClick = { performSave() },
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = OpticalDesignTokens.Emerald,
+                                        contentColor = Color.White
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("optical_exam_top_save_button")
+                                ) {
+                                    Icon(
+                                        Icons.Default.Save,
+                                        contentDescription = "Değişiklikleri Kaydet",
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = "Kaydet",
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 12.5.sp
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = { attemptDismiss() },
+                                modifier = Modifier.testTag("optical_exam_editor_close_button")
+                            ) {
                                 Icon(
                                     Icons.Default.Close,
                                     contentDescription = "Kapat",
@@ -818,76 +945,179 @@ fun OpticalExamEditorDialog(
                     }
                 }
 
-                // 3. Alt Sabit Kaydet Çubuğu (Navigation Bar güvenli alanlı)
+                // 3. Alt Sabit Kaydet Çubuğu (Navigation Bar güvenli alanlı + Kaydedilmedi uyarısı)
                 Surface(
                     color = OpticalDesignTokens.cardSurface(isDarkTheme),
                     tonalElevation = 4.dp,
-                    border = BorderStroke(1.dp, OpticalDesignTokens.cardBorder(isDarkTheme))
+                    border = BorderStroke(
+                        width = if (hasUnsavedChanges) 1.5.dp else 1.dp,
+                        color = if (hasUnsavedChanges) OpticalDesignTokens.Amber.copy(alpha = 0.6f)
+                        else OpticalDesignTokens.cardBorder(isDarkTheme)
+                    )
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .navigationBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        OutlinedButton(
-                            onClick = onDismiss,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.heightIn(min = 52.dp)
+                        AnimatedVisibility(
+                            visible = hasUnsavedChanges,
+                            enter = fadeIn() + expandVertically(),
+                            exit = fadeOut() + shrinkVertically()
                         ) {
-                            Text("Vazgeç", fontWeight = FontWeight.Bold)
-                        }
-                        Button(
-                            onClick = {
-                                val now = System.currentTimeMillis()
-                                val cleanedSubjects = subjects.mapIndexed { i, s ->
-                                    s.copy(
-                                        id = s.id.ifBlank { "ders_$i" },
-                                        name = s.name.trim().ifBlank { "DERS ${i + 1}" },
-                                        questionCount = s.questionCount.coerceIn(5, 40)
-                                    )
-                                }
-                                val result = (initialExam ?: OpticalExamDefinition(
-                                    id = "opt_${now}_${(100..999).random()}",
-                                    classId = classRoom.id,
-                                    title = title.trim().ifBlank { "OPTİK SINAV" },
-                                    createdAt = now
-                                )).copy(
-                                    title = title.trim().ifBlank { "OPTİK SINAV" },
-                                    gradeBadge = gradeBadge.trim().ifBlank { defaultGradeBadge },
-                                    examDateYmd = examDateYmd,
-                                    subjects = cleanedSubjects,
-                                    choiceCount = choiceCount,
-                                    bookletCount = bookletCount,
-                                    penaltyRule = penaltyRule,
-                                    layoutType = layoutType,
-                                    updatedAt = now
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(OpticalDesignTokens.Amber.copy(alpha = if (isDarkTheme) 0.16f else 0.12f))
+                                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                                    .testTag("optical_exam_unsaved_banner"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.Warning,
+                                    contentDescription = null,
+                                    tint = OpticalDesignTokens.Amber,
+                                    modifier = Modifier.size(15.dp)
                                 )
-                                onSave(result)
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isDarkTheme) OpticalDesignTokens.Turquoise else OpticalDesignTokens.Navy
-                            ),
+                                Text(
+                                    text = "Kaydedilmemiş değişiklikler var — çıkmadan önce kaydedin",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 52.dp)
-                                .testTag("optical_exam_save_button")
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = if (isEditing) "Değişiklikleri Kaydet" else "Optik Sınavı Oluştur",
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 14.sp
-                            )
+                            OutlinedButton(
+                                onClick = { attemptDismiss() },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 52.dp)
+                                    .testTag("optical_exam_cancel_button")
+                            ) {
+                                Text("Vazgeç", fontWeight = FontWeight.Bold)
+                            }
+                            Button(
+                                onClick = { performSave() },
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = when {
+                                        hasUnsavedChanges -> OpticalDesignTokens.Emerald
+                                        isDarkTheme -> OpticalDesignTokens.Turquoise
+                                        else -> OpticalDesignTokens.Navy
+                                    },
+                                    contentColor = Color.White
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 52.dp)
+                                    .testTag("optical_exam_save_button")
+                            ) {
+                                Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = if (isEditing) "Değişiklikleri Kaydet" else "Optik Sınavı Oluştur",
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 14.sp
+                                )
+                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    if (showUnsavedExitDialog) {
+        AlertDialog(
+            onDismissRequest = { showUnsavedExitDialog = false },
+            modifier = Modifier.testTag("optical_exam_unsaved_dialog"),
+            icon = {
+                Icon(
+                    Icons.Default.Save,
+                    contentDescription = null,
+                    tint = OpticalDesignTokens.Amber,
+                    modifier = Modifier.size(28.dp)
+                )
+            },
+            title = {
+                Text(
+                    text = "Değişiklikler Kaydedilmedi",
+                    fontWeight = FontWeight.ExtraBold,
+                    textAlign = TextAlign.Center
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = if (isEditing) {
+                            "Yaptığınız değişiklikler henüz kaydedilmedi. Çıkmadan önce kaydetmek ister misiniz?"
+                        } else {
+                            "Hazırladığınız sınav formundaki değişiklikler henüz kaydedilmedi. Çıkmadan önce kaydetmek ister misiniz?"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { performSave() },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = OpticalDesignTokens.Emerald,
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("optical_unsaved_save_button")
+                        ) {
+                            Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (isEditing) "Kaydet ve Çık" else "Oluştur ve Çık",
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                showUnsavedExitDialog = false
+                                onDismiss()
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("optical_unsaved_discard_button")
+                        ) {
+                            Text("Kaydetmeden Çık", fontWeight = FontWeight.Bold)
+                        }
+                        TextButton(
+                            onClick = { showUnsavedExitDialog = false },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("optical_unsaved_stay_button")
+                        ) {
+                            Text("Düzenlemeye Dön", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {}
+        )
     }
 }
 

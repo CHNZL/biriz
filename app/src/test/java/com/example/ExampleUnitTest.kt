@@ -12217,6 +12217,52 @@ class ExampleUnitTest {
     assertEquals(5L * 60_000L, com.example.util.DailyQuizPersistenceHelper.PARENT_DAILY_QUIZ_ENTRY_TTL_MS)
     assertEquals(10L * 60_000L, com.example.util.DailyQuizPersistenceHelper.PARENT_SUBMISSIONS_TTL_MS)
   }
+
+  @Test
+  fun testOpticalExamEditorUnsavedChangesDetection() {
+    val subjects = listOf(
+      com.example.data.model.OpticalSubjectConfig(id = "turkce", name = "TÜRKÇE", questionCount = 15),
+      com.example.data.model.OpticalSubjectConfig(id = "mat", name = "MATEMATİK", questionCount = 15)
+    )
+    val base = com.example.ui.screens.OpticalExamEditorSnapshot(
+      title = "1. Deneme",
+      gradeBadge = "4. SINIF",
+      examDateYmd = "2026-12-23",
+      choiceCount = 4,
+      bookletCount = 2,
+      penaltyRule = com.example.data.model.OpticalPenaltyRule.NONE,
+      layoutType = com.example.data.model.OpticalSheetLayoutType.FULL_A4,
+      subjects = subjects
+    )
+
+    // Identical or only whitespace difference -> no unsaved changes
+    assertFalse(com.example.ui.screens.hasOpticalExamEditorChanges(base, base.copy(title = "  1. Deneme  ")))
+
+    // Date change (reported bug scenario) -> unsaved changes detected
+    assertTrue(com.example.ui.screens.hasOpticalExamEditorChanges(base, base.copy(examDateYmd = "2026-12-25")))
+
+    // Layout, choice, booklet, penalty, subject count/name edits -> all detected
+    assertTrue(
+      com.example.ui.screens.hasOpticalExamEditorChanges(
+        base,
+        base.copy(layoutType = com.example.data.model.OpticalSheetLayoutType.HALF_A5_TWO_UP)
+      )
+    )
+    assertTrue(com.example.ui.screens.hasOpticalExamEditorChanges(base, base.copy(choiceCount = 5)))
+    assertTrue(com.example.ui.screens.hasOpticalExamEditorChanges(base, base.copy(bookletCount = 4)))
+    assertTrue(
+      com.example.ui.screens.hasOpticalExamEditorChanges(
+        base,
+        base.copy(subjects = listOf(subjects[0].copy(questionCount = 20), subjects[1]))
+      )
+    )
+    assertTrue(
+      com.example.ui.screens.hasOpticalExamEditorChanges(
+        base,
+        base.copy(subjects = listOf(subjects[0]))
+      )
+    )
+  }
 }
 
 
