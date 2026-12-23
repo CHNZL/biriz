@@ -12263,6 +12263,65 @@ class ExampleUnitTest {
       )
     )
   }
+
+  @Test
+  fun testScheduleNowAndNextSnapshotPhases() {
+    val config = com.example.data.model.ScheduleConfig(
+      firstLessonStartTime = "08:30",
+      dailyLessonCount = 6,
+      lessonDurationMinutes = 40,
+      recessDurations = listOf(10, 10, 10, 10, 10),
+      isLunchBreakActive = false
+    )
+    val lessons = com.example.util.ScheduleHelper.generateDefaultWeeklySchedule()
+
+    fun mondayAt(hour: Int, minute: Int): java.util.Calendar = java.util.Calendar.getInstance().apply {
+      set(java.util.Calendar.YEAR, 2026)
+      set(java.util.Calendar.MONTH, java.util.Calendar.DECEMBER)
+      set(java.util.Calendar.DAY_OF_MONTH, 21) // Monday
+      set(java.util.Calendar.HOUR_OF_DAY, hour)
+      set(java.util.Calendar.MINUTE, minute)
+      set(java.util.Calendar.SECOND, 0)
+    }
+
+    // 1. Before school (08:05) -> First & Second lesson preview
+    val before = com.example.util.ScheduleHelper.calculateNowAndNextSnapshot(config, lessons, mondayAt(8, 5))
+    assertEquals(com.example.util.ScheduleDayPhase.BEFORE_SCHOOL, before.phase)
+    assertEquals("TÜRKÇE", before.currentSlot?.title)
+    assertEquals("MATEMATİK", before.nextSlot?.title)
+
+    // 2. During Lesson 1 (08:45) -> 25 min remaining, Next is Lesson 2 (MATEMATİK)
+    val inLesson = com.example.util.ScheduleHelper.calculateNowAndNextSnapshot(config, lessons, mondayAt(8, 45))
+    assertEquals(com.example.util.ScheduleDayPhase.IN_LESSON, inLesson.phase)
+    assertEquals("TÜRKÇE", inLesson.currentSlot?.title)
+    assertEquals(25, inLesson.currentSlot?.remainingMinutes)
+    assertEquals("MATEMATİK", inLesson.nextSlot?.title)
+
+    // 3. During Recess 1 (09:15) -> Teneffüs, Next is Lesson 2 (MATEMATİK)
+    val inRecess = com.example.util.ScheduleHelper.calculateNowAndNextSnapshot(config, lessons, mondayAt(9, 15))
+    assertEquals(com.example.util.ScheduleDayPhase.IN_RECESS, inRecess.phase)
+    assertEquals("Teneffüs Arası", inRecess.currentSlot?.title)
+    assertEquals(5, inRecess.currentSlot?.remainingMinutes)
+    assertEquals("MATEMATİK", inRecess.nextSlot?.title)
+
+    // 4. After school (16:00) -> Completed summary with next day's first lesson
+    val after = com.example.util.ScheduleHelper.calculateNowAndNextSnapshot(config, lessons, mondayAt(16, 0))
+    assertEquals(com.example.util.ScheduleDayPhase.AFTER_SCHOOL, after.phase)
+    assertNull(after.currentSlot)
+    assertTrue(after.summarySubtitle?.contains("Salı") == true)
+
+    // 5. Weekend (Saturday Dec 26, 2026) -> Weekend summary with Monday first lesson
+    val saturday = java.util.Calendar.getInstance().apply {
+      set(java.util.Calendar.YEAR, 2026)
+      set(java.util.Calendar.MONTH, java.util.Calendar.DECEMBER)
+      set(java.util.Calendar.DAY_OF_MONTH, 26)
+      set(java.util.Calendar.HOUR_OF_DAY, 10)
+      set(java.util.Calendar.MINUTE, 0)
+    }
+    val weekend = com.example.util.ScheduleHelper.calculateNowAndNextSnapshot(config, lessons, saturday)
+    assertEquals(com.example.util.ScheduleDayPhase.WEEKEND, weekend.phase)
+    assertTrue(weekend.summarySubtitle?.contains("Pazartesi") == true)
+  }
 }
 
 

@@ -455,7 +455,285 @@ object ScheduleHelper {
             activeDayKey = currentDayKey
         )
     }
+
+    /**
+     * Öğretmen Ana Sayfası için güncel zamana göre "Şimdiki Ders & Sonraki Ders" özetini hesaplar.
+     */
+    fun calculateNowAndNextSnapshot(
+        config: ScheduleConfig,
+        allLessons: List<ScheduleLesson>,
+        cal: java.util.Calendar = java.util.Calendar.getInstance()
+    ): ScheduleNowNextSnapshot {
+        fun parseTimeToMinutes(timeStr: String): Int {
+            val parts = timeStr.split(":")
+            return (parts.getOrNull(0)?.toIntOrNull() ?: 0) * 60 + (parts.getOrNull(1)?.toIntOrNull() ?: 0)
+        }
+
+        fun resolveNextSchoolDayKey(dayKey: String): String = when (dayKey) {
+            "PZT" -> "SAL"
+            "SAL" -> "ÇAR"
+            "ÇAR" -> "PER"
+            "PER" -> "CUM"
+            else -> "PZT"
+        }
+
+        fun firstLessonSummaryForDay(dayKey: String): String {
+            val dayName = DAY_NAMES[dayKey] ?: "Pazartesi"
+            val eff = config.effectiveForDay(dayKey)
+            val firstLesson = allLessons
+                .filter { isSameScheduleDay(it.dayOfWeek, dayKey) && it.lessonIndex <= eff.dailyLessonCount }
+                .minByOrNull { it.lessonIndex }
+            val subject = firstLesson?.subjectName?.trim().orEmpty()
+            return if (subject.isNotEmpty()) {
+                "$dayName ${eff.firstLessonStartTime} • $subject"
+            } else {
+                "$dayName ilk ders ${eff.firstLessonStartTime}"
+            }
+        }
+
+        val currentDayKey = getTodayScheduleDayKey(cal)
+        if (currentDayKey == null) {
+            val weekendDayName = when (cal.get(java.util.Calendar.DAY_OF_WEEK)) {
+                java.util.Calendar.SATURDAY -> "Cumartesi"
+                else -> "Pazar"
+            }
+            return ScheduleNowNextSnapshot(
+                dayLabel = weekendDayName,
+                phase = ScheduleDayPhase.WEEKEND,
+                statusBadge = "HAFTA SONU",
+                currentSlot = null,
+                nextSlot = null,
+                summaryTitle = "Hafta Sonu Dinlenme",
+                summarySubtitle = "Sonraki: ${firstLessonSummaryForDay("PZT")}",
+                totalLessonsToday = 0
+            )
+        }
+
+        val dayLabel = DAY_NAMES[currentDayKey] ?: "Pazartesi"
+        val eff = config.effectiveForDay(currentDayKey)
+        val todayLessons = allLessons
+            .filter { isSameScheduleDay(it.dayOfWeek, currentDayKey) && it.lessonIndex <= eff.dailyLessonCount }
+            .sortedBy { it.lessonIndex }
+
+        if (todayLessons.isEmpty()) {
+            return ScheduleNowNextSnapshot(
+                dayLabel = dayLabel,
+                phase = ScheduleDayPhase.NO_LESSONS,
+                statusBadge = dayLabel.uppercase(TurkishTextHelper.TR_LOCALE),
+                currentSlot = null,
+                nextSlot = null,
+                summaryTitle = "Bugün için ders tanımlanmamış",
+                summarySubtitle = "Haftalık programı düzenlemek için dokunun",
+                totalLessonsToday = 0
+            )
+        }
+
+        val timeline = calculateTimeline(config, todayLessons, currentDayKey)
+        val lessonSlots = timeline.filterIsInstance<ScheduleTimelineItem.LessonSlot>()
+        val firstSlot = lessonSlots.firstOrNull()
+        val lastSlot = lessonSlots.lastOrNull()
+        if (firstSlot == null || lastSlot == null) {
+            return ScheduleNowNextSnapshot(
+                dayLabel = dayLabel,
+                phase = ScheduleDayPhase.NO_LESSONS,
+                statusBadge = dayLabel.uppercase(TurkishTextHelper.TR_LOCALE),
+                currentSlot = null,
+                nextSlot = null,
+                summaryTitle = "Ders programı bulunamadı",
+                summarySubtitle = "Düzenlemek için dokunun",
+                totalLessonsToday = 0
+            )
+        }
+
+        val currentMinutes = cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE)
+        val firstStartMin = parseTimeToMinutes(firstSlot.startTime)
+        val lastEndMin = parseTimeToMinutes(lastSlot.endTime)
+
+        fun slotToPreview(
+            slot: ScheduleTimelineItem.LessonSlot,
+            label: String,
+            remainingMinutes: Int? = null,
+            progress: Float? = null
+        ): ScheduleSlotPreview {
+            val subject = slot.lesson?.subjectName?.trim()?.ifBlank { null } ?: "${slot.lessonIndex}. Ders"
+            val (primaryHex, _) = getColorsForTheme(slot.lesson?.colorTheme)
+            return ScheduleSlotPreview(
+                label = label,
+                title = subject,
+                timeRange = "${slot.startTime} - ${slot.endTime}",
+                remainingMinutes = remainingMinutes,
+                progress = progress,
+                accentHex = primaryHex
+            )
+        }
+
+        // 1. Dersler başlamadan önce
+        if (currentMinutes < firstStartMin) {
+            val remaining = maxOf(1, firstStartMin - currentMinutes)
+            val badge = if (remaining >= 60) {
+                val hours = remaining / 60
+                val mins = remaining % 60
+                if (mins > 0) "$hours SA $mins DK" else "$hours SAAT SONRA"
+            } else {
+                "$remaining DK SONRA"
+            }
+            val secondSlot = lessonSlots.getOrNull(1)
+            return ScheduleNowNextSnapshot(
+                dayLabel = dayLabel,
+                phase = ScheduleDayPhase.BEFORE_SCHOOL,
+                statusBadge = badge,
+                currentSlot = slotToPreview(firstSlot, "İLK DERS • 1. DERS"),
+                nextSlot = secondSlot?.let { slotToPreview(it, "SONRAKİ • ${it.lessonIndex}. DERS") },
+                totalLessonsToday = eff.dailyLessonCount
+            )
+        }
+
+        // 2. Gün tamamlandıktan sonra
+        if (currentMinutes >= lastEndMin) {
+            val nextDayKey = resolveNextSchoolDayKey(currentDayKey)
+            return ScheduleNowNextSnapshot(
+                dayLabel = dayLabel,
+                phase = ScheduleDayPhase.AFTER_SCHOOL,
+                statusBadge = "TAMAMLANDI",
+                currentSlot = null,
+                nextSlot = null,
+                summaryTitle = "Bugünkü dersler tamamlandı",
+                summarySubtitle = "Sonraki: ${firstLessonSummaryForDay(nextDayKey)}",
+                totalLessonsToday = eff.dailyLessonCount
+            )
+        }
+
+        // 3. Aktif ders / teneffüs / öğle arası
+        for (item in timeline) {
+            when (item) {
+                is ScheduleTimelineItem.LessonSlot -> {
+                    val start = parseTimeToMinutes(item.startTime)
+                    val end = parseTimeToMinutes(item.endTime)
+                    if (currentMinutes in start until end) {
+                        val duration = maxOf(1, end - start)
+                        val remaining = maxOf(1, end - currentMinutes)
+                        val progress = ((currentMinutes - start).coerceIn(0, duration)).toFloat() / duration.toFloat()
+                        val nextLessonSlot = lessonSlots.firstOrNull { it.lessonIndex == item.lessonIndex + 1 }
+                        return ScheduleNowNextSnapshot(
+                            dayLabel = dayLabel,
+                            phase = ScheduleDayPhase.IN_LESSON,
+                            statusBadge = "CANLI • ${item.lessonIndex}. DERS",
+                            currentSlot = slotToPreview(
+                                slot = item,
+                                label = "ŞİMDİKİ DERS",
+                                remainingMinutes = remaining,
+                                progress = progress
+                            ),
+                            nextSlot = nextLessonSlot?.let {
+                                slotToPreview(it, "SONRAKİ • ${it.lessonIndex}. DERS")
+                            } ?: ScheduleSlotPreview(
+                                label = "GÜNÜN SON DERSİ",
+                                title = "Dersler Tamamlanıyor",
+                                timeRange = "Bitiş ${item.endTime}",
+                                accentHex = "#0D9488"
+                            ),
+                            totalLessonsToday = eff.dailyLessonCount
+                        )
+                    }
+                }
+                is ScheduleTimelineItem.RecessSlot -> {
+                    val start = parseTimeToMinutes(item.startTime)
+                    val end = parseTimeToMinutes(item.endTime)
+                    if (currentMinutes in start until end) {
+                        val duration = maxOf(1, end - start)
+                        val remaining = maxOf(1, end - currentMinutes)
+                        val progress = ((currentMinutes - start).coerceIn(0, duration)).toFloat() / duration.toFloat()
+                        val nextLessonSlot = lessonSlots.firstOrNull { it.lessonIndex == item.recessIndex + 1 }
+                        return ScheduleNowNextSnapshot(
+                            dayLabel = dayLabel,
+                            phase = ScheduleDayPhase.IN_RECESS,
+                            statusBadge = "TENEFFÜS",
+                            currentSlot = ScheduleSlotPreview(
+                                label = "ŞU AN",
+                                title = "Teneffüs Arası",
+                                timeRange = "${item.startTime} - ${item.endTime}",
+                                remainingMinutes = remaining,
+                                progress = progress,
+                                accentHex = "#D97706"
+                            ),
+                            nextSlot = nextLessonSlot?.let {
+                                slotToPreview(it, "SONRAKİ • ${it.lessonIndex}. DERS")
+                            },
+                            totalLessonsToday = eff.dailyLessonCount
+                        )
+                    }
+                }
+                is ScheduleTimelineItem.LunchBreakSlot -> {
+                    val start = parseTimeToMinutes(item.startTime)
+                    val end = parseTimeToMinutes(item.endTime)
+                    if (currentMinutes in start until end) {
+                        val duration = maxOf(1, end - start)
+                        val remaining = maxOf(1, end - currentMinutes)
+                        val progress = ((currentMinutes - start).coerceIn(0, duration)).toFloat() / duration.toFloat()
+                        val nextLessonSlot = lessonSlots.firstOrNull { it.lessonIndex == item.afterLessonIndex + 1 }
+                        return ScheduleNowNextSnapshot(
+                            dayLabel = dayLabel,
+                            phase = ScheduleDayPhase.IN_LUNCH,
+                            statusBadge = "ÖĞLE ARASI",
+                            currentSlot = ScheduleSlotPreview(
+                                label = "ŞU AN",
+                                title = "Öğle Arası",
+                                timeRange = "${item.startTime} - ${item.endTime}",
+                                remainingMinutes = remaining,
+                                progress = progress,
+                                accentHex = "#0D9488"
+                            ),
+                            nextSlot = nextLessonSlot?.let {
+                                slotToPreview(it, "SONRAKİ • ${it.lessonIndex}. DERS")
+                            },
+                            totalLessonsToday = eff.dailyLessonCount
+                        )
+                    }
+                }
+            }
+        }
+
+        val secondSlot = lessonSlots.getOrNull(1)
+        return ScheduleNowNextSnapshot(
+            dayLabel = dayLabel,
+            phase = ScheduleDayPhase.BEFORE_SCHOOL,
+            statusBadge = dayLabel.uppercase(TurkishTextHelper.TR_LOCALE),
+            currentSlot = slotToPreview(firstSlot, "1. DERS"),
+            nextSlot = secondSlot?.let { slotToPreview(it, "2. DERS") },
+            totalLessonsToday = eff.dailyLessonCount
+        )
+    }
 }
+
+enum class ScheduleDayPhase {
+    BEFORE_SCHOOL,
+    IN_LESSON,
+    IN_RECESS,
+    IN_LUNCH,
+    AFTER_SCHOOL,
+    WEEKEND,
+    NO_LESSONS
+}
+
+data class ScheduleSlotPreview(
+    val label: String,
+    val title: String,
+    val timeRange: String,
+    val remainingMinutes: Int? = null,
+    val progress: Float? = null,
+    val accentHex: String? = null
+)
+
+data class ScheduleNowNextSnapshot(
+    val dayLabel: String,
+    val phase: ScheduleDayPhase,
+    val statusBadge: String,
+    val currentSlot: ScheduleSlotPreview?,
+    val nextSlot: ScheduleSlotPreview?,
+    val summaryTitle: String? = null,
+    val summarySubtitle: String? = null,
+    val totalLessonsToday: Int = 0
+)
 
 data class LiveLessonStatus(
     val title: String,
