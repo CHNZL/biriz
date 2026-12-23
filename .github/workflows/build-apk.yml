@@ -57,7 +57,6 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '21'
-          cache: 'gradle'
 
       - name: Gradle Kurulumu
         uses: gradle/actions/setup-gradle@v4
@@ -114,11 +113,24 @@ jobs:
 
       - name: Android APK'sını Derle (Biriz.apk)
         run: |
-          ./gradlew assembleDistribute -x lintVitalDistribute \
-            -PGITHUB_RUN_NUMBER=${{ github.run_number }} \
-            -PGITHUB_REPOSITORY=${{ github.repository }} \
-            -PBUILD_CHANNEL=${{ steps.channel.outputs.build_channel }} \
-            --no-daemon
+          for attempt in 1 2 3; do
+            echo "🔨 APK derleme denemesi: ${attempt}/3"
+            if ./gradlew assembleDistribute -x lintVitalDistribute \
+              -PGITHUB_RUN_NUMBER=${{ github.run_number }} \
+              -PGITHUB_REPOSITORY=${{ github.repository }} \
+              -PBUILD_CHANNEL=${{ steps.channel.outputs.build_channel }} \
+              --max-workers=2 \
+              --no-daemon; then
+              break
+            fi
+            if [ "${attempt}" -eq 3 ]; then
+              echo "❌ 3 denemenin ardından APK derlemesi başarısız oldu."
+              exit 1
+            fi
+            WAIT_SEC=$((attempt * 25))
+            echo "⚠️ Geçici ağ/Maven 429 hatası olabilir; ${WAIT_SEC} sn sonra tekrar deneniyor..."
+            sleep "${WAIT_SEC}"
+          done
 
       - name: Çıktı Dosyalarını ve Sürüm Bilgilerini Hazırla
         run: |
