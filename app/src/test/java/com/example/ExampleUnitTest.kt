@@ -12322,6 +12322,44 @@ class ExampleUnitTest {
     assertEquals(com.example.util.ScheduleDayPhase.WEEKEND, weekend.phase)
     assertTrue(weekend.summarySubtitle?.contains("Pazartesi") == true)
   }
+
+  @Test
+  fun testTeacherHomeLayoutReorderHideAndNormalize() {
+    val helper = com.example.util.TeacherHomeLayoutHelper
+    val known = listOf("a", "b", "c", "d")
+
+    // Normalize removes unknown IDs, appends missing known IDs, and prevents hiding all items
+    val normalized = helper.normalizeConfig(
+      rawOrder = listOf("c", "unknown", "a", "c"),
+      rawHidden = setOf("a", "b", "c", "d"),
+      compactColumns = 2,
+      allKnownIds = known
+    )
+    assertEquals(listOf("c", "a", "b", "d"), normalized.orderedIds)
+    assertEquals(2, normalized.compactColumns)
+    assertTrue("At least one shortcut must remain visible", normalized.hiddenIds.size < known.size)
+    assertFalse(normalized.hiddenIds.contains("c"))
+
+    // Move & swap
+    assertEquals(listOf("b", "c", "a", "d"), helper.moveItem(listOf("a", "b", "c", "d"), "a", "c"))
+    assertEquals(listOf("d", "b", "c", "a"), helper.swapItems(listOf("a", "b", "c", "d"), "a", "d"))
+
+    // Shift skips hidden items cleanly
+    val withHidden = com.example.util.TeacherHomeLayoutConfig(
+      orderedIds = listOf("a", "b", "c", "d"),
+      hiddenIds = setOf("b"),
+      compactColumns = 3
+    )
+    val shiftedRight = helper.shiftVisibleItem(withHidden, "a", +1)
+    assertEquals(listOf("b", "c", "a", "d"), shiftedRight.orderedIds)
+
+    // Cannot hide the last remaining visible tile
+    val onlyOneVisible = com.example.util.TeacherHomeLayoutConfig(
+      orderedIds = listOf("a", "b"),
+      hiddenIds = setOf("b")
+    )
+    assertEquals(onlyOneVisible, helper.toggleHidden(onlyOneVisible, "a"))
+  }
 }
 
 

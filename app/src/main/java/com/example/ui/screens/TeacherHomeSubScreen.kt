@@ -1,13 +1,13 @@
 package com.example.ui.screens
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -33,7 +33,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.Announcement
@@ -49,15 +51,17 @@ import com.example.data.model.StarRewardRecord
 import com.example.data.model.Student
 import com.example.data.repository.StarRewardPersistenceHelper
 import com.example.ui.components.ClassroomDutyRotationDialog
+import com.example.ui.components.CustomizableTeacherShortcutGrid
 import com.example.ui.components.SilenceBarometerDialog
 import com.example.ui.components.TeacherHomeHeroCard
 import com.example.ui.components.TeacherLiveScheduleCard
-import com.example.ui.components.TeacherShortcutGridSection
 import com.example.ui.components.TeacherShortcutItem
 import com.example.ui.viewmodel.DashboardSubPage
 import com.example.util.ScheduleHelper
 import com.example.util.SilenceBarometerService
 import com.example.util.SmartBoardHelper
+import com.example.util.TeacherHomeLayoutConfig
+import com.example.util.TeacherHomeLayoutHelper
 import kotlinx.coroutines.delay
 import java.util.Calendar
 import java.util.UUID
@@ -78,10 +82,28 @@ fun TeacherHomeSubScreen(
     onOpenAddStudentDialog: () -> Unit
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val classId = classRoom.id
 
     var showDutyRotationDialog by remember { mutableStateOf(false) }
     var showSilenceBarometerDialog by remember { mutableStateOf(false) }
+
+    // Özelleştirilebilir Kısayol Düzeni Durumu (Yalnızca cihaz içi tercih — 0 Firestore okuması)
+    var layoutConfig by remember(context) {
+        mutableStateOf(TeacherHomeLayoutHelper.loadLayoutConfig(context))
+    }
+    var isEditingShortcuts by remember { mutableStateOf(false) }
+    var selectedEditId by remember { mutableStateOf<String?>(null) }
+
+    BackHandler(enabled = isEditingShortcuts) {
+        isEditingShortcuts = false
+        selectedEditId = null
+    }
+
+    fun updateLayout(updated: TeacherHomeLayoutConfig) {
+        layoutConfig = updated
+        TeacherHomeLayoutHelper.saveLayoutConfig(context, updated)
+    }
 
     remember(context) {
         SilenceBarometerService.ensurePreferencesLoaded(context)
@@ -97,7 +119,7 @@ fun TeacherHomeSubScreen(
         }
     }
 
-    // Öğrenci & Veli Özet Metrikleri (ek Firestore okuması açmaz)
+    // Öğrenci & Veli Özet Metrikleri
     val girlsCount = remember(students) { students.count { it.gender.equals("Kız", ignoreCase = true) } }
     val boysCount = remember(students, girlsCount) { students.size - girlsCount }
     val linkedStudentsCount = remember(students) { students.count { it.isParentLinked } }
@@ -125,10 +147,11 @@ fun TeacherHomeSubScreen(
         )
     }
 
-    // Kısayol Grupları: Yalnızca Simge + Başlık (Sade & Hızlı Erişim)
-    val classroomTools = remember(onSelectSubPage) {
+    // Tüm Kısayol Kataloğu (Yalnızca Simge + Başlık — Uzun basarak serbestçe sıralanabilir / gizlenebilir)
+    val shortcutCatalogById = remember(onSelectSubPage, unreadParentMessagesCount) {
         listOf(
             TeacherShortcutItem(
+                id = "seating_plan",
                 title = "Oturma Planı",
                 icon = Icons.Rounded.EventSeat,
                 accentColor = Color(0xFF0D9488),
@@ -136,6 +159,7 @@ fun TeacherHomeSubScreen(
                 onClick = { onSelectSubPage(DashboardSubPage.OTURMA_PLANI) }
             ),
             TeacherShortcutItem(
+                id = "groups",
                 title = "Grup Oluştur",
                 icon = Icons.Rounded.Diversity3,
                 accentColor = Color(0xFFEA580C),
@@ -143,6 +167,7 @@ fun TeacherHomeSubScreen(
                 onClick = { onSelectSubPage(DashboardSubPage.GRUP_OLUSTURMA) }
             ),
             TeacherShortcutItem(
+                id = "lucky_student",
                 title = "Şanslı Öğrenci",
                 icon = Icons.Rounded.Casino,
                 accentColor = Color(0xFF059669),
@@ -150,6 +175,7 @@ fun TeacherHomeSubScreen(
                 onClick = { onSelectSubPage(DashboardSubPage.SANSLI_OGRENCI) }
             ),
             TeacherShortcutItem(
+                id = "duty_rotation",
                 title = "Sınıf Nöbetçisi",
                 icon = Icons.Rounded.WorkspacePremium,
                 accentColor = Color(0xFF7C3AED),
@@ -157,6 +183,7 @@ fun TeacherHomeSubScreen(
                 onClick = { showDutyRotationDialog = true }
             ),
             TeacherShortcutItem(
+                id = "stars",
                 title = "Yıldızlar Sınıfı",
                 icon = Icons.Rounded.Stars,
                 accentColor = Color(0xFFD97706),
@@ -164,18 +191,15 @@ fun TeacherHomeSubScreen(
                 onClick = { onSelectSubPage(DashboardSubPage.YILDIZLAR_SINIFI) }
             ),
             TeacherShortcutItem(
+                id = "library",
                 title = "Sınıf Kitaplığı",
                 icon = Icons.Rounded.MenuBook,
                 accentColor = Color(0xFF4F46E5),
                 testTag = "teacher_bento_library",
                 onClick = { onSelectSubPage(DashboardSubPage.KITAPLIK_LISTE) }
-            )
-        )
-    }
-
-    val assessmentAndCommTools = remember(onSelectSubPage, unreadParentMessagesCount) {
-        listOf(
+            ),
             TeacherShortcutItem(
+                id = "daily_quiz",
                 title = "Günün Soruları",
                 icon = Icons.Rounded.Quiz,
                 accentColor = Color(0xFF2563EB),
@@ -183,6 +207,7 @@ fun TeacherHomeSubScreen(
                 onClick = { onSelectSubPage(DashboardSubPage.GUNUN_SORULARI) }
             ),
             TeacherShortcutItem(
+                id = "optical_exam",
                 title = "Optik Sınav",
                 icon = Icons.Rounded.DocumentScanner,
                 accentColor = Color(0xFF0891B2),
@@ -190,6 +215,7 @@ fun TeacherHomeSubScreen(
                 onClick = { onSelectSubPage(DashboardSubPage.ASISTAN_OPTIK) }
             ),
             TeacherShortcutItem(
+                id = "tournaments",
                 title = "Turnuvalar",
                 icon = Icons.Rounded.EmojiEvents,
                 accentColor = Color(0xFFE11D48),
@@ -197,6 +223,7 @@ fun TeacherHomeSubScreen(
                 onClick = { onSelectSubPage(DashboardSubPage.TURNUVA_DEVAM_EDENLER) }
             ),
             TeacherShortcutItem(
+                id = "gift_event",
                 title = "Sürpriz Hediye",
                 icon = Icons.Rounded.CardGiftcard,
                 accentColor = Color(0xFFD97706),
@@ -204,6 +231,7 @@ fun TeacherHomeSubScreen(
                 onClick = { onSelectSubPage(DashboardSubPage.SURPRIZ_HEDIYE) }
             ),
             TeacherShortcutItem(
+                id = "announcements",
                 title = "Duyurular",
                 icon = Icons.Rounded.Campaign,
                 accentColor = Color(0xFF0284C7),
@@ -211,6 +239,7 @@ fun TeacherHomeSubScreen(
                 onClick = { onSelectSubPage(DashboardSubPage.ILETISIM_DUYURULAR) }
             ),
             TeacherShortcutItem(
+                id = "parent_messages",
                 title = "Veli Mesajları",
                 icon = Icons.Rounded.Forum,
                 accentColor = Color(0xFFDB2777),
@@ -218,7 +247,18 @@ fun TeacherHomeSubScreen(
                 badgeCount = unreadParentMessagesCount,
                 onClick = { onSelectSubPage(DashboardSubPage.ILETISIM_MESAJLAR) }
             )
-        )
+        ).associateBy { it.id }
+    }
+
+    val visibleShortcuts = remember(layoutConfig, shortcutCatalogById) {
+        layoutConfig.orderedIds
+            .filter { it !in layoutConfig.hiddenIds }
+            .mapNotNull { shortcutCatalogById[it] }
+    }
+    val hiddenShortcuts = remember(layoutConfig, shortcutCatalogById) {
+        layoutConfig.orderedIds
+            .filter { it in layoutConfig.hiddenIds }
+            .mapNotNull { shortcutCatalogById[it] }
     }
 
     val canvasBackground = if (isDarkTheme) Color(0xFF070D1A) else Color(0xFFF3F6FA)
@@ -228,10 +268,11 @@ fun TeacherHomeSubScreen(
             .fillMaxSize()
             .background(canvasBackground)
     ) {
+        val isCompactPhone = maxWidth < 520.dp
         val shortcutColumns = when {
             maxWidth >= 680.dp -> 6
             maxWidth >= 520.dp -> 4
-            else -> 3
+            else -> layoutConfig.compactColumns
         }
 
         Box(
@@ -284,23 +325,93 @@ fun TeacherHomeSubScreen(
                     )
                 }
 
-                // 3. Sınıf & Ders Araçları (Simge + Başlık Kısayol Izgarası)
-                item(key = "classroom_tools_grid") {
-                    TeacherShortcutGridSection(
-                        sectionTitle = "SINIF & DERS ARAÇLARI",
-                        items = classroomTools,
+                // 3. Uzun Basınca Özelleştirilebilen Kısayol Izgarası (Sürükle-Bırak, Yer Değiştir, Gizle/Göster, 2'li/3'lü)
+                item(key = "customizable_shortcuts_grid") {
+                    CustomizableTeacherShortcutGrid(
+                        visibleItems = visibleShortcuts,
+                        hiddenItems = hiddenShortcuts,
                         columns = shortcutColumns,
-                        isDarkTheme = isDarkTheme
-                    )
-                }
-
-                // 4. Ölçme, Etkinlik & İletişim (Simge + Başlık Kısayol Izgarası)
-                item(key = "assessment_comm_grid") {
-                    TeacherShortcutGridSection(
-                        sectionTitle = "ÖLÇME, ETKİNLİK & İLETİŞİM",
-                        items = assessmentAndCommTools,
-                        columns = shortcutColumns,
-                        isDarkTheme = isDarkTheme
+                        compactColumnsPreference = layoutConfig.compactColumns,
+                        showDensityToggle = isCompactPhone,
+                        isEditMode = isEditingShortcuts,
+                        selectedEditId = selectedEditId,
+                        isDarkTheme = isDarkTheme,
+                        onEnterEditMode = { initialId ->
+                            isEditingShortcuts = true
+                            selectedEditId = initialId
+                        },
+                        onExitEditMode = {
+                            isEditingShortcuts = false
+                            selectedEditId = null
+                        },
+                        onSelectEditTile = { tappedId ->
+                            val currentSelected = selectedEditId
+                            when {
+                                currentSelected == null -> {
+                                    selectedEditId = tappedId
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                currentSelected == tappedId -> {
+                                    selectedEditId = null
+                                }
+                                else -> {
+                                    val swapped = TeacherHomeLayoutHelper.swapItems(
+                                        order = layoutConfig.orderedIds,
+                                        firstId = currentSelected,
+                                        secondId = tappedId
+                                    )
+                                    updateLayout(layoutConfig.copy(orderedIds = swapped))
+                                    selectedEditId = null
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                            }
+                        },
+                        onFocusTileForDrag = { draggedId ->
+                            selectedEditId = draggedId
+                        },
+                        onMoveItem = { fromId, toId ->
+                            val moved = TeacherHomeLayoutHelper.moveItem(
+                                order = layoutConfig.orderedIds,
+                                fromId = fromId,
+                                toId = toId
+                            )
+                            if (moved != layoutConfig.orderedIds) {
+                                updateLayout(layoutConfig.copy(orderedIds = moved))
+                            }
+                        },
+                        onShiftSelected = { delta ->
+                            val targetId = selectedEditId ?: return@CustomizableTeacherShortcutGrid
+                            val shifted = TeacherHomeLayoutHelper.shiftVisibleItem(
+                                config = layoutConfig,
+                                itemId = targetId,
+                                delta = delta
+                            )
+                            if (shifted != layoutConfig) {
+                                updateLayout(shifted)
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                        },
+                        onToggleHideItem = { itemId ->
+                            val updated = TeacherHomeLayoutHelper.toggleHidden(layoutConfig, itemId)
+                            if (updated != layoutConfig) {
+                                updateLayout(updated)
+                                if (selectedEditId == itemId && itemId in updated.hiddenIds) {
+                                    selectedEditId = null
+                                }
+                            }
+                        },
+                        onChangeCompactColumns = { newCols ->
+                            if (layoutConfig.compactColumns != newCols) {
+                                updateLayout(layoutConfig.copy(compactColumns = newCols))
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                        },
+                        onResetLayout = {
+                            layoutConfig = TeacherHomeLayoutHelper.resetLayoutConfig(context)
+                            selectedEditId = null
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            Toast.makeText(context, "Kısayol düzeni varsayılana sıfırlandı.", Toast.LENGTH_SHORT).show()
+                        }
                     )
                 }
             }
