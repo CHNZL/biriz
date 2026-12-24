@@ -5,12 +5,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.os.Build
-import android.widget.Toast
 
 /**
- * PackageInstaller oturumundan dönen kurulum sonucunu yakalar.
- * Kullanıcı onayı gerektiren ilk kurulumlarda ara hazırlık ekranı olmadan doğrudan
- * sistem onay penceresini açar; başarılı kurulumda geçici dosyaları ve bildirimleri temizler.
+ * Alternatif PackageInstaller oturumundan dönen kurulum sonucunu yakalar.
+ * Kullanıcı onayı gerektiğinde ön plandaki Activity üzerinden pencere açarak Android 14-16 BAL
+ * ve MIUI arka plan açılır pencere engellerini aşar; başarısız/iptal durumlarını sessizce
+ * yutmak yerine kullanıcıya açık kurtarma seçenekleri sunar.
  */
 class AppUpdateInstallReceiver : BroadcastReceiver() {
 
@@ -30,19 +30,37 @@ class AppUpdateInstallReceiver : BroadcastReceiver() {
                     intent.getParcelableExtra(Intent.EXTRA_INTENT)
                 }
                 if (confirmIntent != null) {
+                    // Öncelikle açık olan MainActivity üzerinden (BAL/MIUI engeli olmadan) açmayı dene
+                    if (AppUpdateManager.relayPendingUserActionIntent(confirmIntent)) {
+                        return
+                    }
+                    // Arka plandaysak bildirim bırak ve yine de pencereyi açmayı dene
+                    (AppUpdateDownloadController.state.value as? BackgroundUpdateState.Installing)?.let { st ->
+                        if (!apkPath.isNullOrBlank()) {
+                            AppUpdateDownloadController.markReady(st.info, st.apkFile)
+                            AppUpdateNotificationHelper.showDownloadCompleteNotification(
+                                context = context,
+                                updateInfo = st.info,
+                                apkPath = st.apkFile.absolutePath
+                            )
+                        }
+                    }
                     confirmIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     try {
                         context.startActivity(confirmIntent)
                     } catch (e: Exception) {
-                        AppUpdateDownloadController.revertInstallingToReady(apkPath, versionCode)
-                        Toast.makeText(
-                            context,
-                            "Kurulum onay ekranı açılamadı: ${e.localizedMessage}",
-                            Toast.LENGTH_LONG
-                        ).show()
+                        AppUpdateDownloadController.markInstallAttention(
+                            apkPath = apkPath,
+                            versionCode = versionCode,
+                            reason = "Kurulum onay ekranı açılamadı (${e.localizedMessage ?: "Arka plan engeli"}). Tekrar Kur'a dokunun."
+                        )
                     }
                 } else {
-                    AppUpdateDownloadController.revertInstallingToReady(apkPath, versionCode)
+                    AppUpdateDownloadController.markInstallAttention(
+                        apkPath = apkPath,
+                        versionCode = versionCode,
+                        reason = "Cihaz kurulum onay penceresini döndürmedi."
+                    )
                 }
             }
 
@@ -52,18 +70,15 @@ class AppUpdateInstallReceiver : BroadcastReceiver() {
                 AppUpdateDownloadController.markIdle()
             }
 
-            PackageInstaller.STATUS_FAILURE_ABORTED -> {
-                AppUpdateDownloadController.revertInstallingToReady(apkPath, versionCode)
-            }
-
             else -> {
-                AppUpdateDownloadController.revertInstallingToReady(apkPath, versionCode)
-                val detail = statusMessage?.takeIf { it.isNotBlank() } ?: "Kurulum tamamlanamadı."
-                Toast.makeText(
-                    context,
-                    "Güncelleme başlatılamadı: $detail",
-                    Toast.LENGTH_LONG
-                ).show()
+                val friendlyReason = AppUpdateManager.mapPackageInstallerFailureMessage(status, statusMessage)
+                val isSignatureConflict = status == PackageInstaller.STATUS_FAILURE_CONFLICT
+                AppUpdateDownloadController.markInstallAttention(
+                    apkPath = apkPath,
+                    versionCode = versionCode,
+                    reason = friendlyReason,
+                    isSignatureMismatch = isSignatureConflict
+                )
             }
         }
     }

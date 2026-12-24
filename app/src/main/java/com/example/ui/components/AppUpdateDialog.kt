@@ -21,8 +21,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -82,6 +84,13 @@ sealed interface UpdateDialogState {
     ) : UpdateDialogState
     data class ReadyToInstall(val info: UpdateInfo, val apkFile: File) : UpdateDialogState
     data class Installing(val info: UpdateInfo, val apkFile: File) : UpdateDialogState
+    data class InstallAttention(
+        val info: UpdateInfo,
+        val apkFile: File,
+        val reason: String,
+        val isSignatureMismatch: Boolean = false,
+        val isCorruptArchive: Boolean = false
+    ) : UpdateDialogState
     data class UpToDate(val info: UpdateInfo) : UpdateDialogState
     data class Error(val message: String, val retryInfo: UpdateInfo? = null) : UpdateDialogState
 }
@@ -116,6 +125,13 @@ fun AppUpdateDialog(
                     currentBg.info,
                     currentBg.apkFile
                 )
+                is BackgroundUpdateState.InstallAttention -> UpdateDialogState.InstallAttention(
+                    info = currentBg.info,
+                    apkFile = currentBg.apkFile,
+                    reason = currentBg.reason,
+                    isSignatureMismatch = currentBg.isSignatureMismatch,
+                    isCorruptArchive = currentBg.isCorruptArchive
+                )
                 is BackgroundUpdateState.Failed -> UpdateDialogState.Error(
                     currentBg.message,
                     currentBg.info
@@ -129,19 +145,10 @@ fun AppUpdateDialog(
         )
     }
 
-    fun startBackgroundDownload(info: UpdateInfo) {
-        if (!AppUpdateManager.canInstallPackages(context)) {
-            Toast.makeText(
-                context,
-                "Lütfen BİRİZ uygulamasına güncelleme yükleme izni verin.",
-                Toast.LENGTH_LONG
-            ).show()
-            AppUpdateManager.requestInstallPermission(context)
-            return
-        }
+    fun startBackgroundDownload(info: UpdateInfo, forceFresh: Boolean = false) {
         AppUpdateNotificationHelper.cancelUpdateNotification(context)
-        AppUpdateDownloadController.startDownload(context, info)
-        if (!info.isMandatoryUpdate()) {
+        AppUpdateDownloadController.startDownload(context, info, forceFreshDownload = forceFresh)
+        if (!info.isMandatoryUpdate() && !forceFresh) {
             onDismiss()
         }
     }
@@ -150,7 +157,8 @@ fun AppUpdateDialog(
         val currentBg = AppUpdateDownloadController.state.value
         if (currentBg is BackgroundUpdateState.Downloading ||
             currentBg is BackgroundUpdateState.ReadyToInstall ||
-            currentBg is BackgroundUpdateState.Installing
+            currentBg is BackgroundUpdateState.Installing ||
+            currentBg is BackgroundUpdateState.InstallAttention
         ) {
             return
         }
@@ -171,11 +179,11 @@ fun AppUpdateDialog(
                     localState = UpdateDialogState.ReadyToInstall(updatedBg.info, updatedBg.apkFile)
                     if (autoStartDownload) {
                         AppUpdateNotificationHelper.cancelUpdateNotification(context)
-                        if (AppUpdateManager.canInstallPackages(context)) {
-                            AppUpdateDownloadController.lastAutoPromptedVersionCode = updatedBg.info.latestVersionCode
-                            AppUpdateDownloadController.markInstalling(updatedBg.info, updatedBg.apkFile)
-                        }
-                        AppUpdateManager.installApk(context, updatedBg.apkFile, updatedBg.info.latestVersionCode)
+                        AppUpdateDownloadController.launchValidatedInstallFromForeground(
+                            context = context,
+                            info = updatedBg.info,
+                            apkFile = updatedBg.apkFile
+                        )
                         onDismiss()
                     }
                 } else {
@@ -202,6 +210,15 @@ fun AppUpdateDialog(
             }
             is BackgroundUpdateState.ReadyToInstall -> {
                 localState = UpdateDialogState.ReadyToInstall(currentBg.info, currentBg.apkFile)
+            }
+            is BackgroundUpdateState.InstallAttention -> {
+                localState = UpdateDialogState.InstallAttention(
+                    info = currentBg.info,
+                    apkFile = currentBg.apkFile,
+                    reason = currentBg.reason,
+                    isSignatureMismatch = currentBg.isSignatureMismatch,
+                    isCorruptArchive = currentBg.isCorruptArchive
+                )
             }
             is BackgroundUpdateState.Installing -> {
                 onDismiss()
@@ -232,6 +249,13 @@ fun AppUpdateDialog(
             info = currentBg.info,
             apkFile = currentBg.apkFile
         )
+        is BackgroundUpdateState.InstallAttention -> UpdateDialogState.InstallAttention(
+            info = currentBg.info,
+            apkFile = currentBg.apkFile,
+            reason = currentBg.reason,
+            isSignatureMismatch = currentBg.isSignatureMismatch,
+            isCorruptArchive = currentBg.isCorruptArchive
+        )
         is BackgroundUpdateState.Failed -> UpdateDialogState.Error(
             message = currentBg.message,
             retryInfo = currentBg.info
@@ -244,6 +268,7 @@ fun AppUpdateDialog(
         is UpdateDialogState.Downloading -> st.info
         is UpdateDialogState.ReadyToInstall -> st.info
         is UpdateDialogState.Installing -> st.info
+        is UpdateDialogState.InstallAttention -> st.info
         is UpdateDialogState.Error -> st.retryInfo
         else -> initialInfo
     }
@@ -326,7 +351,7 @@ fun AppUpdateDialog(
                         IconButton(
                             onClick = onDismiss,
                             modifier = Modifier
-                                .size(36.dp)
+                                .size(48.dp)
                                 .testTag("close_app_update_dialog_button")
                         ) {
                             Icon(
@@ -598,10 +623,11 @@ fun AppUpdateDialog(
                     }
 
                     is UpdateDialogState.ReadyToInstall -> {
+                        val hasInstallPermission = remember(bgState) { AppUpdateManager.canInstallPackages(context) }
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 12.dp),
+                                .padding(vertical = 10.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Icon(
@@ -619,8 +645,13 @@ fun AppUpdateDialog(
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "BİRİZ v${current.info.latestVersionName} kuruluma hazır.",
+                                text = if (hasInstallPermission) {
+                                    "BİRİZ v${current.info.latestVersionName} doğrulandı ve kuruluma hazır."
+                                } else {
+                                    "Kurulum için tek seferlik 'Bilinmeyen uygulamaları yükle' iznini açmanız yeterlidir."
+                                },
                                 fontSize = 12.sp,
+                                textAlign = TextAlign.Center,
                                 color = if (isDarkTheme) BirizDarkTextMuted else BirizTextMuted
                             )
                             Spacer(modifier = Modifier.height(16.dp))
@@ -628,15 +659,19 @@ fun AppUpdateDialog(
                             Button(
                                 onClick = {
                                     AppUpdateNotificationHelper.cancelUpdateNotification(context)
-                                    if (AppUpdateManager.canInstallPackages(context)) {
-                                        AppUpdateDownloadController.lastAutoPromptedVersionCode = current.info.latestVersionCode
-                                        AppUpdateDownloadController.markInstalling(current.info, current.apkFile)
+                                    val permitted = AppUpdateManager.canInstallPackages(context)
+                                    AppUpdateDownloadController.launchValidatedInstallFromForeground(
+                                        context = context,
+                                        info = current.info,
+                                        apkFile = current.apkFile
+                                    )
+                                    if (permitted) {
+                                        onDismiss()
                                     }
-                                    AppUpdateManager.installApk(context, current.apkFile, current.info.latestVersionCode)
-                                    onDismiss()
                                 },
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
                                     .testTag("install_app_update_button"),
                                 shape = RoundedCornerShape(10.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = BirizSuccess)
@@ -647,7 +682,32 @@ fun AppUpdateDialog(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Yükle ve Kur", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = if (hasInstallPermission) "Yükle ve Kur" else "İzin Ver ve Kur",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(6.dp))
+                            TextButton(
+                                onClick = {
+                                    if (!AppUpdateManager.openDownloadInBrowser(context, current.info.downloadUrl)) {
+                                        Toast.makeText(context, "Tarayıcı açılamadı.", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("ready_open_browser_download_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.OpenInBrowser,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Sorun yaşarsanız Tarayıcıdan İndirin", fontSize = 11.5.sp)
                             }
                         }
                     }
@@ -666,11 +726,229 @@ fun AppUpdateDialog(
                             )
                             Spacer(modifier = Modifier.height(12.dp))
                             Text(
-                                text = "v${current.info.latestVersionName} kuruluyor...",
+                                text = "v${current.info.latestVersionName} yükleyici başlatılıyor...",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = if (isDarkTheme) BirizDarkTextPrimary else BirizNavyPrimary
                             )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Açılan sistem penceresinde 'Güncelle / Yükle' butonuna dokunun.",
+                                fontSize = 11.5.sp,
+                                textAlign = TextAlign.Center,
+                                color = if (isDarkTheme) BirizDarkTextMuted else BirizTextMuted
+                            )
+                        }
+                    }
+
+                    is UpdateDialogState.InstallAttention -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isDarkTheme) Color(0x2EF59E0B) else Color(0xFFFFFBEB),
+                                border = BorderStroke(1.2.dp, Color(0xFFF59E0B)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            imageVector = Icons.Default.Warning,
+                                            contentDescription = "Kurulum Uyarısı",
+                                            tint = Color(0xFFD97706),
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = if (current.isSignatureMismatch) {
+                                                "Farklı İmza Nedeniyle Güncellenemedi"
+                                            } else {
+                                                "Kurulum Tamamlanamadı"
+                                            },
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = if (isDarkTheme) Color(0xFFFCD34D) else Color(0xFFB45309)
+                                        )
+                                    }
+                                    Text(
+                                        text = current.reason,
+                                        fontSize = 11.8.sp,
+                                        lineHeight = 16.sp,
+                                        color = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFF92400E)
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isDarkTheme) Color(0xFF13263B) else Color(0xFFF8FAFC),
+                                border = BorderStroke(1.dp, if (isDarkTheme) BirizDarkCardBorder else Color(0xFFE2E8F0)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = if (current.isSignatureMismatch) {
+                                        "Önce mevcut BİRİZ uygulamasını cihazdan kaldırın, ardından 'Tarayıcıdan İndir' butonuyla son sürümü indirip temiz kurulum yapın."
+                                    } else {
+                                        "Xiaomi/Redmi, Oppo veya Vivo cihazlarda güvenlik taraması/MIUI Optimizasyonu uygulama içi kurulumu durdurabilir. 'Alternatif Yükleyici' veya doğrudan Chrome üzerinden 'Tarayıcıdan İndir' seçeneği sorunu çözer."
+                                    },
+                                    fontSize = 11.2.sp,
+                                    lineHeight = 15.5.sp,
+                                    color = if (isDarkTheme) BirizDarkTextMuted else BirizTextMuted,
+                                    modifier = Modifier.padding(11.dp)
+                                )
+                            }
+
+                            if (!current.isSignatureMismatch && !current.isCorruptArchive) {
+                                Button(
+                                    onClick = {
+                                        AppUpdateDownloadController.launchValidatedInstallFromForeground(
+                                            context = context,
+                                            info = current.info,
+                                            apkFile = current.apkFile
+                                        )
+                                        onDismiss()
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("attention_retry_install_button"),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = BirizSuccess)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.SystemUpdate,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Tekrar Kur (Sistem Yükleyicisi)", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            AppUpdateDownloadController.lastAutoPromptedVersionCode = current.info.latestVersionCode
+                                            AppUpdateDownloadController.markInstalling(current.info, current.apkFile)
+                                            AppUpdateManager.installApkViaPackageInstaller(
+                                                context = context,
+                                                apkFile = current.apkFile,
+                                                targetVersionCode = current.info.latestVersionCode
+                                            )
+                                            onDismiss()
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("attention_alt_installer_button"),
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Text(
+                                            text = "Alternatif Yükleyici",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
+
+                                    OutlinedButton(
+                                        onClick = {
+                                            if (!AppUpdateManager.openDownloadInBrowser(context, current.info.downloadUrl)) {
+                                                Toast.makeText(context, "Tarayıcı açılamadı.", Toast.LENGTH_SHORT).show()
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("attention_browser_download_button"),
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.OpenInBrowser,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Tarayıcıdan İndir", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+
+                                TextButton(
+                                    onClick = { startBackgroundDownload(current.info, forceFresh = true) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("attention_redownload_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Refresh,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text("Dosyayı Sil ve Yeniden İndir", fontSize = 11.5.sp)
+                                }
+                            } else {
+                                Button(
+                                    onClick = {
+                                        if (current.isCorruptArchive) {
+                                            startBackgroundDownload(current.info, forceFresh = true)
+                                        } else if (!AppUpdateManager.openDownloadInBrowser(context, current.info.downloadUrl)) {
+                                            Toast.makeText(context, "Tarayıcı açılamadı.", Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("attention_primary_recovery_button"),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = BirizTurquoise)
+                                ) {
+                                    Icon(
+                                        imageVector = if (current.isCorruptArchive) Icons.Default.Refresh else Icons.Default.OpenInBrowser,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = if (current.isCorruptArchive) "Yeniden İndir" else "Tarayıcıdan İndir (Chrome)",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+
+                                if (current.isCorruptArchive) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            if (!AppUpdateManager.openDownloadInBrowser(context, current.info.downloadUrl)) {
+                                                Toast.makeText(context, "Tarayıcı açılamadı.", Toast.LENGTH_SHORT).show()
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("attention_browser_download_button"),
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.OpenInBrowser,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(5.dp))
+                                        Text("Tarayıcıdan İndir", fontSize = 12.sp)
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -755,12 +1033,15 @@ fun AppUpdateDialog(
                                 onClick = {
                                     val infoToRetry = current.retryInfo
                                     if (infoToRetry != null) {
-                                        startBackgroundDownload(infoToRetry)
+                                        startBackgroundDownload(infoToRetry, forceFresh = true)
                                     } else {
                                         runCheck()
                                     }
                                 },
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("retry_update_error_button"),
                                 shape = RoundedCornerShape(8.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = BirizTurquoise)
                             ) {
@@ -770,7 +1051,26 @@ fun AppUpdateDialog(
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Tekrar Dene", fontSize = 11.5.sp)
+                                Text("Yeniden İndir / Dene", fontSize = 12.sp)
+                            }
+                            current.retryInfo?.downloadUrl?.takeIf { it.isNotBlank() }?.let { url ->
+                                Spacer(modifier = Modifier.height(6.dp))
+                                OutlinedButton(
+                                    onClick = { AppUpdateManager.openDownloadInBrowser(context, url) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("error_browser_download_button"),
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.OpenInBrowser,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text("Tarayıcıdan İndir (Chrome)", fontSize = 11.5.sp)
+                                }
                             }
                         }
                     }

@@ -3,13 +3,18 @@ package com.example.util
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
+import android.content.pm.Signature
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.result.ActivityResultLauncher
 import androidx.core.content.FileProvider
+import androidx.core.content.pm.PackageInfoCompat
 import com.example.BuildConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -25,10 +30,31 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.lang.ref.WeakReference
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
+import java.util.zip.ZipFile
 import kotlin.coroutines.coroutineContext
+
+enum class ApkValidationStatus {
+    VALID,
+    MISSING_OR_TOO_SMALL,
+    CORRUPT_ARCHIVE,
+    PACKAGE_MISMATCH,
+    VERSION_NOT_NEWER,
+    SIGNATURE_MISMATCH
+}
+
+data class ApkValidationResult(
+    val status: ApkValidationStatus,
+    val archiveVersionCode: Long = -1L,
+    val installedVersionCode: Long = -1L,
+    val reason: String = ""
+) {
+    val isValid: Boolean get() = status == ApkValidationStatus.VALID
+}
 
 data class UpdateReleaseItem(
     val title: String,
@@ -742,14 +768,238 @@ object AppUpdateManager {
         return false
     }
 
-    fun getDownloadedApkForVersion(context: Context, versionCode: Int): File? {
-        if (versionCode <= BuildConfig.VERSION_CODE) return null
-        val candidate = File(context.cacheDir, "Biriz_v$versionCode.apk")
-        return if (candidate.exists() && candidate.isFile && candidate.length() > 50_000L) {
-            candidate
+    fun getApkStorageDir(context: Context): File {
+        val dir = File(context.filesDir, "app_updates")
+        if (!dir.exists()) {
+            dir.mkdirs()
+        }
+        return dir
+    }
+
+    fun getInstalledVersionCode(context: Context): Long {
+        return try {
+            val pm = context.packageManager
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(context.packageName, 0)
+            }
+            PackageInfoCompat.getLongVersionCode(info)
+        } catch (_: Exception) {
+            BuildConfig.VERSION_CODE.toLong()
+        }
+    }
+
+    internal fun isApkArchiveStructureValid(file: File): Boolean {
+        if (!file.exists() || !file.isFile || file.length() <= 50_000L) return false
+        return try {
+            ZipFile(file).use { zip ->
+                val manifest = zip.getEntry("AndroidManifest.xml")
+                val dexOrRes = zip.getEntry("classes.dex") ?: zip.getEntry("resources.arsc")
+                manifest != null && manifest.size > 0L && dexOrRes != null && dexOrRes.size > 0L
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    internal fun isArchiveVersionUpgrade(
+        archiveVersionCode: Long,
+        installedVersionCode: Long,
+        expectedMinVersionCode: Int
+    ): Boolean {
+        if (archiveVersionCode <= 0L) return false
+        if (archiveVersionCode <= installedVersionCode) return false
+        if (expectedMinVersionCode > 0 && archiveVersionCode < expectedMinVersionCode.toLong()) return false
+        return true
+    }
+
+    internal fun hasMatchingSigningDigest(
+        installedDigests: Set<String>,
+        apkDigests: Set<String>
+    ): Boolean {
+        if (installedDigests.isEmpty() || apkDigests.isEmpty()) return true
+        return installedDigests.any { it in apkDigests }
+    }
+
+    internal fun shouldDeleteApkOnValidationFailure(status: ApkValidationStatus): Boolean {
+        return status == ApkValidationStatus.CORRUPT_ARCHIVE ||
+            status == ApkValidationStatus.PACKAGE_MISMATCH ||
+            status == ApkValidationStatus.VERSION_NOT_NEWER
+    }
+
+    private fun extractSignatureSha256Digests(packageInfo: PackageInfo?): Set<String> {
+        if (packageInfo == null) return emptySet()
+        val rawSignatures: List<Signature> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val signingInfo = packageInfo.signingInfo
+            val arr = signingInfo?.apkContentsSigners ?: signingInfo?.signingCertificateHistory
+            arr?.toList().orEmpty()
         } else {
+            @Suppress("DEPRECATION")
+            packageInfo.signatures?.toList().orEmpty()
+        }
+        if (rawSignatures.isEmpty()) return emptySet()
+        return rawSignatures.mapNotNull { sig ->
+            try {
+                val digest = MessageDigest.getInstance("SHA-256").digest(sig.toByteArray())
+                digest.joinToString("") { byte -> "%02X".format(byte) }
+            } catch (_: Exception) {
+                null
+            }
+        }.toSet()
+    }
+
+    private fun getPackageInfoCompat(pm: PackageManager, packageName: String, flags: Int): PackageInfo? {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(flags.toLong()))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(packageName, flags)
+            }
+        } catch (_: Exception) {
             null
         }
+    }
+
+    private fun getPackageArchiveInfoCompat(pm: PackageManager, apkPath: String, flags: Int): PackageInfo? {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageArchiveInfo(apkPath, PackageManager.PackageInfoFlags.of(flags.toLong()))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageArchiveInfo(apkPath, flags)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun validateApkFile(
+        context: Context,
+        apkFile: File,
+        expectedMinVersionCode: Int = -1
+    ): ApkValidationResult {
+        val installedVersionCode = getInstalledVersionCode(context)
+        if (!apkFile.exists() || !apkFile.isFile || apkFile.length() <= 50_000L) {
+            return ApkValidationResult(
+                status = ApkValidationStatus.MISSING_OR_TOO_SMALL,
+                installedVersionCode = installedVersionCode,
+                reason = "Güncelleme dosyası bulunamadı veya eksik indi."
+            )
+        }
+        if (!isApkArchiveStructureValid(apkFile)) {
+            return ApkValidationResult(
+                status = ApkValidationStatus.CORRUPT_ARCHIVE,
+                installedVersionCode = installedVersionCode,
+                reason = "İndirilen kurulum paketi bozuk veya yarım kalmış görünüyor."
+            )
+        }
+
+        val pm = context.packageManager
+        val archiveBasic = getPackageArchiveInfoCompat(pm, apkFile.absolutePath, 0)
+            ?: return ApkValidationResult(
+                status = ApkValidationStatus.CORRUPT_ARCHIVE,
+                installedVersionCode = installedVersionCode,
+                reason = "Kurulum paketi cihaz tarafından okunamadı."
+            )
+
+        if (archiveBasic.packageName != context.packageName) {
+            return ApkValidationResult(
+                status = ApkValidationStatus.PACKAGE_MISMATCH,
+                installedVersionCode = installedVersionCode,
+                reason = "İndirilen paket bu uygulamayla eşleşmiyor."
+            )
+        }
+
+        val archiveVersionCode = PackageInfoCompat.getLongVersionCode(archiveBasic)
+        if (!isArchiveVersionUpgrade(archiveVersionCode, installedVersionCode, expectedMinVersionCode)) {
+            return ApkValidationResult(
+                status = ApkValidationStatus.VERSION_NOT_NEWER,
+                archiveVersionCode = archiveVersionCode,
+                installedVersionCode = installedVersionCode,
+                reason = "İndirilen dosya (#$archiveVersionCode) cihazdaki mevcut sürümden (#$installedVersionCode) yeni değil."
+            )
+        }
+
+        val sigFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            @Suppress("DEPRECATION")
+            PackageManager.GET_SIGNATURES
+        }
+        val installedDigests = extractSignatureSha256Digests(getPackageInfoCompat(pm, context.packageName, sigFlag))
+        val archiveDigests = extractSignatureSha256Digests(getPackageArchiveInfoCompat(pm, apkFile.absolutePath, sigFlag))
+        if (!hasMatchingSigningDigest(installedDigests, archiveDigests)) {
+            return ApkValidationResult(
+                status = ApkValidationStatus.SIGNATURE_MISMATCH,
+                archiveVersionCode = archiveVersionCode,
+                installedVersionCode = installedVersionCode,
+                reason = "Bu cihazdaki mevcut BİRİZ uygulaması farklı bir imzayla kurulduğu için doğrudan üzerine yazılamıyor. Mevcut BİRİZ'i kaldırıp Tarayıcıdan İndir ile kurmanız gerekiyor."
+            )
+        }
+
+        return ApkValidationResult(
+            status = ApkValidationStatus.VALID,
+            archiveVersionCode = archiveVersionCode,
+            installedVersionCode = installedVersionCode
+        )
+    }
+
+    fun deleteApkArtifactsForVersion(context: Context, versionCode: Int) {
+        val names = buildList {
+            if (versionCode > 0) {
+                add("Biriz_v$versionCode.apk")
+                add("Biriz_v$versionCode.apk.tmp")
+                add("Biriz_v$versionCode.apk.etag")
+            }
+            add("Biriz_latest.apk")
+            add("Biriz_latest.apk.tmp")
+            add("Biriz_latest.apk.etag")
+        }
+        val dirs = listOfNotNull(
+            getApkStorageDir(context),
+            context.cacheDir,
+            context.filesDir,
+            context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS)
+        )
+        for (dir in dirs) {
+            for (name in names) {
+                val f = File(dir, name)
+                if (f.exists()) {
+                    try { f.delete() } catch (_: Exception) {}
+                }
+            }
+        }
+    }
+
+    fun getDownloadedApkForVersion(context: Context, versionCode: Int): File? {
+        val installedCode = getInstalledVersionCode(context).toInt()
+        if (versionCode <= installedCode) return null
+        val storageDir = getApkStorageDir(context)
+        val primaryCandidate = File(storageDir, "Biriz_v$versionCode.apk")
+        val legacyCacheCandidate = File(context.cacheDir, "Biriz_v$versionCode.apk")
+        val candidate = when {
+            primaryCandidate.exists() -> primaryCandidate
+            legacyCacheCandidate.exists() -> {
+                try {
+                    if (legacyCacheCandidate.renameTo(primaryCandidate)) primaryCandidate else legacyCacheCandidate
+                } catch (_: Exception) {
+                    legacyCacheCandidate
+                }
+            }
+            else -> return null
+        }
+
+        val validation = validateApkFile(context, candidate, versionCode)
+        if (validation.isValid) {
+            return candidate
+        }
+        if (shouldDeleteApkOnValidationFailure(validation.status)) {
+            try { candidate.delete() } catch (_: Exception) {}
+        }
+        return null
     }
 
     /**
@@ -760,23 +1010,34 @@ object AppUpdateManager {
         try {
             val activeKeepPath = AppUpdateDownloadController.getActiveKeepFilePath()
             val isDownloading = AppUpdateDownloadController.isActivelyDownloading()
+            val currentVersionCode = getInstalledVersionCode(context).toInt()
             val directories = listOfNotNull(
+                getApkStorageDir(context),
                 context.cacheDir,
                 context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS),
                 context.filesDir
-            )
+            ).distinctBy { it.absolutePath }
+
             for (dir in directories) {
                 if (dir.exists() && dir.isDirectory) {
                     val files = dir.listFiles { file ->
                         file.isFile && (
                             file.name.endsWith(".apk", ignoreCase = true) ||
-                                file.name.endsWith(".apk.tmp", ignoreCase = true)
+                                file.name.endsWith(".apk.tmp", ignoreCase = true) ||
+                                file.name.endsWith(".apk.etag", ignoreCase = true)
                             )
                     }
                     files?.forEach { apk ->
+                        if (apk.name.endsWith(".apk.etag", ignoreCase = true)) {
+                            val pairedTmp = File(dir, apk.name.removeSuffix(".etag") + ".tmp")
+                            if (!isDownloading || !pairedTmp.exists()) {
+                                try { apk.delete() } catch (_: Exception) {}
+                            }
+                            return@forEach
+                        }
                         val preserve = shouldPreserveApkFile(
                             file = apk,
-                            currentVersionCode = BuildConfig.VERSION_CODE,
+                            currentVersionCode = currentVersionCode,
                             keepFile = keepFile,
                             activeKeepPath = activeKeepPath,
                             isDownloading = isDownloading
@@ -795,7 +1056,7 @@ object AppUpdateManager {
     }
 
     /**
-     * APK'yı arka planda da kesintisiz çalışacak şekilde OkHttp ile indirir ve ilerlemeyi bildirir.
+     * APK'yı arka planda da kesintisiz çalışacak şekilde OkHttp ile indirir ve bütünlüğünü doğrular.
      */
     suspend fun downloadApk(
         context: Context,
@@ -805,6 +1066,7 @@ object AppUpdateManager {
         context = context,
         downloadUrl = downloadUrl,
         targetVersionCode = 0,
+        forceFreshDownload = false,
         onProgress = { progress, _, _ -> onProgress(progress) }
     )
 
@@ -818,47 +1080,82 @@ object AppUpdateManager {
         context: Context,
         downloadUrl: String,
         targetVersionCode: Int,
+        forceFreshDownload: Boolean = false,
         onProgress: (progress: Float, downloadedBytes: Long, totalBytes: Long) -> Unit
     ): File? = withContext(Dispatchers.IO) {
+        val storageDir = getApkStorageDir(context)
         val targetName = if (targetVersionCode > 0) "Biriz_v$targetVersionCode.apk" else "Biriz_latest.apk"
-        val outputFile = File(context.cacheDir, targetName)
-        val tempFile = File(context.cacheDir, "$targetName.tmp")
+        val outputFile = File(storageDir, targetName)
+        val tempFile = File(storageDir, "$targetName.tmp")
+        val etagFile = File(storageDir, "$targetName.etag")
 
         try {
-            // Eğer aynı sürüm daha önce eksiksiz indirilmişse tekrar indirme
-            if (targetVersionCode > BuildConfig.VERSION_CODE && outputFile.exists() && outputFile.length() > 50_000L) {
-                onProgress(1f, outputFile.length(), outputFile.length())
-                return@withContext outputFile
+            if (forceFreshDownload) {
+                deleteApkArtifactsForVersion(context, targetVersionCode)
+            } else if (targetVersionCode > getInstalledVersionCode(context).toInt() && outputFile.exists()) {
+                val existingCheck = validateApkFile(context, outputFile, targetVersionCode)
+                if (existingCheck.isValid) {
+                    onProgress(1f, outputFile.length(), outputFile.length())
+                    return@withContext outputFile
+                }
+                if (shouldDeleteApkOnValidationFailure(existingCheck.status)) {
+                    try { outputFile.delete() } catch (_: Exception) {}
+                }
             }
 
             // Sadece eski/gereksiz APK dosyalarını temizle (yarım kalan temp dosyasını devam edebilmek için koru)
             cleanOldApkFiles(context, keepFile = tempFile)
 
             var lastException: Exception? = null
+            var disableResumeNextAttempt = forceFreshDownload
             val maxAttempts = 4
             val backoffDelaysMs = longArrayOf(1200L, 2500L, 4000L)
 
             for (attempt in 1..maxAttempts) {
                 coroutineContext.ensureActive()
                 try {
-                    val existingBytes = if (tempFile.exists() && tempFile.isFile) tempFile.length() else 0L
+                    if (disableResumeNextAttempt) {
+                        if (tempFile.exists()) tempFile.delete()
+                        if (etagFile.exists()) etagFile.delete()
+                    }
+                    val existingBytes = if (!disableResumeNextAttempt && tempFile.exists() && tempFile.isFile) {
+                        tempFile.length()
+                    } else {
+                        0L
+                    }
+                    val savedEtag = if (existingBytes > 0L && etagFile.exists()) {
+                        try { etagFile.readText().trim() } catch (_: Exception) { "" }
+                    } else {
+                        ""
+                    }
+
                     val requestBuilder = Request.Builder()
                         .url(downloadUrl)
                         .header("User-Agent", "Biriz-Android-App")
                     if (existingBytes > 0L) {
                         requestBuilder.header("Range", "bytes=$existingBytes-")
+                        if (savedEtag.isNotBlank()) {
+                            requestBuilder.header("If-Range", savedEtag)
+                        }
                     }
 
                     apkHttpClient.newCall(requestBuilder.build()).execute().use { response ->
                         // HTTP 416 (Range Not Satisfiable): Yarım dosya bozulmuş veya sunucu boyutunu aşmış -> sıfırla
                         if (response.code == 416) {
+                            disableResumeNextAttempt = true
                             if (tempFile.exists()) tempFile.delete()
+                            if (etagFile.exists()) etagFile.delete()
                             throw IllegalStateException("Kısmi dosya aralığı geçersiz, baştan deneniyor (HTTP 416)")
                         }
                         if (!response.isSuccessful) {
                             throw IllegalStateException("Sunucu yanıtı başarısız: HTTP ${response.code}")
                         }
                         val body = response.body ?: throw IllegalStateException("Boş indirme yanıtı")
+
+                        val remoteEtag = response.header("ETag")?.trim().orEmpty()
+                        if (remoteEtag.isNotBlank()) {
+                            try { etagFile.writeText(remoteEtag) } catch (_: Exception) {}
+                        }
 
                         val isPartialResume = response.code == 206 && existingBytes > 0L
                         val appendMode = isPartialResume
@@ -921,11 +1218,21 @@ object AppUpdateManager {
                         tempFile.copyTo(outputFile, overwrite = true)
                         tempFile.delete()
                     }
+                    if (etagFile.exists()) etagFile.delete()
+
+                    val validation = validateApkFile(context, outputFile, targetVersionCode)
+                    if (!validation.isValid && shouldDeleteApkOnValidationFailure(validation.status)) {
+                        try { outputFile.delete() } catch (_: Exception) {}
+                        disableResumeNextAttempt = true
+                        throw IllegalStateException(validation.reason)
+                    }
+
                     onProgress(1f, outputFile.length(), outputFile.length())
                     cleanOldApkFiles(context, keepFile = outputFile)
                     return@withContext outputFile
                 } catch (ce: CancellationException) {
                     if (tempFile.exists()) tempFile.delete()
+                    if (etagFile.exists()) etagFile.delete()
                     throw ce
                 } catch (e: Exception) {
                     lastException = e
@@ -935,13 +1242,16 @@ object AppUpdateManager {
                 }
             }
             if (tempFile.exists()) tempFile.delete()
+            if (etagFile.exists()) etagFile.delete()
             lastException?.printStackTrace()
             return@withContext null
         } catch (ce: CancellationException) {
             if (tempFile.exists()) tempFile.delete()
+            if (etagFile.exists()) etagFile.delete()
             throw ce
         } catch (e: Exception) {
             if (tempFile.exists()) tempFile.delete()
+            if (etagFile.exists()) etagFile.delete()
             e.printStackTrace()
             return@withContext null
         }
@@ -963,42 +1273,239 @@ object AppUpdateManager {
      */
     fun requestInstallPermission(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val hostActivity = foregroundActivityRef?.get()?.takeIf { !it.isFinishing && !it.isDestroyed }
+            val launchContext: Context = hostActivity ?: context
             val permissionIntent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
                 data = Uri.parse("package:${context.packageName}")
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                if (hostActivity == null) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
             }
-            context.startActivity(permissionIntent)
+            try {
+                launchContext.startActivity(permissionIntent)
+            } catch (_: Exception) {
+                val fallback = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                try { context.startActivity(fallback) } catch (_: Exception) {}
+            }
+        }
+    }
+
+    @Volatile
+    private var foregroundActivityRef: WeakReference<ComponentActivity>? = null
+
+    @Volatile
+    private var installerActivityLauncher: ActivityResultLauncher<Intent>? = null
+
+    @Volatile
+    var activeInstallTargetVersionCode: Int = -1
+        private set
+
+    fun registerInstallerHost(
+        activity: ComponentActivity,
+        launcher: ActivityResultLauncher<Intent>
+    ) {
+        foregroundActivityRef = WeakReference(activity)
+        installerActivityLauncher = launcher
+    }
+
+    fun unregisterInstallerHost(activity: ComponentActivity) {
+        if (foregroundActivityRef?.get() === activity) {
+            foregroundActivityRef = null
+            installerActivityLauncher = null
+        }
+    }
+
+    /**
+     * BroadcastReceiver üzerinden PackageInstaller onayı geldiğinde Android 14-16 BAL ve
+     * Xiaomi MIUI arka plan pencere engellerini aşmak için açık MainActivity üzerinden açar.
+     */
+    fun relayPendingUserActionIntent(confirmIntent: Intent): Boolean {
+        val activity = foregroundActivityRef?.get()?.takeIf { !it.isFinishing && !it.isDestroyed } ?: return false
+        val launcher = installerActivityLauncher
+        return try {
+            activity.runOnUiThread {
+                val cleanIntent = Intent(confirmIntent).apply {
+                    flags = flags and Intent.FLAG_ACTIVITY_NEW_TASK.inv()
+                }
+                if (launcher != null) {
+                    launcher.launch(cleanIntent)
+                } else {
+                    activity.startActivity(confirmIntent)
+                }
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    internal fun mapPackageInstallerFailureMessage(status: Int, rawStatusMessage: String?): String {
+        val normalized = rawStatusMessage?.trim().orEmpty()
+        return when (status) {
+            PackageInstaller.STATUS_FAILURE_ABORTED ->
+                "Kurulum iptal edildi veya cihazın güvenlik taraması tarafından durduruldu."
+            PackageInstaller.STATUS_FAILURE_BLOCKED ->
+                "Cihaz yöneticisi, Play Protect veya OEM güvenlik koruması bu kurulumu engelledi."
+            PackageInstaller.STATUS_FAILURE_CONFLICT ->
+                "Cihazdaki mevcut uygulama sürümü veya imzası ile çakışma oluştu."
+            PackageInstaller.STATUS_FAILURE_INCOMPATIBLE ->
+                "Güncelleme paketi bu cihazın donanım veya Android sürümüyle uyumsuz."
+            PackageInstaller.STATUS_FAILURE_INVALID ->
+                "İndirilen kurulum paketi geçersiz veya hasarlı görünüyor."
+            PackageInstaller.STATUS_FAILURE_STORAGE ->
+                "Cihazda güncellemeyi kurmak için yeterli boş depolama alanı yok."
+            else -> normalized.takeIf { it.isNotBlank() }
+                ?: "Sistem yükleyicisi güncellemeyi tamamlayamadı."
+        }
+    }
+
+    fun openDownloadInBrowser(context: Context, downloadUrl: String): Boolean {
+        if (downloadUrl.isBlank()) return false
+        val hostActivity = foregroundActivityRef?.get()?.takeIf { !it.isFinishing && !it.isDestroyed }
+        val launchContext: Context = hostActivity ?: context.applicationContext
+        val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(downloadUrl)).apply {
+            addCategory(Intent.CATEGORY_BROWSABLE)
+            if (hostActivity == null) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+        return try {
+            launchContext.startActivity(browserIntent)
+            true
+        } catch (_: Exception) {
+            false
         }
     }
 
     private val installScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /**
-     * İndirilen APK dosyasını PackageInstaller oturumuyla doğrudan sistem yükleyicisine aktarır.
-     * Ara "Uygulama hazırlanıyor..." ekranını atlar ve Android 12+ cihazlarda sessiz güncellemeye olanak tanır.
+     * İndirilen ve doğrulanan APK dosyasını tüm Android OEM'lerinde (Xiaomi/MIUI/HyperOS,
+     * Oppo/Realme ColorOS, Vivo, Huawei, Samsung ve Stock Android 7-16) en yüksek uyumlulukla
+     * çalıştırmak için öncelikle ön plandaki Activity üzerinden sistem yükleyicisini (ACTION_VIEW) açar.
+     * Hata/imza uyuşmazlığı durumunda kullanıcıya açık kurtarma seçenekleri sunar.
      */
     fun installApk(context: Context, apkFile: File, targetVersionCode: Int = -1) {
         val appContext = context.applicationContext
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            if (!appContext.packageManager.canRequestPackageInstalls()) {
-                AppUpdateDownloadController.revertInstallingToReady(apkFile.absolutePath, targetVersionCode)
-                Toast.makeText(
-                    appContext,
-                    "Lütfen BİRİZ uygulamasına güncelleme yükleme izni verin.",
-                    Toast.LENGTH_LONG
-                ).show()
-                requestInstallPermission(appContext)
-                return
+        val validation = validateApkFile(appContext, apkFile, targetVersionCode)
+        if (!validation.isValid) {
+            val deleteCorrupt = shouldDeleteApkOnValidationFailure(validation.status)
+            if (deleteCorrupt) {
+                try { apkFile.delete() } catch (_: Exception) {}
             }
+            AppUpdateDownloadController.markInstallAttention(
+                apkPath = apkFile.absolutePath,
+                versionCode = targetVersionCode,
+                reason = validation.reason,
+                isSignatureMismatch = validation.status == ApkValidationStatus.SIGNATURE_MISMATCH,
+                isCorruptArchive = deleteCorrupt
+            )
+            return
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !appContext.packageManager.canRequestPackageInstalls()) {
+            AppUpdateDownloadController.markPendingPermission(apkFile.absolutePath, targetVersionCode)
+            Toast.makeText(
+                appContext,
+                "İzin verdikten sonra geri döndüğünüzde kurulum otomatik başlayacaktır.",
+                Toast.LENGTH_LONG
+            ).show()
+            requestInstallPermission(appContext)
+            return
         }
 
         AppUpdateNotificationHelper.cancelUpdateNotification(appContext)
+        activeInstallTargetVersionCode = targetVersionCode
+        installApkViaSystemIntent(appContext, apkFile, targetVersionCode)
+    }
+
+    /**
+     * Ön plan Activity bağlantısı üzerinden standart Android sistem APK yükleyicisini başlatır.
+     * Xiaomi MIUI Optimizasyonu ve Android 14-16 BAL kısıtlamalarına takılmaz ve sonuç döndürür.
+     */
+    fun installApkViaSystemIntent(context: Context, apkFile: File, targetVersionCode: Int = -1) {
+        val appContext = context.applicationContext
+        activeInstallTargetVersionCode = targetVersionCode
+        try {
+            val apkUri = FileProvider.getUriForFile(
+                appContext,
+                "${appContext.packageName}.fileprovider",
+                apkFile
+            )
+
+            val hostActivity = foregroundActivityRef?.get()?.takeIf { !it.isFinishing && !it.isDestroyed }
+            val launcher = installerActivityLauncher
+
+            val baseIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(apkUri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
+                putExtra(Intent.EXTRA_RETURN_RESULT, true)
+            }
+
+            if (hostActivity != null && launcher != null) {
+                // FLAG_ACTIVITY_NEW_TASK EKLEME: Aynı görev yığınında kalınca sonuç callback'i döner ve BAL/MIUI engeli oluşmaz
+                hostActivity.runOnUiThread {
+                    try {
+                        launcher.launch(baseIntent)
+                    } catch (e: Exception) {
+                        AppUpdateDownloadController.markInstallAttention(
+                            apkPath = apkFile.absolutePath,
+                            versionCode = targetVersionCode,
+                            reason = "Sistem yükleyicisi açılamadı: ${e.localizedMessage ?: "Bilinmeyen hata"}"
+                        )
+                    }
+                }
+            } else {
+                baseIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                baseIntent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                appContext.startActivity(baseIntent)
+            }
+        } catch (e: Exception) {
+            AppUpdateDownloadController.markInstallAttention(
+                apkPath = apkFile.absolutePath,
+                versionCode = targetVersionCode,
+                reason = "Kurulum başlatılamadı: ${e.localizedMessage ?: "Dosya erişim hatası"}"
+            )
+        }
+    }
+
+    /**
+     * Kullanıcı veya cihaz ikincil yükleyici isterse PackageInstaller oturumuyla kurulum başlatır.
+     */
+    fun installApkViaPackageInstaller(context: Context, apkFile: File, targetVersionCode: Int = -1) {
+        val appContext = context.applicationContext
+        val validation = validateApkFile(appContext, apkFile, targetVersionCode)
+        if (!validation.isValid) {
+            val deleteCorrupt = shouldDeleteApkOnValidationFailure(validation.status)
+            if (deleteCorrupt) {
+                try { apkFile.delete() } catch (_: Exception) {}
+            }
+            AppUpdateDownloadController.markInstallAttention(
+                apkPath = apkFile.absolutePath,
+                versionCode = targetVersionCode,
+                reason = validation.reason,
+                isSignatureMismatch = validation.status == ApkValidationStatus.SIGNATURE_MISMATCH,
+                isCorruptArchive = deleteCorrupt
+            )
+            return
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !appContext.packageManager.canRequestPackageInstalls()) {
+            AppUpdateDownloadController.markPendingPermission(apkFile.absolutePath, targetVersionCode)
+            requestInstallPermission(appContext)
+            return
+        }
+
+        AppUpdateNotificationHelper.cancelUpdateNotification(appContext)
+        activeInstallTargetVersionCode = targetVersionCode
 
         installScope.launch {
             var sessionId = -1
             try {
                 val packageInstaller = appContext.packageManager.packageInstaller
-                // Yarım kalmış eski oturumları temizle
                 try {
                     packageInstaller.mySessions.forEach { existing ->
                         try {
@@ -1052,38 +1559,9 @@ object AppUpdateManager {
                     } catch (_: Exception) {}
                 }
                 withContext(Dispatchers.Main) {
-                    installApkViaIntent(appContext, apkFile, targetVersionCode)
+                    installApkViaSystemIntent(appContext, apkFile, targetVersionCode)
                 }
             }
-        }
-    }
-
-    private fun installApkViaIntent(context: Context, apkFile: File, targetVersionCode: Int) {
-        try {
-            val apkUri = FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.fileprovider",
-                apkFile
-            )
-
-            val installIntent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(apkUri, "application/vnd.android.package-archive")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
-                putExtra(Intent.EXTRA_RETURN_RESULT, true)
-            }
-
-            AppUpdateDownloadController.revertInstallingToReady(apkFile.absolutePath, targetVersionCode)
-            context.startActivity(installIntent)
-        } catch (e: Exception) {
-            AppUpdateDownloadController.revertInstallingToReady(apkFile.absolutePath, targetVersionCode)
-            Toast.makeText(
-                context,
-                "Güncelleme başlatılamadı: ${e.localizedMessage}",
-                Toast.LENGTH_LONG
-            ).show()
         }
     }
 }

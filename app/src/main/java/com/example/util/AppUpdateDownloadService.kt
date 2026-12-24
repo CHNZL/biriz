@@ -51,9 +51,10 @@ class AppUpdateDownloadService : Service() {
                     stopSelf()
                     return START_NOT_STICKY
                 }
+                val forceFresh = intent.getBooleanExtra(EXTRA_FORCE_FRESH_DOWNLOAD, false)
 
                 // Aynı sürüm zaten indiriliyorsa tekrar başlatma
-                if (downloadJob?.isActive == true && activeVersionCode == info.latestVersionCode) {
+                if (!forceFresh && downloadJob?.isActive == true && activeVersionCode == info.latestVersionCode) {
                     return START_NOT_STICKY
                 }
 
@@ -72,6 +73,7 @@ class AppUpdateDownloadService : Service() {
                             context = applicationContext,
                             downloadUrl = info.downloadUrl,
                             targetVersionCode = info.latestVersionCode,
+                            forceFreshDownload = forceFresh,
                             onProgress = { progress, downloadedBytes, totalBytes ->
                                 AppUpdateDownloadController.updateProgress(
                                     info = info,
@@ -102,16 +104,38 @@ class AppUpdateDownloadService : Service() {
                             )
                             AppUpdateNotificationHelper.cancelUpdateNotification(applicationContext)
 
-                            // Uygulama ön plandaysa ek "İndirildi!" bildirimi/penceresi açmadan doğrudan kuruluma geç
-                            if (AppUpdateDownloadController.isAppInForeground) {
-                                if (AppUpdateManager.canInstallPackages(applicationContext)) {
-                                    AppUpdateDownloadController.lastAutoPromptedVersionCode = info.latestVersionCode
-                                    AppUpdateDownloadController.markInstalling(info, apkFile)
-                                } else {
-                                    AppUpdateDownloadController.markReady(info, apkFile)
+                            val validation = AppUpdateManager.validateApkFile(
+                                applicationContext,
+                                apkFile,
+                                info.latestVersionCode
+                            )
+                            if (validation.status == ApkValidationStatus.SIGNATURE_MISMATCH) {
+                                AppUpdateDownloadController.markInstallAttention(
+                                    apkPath = apkFile.absolutePath,
+                                    versionCode = info.latestVersionCode,
+                                    reason = validation.reason,
+                                    isSignatureMismatch = true
+                                )
+                                if (!AppUpdateDownloadController.isAppInForeground) {
+                                    AppUpdateNotificationHelper.showDownloadCompleteNotification(
+                                        context = applicationContext,
+                                        updateInfo = info,
+                                        apkPath = apkFile.absolutePath
+                                    )
                                 }
+                            } else if (!validation.isValid) {
+                                if (AppUpdateManager.shouldDeleteApkOnValidationFailure(validation.status)) {
+                                    try { apkFile.delete() } catch (_: Exception) {}
+                                }
+                                AppUpdateDownloadController.markFailed(info, validation.reason)
+                                AppUpdateNotificationHelper.showDownloadFailedNotification(applicationContext, info)
+                            } else if (AppUpdateDownloadController.isAppInForeground) {
                                 Handler(Looper.getMainLooper()).post {
-                                    AppUpdateManager.installApk(applicationContext, apkFile, info.latestVersionCode)
+                                    AppUpdateDownloadController.launchValidatedInstallFromForeground(
+                                        context = applicationContext,
+                                        info = info,
+                                        apkFile = apkFile
+                                    )
                                 }
                             } else {
                                 AppUpdateDownloadController.markReady(info, apkFile)
@@ -122,7 +146,7 @@ class AppUpdateDownloadService : Service() {
                                 )
                             }
                         } else {
-                            val errMsg = "APK dosyası indirilemedi. İnternet bağlantınızı kontrol edip tekrar deneyin."
+                            val errMsg = "APK dosyası indirilemedi veya doğrulanamadı. İnternet bağlantınızı kontrol edip tekrar deneyin."
                             AppUpdateDownloadController.markFailed(info, errMsg)
                             ServiceCompat.stopForeground(
                                 this@AppUpdateDownloadService,
@@ -256,5 +280,6 @@ class AppUpdateDownloadService : Service() {
         const val EXTRA_DOWNLOAD_URL = "extra_update_download_url"
         const val EXTRA_RELEASE_NOTES = "extra_update_release_notes"
         const val EXTRA_RELEASE_TAG = "extra_update_release_tag"
+        const val EXTRA_FORCE_FRESH_DOWNLOAD = "extra_force_fresh_download"
     }
 }

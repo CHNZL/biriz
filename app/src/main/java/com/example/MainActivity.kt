@@ -1,5 +1,6 @@
 package com.example
 
+import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
 import android.os.Build
@@ -9,6 +10,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
@@ -42,6 +44,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -74,6 +77,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.example.data.repository.ClassRegistryRepository
 import com.example.ui.components.AppUpdateDialog
@@ -100,6 +104,8 @@ import com.example.util.SystemActivityNotificationHelper
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.io.File
 
 class MainActivity : ComponentActivity() {
@@ -108,10 +114,22 @@ class MainActivity : ComponentActivity() {
         BirizViewModelFactory(ClassRegistryRepository(applicationContext), applicationContext)
     }
 
+    private lateinit var apkInstallLauncher: ActivityResultLauncher<Intent>
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         enableEdgeToEdge()
+
+        apkInstallLauncher = registerForActivityResult(
+            ActivityResultContracts.StartActivityForResult()
+        ) { result ->
+            verifyInstallerOutcomeAfterDelay(
+                resultCode = result.resultCode,
+                delayMs = 850L
+            )
+        }
+        AppUpdateManager.registerInstallerHost(this, apkInstallLauncher)
 
         // Hafif otomatik çökme/hata izleyiciyi kur ve varsa önceki oturumun bekleyen raporunu arka planda ilet
         AppCrashDiagnosticsHelper.install(applicationContext)
@@ -145,21 +163,79 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         AppUpdateDownloadController.isAppInForeground = true
+        AppUpdateManager.registerInstallerHost(this, apkInstallLauncher)
         viewModel.onAppForegrounded()
         viewModel.triggerLiveUpdateCheck()
         AppUpdateDownloadController.restoreCachedUpdateIfReady(
             applicationContext,
             viewModel.uiState.value.availableUpdateInfo
         )
+
+        val pendingReady = AppUpdateDownloadController.consumePendingPermissionAndGetReadyState(this)
+        if (pendingReady != null) {
+            AppUpdateNotificationHelper.cancelUpdateNotification(applicationContext)
+            AppUpdateDownloadController.launchValidatedInstallFromForeground(
+                context = this,
+                info = pendingReady.info,
+                apkFile = pendingReady.apkFile
+            )
+            return
+        }
+
+        val currentInstalling = AppUpdateDownloadController.state.value as? BackgroundUpdateState.Installing
+        if (currentInstalling != null) {
+            val elapsedMs = System.currentTimeMillis() - AppUpdateDownloadController.installingStartedAtMs
+            if (elapsedMs >= 1500L) {
+                verifyInstallerOutcomeAfterDelay(
+                    resultCode = Activity.RESULT_CANCELED,
+                    delayMs = 850L
+                )
+            }
+            return
+        }
+
         val readyAfterResume = AppUpdateDownloadController.state.value as? BackgroundUpdateState.ReadyToInstall
         if (readyAfterResume != null &&
             AppUpdateDownloadController.lastAutoPromptedVersionCode != readyAfterResume.info.latestVersionCode &&
             AppUpdateManager.canInstallPackages(this)
         ) {
-            AppUpdateDownloadController.lastAutoPromptedVersionCode = readyAfterResume.info.latestVersionCode
             AppUpdateNotificationHelper.cancelUpdateNotification(applicationContext)
-            AppUpdateDownloadController.markInstalling(readyAfterResume.info, readyAfterResume.apkFile)
-            AppUpdateManager.installApk(this, readyAfterResume.apkFile, readyAfterResume.info.latestVersionCode)
+            AppUpdateDownloadController.launchValidatedInstallFromForeground(
+                context = this,
+                info = readyAfterResume.info,
+                apkFile = readyAfterResume.apkFile
+            )
+        }
+    }
+
+    private fun verifyInstallerOutcomeAfterDelay(resultCode: Int, delayMs: Long) {
+        lifecycleScope.launch {
+            delay(delayMs)
+            val currentState = AppUpdateDownloadController.state.value
+            val targetCode = when (currentState) {
+                is BackgroundUpdateState.Installing -> currentState.info.latestVersionCode
+                is BackgroundUpdateState.ReadyToInstall -> currentState.info.latestVersionCode
+                else -> AppUpdateManager.activeInstallTargetVersionCode
+            }
+            if (targetCode <= 0) return@launch
+            val installedCode = AppUpdateManager.getInstalledVersionCode(applicationContext)
+            if (installedCode >= targetCode.toLong()) {
+                AppUpdateManager.cleanOldApkFiles(applicationContext)
+                AppUpdateDownloadController.markIdle()
+                return@launch
+            }
+            if (currentState is BackgroundUpdateState.Installing) {
+                val reason = if (resultCode == Activity.RESULT_CANCELED) {
+                    "Kurulum penceresi tamamlanmadan kapatıldı. Cihaz güvenliği veya MIUI Optimizasyonu yüklemeyi durdurmuş olabilir."
+                } else {
+                    "Sistem yükleyicisi kapandı ancak uygulama sürümü güncellenmedi (Play Protect veya cihaz koruması engellemiş olabilir)."
+                }
+                AppUpdateDownloadController.markInstallAttention(
+                    apkPath = currentState.apkFile.absolutePath,
+                    versionCode = targetCode,
+                    reason = reason
+                )
+            }
         }
     }
 
@@ -175,6 +251,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        AppUpdateManager.unregisterInstallerHost(this)
         viewModel.onAppBackgrounded()
         super.onDestroy()
     }
@@ -198,11 +275,11 @@ class MainActivity : ComponentActivity() {
                 AppUpdateNotificationHelper.cancelUpdateNotification(applicationContext)
                 val availableInfo = viewModel.uiState.value.availableUpdateInfo
                 val targetCode = availableInfo?.latestVersionCode ?: -1
-                if (availableInfo != null && AppUpdateManager.canInstallPackages(this)) {
-                    AppUpdateDownloadController.lastAutoPromptedVersionCode = targetCode
-                    AppUpdateDownloadController.markInstalling(availableInfo, readyFile)
+                if (availableInfo != null) {
+                    AppUpdateDownloadController.launchValidatedInstallFromForeground(this, availableInfo, readyFile)
+                } else {
+                    AppUpdateManager.installApk(this, readyFile, targetCode)
                 }
-                AppUpdateManager.installApk(this, readyFile, targetCode)
             } else {
                 viewModel.startDirectUpdate(this)
             }
@@ -737,12 +814,13 @@ fun BirizApp(viewModel: BirizViewModel) {
                 }
             }
 
-            // 🚀 Canlı Yayınlanan / İndirilen / Doğrudan Kurulan Güncelleme Banner'ı (tek pencere, sıfır diyalog yağmuru)
+            // 🚀 Canlı Yayınlanan / İndirilen / Doğrudan Kurulan / Kurtarma Gerektiren Güncelleme Banner'ı
             val isBgDownloading = bgUpdateState is BackgroundUpdateState.Downloading && !uiState.isGlobalUpdateDialogOpen
             val isBgInstalling = bgUpdateState is BackgroundUpdateState.Installing && !uiState.isGlobalUpdateDialogOpen
             val isBgReady = bgUpdateState is BackgroundUpdateState.ReadyToInstall && !uiState.isGlobalUpdateDialogOpen
+            val isBgAttention = bgUpdateState is BackgroundUpdateState.InstallAttention && !uiState.isGlobalUpdateDialogOpen
             val showBanner = !effectiveQuizFocus && (
-                isBgDownloading || isBgInstalling || isBgReady ||
+                isBgDownloading || isBgInstalling || isBgReady || isBgAttention ||
                     (!uiState.isGlobalUpdateDialogOpen && uiState.availableUpdateInfo?.isUpdateAvailable == true && !uiState.isUpdateBannerDismissed)
                 )
 
@@ -757,23 +835,25 @@ fun BirizApp(viewModel: BirizViewModel) {
                 val readyState = bgUpdateState as? BackgroundUpdateState.ReadyToInstall
                 val installingState = bgUpdateState as? BackgroundUpdateState.Installing
                 val downloadingState = bgUpdateState as? BackgroundUpdateState.Downloading
-                val updateInfo = installingState?.info ?: readyState?.info ?: downloadingState?.info ?: uiState.availableUpdateInfo
+                val attentionState = bgUpdateState as? BackgroundUpdateState.InstallAttention
+                val updateInfo = installingState?.info ?: attentionState?.info ?: readyState?.info ?: downloadingState?.info ?: uiState.availableUpdateInfo
 
                 updateInfo?.let { info ->
                     val isMandatoryBanner = info.isMandatoryUpdate()
                     val borderAccent = when {
+                        attentionState != null -> Color(0xFFF59E0B)
                         readyState != null || installingState != null -> com.example.ui.theme.BirizSuccess
                         isMandatoryBanner -> Color(0xFFF59E0B)
                         else -> com.example.ui.theme.BirizTurquoise
                     }
                     var isNotesExpanded by remember(info.latestVersionCode) { mutableStateOf(false) }
                     val releaseItems = remember(info) { info.parsedReleaseItems() }
-                    val isIdleAnnouncement = installingState == null && downloadingState == null && readyState == null
+                    val isIdleAnnouncement = installingState == null && downloadingState == null && readyState == null && attentionState == null
 
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = when {
-                            isMandatoryBanner -> Color(0xFF1F1607)
+                            attentionState != null || isMandatoryBanner -> Color(0xFF1F1607)
                             uiState.isDarkTheme -> Color(0xFF0A2540)
                             else -> Color(0xFF0B1E36)
                         },
@@ -805,7 +885,7 @@ fun BirizApp(viewModel: BirizViewModel) {
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(
-                                                imageVector = Icons.Default.SystemUpdate,
+                                                imageVector = if (attentionState != null) Icons.Default.Warning else Icons.Default.SystemUpdate,
                                                 contentDescription = null,
                                                 tint = borderAccent,
                                                 modifier = Modifier.size(19.dp)
@@ -815,14 +895,20 @@ fun BirizApp(viewModel: BirizViewModel) {
                                     Spacer(modifier = Modifier.width(10.dp))
                                     Column {
                                         val titleStr = when {
-                                            installingState != null -> "⚙️ BİRİZ v${info.latestVersionName} Kuruluyor..."
+                                            attentionState != null -> if (attentionState.isSignatureMismatch) {
+                                                "⚠️ İmza Uyuşmazlığı (v${info.latestVersionName})"
+                                            } else {
+                                                "⚠️ Kurulum Tamamlanmadı (v${info.latestVersionName})"
+                                            }
+                                            installingState != null -> "⚙️ BİRİZ v${info.latestVersionName} Yükleyici Açılıyor..."
                                             readyState != null -> "✅ BİRİZ v${info.latestVersionName} Hazır!"
                                             downloadingState != null -> "⬇️ v${info.latestVersionName} Yükleniyor (%${(downloadingState.progress * 100).toInt()})"
                                             isMandatoryBanner -> "🔒 Zorunlu Güncelleme: v${info.latestVersionName}"
                                             else -> "🚀 Yeni Güncelleme: v${info.currentVersionName} → v${info.latestVersionName}"
                                         }
                                         val subStr = when {
-                                            installingState != null -> "Otomatik kurulum başlatılıyor, tamamlandığında uygulama kapanır"
+                                            attentionState != null -> "Alternatif yükleyici veya Tarayıcıdan İndir için dokunun"
+                                            installingState != null -> "Açılan sistem ekranında Yükle / Güncelle butonuna dokunun"
                                             readyState != null -> "Kurulumu tamamlamak için dokunun"
                                             downloadingState != null -> if (downloadingState.totalBytes > 0L) {
                                                 "${AppUpdateDownloadController.formatBytesMb(downloadingState.downloadedBytes)} / ${AppUpdateDownloadController.formatBytesMb(downloadingState.totalBytes)} • İndikten sonra kurulur"
@@ -843,7 +929,7 @@ fun BirizApp(viewModel: BirizViewModel) {
                                         Text(
                                             text = subStr,
                                             fontSize = 11.sp,
-                                            color = if (isMandatoryBanner) Color(0xFFFDE68A) else Color(0xFFCBD5E1),
+                                            color = if (attentionState != null || isMandatoryBanner) Color(0xFFFDE68A) else Color(0xFFCBD5E1),
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -852,28 +938,42 @@ fun BirizApp(viewModel: BirizViewModel) {
 
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     when {
+                                        attentionState != null -> {
+                                            Button(
+                                                onClick = { viewModel.openGlobalUpdateDialog(info) },
+                                                shape = RoundedCornerShape(10.dp),
+                                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("banner_resolve_update_button")
+                                            ) {
+                                                Text("Çöz / Kur", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                                            }
+                                        }
+
                                         installingState != null -> {
-                                            // Kurulum sistem tarafından devam ederken ek pencere veya buton açma
+                                            // Kurulum sistem tarafından açılırken ek pencere açma
                                         }
 
                                         readyState != null -> {
                                             Button(
                                                 onClick = {
                                                     AppUpdateNotificationHelper.cancelUpdateNotification(context)
-                                                    if (AppUpdateManager.canInstallPackages(context)) {
-                                                        AppUpdateDownloadController.lastAutoPromptedVersionCode = readyState.info.latestVersionCode
-                                                        AppUpdateDownloadController.markInstalling(readyState.info, readyState.apkFile)
-                                                    }
-                                                    AppUpdateManager.installApk(context, readyState.apkFile, readyState.info.latestVersionCode)
+                                                    AppUpdateDownloadController.launchValidatedInstallFromForeground(
+                                                        context = context,
+                                                        info = readyState.info,
+                                                        apkFile = readyState.apkFile
+                                                    )
                                                 },
                                                 shape = RoundedCornerShape(10.dp),
                                                 colors = ButtonDefaults.buttonColors(containerColor = com.example.ui.theme.BirizSuccess),
                                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                                 modifier = Modifier
-                                                    .heightIn(min = 40.dp)
+                                                    .heightIn(min = 48.dp)
                                                     .testTag("banner_install_update_button")
                                             ) {
                                                 Text("Şimdi Kur", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
@@ -883,7 +983,7 @@ fun BirizApp(viewModel: BirizViewModel) {
                                         downloadingState != null -> {
                                             IconButton(
                                                 onClick = { AppUpdateDownloadController.cancelDownload(context) },
-                                                modifier = Modifier.size(32.dp)
+                                                modifier = Modifier.size(48.dp)
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Default.Close,
@@ -905,7 +1005,7 @@ fun BirizApp(viewModel: BirizViewModel) {
                                                 ),
                                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                                                 modifier = Modifier
-                                                    .heightIn(min = 40.dp)
+                                                    .heightIn(min = 48.dp)
                                                     .testTag("banner_start_update_button")
                                             ) {
                                                 Text("Güncelle", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
@@ -915,7 +1015,7 @@ fun BirizApp(viewModel: BirizViewModel) {
                                                 IconButton(
                                                     onClick = { viewModel.dismissUpdateBanner() },
                                                     modifier = Modifier
-                                                        .size(30.dp)
+                                                        .size(48.dp)
                                                         .testTag("banner_dismiss_update_button")
                                                 ) {
                                                     Icon(

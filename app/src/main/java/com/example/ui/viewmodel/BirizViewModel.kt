@@ -1954,7 +1954,8 @@ class BirizViewModel(
                 val bg = AppUpdateDownloadController.state.value
                 val isDownloadingOrReady = (bg is BackgroundUpdateState.Downloading && bg.info.latestVersionCode == update.latestVersionCode) ||
                     (bg is BackgroundUpdateState.ReadyToInstall && bg.info.latestVersionCode == update.latestVersionCode) ||
-                    (bg is BackgroundUpdateState.Installing && bg.info.latestVersionCode == update.latestVersionCode)
+                    (bg is BackgroundUpdateState.Installing && bg.info.latestVersionCode == update.latestVersionCode) ||
+                    (bg is BackgroundUpdateState.InstallAttention && bg.info.latestVersionCode == update.latestVersionCode)
                 val currentUi = _uiState.value
                 val canAutoPromptOnScreen = currentUi.currentScreen != ScreenState.GOOGLE_SIGN_IN &&
                     !currentUi.isDeleting &&
@@ -2083,17 +2084,8 @@ class BirizViewModel(
     fun startDirectUpdate(context: Context, info: UpdateInfo? = _uiState.value.availableUpdateInfo) {
         dismissGlobalUpdateDialog(force = true)
         if (info != null && info.isUpdateAvailable) {
-            if (!AppUpdateManager.canInstallPackages(context)) {
-                android.widget.Toast.makeText(
-                    context,
-                    "Lütfen BİRİZ uygulamasına güncelleme yükleme izni verin.",
-                    android.widget.Toast.LENGTH_LONG
-                ).show()
-                AppUpdateManager.requestInstallPermission(context)
-            } else {
-                AppUpdateNotificationHelper.cancelUpdateNotification(context)
-                AppUpdateDownloadController.startDownload(context, info)
-            }
+            AppUpdateNotificationHelper.cancelUpdateNotification(context)
+            AppUpdateDownloadController.startDownload(context, info)
         } else {
             viewModelScope.launch {
                 val ctx = appContext ?: context.applicationContext
@@ -2105,17 +2097,8 @@ class BirizViewModel(
                     )
                     pruneStaleUpdateNotifications(update)
                     syncUpdateNotification(update)
-                    if (!AppUpdateManager.canInstallPackages(ctx)) {
-                        android.widget.Toast.makeText(
-                            ctx,
-                            "Lütfen BİRİZ uygulamasına güncelleme yükleme izni verin.",
-                            android.widget.Toast.LENGTH_LONG
-                        ).show()
-                        AppUpdateManager.requestInstallPermission(ctx)
-                    } else {
-                        AppUpdateNotificationHelper.cancelUpdateNotification(ctx)
-                        AppUpdateDownloadController.startDownload(ctx, update)
-                    }
+                    AppUpdateNotificationHelper.cancelUpdateNotification(ctx)
+                    AppUpdateDownloadController.startDownload(ctx, update)
                 }
             }
         }

@@ -30,6 +30,14 @@ sealed interface BackgroundUpdateState {
         val apkFile: File
     ) : BackgroundUpdateState
 
+    data class InstallAttention(
+        val info: UpdateInfo,
+        val apkFile: File,
+        val reason: String,
+        val isSignatureMismatch: Boolean = false,
+        val isCorruptArchive: Boolean = false
+    ) : BackgroundUpdateState
+
     data class Failed(
         val info: UpdateInfo,
         val message: String
@@ -37,8 +45,8 @@ sealed interface BackgroundUpdateState {
 }
 
 /**
- * Pencere kapatılsa veya ekran kilitlense bile arka planda devam eden APK indirme durumunu
- * tüm uygulama ekranları ve bildirimlerle tek merkezden senkronize eder.
+ * Pencere kapatılsa veya ekran kilitlense bile arka planda devam eden APK indirme ve
+ * cihaz-bağımsız kurulum doğrulama durumunu tüm uygulama ekranları ve bildirimlerle senkronize eder.
  */
 object AppUpdateDownloadController {
 
@@ -51,36 +59,41 @@ object AppUpdateDownloadController {
     @Volatile
     var lastAutoPromptedVersionCode: Int = -1
 
-    fun startDownload(context: Context, info: UpdateInfo) {
+    @Volatile
+    var pendingPermissionVersionCode: Int = -1
+
+    @Volatile
+    var installingStartedAtMs: Long = 0L
+
+    fun startDownload(context: Context, info: UpdateInfo, forceFreshDownload: Boolean = false) {
         if (!info.isUpdateAvailable) return
 
         // Aynı sürüm zaten indiriliyorsa veya kuruluyorsa yeniden başlatma
         val current = _state.value
-        if ((current is BackgroundUpdateState.Downloading &&
+        if (!forceFreshDownload &&
+            ((current is BackgroundUpdateState.Downloading &&
                 current.info.latestVersionCode == info.latestVersionCode) ||
-            (current is BackgroundUpdateState.Installing &&
-                current.info.latestVersionCode == info.latestVersionCode)
+                (current is BackgroundUpdateState.Installing &&
+                    current.info.latestVersionCode == info.latestVersionCode))
         ) {
             return
         }
 
-        // Aynı sürümün APK'sı cihazda zaten hazırsa tekrar indirmeden doğrudan kurulumu başlat
-        val cachedApk = AppUpdateManager.getDownloadedApkForVersion(context, info.latestVersionCode)
-        if (cachedApk != null) {
-            AppUpdateNotificationHelper.cancelUpdateNotification(context)
-            if (isAppInForeground) {
-                if (AppUpdateManager.canInstallPackages(context)) {
-                    lastAutoPromptedVersionCode = info.latestVersionCode
-                    markInstalling(info, cachedApk)
+        if (forceFreshDownload) {
+            AppUpdateManager.deleteApkArtifactsForVersion(context, info.latestVersionCode)
+        } else {
+            // Aynı sürümün APK'sı cihazda doğrulamadan geçmiş şekilde zaten hazırsa tekrar indirmeden kuruluma geç
+            val cachedApk = AppUpdateManager.getDownloadedApkForVersion(context, info.latestVersionCode)
+            if (cachedApk != null) {
+                AppUpdateNotificationHelper.cancelUpdateNotification(context)
+                if (isAppInForeground) {
+                    launchValidatedInstallFromForeground(context, info, cachedApk)
                 } else {
                     markReady(info, cachedApk)
+                    AppUpdateNotificationHelper.showDownloadCompleteNotification(context, info, cachedApk.absolutePath)
                 }
-                AppUpdateManager.installApk(context, cachedApk, info.latestVersionCode)
-            } else {
-                markReady(info, cachedApk)
-                AppUpdateNotificationHelper.showDownloadCompleteNotification(context, info, cachedApk.absolutePath)
+                return
             }
-            return
         }
 
         AppUpdateNotificationHelper.cancelUpdateNotification(context)
@@ -100,8 +113,21 @@ object AppUpdateDownloadController {
             putExtra(AppUpdateDownloadService.EXTRA_DOWNLOAD_URL, info.downloadUrl)
             putExtra(AppUpdateDownloadService.EXTRA_RELEASE_NOTES, info.releaseNotes)
             putExtra(AppUpdateDownloadService.EXTRA_RELEASE_TAG, info.releaseTag)
+            putExtra(AppUpdateDownloadService.EXTRA_FORCE_FRESH_DOWNLOAD, forceFreshDownload)
         }
         ContextCompat.startForegroundService(context.applicationContext, intent)
+    }
+
+    fun launchValidatedInstallFromForeground(context: Context, info: UpdateInfo, apkFile: File) {
+        if (AppUpdateManager.canInstallPackages(context)) {
+            pendingPermissionVersionCode = -1
+            lastAutoPromptedVersionCode = info.latestVersionCode
+            markInstalling(info, apkFile)
+        } else {
+            pendingPermissionVersionCode = info.latestVersionCode
+            markReady(info, apkFile)
+        }
+        AppUpdateManager.installApk(context, apkFile, info.latestVersionCode)
     }
 
     fun cancelDownload(context: Context) {
@@ -113,20 +139,27 @@ object AppUpdateDownloadController {
         } catch (_: Exception) {
             // Servis zaten durmuşsa sadece durumu sıfırla
         }
+        pendingPermissionVersionCode = -1
         AppUpdateNotificationHelper.cancelDownloadProgressNotification(context)
         _state.value = BackgroundUpdateState.Idle
     }
 
     fun restoreCachedUpdateIfReady(context: Context, availableInfo: UpdateInfo?) {
+        val installedCode = AppUpdateManager.getInstalledVersionCode(context).toInt()
         if (availableInfo == null || !availableInfo.isUpdateAvailable) {
             when (val current = _state.value) {
                 is BackgroundUpdateState.ReadyToInstall -> {
-                    if (current.info.latestVersionCode <= BuildConfig.VERSION_CODE || !current.apkFile.exists()) {
+                    if (current.info.latestVersionCode <= installedCode || !current.apkFile.exists()) {
                         _state.value = BackgroundUpdateState.Idle
                     }
                 }
                 is BackgroundUpdateState.Installing -> {
-                    if (current.info.latestVersionCode <= BuildConfig.VERSION_CODE || !current.apkFile.exists()) {
+                    if (current.info.latestVersionCode <= installedCode || !current.apkFile.exists()) {
+                        _state.value = BackgroundUpdateState.Idle
+                    }
+                }
+                is BackgroundUpdateState.InstallAttention -> {
+                    if (current.info.latestVersionCode <= installedCode) {
                         _state.value = BackgroundUpdateState.Idle
                     }
                 }
@@ -135,16 +168,34 @@ object AppUpdateDownloadController {
             return
         }
         val current = _state.value
-        if (current is BackgroundUpdateState.Downloading || current is BackgroundUpdateState.Installing) return
+        if (current is BackgroundUpdateState.Downloading ||
+            current is BackgroundUpdateState.Installing ||
+            current is BackgroundUpdateState.InstallAttention
+        ) {
+            return
+        }
 
         val cachedApk = AppUpdateManager.getDownloadedApkForVersion(context, availableInfo.latestVersionCode)
         if (cachedApk != null) {
             _state.value = BackgroundUpdateState.ReadyToInstall(availableInfo, cachedApk)
         } else if (current is BackgroundUpdateState.ReadyToInstall &&
-            (current.info.latestVersionCode <= BuildConfig.VERSION_CODE || !current.apkFile.exists())
+            (current.info.latestVersionCode <= installedCode || !current.apkFile.exists())
         ) {
             _state.value = BackgroundUpdateState.Idle
         }
+    }
+
+    fun consumePendingPermissionAndGetReadyState(context: Context): BackgroundUpdateState.ReadyToInstall? {
+        val pendingCode = pendingPermissionVersionCode
+        if (pendingCode <= 0 || !AppUpdateManager.canInstallPackages(context)) return null
+        val ready = _state.value as? BackgroundUpdateState.ReadyToInstall
+            ?: (_state.value as? BackgroundUpdateState.InstallAttention)?.let {
+                BackgroundUpdateState.ReadyToInstall(it.info, it.apkFile)
+            }
+            ?: return null
+        if (ready.info.latestVersionCode != pendingCode || !ready.apkFile.exists()) return null
+        pendingPermissionVersionCode = -1
+        return ready
     }
 
     internal fun updateProgress(
@@ -166,10 +217,67 @@ object AppUpdateDownloadController {
     }
 
     internal fun markInstalling(info: UpdateInfo, apkFile: File) {
+        installingStartedAtMs = System.currentTimeMillis()
         _state.value = BackgroundUpdateState.Installing(info, apkFile)
     }
 
+    internal fun markPendingPermission(apkPath: String?, versionCode: Int) {
+        if (versionCode > 0) {
+            pendingPermissionVersionCode = versionCode
+        }
+        revertInstallingToReady(apkPath, versionCode)
+    }
+
+    internal fun markInstallAttention(
+        apkPath: String?,
+        versionCode: Int,
+        reason: String,
+        isSignatureMismatch: Boolean = false,
+        isCorruptArchive: Boolean = false
+    ) {
+        installingStartedAtMs = 0L
+        val current = _state.value
+        val activeInfo = when (current) {
+            is BackgroundUpdateState.Installing -> current.info
+            is BackgroundUpdateState.ReadyToInstall -> current.info
+            is BackgroundUpdateState.InstallAttention -> current.info
+            is BackgroundUpdateState.Failed -> current.info
+            is BackgroundUpdateState.Downloading -> current.info
+            is BackgroundUpdateState.Idle -> null
+        }
+        val activeFile = when (current) {
+            is BackgroundUpdateState.Installing -> current.apkFile
+            is BackgroundUpdateState.ReadyToInstall -> current.apkFile
+            is BackgroundUpdateState.InstallAttention -> current.apkFile
+            else -> apkPath?.takeIf { it.isNotBlank() }?.let { File(it) }
+        }
+
+        if (activeInfo != null && activeFile != null) {
+            _state.value = BackgroundUpdateState.InstallAttention(
+                info = activeInfo,
+                apkFile = activeFile,
+                reason = reason,
+                isSignatureMismatch = isSignatureMismatch,
+                isCorruptArchive = isCorruptArchive
+            )
+            return
+        }
+
+        if (activeInfo != null) {
+            _state.value = BackgroundUpdateState.Failed(activeInfo, reason)
+            return
+        }
+
+        if (!apkPath.isNullOrBlank() && versionCode > BuildConfig.VERSION_CODE) {
+            val file = File(apkPath)
+            if (!file.exists()) {
+                _state.value = BackgroundUpdateState.Idle
+            }
+        }
+    }
+
     internal fun revertInstallingToReady(apkPath: String?, versionCode: Int) {
+        installingStartedAtMs = 0L
         val current = _state.value
         if (current is BackgroundUpdateState.Installing) {
             if (current.apkFile.exists()) {
@@ -179,7 +287,7 @@ object AppUpdateDownloadController {
             }
             return
         }
-        if (current is BackgroundUpdateState.ReadyToInstall) return
+        if (current is BackgroundUpdateState.ReadyToInstall || current is BackgroundUpdateState.InstallAttention) return
         if (!apkPath.isNullOrBlank() && versionCode > BuildConfig.VERSION_CODE) {
             val file = File(apkPath)
             if (!file.exists()) {
@@ -189,10 +297,13 @@ object AppUpdateDownloadController {
     }
 
     internal fun markFailed(info: UpdateInfo, message: String) {
+        installingStartedAtMs = 0L
         _state.value = BackgroundUpdateState.Failed(info, message)
     }
 
     internal fun markIdle() {
+        installingStartedAtMs = 0L
+        pendingPermissionVersionCode = -1
         _state.value = BackgroundUpdateState.Idle
     }
 
@@ -200,6 +311,7 @@ object AppUpdateDownloadController {
         return when (val s = _state.value) {
             is BackgroundUpdateState.ReadyToInstall -> s.apkFile.absolutePath
             is BackgroundUpdateState.Installing -> s.apkFile.absolutePath
+            is BackgroundUpdateState.InstallAttention -> s.apkFile.absolutePath
             else -> null
         }
     }

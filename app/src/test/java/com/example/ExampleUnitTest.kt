@@ -12360,6 +12360,79 @@ class ExampleUnitTest {
     )
     assertEquals(onlyOneVisible, helper.toggleHidden(onlyOneVisible, "a"))
   }
+
+  @Test
+  fun testCrossDeviceUpdateValidationAndRecoveryHelpers() {
+    val manager = com.example.util.AppUpdateManager
+
+    // 1. Archive version upgrade validation
+    assertTrue(manager.isArchiveVersionUpgrade(archiveVersionCode = 1120L, installedVersionCode = 1110L, expectedMinVersionCode = 1120))
+    assertFalse(manager.isArchiveVersionUpgrade(archiveVersionCode = 1110L, installedVersionCode = 1110L, expectedMinVersionCode = 1120))
+    assertFalse(manager.isArchiveVersionUpgrade(archiveVersionCode = 1115L, installedVersionCode = 1110L, expectedMinVersionCode = 1120))
+
+    // 2. Signing certificate SHA-256 comparison
+    assertTrue(manager.hasMatchingSigningDigest(setOf("AA11"), setOf("AA11", "BB22")))
+    assertFalse(manager.hasMatchingSigningDigest(setOf("AA11"), setOf("CC33")))
+    assertTrue(manager.hasMatchingSigningDigest(emptySet(), setOf("CC33")))
+
+    // 3. Delete rules on validation failure
+    assertTrue(manager.shouldDeleteApkOnValidationFailure(com.example.util.ApkValidationStatus.CORRUPT_ARCHIVE))
+    assertTrue(manager.shouldDeleteApkOnValidationFailure(com.example.util.ApkValidationStatus.PACKAGE_MISMATCH))
+    assertTrue(manager.shouldDeleteApkOnValidationFailure(com.example.util.ApkValidationStatus.VERSION_NOT_NEWER))
+    assertFalse(manager.shouldDeleteApkOnValidationFailure(com.example.util.ApkValidationStatus.SIGNATURE_MISMATCH))
+
+    // 4. Zip APK archive structure check
+    val tmpCorrupt = java.io.File.createTempFile("biriz_corrupt", ".apk")
+    val tmpValidZip = java.io.File.createTempFile("biriz_valid", ".apk")
+    try {
+      tmpCorrupt.writeBytes(ByteArray(60_000) { 0x41 })
+      assertFalse(manager.isApkArchiveStructureValid(tmpCorrupt))
+
+      java.util.zip.ZipOutputStream(tmpValidZip.outputStream()).use { zos ->
+        zos.setLevel(java.util.zip.Deflater.NO_COMPRESSION)
+        zos.putNextEntry(java.util.zip.ZipEntry("AndroidManifest.xml"))
+        zos.write(ByteArray(512) { 1 })
+        zos.closeEntry()
+        zos.putNextEntry(java.util.zip.ZipEntry("classes.dex"))
+        zos.write(ByteArray(60_000) { 2 })
+        zos.closeEntry()
+      }
+      assertTrue(manager.isApkArchiveStructureValid(tmpValidZip))
+    } finally {
+      tmpCorrupt.delete()
+      tmpValidZip.delete()
+    }
+
+    // 5. PackageInstaller failure status mapping
+    val abortedMsg = manager.mapPackageInstallerFailureMessage(android.content.pm.PackageInstaller.STATUS_FAILURE_ABORTED, null)
+    val conflictMsg = manager.mapPackageInstallerFailureMessage(android.content.pm.PackageInstaller.STATUS_FAILURE_CONFLICT, null)
+    val storageMsg = manager.mapPackageInstallerFailureMessage(android.content.pm.PackageInstaller.STATUS_FAILURE_STORAGE, null)
+    assertTrue(abortedMsg.contains("iptal", ignoreCase = true) || abortedMsg.contains("güvenlik", ignoreCase = true))
+    assertTrue(conflictMsg.contains("imza", ignoreCase = true) || conflictMsg.contains("çakışma", ignoreCase = true))
+    assertTrue(storageMsg.contains("depolama", ignoreCase = true))
+
+    // 6. InstallAttention state preservation in controller
+    val info = com.example.util.UpdateInfo(
+      isUpdateAvailable = true,
+      currentVersionName = "1.01.10",
+      currentVersionCode = 1110,
+      latestVersionName = "1.01.20",
+      latestVersionCode = 1120,
+      downloadUrl = "https://github.com/CHNZL/biriz/releases/download/v1.01.20/Biriz.apk",
+      releaseNotes = "Güncelleme düzeltmesi"
+    )
+    val fakeApk = java.io.File("/tmp/Biriz_v1120.apk")
+    com.example.util.AppUpdateDownloadController.markInstalling(info, fakeApk)
+    com.example.util.AppUpdateDownloadController.markInstallAttention(
+      apkPath = fakeApk.absolutePath,
+      versionCode = 1120,
+      reason = "MIUI Optimizasyonu kurulumu durdurdu"
+    )
+    val current = com.example.util.AppUpdateDownloadController.state.value
+    assertTrue(current is com.example.util.BackgroundUpdateState.InstallAttention)
+    assertEquals(fakeApk.absolutePath, com.example.util.AppUpdateDownloadController.getActiveKeepFilePath())
+    com.example.util.AppUpdateDownloadController.markIdle()
+  }
 }
 
 
