@@ -584,10 +584,12 @@ object StarRewardPersistenceHelper {
             .sortedBy { it.key }
             .joinToString(",") { "${it.key}=${it.value}" }
         val recentPart = summary.recentStars.joinToString(",") {
-            "${it.id}:${it.starCount}:${it.timestamp}:${it.note.hashCode()}"
+            "${it.id}:${it.starCount}:${it.timestamp}:${it.note.trim().take(60).hashCode()}"
         }
+        val weekPart = if (summary.thisWeekStars > 0) "${summary.weekKey}:${summary.thisWeekStars}" else "w0"
+        val monthPart = if (summary.thisMonthStars > 0) "${summary.monthKey}:${summary.thisMonthStars}" else "m0"
         return "${summary.studentId}|${summary.totalStars}|${summary.totalRecords}|" +
-            "${summary.weekKey}:${summary.thisWeekStars}|${summary.monthKey}:${summary.thisMonthStars}|$catsPart|$recentPart"
+            "$weekPart|$monthPart|$catsPart|$recentPart"
     }
 
     fun serializeStudentStarSummaryJson(summary: StudentStarSummary): String {
@@ -655,13 +657,40 @@ object StarRewardPersistenceHelper {
         }
     }
 
-    private fun buildStudentStarSummaryFirestoreMap(
+    /**
+     * `student_star_summaries/{studentId}` belgesinin 1 KiB (1 Write Unit) hedefine yaklaşması için
+     * yinelenen alanları (`classId`, `studentName`, `studentNumber`, varsayılan `isLuckyBonus=false`,
+     * boş `note`) atlayan kompakt son-5 kaydı JSON serileştiricisi.
+     * Eski APK'lardaki `deserializeStarRecord` yalnızca `id`, `studentId`, `categoryId`, `starCount`
+     * alanlarını zorunlu tuttuğu için %100 geriye dönük uyumludur.
+     */
+    internal fun buildCompactStarRecordMapForSummary(record: StarRewardRecord): Map<String, Any> {
+        val map = LinkedHashMap<String, Any>(8)
+        map["id"] = record.id
+        map["studentId"] = record.studentId
+        map["categoryId"] = record.categoryId
+        if (record.categoryName.isNotBlank()) map["categoryName"] = record.categoryName
+        map["starCount"] = record.starCount
+        val trimmedNote = record.note.trim()
+        if (trimmedNote.isNotBlank()) map["note"] = trimmedNote.take(60)
+        if (record.isLuckyBonus) map["isLuckyBonus"] = true
+        map["timestamp"] = record.timestamp
+        return map
+    }
+
+    internal fun serializeCompactStarRecordForSummary(record: StarRewardRecord): JSONObject {
+        return JSONObject().apply {
+            buildCompactStarRecordMapForSummary(record).forEach { (k, v) -> put(k, v) }
+        }
+    }
+
+    internal fun buildStudentStarSummaryFirestoreMap(
         classId: String,
         summary: StudentStarSummary
     ): Map<String, Any> {
         val recentArr = JSONArray()
         summary.recentStars.take(MAX_RECENT_PARENT_STARS).forEach { rec ->
-            recentArr.put(serializeStarRecord(rec))
+            recentArr.put(serializeCompactStarRecordForSummary(rec))
         }
         return mapOf(
             "initializedByTeacher" to true,
@@ -1902,7 +1931,22 @@ object StarRewardPersistenceHelper {
                                     )
                                     liveCloudStarsSyncedClasses[classId] = true
                                     scheduleClassStarsSummarySync(appCtx, classId, mergedRecords)
-                                    scheduleStudentStarSummariesSync(appCtx, classId, mergedRecords)
+                                    if (deltaSinceMs != null) {
+                                        val deltaAffectedStudentIds = cloudRecords
+                                            .map { it.studentId.trim() }
+                                            .filter { it.isNotBlank() }
+                                            .toSet()
+                                        if (deltaAffectedStudentIds.isNotEmpty()) {
+                                            scheduleStudentStarSummariesSync(
+                                                appCtx,
+                                                classId,
+                                                mergedRecords,
+                                                targetStudentIds = deltaAffectedStudentIds
+                                            )
+                                        }
+                                    } else {
+                                        scheduleStudentStarSummariesSync(appCtx, classId, mergedRecords)
+                                    }
                                     if (getPendingOutboxCount(appCtx, classId) == 0) {
                                         com.example.util.FirestoreQuotaGuard.clearDomainRecovery(appCtx, classId, DOMAIN_STARS)
                                     }

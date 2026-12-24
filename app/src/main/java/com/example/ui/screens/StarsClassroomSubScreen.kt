@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -55,6 +56,9 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.WorkspacePremium
+import com.example.data.repository.ClassBadgeConfigPersistenceHelper
+import com.example.util.StudentMilestoneBadgesHelper
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.material3.AlertDialog
@@ -240,6 +244,19 @@ fun StarsClassroomSubScreen(
     var studentForHistory by remember { mutableStateOf<Student?>(null) }
     var showActivityWizard by remember { mutableStateOf(false) }
     var showAllClassRankingDialog by remember { mutableStateOf(false) }
+    var showBadgeManagementDialog by remember { mutableStateOf(false) }
+    var classBadgeConfig by remember(classRoom.id) {
+        mutableStateOf(ClassBadgeConfigPersistenceHelper.loadLocal(context, classRoom.id))
+    }
+    LaunchedEffect(classRoom.id) {
+        if (classRoom.id.isNotBlank() && classRoom.id != "default") {
+            classBadgeConfig = ClassBadgeConfigPersistenceHelper.fetchIfStale(
+                context = context,
+                classId = classRoom.id,
+                ttlMs = 15L * 60_000L
+            )
+        }
+    }
 
     // Son verilen işlem (Geri Al için Snackbar)
     var lastAwardedBatch by remember { mutableStateOf<Pair<String, List<StarRewardRecord>>?>(null) }
@@ -326,30 +343,66 @@ fun StarsClassroomSubScreen(
                             }
                         }
 
-                        // Sağ Ana Aksiyon: ETKİNLİKLİ YILDIZ BUTONU (Simgeli & Net Açıklamalı)
-                        Button(
-                            onClick = { showActivityWizard = true },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFF6366F1), // Canlı Mor renk
-                                contentColor = Color.White
-                            ),
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp),
-                            modifier = Modifier.testTag("btn_activity_star_wizard")
+                        // Sağ Aksiyon Grubu: Rozet Yönetimi + Etkinlikli Yıldız
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.AutoAwesome,
-                                contentDescription = null,
-                                modifier = Modifier.size(15.dp),
-                                tint = Color.White
-                            )
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text(
-                                text = "Etkinlikli Yıldız",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
+                            Surface(
+                                onClick = { showBadgeManagementDialog = true },
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (isDarkTheme) Color(0x357C3AED) else Color(0xFFF3E8FF),
+                                border = BorderStroke(1.dp, Color(0xFF8B5CF6)),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("btn_teacher_badges_management")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.WorkspacePremium,
+                                        contentDescription = "Rozet Yönetimi",
+                                        tint = if (isDarkTheme) Color(0xFFDDD6FE) else Color(0xFF6D28D9),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "Rozetler",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (isDarkTheme) Color(0xFFEDE9FE) else Color(0xFF6D28D9)
+                                    )
+                                }
+                            }
+
+                            Button(
+                                onClick = { showActivityWizard = true },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFF6366F1), // Canlı Mor renk
+                                    contentColor = Color.White
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("btn_activity_star_wizard")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.AutoAwesome,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp),
+                                    tint = Color.White
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Etkinlikli",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                            }
                         }
                     }
                 }
@@ -857,6 +910,19 @@ fun StarsClassroomSubScreen(
                 StarRewardPersistenceHelper.clearAllRecords(context, classRoom.id)
                 Toast.makeText(context, "Sınıfın tüm yıldız kayıtları başarıyla sıfırlandı.", Toast.LENGTH_SHORT).show()
             }
+        )
+    }
+
+    // 5. Okuma & Başarı Rozetleri Yönetim Paneli
+    if (showBadgeManagementDialog) {
+        TeacherBadgesManagementDialog(
+            classRoom = classRoom,
+            students = students,
+            studentStarMap = studentStarMap,
+            initialConfig = classBadgeConfig,
+            isDarkTheme = isDarkTheme,
+            onConfigUpdated = { updated -> classBadgeConfig = updated },
+            onDismiss = { showBadgeManagementDialog = false }
         )
     }
 }

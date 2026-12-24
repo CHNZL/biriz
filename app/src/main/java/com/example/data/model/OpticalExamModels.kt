@@ -167,6 +167,64 @@ enum class OpticalExamPreset(
 }
 
 /**
+ * Veliye yayınlanan optik sınavlarda sınıf geneli karşılaştırma için ders bazlı özet (KVKK uyumlu: öğrenci ismi içermez).
+ */
+data class PublishedSubjectClassStat(
+    val subjectId: String,
+    val subjectName: String,
+    val questionCount: Int,
+    val avgCorrect: Double,
+    val avgWrong: Double,
+    val avgBlank: Double,
+    val avgNet: Double,
+    val successPercent: Double,
+    val highestNet: Double
+)
+
+/**
+ * Bir öğrencinin sınavdaki sınıf ve şube sıralama / yüzdelik dilim bilgisi.
+ * `studentRankings` haritası yalnızca öğrenci ID'si (veya numara anahtarı) ile eşleşir;
+ * hiçbir başka öğrencinin adı veya puanı yer almaz.
+ */
+data class PublishedStudentStanding(
+    val rank: Int,
+    val percentile: Double,
+    val sectionLabel: String = "",
+    val sectionRank: Int = 0,
+    val sectionParticipantCount: Int = 0
+)
+
+/**
+ * Öğretmenin "Velilere Yayınla" dediği anda hesaplanıp sınav belgesine gömülen sınıf istatistikleri.
+ * Veli tarafı sınıfın diğer öğrencilerinin sonuçlarını okumadan (0 ek okuma!) kendi çocuğunu
+ * ulusal/il geneli deneme karnesi standardında sınıfla karşılaştırabilir.
+ */
+data class PublishedOpticalExamStats(
+    val participantCount: Int = 0,
+    val avgScore100: Double = 0.0,
+    val avgNet: Double = 0.0,
+    val highestScore100: Double = 0.0,
+    val lowestScore100: Double = 0.0,
+    val medianScore100: Double = 0.0,
+    val scoreBuckets: Map<String, Int> = emptyMap(),
+    val subjectAverages: List<PublishedSubjectClassStat> = emptyList(),
+    val sectionSummaries: List<OpticalSectionSummary> = emptyList(),
+    val questionSuccessPercents: Map<String, List<Double>> = emptyMap(),
+    val studentRankings: Map<String, PublishedStudentStanding> = emptyMap()
+) {
+    fun standingFor(studentId: String, studentNumber: String = ""): PublishedStudentStanding? {
+        if (studentId.isNotBlank()) {
+            studentRankings[studentId]?.let { return it }
+        }
+        val cleanNum = studentNumber.trim()
+        if (cleanNum.isNotBlank()) {
+            studentRankings["num_$cleanNum"]?.let { return it }
+        }
+        return null
+    }
+}
+
+/**
  * Bir optik sınavın tüm yapılandırması ve kitapçık bazlı cevap anahtarları.
  */
 data class OpticalExamDefinition(
@@ -182,6 +240,9 @@ data class OpticalExamDefinition(
     val penaltyRule: OpticalPenaltyRule = OpticalPenaltyRule.NONE,
     val layoutType: OpticalSheetLayoutType = OpticalSheetLayoutType.FULL_A4,
     val answerKeysByBooklet: Map<String, Map<String, List<String>>> = emptyMap(),
+    val isPublishedToParents: Boolean = false,
+    val publishedAt: Long = 0L,
+    val publishedClassStats: PublishedOpticalExamStats? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 ) {
@@ -659,6 +720,176 @@ object OpticalExamAnalyticsEngine {
             sectionSummaries = sectionSummaries,
             itemAnalyses = itemAnalyses,
             hardestQuestions = hardest
+        )
+    }
+
+    /**
+     * Velilere yayınlanacak sınav belgesine gömülmek üzere KVKK uyumlu sınıf özetini ve
+     * öğrenci bazlı derece / yüzdelik dilim tablosunu üretir (başka öğrenci adları yer almaz).
+     */
+    fun buildPublishedClassStats(
+        exam: OpticalExamDefinition,
+        results: List<OpticalStudentScanResult>
+    ): PublishedOpticalExamStats {
+        val report = evaluateClass(exam, results)
+        val count = report.participantCount
+        if (count == 0) {
+            return PublishedOpticalExamStats()
+        }
+
+        val sortedScores = report.evaluations.map { it.score100 }.sorted()
+        val median = if (sortedScores.size % 2 == 1) {
+            sortedScores[sortedScores.size / 2]
+        } else {
+            round2((sortedScores[sortedScores.size / 2 - 1] + sortedScores[sortedScores.size / 2]) / 2.0)
+        }
+
+        val subjectAverages = report.subjectSummaries.map { ss ->
+            val maxNet = report.evaluations
+                .mapNotNull { ev -> ev.subjectScores.firstOrNull { it.subjectId == ss.subjectId }?.net }
+                .maxOrNull() ?: 0.0
+            PublishedSubjectClassStat(
+                subjectId = ss.subjectId,
+                subjectName = ss.subjectName,
+                questionCount = ss.questionCount,
+                avgCorrect = ss.avgCorrect,
+                avgWrong = ss.avgWrong,
+                avgBlank = ss.avgBlank,
+                avgNet = ss.avgNet,
+                successPercent = ss.successPercent,
+                highestNet = round2(maxNet)
+            )
+        }
+
+        val questionSuccessPercents = LinkedHashMap<String, List<Double>>()
+        exam.subjects.forEach { subj ->
+            val itemsForSubj = report.itemAnalyses
+                .filter { it.subjectId == subj.id }
+                .sortedBy { it.questionNumber }
+            questionSuccessPercents[subj.id] = List(subj.questionCount) { idx ->
+                itemsForSubj.getOrNull(idx)?.successPercent ?: 0.0
+            }
+        }
+
+        // Şube bazlı sıralamalar
+        val sectionRankByEvalKey = mutableMapOf<String, Pair<Int, Int>>()
+        report.evaluations
+            .groupBy { it.result.gradeSectionLabel.trim().ifBlank { "Sınıf" } }
+            .forEach { (_, secList) ->
+                val secSorted = secList.sortedWith(
+                    compareByDescending<OpticalStudentEvaluation> { it.score100 }
+                        .thenByDescending { it.totalNet }
+                        .thenByDescending { it.totalCorrect }
+                )
+                val secCount = secSorted.size
+                secSorted.forEachIndexed { idx, ev ->
+                    val secRank = if (idx > 0 &&
+                        secSorted[idx - 1].score100 == ev.score100 &&
+                        secSorted[idx - 1].totalNet == ev.totalNet
+                    ) {
+                        var r = idx
+                        while (r > 0 &&
+                            secSorted[r - 1].score100 == ev.score100 &&
+                            secSorted[r - 1].totalNet == ev.totalNet
+                        ) r--
+                        r + 1
+                    } else {
+                        idx + 1
+                    }
+                    sectionRankByEvalKey[ev.result.id] = secRank to secCount
+                }
+            }
+
+        val studentRankings = LinkedHashMap<String, PublishedStudentStanding>()
+        report.evaluations.forEach { ev ->
+            val percentile = round2(((ev.classRank.toDouble() / count.toDouble()) * 100.0).coerceIn(1.0, 100.0))
+            val secLabel = ev.result.gradeSectionLabel.trim()
+            val (secRank, secCount) = sectionRankByEvalKey[ev.result.id] ?: (ev.classRank to count)
+            val standing = PublishedStudentStanding(
+                rank = ev.classRank,
+                percentile = percentile,
+                sectionLabel = secLabel,
+                sectionRank = secRank,
+                sectionParticipantCount = secCount
+            )
+            if (ev.result.studentId.isNotBlank()) {
+                studentRankings[ev.result.studentId] = standing
+            }
+            val cleanNum = ev.result.studentNumber.trim()
+            if (cleanNum.isNotBlank()) {
+                studentRankings["num_$cleanNum"] = standing
+            }
+        }
+
+        return PublishedOpticalExamStats(
+            participantCount = count,
+            avgScore100 = report.avgScore100,
+            avgNet = report.avgNet,
+            highestScore100 = report.highestScore100,
+            lowestScore100 = report.lowestScore100,
+            medianScore100 = median,
+            scoreBuckets = report.scoreBuckets,
+            subjectAverages = subjectAverages,
+            sectionSummaries = report.sectionSummaries,
+            questionSuccessPercents = questionSuccessPercents,
+            studentRankings = studentRankings
+        )
+    }
+
+    /**
+     * Veli ekranında çocuğun kişisel A4 PDF sınav sonuç belgesini oluşturmak için
+     * yalnızca çocuğun kendi sonucu ve yayınlanmış sınıf ortalamalarıyla sentetik rapor üretir.
+     */
+    fun buildSyntheticReportForParent(
+        exam: OpticalExamDefinition,
+        studentResult: OpticalStudentScanResult,
+        stats: PublishedOpticalExamStats?
+    ): OpticalClassEvaluationReport {
+        val rawEval = evaluateStudent(exam, studentResult)
+        val standing = stats?.standingFor(studentResult.studentId, studentResult.studentNumber)
+        val rankedEval = rawEval.copy(classRank = standing?.rank ?: 1)
+
+        val subjectSummaries = if (stats != null && stats.subjectAverages.isNotEmpty()) {
+            stats.subjectAverages.map { s ->
+                OpticalSubjectClassSummary(
+                    subjectId = s.subjectId,
+                    subjectName = s.subjectName,
+                    questionCount = s.questionCount,
+                    avgCorrect = s.avgCorrect,
+                    avgWrong = s.avgWrong,
+                    avgBlank = s.avgBlank,
+                    avgNet = s.avgNet,
+                    successPercent = s.successPercent
+                )
+            }
+        } else {
+            rankedEval.subjectScores.map { s ->
+                OpticalSubjectClassSummary(
+                    subjectId = s.subjectId,
+                    subjectName = s.subjectName,
+                    questionCount = s.questionCount,
+                    avgCorrect = s.correct.toDouble(),
+                    avgWrong = s.wrong.toDouble(),
+                    avgBlank = s.blank.toDouble(),
+                    avgNet = s.net,
+                    successPercent = s.scorePercent
+                )
+            }
+        }
+
+        return OpticalClassEvaluationReport(
+            exam = exam,
+            evaluations = listOf(rankedEval),
+            participantCount = stats?.participantCount?.takeIf { it > 0 } ?: 1,
+            avgScore100 = stats?.avgScore100 ?: rankedEval.score100,
+            avgNet = stats?.avgNet ?: rankedEval.totalNet,
+            highestScore100 = stats?.highestScore100 ?: rankedEval.score100,
+            lowestScore100 = stats?.lowestScore100 ?: rankedEval.score100,
+            scoreBuckets = stats?.scoreBuckets.orEmpty(),
+            subjectSummaries = subjectSummaries,
+            sectionSummaries = stats?.sectionSummaries.orEmpty(),
+            itemAnalyses = emptyList(),
+            hardestQuestions = emptyList()
         )
     }
 

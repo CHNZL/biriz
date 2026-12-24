@@ -28,7 +28,7 @@ object FirestoreQuotaGuard {
     const val FOREGROUND_COOLDOWN_MS = 2 * 60_000L
     const val BACKGROUND_COOLDOWN_MS = 60 * 60_000L
     const val AUTO_RECOVERY_RETRY_COOLDOWN_MS = 3 * 60_000L
-    const val MISSING_INDEX_BACKOFF_MS = 12L * 60L * 60_000L
+    const val MISSING_INDEX_BACKOFF_MS = 7L * 24L * 60L * 60_000L
 
     const val QUOTA_USER_MESSAGE =
         "Sunucu günlük kullanım kotası geçici olarak doldu. İşlemleriniz cihazınızda güvenle saklanıyor; kota yenilenince otomatik eşitleme yapılacaktır."

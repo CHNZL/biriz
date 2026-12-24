@@ -58,6 +58,7 @@ import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.EventSeat
+import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Lock
@@ -220,7 +221,8 @@ enum class ParentPortalTab(
     GIFT_EVENT("Sürpriz Hediye", Icons.Default.CardGiftcard, "🎁", showInBottomBar = false),
     BIRTHDAY_GIFT("Doğum Günü", Icons.Default.CardGiftcard, "🎂", showInBottomBar = false),
     READING("Kitaplık", Icons.Default.MenuBook, "📚"),
-    SCHEDULE("Dersler", Icons.Default.Schedule, "📅"),
+    EXAMS("Sınavlar", Icons.Default.FactCheck, "📊"),
+    SCHEDULE("Dersler", Icons.Default.Schedule, "📅", showInBottomBar = false),
     SEATING("Sıra Düzeni", Icons.Default.EventSeat, "🪑", showInBottomBar = false),
     TOURNAMENT("Turnuva", Icons.Default.EmojiEvents, "🏆"),
     COMMUNICATION("İletişim", Icons.Default.Chat, "💬")
@@ -550,6 +552,72 @@ fun ParentPortalSubScreen(
         }
     }
 
+    // 1f) Okuma & Başarı Rozetleri öğretmen yapılandırması (tek 1 belge + nabız/30 dk TTL, 0 dinleyici)
+    var classBadgeConfig by remember(classRoomId) {
+        mutableStateOf(
+            if (classRoomId.isNotBlank()) {
+                com.example.data.repository.ClassBadgeConfigPersistenceHelper.loadLocal(context, classRoomId)
+            } else {
+                com.example.util.StudentMilestoneBadgesHelper.ClassBadgeConfig.DEFAULT
+            }
+        )
+    }
+    LaunchedEffect(classRoomId, activeTab == ParentPortalTab.HOME) {
+        if (classRoomId.isNotBlank() && activeTab == ParentPortalTab.HOME) {
+            classBadgeConfig = com.example.data.repository.ClassBadgeConfigPersistenceHelper.fetchIfStale(
+                context = context,
+                classId = classRoomId
+            )
+        }
+    }
+
+    // 1f2) Yayınlanan Optik Sınav Sonuç Belgeleri (nabız + 15 dk TTL, yalnızca bu çocuğun sonucu okunur)
+    var parentOpticalExamsBundle by remember(classRoomId, activeStudent?.id) {
+        val sid = activeStudent?.id.orEmpty()
+        val sNum = activeStudent?.studentNumber.orEmpty()
+        mutableStateOf(
+            if (classRoomId.isNotBlank() && sid.isNotBlank()) {
+                com.example.data.repository.OpticalExamPersistenceHelper.loadParentPublishedBundleLocal(
+                    context = context,
+                    classId = classRoomId,
+                    studentId = sid,
+                    studentNumber = sNum
+                )
+            } else {
+                com.example.data.repository.OpticalExamPersistenceHelper.ParentOpticalExamsBundle()
+            }
+        )
+    }
+    var isOpticalExamsSyncing by remember { mutableStateOf(false) }
+
+    fun refreshParentOpticalExams(force: Boolean = false) {
+        val cid = classRoomId
+        val sid = activeStudent?.id.orEmpty()
+        val sNum = activeStudent?.studentNumber.orEmpty()
+        if (cid.isBlank() || sid.isBlank() || isOpticalExamsSyncing) return
+        dailyQuizSyncScope.launch {
+            isOpticalExamsSyncing = true
+            try {
+                parentOpticalExamsBundle = com.example.data.repository.OpticalExamPersistenceHelper
+                    .fetchPublishedExamsAndStudentResultsForParent(
+                        context = context,
+                        classId = cid,
+                        studentId = sid,
+                        studentNumber = sNum,
+                        force = force
+                    )
+            } finally {
+                isOpticalExamsSyncing = false
+            }
+        }
+    }
+
+    LaunchedEffect(classRoomId, activeStudent?.id, activeTab == ParentPortalTab.EXAMS) {
+        if (classRoomId.isNotBlank() && !activeStudent?.id.isNullOrBlank() && activeTab == ParentPortalTab.EXAMS) {
+            refreshParentOpticalExams(force = false)
+        }
+    }
+
     // 1g) Sürpriz Hediye & Paylaşım Etkinliği: Sıfır kalıcı dinleyici; 30 dk TTL önbellekli 1 belgelik ayar
     // + yalnızca aktifse çocuğun kendi 1 belgelik katılım kaydı + WorkManager açılış bildirimi zamanlayıcısı.
     var giftEventConfig by remember(classRoomId) {
@@ -691,36 +759,28 @@ fun ParentPortalSubScreen(
         }
     }
 
-    // 1a) Ana Sayfa için yalnızca en yeni 5 Günün Sorusunu hafifçe dinle (DAILY_QUIZ sekmesi açıkken
-    // çift dinleyici olmaması için yalnızca diğer sekmelerde aktif olur; tam kanal sıcaksa onu paylaşır).
-    DisposableEffect(classRoom?.id, activeTab == ParentPortalTab.DAILY_QUIZ) {
+    // 1) Kota Dostu Nabız + Delta Senkronizasyonu: Veli ekranlarında Günün Soruları için
+    // kalıcı 2 ayrı snapshot listener (LIMIT 5 + LIMIT 12 = her açılışta ~24-34 RU) açmak yerine
+    // `meta/activity_pulse.dailyQuizzesAt` + artımlı delta + TTL ile yalnızca öğretmen değişiklik
+    // yaptığında soru çeker (normal açılışlarda 0-1 RU ve 0 kalıcı dinleyici).
+    LaunchedEffect(classRoom?.id, activeTab, foregroundResumeTick) {
         val cid = classRoom?.id
-        if (!cid.isNullOrBlank() && activeTab != ParentPortalTab.DAILY_QUIZ) {
-            val homeQuizListener = com.example.util.DailyQuizPersistenceHelper.observeRecentFirestoreQuizzesForHome(context, cid) { updated ->
-                classDailyQuizzes = updated
-            }
-            onDispose {
-                homeQuizListener?.remove()
-            }
+        if (cid.isNullOrBlank()) return@LaunchedEffect
+        val isDailyQuizTab = activeTab == ParentPortalTab.DAILY_QUIZ
+        val isHomeTab = activeTab == ParentPortalTab.HOME
+        if (!isDailyQuizTab && !isHomeTab) return@LaunchedEffect
+        val ttl = if (isDailyQuizTab) {
+            com.example.util.DailyQuizPersistenceHelper.PARENT_QUIZZES_TAB_TTL_MS
         } else {
-            onDispose {}
+            com.example.util.DailyQuizPersistenceHelper.PARENT_QUIZZES_HOME_TTL_MS
         }
-    }
-
-    // 1b) Tembel Yükleme (Lazy Loading): Tam Günün Soruları geçmişi yalnızca veli Günün Soruları
-    // sekmesine girdiğinde canlı dinlenir; öğrencinin kendi çözümleri kalıcı snapshot listener yerine
-    // 5 dk TTL önbellekli tek seferlik sorgu ile senkronize edilir (çözüm gönderildiğinde yerel anında güncellenir).
-    DisposableEffect(classRoom?.id, activeTab == ParentPortalTab.DAILY_QUIZ) {
-        val cid = classRoom?.id
-        if (!cid.isNullOrBlank() && activeTab == ParentPortalTab.DAILY_QUIZ) {
-            val dailyQuizListener = com.example.util.DailyQuizPersistenceHelper.observeFirestoreQuizzes(context, cid) { updated ->
-                classDailyQuizzes = updated
-            }
-            onDispose {
-                dailyQuizListener?.remove()
-            }
-        } else {
-            onDispose {}
+        com.example.util.DailyQuizPersistenceHelper.fetchQuizzesIfStale(
+            context = context,
+            classId = cid,
+            ttlMs = ttl,
+            force = false
+        ).onSuccess { updated ->
+            classDailyQuizzes = updated
         }
     }
 
@@ -1147,6 +1207,7 @@ fun ParentPortalSubScreen(
                                 birthdayGiftEntry = activeBirthdayEntry,
                                 birthdayGiftClaim = activeBirthdayGiftClaim,
                                 sentBirthdayPeerGifts = sentBirthdayPeerGifts,
+                                badgeConfig = classBadgeConfig,
                                 isDarkTheme = isDarkTheme,
                                 onSelectActiveStudent = onSelectActiveStudent,
                                 onOpenLinkCodeDialog = { showLinkCodeDialog = true },
@@ -1331,6 +1392,18 @@ fun ParentPortalSubScreen(
                                         classLibraryRequests = com.example.util.LibraryRequestPersistenceHelper.loadRequests(context, cid)
                                     }
                                 }
+                            )
+                        }
+
+                        ParentPortalTab.EXAMS -> {
+                            ParentOpticalExamsSubScreen(
+                                student = activeStudent,
+                                classRoom = classRoom,
+                                publishedExams = parentOpticalExamsBundle.publishedExams,
+                                studentResultsByExamId = parentOpticalExamsBundle.studentResultsByExamId,
+                                isSyncing = isOpticalExamsSyncing,
+                                isDarkTheme = isDarkTheme,
+                                onRefresh = { refreshParentOpticalExams(force = true) }
                             )
                         }
 
@@ -1674,8 +1747,12 @@ fun ParentPortalSubScreen(
                         activeTab = ParentPortalTab.TOURNAMENT
                     }
                     NotificationType.ANNOUNCEMENT -> {
-                        isCommChatSubTabActive = false
-                        activeTab = ParentPortalTab.COMMUNICATION
+                        if (notif.targetSubPageName.equals("EXAMS", ignoreCase = true)) {
+                            activeTab = ParentPortalTab.EXAMS
+                        } else {
+                            isCommChatSubTabActive = false
+                            activeTab = ParentPortalTab.COMMUNICATION
+                        }
                     }
                     NotificationType.MESSAGE -> {
                         isCommChatSubTabActive = true

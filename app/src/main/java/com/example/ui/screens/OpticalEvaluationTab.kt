@@ -38,12 +38,18 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -52,6 +58,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -78,11 +85,15 @@ import com.example.data.model.OpticalExamAnalyticsEngine
 import com.example.data.model.OpticalExamDefinition
 import com.example.data.model.OpticalStudentEvaluation
 import com.example.data.model.OpticalStudentScanResult
+import com.example.data.repository.OpticalExamPersistenceHelper
 import com.example.util.OpticalReportPdfGenerator
 import com.example.util.OpticalSheetPdfGenerator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun OpticalEvaluationTab(
@@ -91,6 +102,7 @@ fun OpticalEvaluationTab(
     results: List<OpticalStudentScanResult>,
     onEditResult: (OpticalStudentScanResult) -> Unit,
     onDeleteResult: (OpticalStudentScanResult) -> Unit,
+    onExamUpdated: (OpticalExamDefinition) -> Unit = {},
     isDarkTheme: Boolean = isSystemInDarkTheme(),
     onGoToScan: (() -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -112,6 +124,9 @@ fun OpticalEvaluationTab(
     var selectedItemSubjectId by remember(exam.id) { mutableStateOf(exam.subjects.firstOrNull()?.id.orEmpty()) }
     var detailResultId by remember { mutableStateOf<String?>(null) }
     var isExportingPdf by remember { mutableStateOf(false) }
+    var isPublishing by remember { mutableStateOf(false) }
+    var showPublishConfirmDialog by remember { mutableStateOf(false) }
+    var showUnpublishConfirmDialog by remember { mutableStateOf(false) }
 
     val availableSections = remember(results) {
         val secs = results.map { it.gradeSectionLabel.trim().ifBlank { "Sınıf" } }.distinct().sorted()
@@ -401,6 +416,147 @@ fun OpticalEvaluationTab(
                                 Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(17.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("Tüm Karneler PDF", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                            }
+                        }
+
+                        HorizontalDivider(color = borderColor.copy(alpha = 0.7f))
+
+                        // Veli Portalı Yayın Kontrolü Kartı
+                        val publishedTimeText = remember(exam.publishedAt) {
+                            if (exam.publishedAt > 0L) {
+                                SimpleDateFormat("dd.MM.yyyy HH:mm", Locale("tr", "TR")).format(Date(exam.publishedAt))
+                            } else ""
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (exam.isPublishedToParents) {
+                                emerald.copy(alpha = if (isDarkTheme) 0.16f else 0.09f)
+                            } else {
+                                blue.copy(alpha = if (isDarkTheme) 0.14f else 0.07f)
+                            },
+                            border = BorderStroke(
+                                1.2.dp,
+                                if (exam.isPublishedToParents) emerald.copy(alpha = 0.55f) else blue.copy(alpha = 0.4f)
+                            )
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (exam.isPublishedToParents) Icons.Default.CloudDone else Icons.Default.CloudUpload,
+                                            contentDescription = null,
+                                            tint = if (exam.isPublishedToParents) emerald else blue,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Column {
+                                            Text(
+                                                text = if (exam.isPublishedToParents) "Veli Portalında Yayında" else "Veli Sınavlar Bölümüne Yayınla",
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = if (exam.isPublishedToParents) emerald else MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = if (exam.isPublishedToParents) {
+                                                    val cnt = exam.publishedClassStats?.participantCount ?: results.size
+                                                    "Son yayın: $publishedTimeText • $cnt öğrenci (Her veli yalnızca kendi çocuğunu görür)"
+                                                } else {
+                                                    "Her veli yalnızca kendi öğrencisinin kişisel sonuç belgesini ve sınıf ortalamasını görür."
+                                                },
+                                                fontSize = 11.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (exam.isPublishedToParents) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Button(
+                                            onClick = { showPublishConfirmDialog = true },
+                                            enabled = !isPublishing && results.isNotEmpty(),
+                                            shape = RoundedCornerShape(11.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = emerald,
+                                                contentColor = Color.White
+                                            ),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                            modifier = Modifier
+                                                .weight(1.2f)
+                                                .heightIn(min = 48.dp)
+                                                .testTag("optical_republish_parents_button")
+                                        ) {
+                                            if (isPublishing) {
+                                                CircularProgressIndicator(
+                                                    color = Color.White,
+                                                    strokeWidth = 2.dp,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            } else {
+                                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text("Sonuçları Güncelle", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                                            }
+                                        }
+                                        OutlinedButton(
+                                            onClick = { showUnpublishConfirmDialog = true },
+                                            enabled = !isPublishing,
+                                            shape = RoundedCornerShape(11.dp),
+                                            border = BorderStroke(1.dp, rose.copy(alpha = 0.6f)),
+                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = rose),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                                .testTag("optical_unpublish_parents_button")
+                                        ) {
+                                            Icon(Icons.Default.VisibilityOff, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(5.dp))
+                                            Text("Yayından Kaldır", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                } else {
+                                    Button(
+                                        onClick = { showPublishConfirmDialog = true },
+                                        enabled = !isPublishing && results.isNotEmpty(),
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = emerald,
+                                            contentColor = Color.White
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("optical_publish_parents_button")
+                                    ) {
+                                        if (isPublishing) {
+                                            CircularProgressIndicator(
+                                                color = Color.White,
+                                                strokeWidth = 2.dp,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        } else {
+                                            Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text("Velilere Yayınla (${results.size} Öğrenci)", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -914,6 +1070,120 @@ fun OpticalEvaluationTab(
             onDelete = {
                 detailResultId = null
                 onDeleteResult(eval.result)
+            }
+        )
+    }
+
+    if (showPublishConfirmDialog) {
+        val isUpdate = exam.isPublishedToParents
+        AlertDialog(
+            onDismissRequest = { if (!isPublishing) showPublishConfirmDialog = false },
+            title = {
+                Text(
+                    text = if (isUpdate) "Yayınlanan Sonuçları Güncelle" else "Sınavı Velilere Yayınla",
+                    fontWeight = FontWeight.ExtraBold
+                )
+            },
+            text = {
+                Text(
+                    text = if (isUpdate) {
+                        "Güncel ${results.size} öğrencinin sınav verileri ve sınıf ortalamaları yeniden hesaplanarak veli Sınavlar sekmesine yansıtılacak.\n\nHer veli yalnızca kendi öğrencisinin kişisel sonuç belgesini ve sınıf ortalamasını görür."
+                    } else {
+                        "\"${exam.title}\" sınavının sonuçları (${results.size} öğrenci) Veli Portalındaki Sınavlar bölümünde yayınlanacak ve velilere bildirim gönderilecek.\n\nKVKK koruması: Her veli yalnızca kendi öğrencisinin karne verisini, derecesini ve anonim sınıf ortalamalarını görür; diğer öğrencilerin adları ve puanları paylaşılmaz."
+                    }
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isPublishing,
+                    onClick = {
+                        showPublishConfirmDialog = false
+                        isPublishing = true
+                        scope.launch {
+                            val res = OpticalExamPersistenceHelper.publishExamToParents(
+                                context = context,
+                                classId = classRoom.id,
+                                exam = exam,
+                                results = results,
+                                notifyParents = !isUpdate
+                            )
+                            isPublishing = false
+                            res.onSuccess { updated ->
+                                onExamUpdated(updated)
+                                Toast.makeText(
+                                    context,
+                                    if (isUpdate) "Veli sınav sonuçları güncellendi!" else "Sınav velilere yayınlandı!",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }.onFailure { err ->
+                                Toast.makeText(
+                                    context,
+                                    "Yayınlama tamamlanamadı: ${err.message ?: "Bağlantı hatası"}",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = emerald, contentColor = Color.White)
+                ) {
+                    Text(if (isUpdate) "Güncelle" else "Yayınla", fontWeight = FontWeight.ExtraBold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isPublishing,
+                    onClick = { showPublishConfirmDialog = false }
+                ) {
+                    Text("Vazgeç")
+                }
+            }
+        )
+    }
+
+    if (showUnpublishConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!isPublishing) showUnpublishConfirmDialog = false },
+            title = { Text("Sınavı Yayından Kaldır", fontWeight = FontWeight.ExtraBold) },
+            text = {
+                Text("\"${exam.title}\" sınavı Veli Portalındaki Sınavlar bölümünden gizlenecek. Öğretmen analiziniz ve okunan kağıtlarınız silinmez; istediğiniz zaman tekrar yayınlayabilirsiniz.")
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isPublishing,
+                    onClick = {
+                        showUnpublishConfirmDialog = false
+                        isPublishing = true
+                        scope.launch {
+                            val res = OpticalExamPersistenceHelper.unpublishExamFromParents(
+                                context = context,
+                                classId = classRoom.id,
+                                exam = exam
+                            )
+                            isPublishing = false
+                            res.onSuccess { updated ->
+                                onExamUpdated(updated)
+                                Toast.makeText(context, "Sınav veli görünümünden kaldırıldı.", Toast.LENGTH_SHORT).show()
+                            }.onFailure { err ->
+                                Toast.makeText(
+                                    context,
+                                    "Kaldırılamadı: ${err.message ?: "Bağlantı hatası"}",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = rose, contentColor = Color.White)
+                ) {
+                    Text("Yayından Kaldır", fontWeight = FontWeight.ExtraBold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isPublishing,
+                    onClick = { showUnpublishConfirmDialog = false }
+                ) {
+                    Text("Vazgeç")
+                }
             }
         )
     }

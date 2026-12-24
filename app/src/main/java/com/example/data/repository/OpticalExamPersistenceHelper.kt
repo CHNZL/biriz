@@ -2,20 +2,31 @@ package com.example.data.repository
 
 import android.content.Context
 import android.util.Log
+import com.example.data.model.NotificationType
+import com.example.data.model.OpticalExamAnalyticsEngine
 import com.example.data.model.OpticalExamDefinition
 import com.example.data.model.OpticalPenaltyRule
+import com.example.data.model.OpticalSectionSummary
 import com.example.data.model.OpticalSheetLayoutType
 import com.example.data.model.OpticalStudentScanResult
 import com.example.data.model.OpticalSubjectConfig
+import com.example.data.model.PublishedOpticalExamStats
+import com.example.data.model.PublishedStudentStanding
+import com.example.data.model.PublishedSubjectClassStat
+import com.example.util.ActivityPulseDomain
+import com.example.util.ClassActivityPulseHelper
+import com.example.util.CloudflarePushRelayHelper
 import com.example.util.FirestoreProvider
 import com.example.util.FirestoreQuotaGuard
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Optik Sınav Tanımları ve Okunan Sonuçlar için Kota Dostu Kalıcılık Yöneticisi.
@@ -36,10 +47,20 @@ object OpticalExamPersistenceHelper {
     private const val COLL_EXAMS = "optical_exams"
     private const val COLL_RESULTS = "optical_results"
     private const val FETCH_COOLDOWN_MS = 30_000L
+    private const val KEY_PARENT_PUB_EXAMS_PREFIX = "parent_pub_exams_"
+    private const val KEY_PARENT_PUB_RESULTS_PREFIX = "parent_pub_results_"
+    private const val KEY_PARENT_PUB_SYNC_PREFIX = "parent_pub_sync_"
+    const val PARENT_EXAMS_TTL_MS = 15L * 60_000L
 
     private val prefsLock = Any()
     private val lastExamsFetchMs = mutableMapOf<String, Long>()
     private val lastResultsFetchMs = mutableMapOf<String, Long>()
+    private val lastParentExamsFetchMs = ConcurrentHashMap<String, Long>()
+
+    data class ParentOpticalExamsBundle(
+        val publishedExams: List<OpticalExamDefinition> = emptyList(),
+        val studentResultsByExamId: Map<String, OpticalStudentScanResult> = emptyMap()
+    )
 
     private fun getFirestore(context: Context): FirebaseFirestore? {
         return try {
@@ -618,8 +639,500 @@ object OpticalExamPersistenceHelper {
     }
 
     // =========================================================================
+    // 3. Veli Portalı Yayınlama & Kota Dostu Veli Senkronizasyonu
+    // =========================================================================
+
+    suspend fun publishExamToParents(
+        context: Context,
+        classId: String,
+        exam: OpticalExamDefinition,
+        results: List<OpticalStudentScanResult>,
+        notifyParents: Boolean = true
+    ): Result<OpticalExamDefinition> = withContext(Dispatchers.IO) {
+        if (classId.isBlank() || classId == "default") {
+            return@withContext Result.failure(IllegalArgumentException("Geçersiz sınıf kimliği"))
+        }
+        val appCtx = context.applicationContext ?: context
+        val now = System.currentTimeMillis()
+        val stats = OpticalExamAnalyticsEngine.buildPublishedClassStats(exam, results)
+        val publishedExam = exam.copy(
+            classId = classId,
+            isPublishedToParents = true,
+            publishedAt = now,
+            publishedClassStats = stats,
+            updatedAt = maxOf(now, exam.updatedAt + 1L)
+        )
+        val stampedLocal = saveExamLocalOnly(appCtx, classId, publishedExam)
+        saveResultsLocal(appCtx, classId, stampedLocal.id, results)
+
+        val db = getFirestore(appCtx)
+            ?: return@withContext Result.failure(IllegalStateException("Bulut bağlantısı hazır değil"))
+        if (FirestoreQuotaGuard.isForegroundCoolingDown()) {
+            return@withContext Result.failure(IllegalStateException("Veritabanı kotası geçici beklemede. Birazdan tekrar deneyin."))
+        }
+
+        try {
+            withContext(NonCancellable) {
+                // 1) Tüm öğrenci taramalarını toplu (batch) olarak buluta senkronize et
+                if (results.isNotEmpty()) {
+                    results.distinctBy { it.id }.chunked(400).forEach { chunk ->
+                        val batch = db.batch()
+                        chunk.forEach { res ->
+                            val ref = db.collection("classrooms").document(classId)
+                                .collection(COLL_RESULTS).document(res.id)
+                            batch.set(ref, resultToFirestoreMap(res.copy(classId = classId)))
+                        }
+                        batch.commit().await()
+                    }
+                }
+                // 2) Sınav tanımını + önceden hesaplanmış KVKK uyumlu sınıf özetini yayınla
+                db.collection("classrooms").document(classId)
+                    .collection(COLL_EXAMS).document(stampedLocal.id)
+                    .set(examToFirestoreMap(stampedLocal))
+                    .await()
+            }
+            ClassActivityPulseHelper.markActivity(appCtx, classId, ActivityPulseDomain.OPTICAL_EXAMS)
+
+            if (notifyParents) {
+                CloudflarePushRelayHelper.notifyPush(
+                    classId = classId,
+                    targetRole = "PARENT",
+                    title = "📊 Sınav Sonuç Belgesi Yayınlandı",
+                    body = "${stampedLocal.title} kişisel sonuç belgeniz ve sınıf karşılaştırması Sınavlar bölümünde hazır!",
+                    type = NotificationType.ANNOUNCEMENT,
+                    notifId = "opt_pub_${stampedLocal.id}_${now / 60_000L}",
+                    targetSubPage = "EXAMS",
+                    targetId = stampedLocal.id
+                )
+            }
+            Result.success(stampedLocal)
+        } catch (e: Exception) {
+            if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "opt_publish:${stampedLocal.id}", classId, "optical")
+            } else {
+                Log.w(TAG, "publishExamToParents hatası: ${e.message}")
+            }
+            Result.failure(e)
+        }
+    }
+
+    suspend fun unpublishExamFromParents(
+        context: Context,
+        classId: String,
+        exam: OpticalExamDefinition
+    ): Result<OpticalExamDefinition> = withContext(Dispatchers.IO) {
+        if (classId.isBlank() || classId == "default") {
+            return@withContext Result.failure(IllegalArgumentException("Geçersiz sınıf kimliği"))
+        }
+        val appCtx = context.applicationContext ?: context
+        val now = System.currentTimeMillis()
+        val unpublished = exam.copy(
+            classId = classId,
+            isPublishedToParents = false,
+            updatedAt = maxOf(now, exam.updatedAt + 1L)
+        )
+        val stampedLocal = saveExamLocalOnly(appCtx, classId, unpublished)
+
+        val db = getFirestore(appCtx)
+            ?: return@withContext Result.failure(IllegalStateException("Bulut bağlantısı hazır değil"))
+        if (FirestoreQuotaGuard.isForegroundCoolingDown()) {
+            return@withContext Result.failure(IllegalStateException("Veritabanı kotası geçici beklemede."))
+        }
+        try {
+            withContext(NonCancellable) {
+                db.collection("classrooms").document(classId)
+                    .collection(COLL_EXAMS).document(stampedLocal.id)
+                    .set(examToFirestoreMap(stampedLocal))
+                    .await()
+            }
+            ClassActivityPulseHelper.markActivity(appCtx, classId, ActivityPulseDomain.OPTICAL_EXAMS)
+            Result.success(stampedLocal)
+        } catch (e: Exception) {
+            if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "opt_unpublish:${stampedLocal.id}", classId, "optical")
+            } else {
+                Log.w(TAG, "unpublishExamFromParents hatası: ${e.message}")
+            }
+            Result.failure(e)
+        }
+    }
+
+    private fun parentCacheKey(classId: String, studentId: String): String = "${classId}_$studentId"
+
+    fun loadParentPublishedBundleLocal(
+        context: Context,
+        classId: String,
+        studentId: String,
+        studentNumber: String = ""
+    ): ParentOpticalExamsBundle {
+        if (classId.isBlank() || classId == "default" || studentId.isBlank()) {
+            return ParentOpticalExamsBundle()
+        }
+        return synchronized(prefsLock) {
+            try {
+                val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val examsRaw = prefs.getString("$KEY_PARENT_PUB_EXAMS_PREFIX$classId", null)
+                val exams = mutableListOf<OpticalExamDefinition>()
+                if (!examsRaw.isNullOrBlank()) {
+                    val arr = JSONArray(examsRaw)
+                    for (i in 0 until arr.length()) {
+                        arr.optJSONObject(i)?.let {
+                            parseExamFromJson(it, classId)?.takeIf { ex -> ex.isPublishedToParents }?.let(exams::add)
+                        }
+                    }
+                }
+                val resRaw = prefs.getString("$KEY_PARENT_PUB_RESULTS_PREFIX${parentCacheKey(classId, studentId)}", null)
+                val resultsMap = LinkedHashMap<String, OpticalStudentScanResult>()
+                if (!resRaw.isNullOrBlank()) {
+                    val arr = JSONArray(resRaw)
+                    for (i in 0 until arr.length()) {
+                        arr.optJSONObject(i)?.let {
+                            val r = parseResultFromJson(it, classId, "")
+                            if (r != null && r.examId.isNotBlank()) {
+                                val matchesChild = r.studentId == studentId ||
+                                    (studentNumber.isNotBlank() && r.studentNumber.trim() == studentNumber.trim())
+                                if (matchesChild) {
+                                    resultsMap[r.examId] = r
+                                }
+                            }
+                        }
+                    }
+                }
+                ParentOpticalExamsBundle(
+                    publishedExams = exams.sortedByDescending { if (it.publishedAt > 0L) it.publishedAt else it.updatedAt },
+                    studentResultsByExamId = resultsMap
+                )
+            } catch (_: Exception) {
+                ParentOpticalExamsBundle()
+            }
+        }
+    }
+
+    private fun saveParentPublishedBundleLocal(
+        context: Context,
+        classId: String,
+        studentId: String,
+        bundle: ParentOpticalExamsBundle
+    ) {
+        if (classId.isBlank() || studentId.isBlank()) return
+        synchronized(prefsLock) {
+            try {
+                val examsArr = JSONArray()
+                bundle.publishedExams.distinctBy { it.id }.forEach { examsArr.put(examToJson(it)) }
+                val resArr = JSONArray()
+                bundle.studentResultsByExamId.values.distinctBy { it.examId }.forEach { resArr.put(resultToJson(it)) }
+                context.applicationContext
+                    .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString("$KEY_PARENT_PUB_EXAMS_PREFIX$classId", examsArr.toString())
+                    .putString("$KEY_PARENT_PUB_RESULTS_PREFIX${parentCacheKey(classId, studentId)}", resArr.toString())
+                    .putLong("$KEY_PARENT_PUB_SYNC_PREFIX${parentCacheKey(classId, studentId)}", System.currentTimeMillis())
+                    .apply()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun loadParentLastSyncMs(context: Context, classId: String, studentId: String): Long {
+        if (classId.isBlank() || studentId.isBlank()) return 0L
+        return synchronized(prefsLock) {
+            try {
+                context.applicationContext
+                    .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .getLong("$KEY_PARENT_PUB_SYNC_PREFIX${parentCacheKey(classId, studentId)}", 0L)
+            } catch (_: Exception) {
+                0L
+            }
+        }
+    }
+
+    /**
+     * Veli Sınavlar sekmesi için ultra kota dostu veri çekici:
+     * - Nabız (`ActivityPulseDomain.OPTICAL_EXAMS`) + 15 dk TTL kontrolü ile değişiklik yoksa 0 okuma!
+     * - Okuma gerektiğinde yalnızca yayınlanmış sınavları ve YALNIZCA bu öğrencinin kendi sonuçlarını
+     *   (`whereEqualTo("studentId", studentId)`) çeker; diğer öğrencilerin sonuçlarına ASLA dokunmaz.
+     */
+    suspend fun fetchPublishedExamsAndStudentResultsForParent(
+        context: Context,
+        classId: String,
+        studentId: String,
+        studentNumber: String = "",
+        ttlMs: Long = PARENT_EXAMS_TTL_MS,
+        force: Boolean = false
+    ): ParentOpticalExamsBundle = withContext(Dispatchers.IO) {
+        if (classId.isBlank() || classId == "default" || studentId.isBlank()) {
+            return@withContext ParentOpticalExamsBundle()
+        }
+        val appCtx = context.applicationContext ?: context
+        val local = loadParentPublishedBundleLocal(appCtx, classId, studentId, studentNumber)
+        val cacheKey = parentCacheKey(classId, studentId)
+        val now = System.currentTimeMillis()
+
+        if (!force) {
+            val lastMem = lastParentExamsFetchMs[cacheKey] ?: 0L
+            if (lastMem > 0L && (now - lastMem) < ttlMs) {
+                return@withContext local
+            }
+        }
+        if (FirestoreQuotaGuard.isForegroundCoolingDown()) {
+            return@withContext local
+        }
+
+        if (!force) {
+            val lastSyncMs = loadParentLastSyncMs(appCtx, classId, studentId)
+            val pulse = ClassActivityPulseHelper.fetchActivityPulseCached(appCtx, classId)
+            if (pulse != null && pulse.initialized) {
+                val examTs = pulse.timestampFor(ActivityPulseDomain.OPTICAL_EXAMS)
+                if (examTs <= 0L) {
+                    // Öğretmen hiç sınav yayınlamadı -> 0 ek okuma!
+                    lastParentExamsFetchMs[cacheKey] = now
+                    return@withContext local
+                }
+                val changed = ClassActivityPulseHelper.hasDomainChangedSince(
+                    pulse = pulse,
+                    domain = ActivityPulseDomain.OPTICAL_EXAMS,
+                    lastLocalSyncMs = lastSyncMs,
+                    requirePositiveDomainStamp = true
+                )
+                if (changed == false) {
+                    lastParentExamsFetchMs[cacheKey] = now
+                    return@withContext local
+                }
+            }
+        }
+
+        val db = getFirestore(appCtx) ?: return@withContext local
+        try {
+            // 1) Yayınlanmış sınavları çek (sınıf başına az sayıda belge, ek bileşik indeks gerektirmez)
+            val examsSnap = db.collection("classrooms").document(classId)
+                .collection(COLL_EXAMS)
+                .get()
+                .await()
+            val publishedExams = examsSnap.documents
+                .mapNotNull { parseExamFromSnapshot(it, classId) }
+                .filter { it.isPublishedToParents }
+                .sortedByDescending { if (it.publishedAt > 0L) it.publishedAt else it.updatedAt }
+
+            // 2) Yalnızca bu öğrencinin kendi tarama sonuçlarını çek (KVKK + kota koruması)
+            val resultsByExam = LinkedHashMap<String, OpticalStudentScanResult>()
+            if (publishedExams.isNotEmpty()) {
+                val publishedIds = publishedExams.map { it.id }.toSet()
+                val resByIdSnap = db.collection("classrooms").document(classId)
+                    .collection(COLL_RESULTS)
+                    .whereEqualTo("studentId", studentId)
+                    .get()
+                    .await()
+                resByIdSnap.documents
+                    .mapNotNull { parseResultFromSnapshot(it, classId, "") }
+                    .filter { it.examId in publishedIds }
+                    .sortedByDescending { it.scannedAt }
+                    .forEach { res ->
+                        if (res.examId !in resultsByExam) {
+                            resultsByExam[res.examId] = res
+                        }
+                    }
+
+                // Bazı taramalar yalnızca okul numarasıyla eşleşmiş olabilir -> eksik sınav varsa kendi numarasıyla kontrol et
+                val cleanNum = studentNumber.trim()
+                if (cleanNum.isNotBlank() && resultsByExam.size < publishedExams.size) {
+                    val resByNumSnap = db.collection("classrooms").document(classId)
+                        .collection(COLL_RESULTS)
+                        .whereEqualTo("studentNumber", cleanNum)
+                        .get()
+                        .await()
+                    resByNumSnap.documents
+                        .mapNotNull { parseResultFromSnapshot(it, classId, "") }
+                        .filter { it.examId in publishedIds && (it.studentId.isBlank() || it.studentId == studentId) }
+                        .sortedByDescending { it.scannedAt }
+                        .forEach { res ->
+                            if (res.examId !in resultsByExam) {
+                                resultsByExam[res.examId] = res
+                            }
+                        }
+                }
+            }
+
+            val bundle = ParentOpticalExamsBundle(
+                publishedExams = publishedExams,
+                studentResultsByExamId = resultsByExam
+            )
+            lastParentExamsFetchMs[cacheKey] = System.currentTimeMillis()
+            saveParentPublishedBundleLocal(appCtx, classId, studentId, bundle)
+            bundle
+        } catch (e: Exception) {
+            if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "opt_parent_fetch:$classId", classId, "optical")
+            } else {
+                Log.w(TAG, "fetchPublishedExamsAndStudentResultsForParent hatası: ${e.message}")
+            }
+            local
+        }
+    }
+
+    // =========================================================================
     // JSON & Firestore Dönüştürücüler
     // =========================================================================
+
+    private fun publishedStatsToJsonString(stats: PublishedOpticalExamStats): String {
+        val root = JSONObject().apply {
+            put("participantCount", stats.participantCount)
+            put("avgScore100", stats.avgScore100)
+            put("avgNet", stats.avgNet)
+            put("highestScore100", stats.highestScore100)
+            put("lowestScore100", stats.lowestScore100)
+            put("medianScore100", stats.medianScore100)
+
+            val bucketsObj = JSONObject()
+            stats.scoreBuckets.forEach { (k, v) -> bucketsObj.put(k, v) }
+            put("scoreBuckets", bucketsObj)
+
+            val subjArr = JSONArray()
+            stats.subjectAverages.forEach { s ->
+                subjArr.put(
+                    JSONObject().apply {
+                        put("subjectId", s.subjectId)
+                        put("subjectName", s.subjectName)
+                        put("questionCount", s.questionCount)
+                        put("avgCorrect", s.avgCorrect)
+                        put("avgWrong", s.avgWrong)
+                        put("avgBlank", s.avgBlank)
+                        put("avgNet", s.avgNet)
+                        put("successPercent", s.successPercent)
+                        put("highestNet", s.highestNet)
+                    }
+                )
+            }
+            put("subjectAverages", subjArr)
+
+            val secArr = JSONArray()
+            stats.sectionSummaries.forEach { sec ->
+                secArr.put(
+                    JSONObject().apply {
+                        put("sectionLabel", sec.sectionLabel)
+                        put("studentCount", sec.studentCount)
+                        put("avgScore100", sec.avgScore100)
+                        put("avgNet", sec.avgNet)
+                        put("maxScore100", sec.maxScore100)
+                        put("minScore100", sec.minScore100)
+                    }
+                )
+            }
+            put("sectionSummaries", secArr)
+
+            val qPctObj = JSONObject()
+            stats.questionSuccessPercents.forEach { (sid, list) ->
+                val arr = JSONArray()
+                list.forEach { arr.put(it) }
+                qPctObj.put(sid, arr)
+            }
+            put("questionSuccessPercents", qPctObj)
+
+            val rankObj = JSONObject()
+            stats.studentRankings.forEach { (key, st) ->
+                rankObj.put(
+                    key,
+                    JSONObject().apply {
+                        put("rank", st.rank)
+                        put("percentile", st.percentile)
+                        if (st.sectionLabel.isNotBlank()) put("sectionLabel", st.sectionLabel)
+                        if (st.sectionRank > 0) put("sectionRank", st.sectionRank)
+                        if (st.sectionParticipantCount > 0) put("sectionParticipantCount", st.sectionParticipantCount)
+                    }
+                )
+            }
+            put("studentRankings", rankObj)
+        }
+        return root.toString()
+    }
+
+    private fun parsePublishedStatsFromJson(raw: String?): PublishedOpticalExamStats? {
+        if (raw.isNullOrBlank()) return null
+        return try {
+            val obj = JSONObject(raw)
+            val buckets = LinkedHashMap<String, Int>()
+            obj.optJSONObject("scoreBuckets")?.let { bObj ->
+                val keys = bObj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    buckets[k] = bObj.optInt(k, 0)
+                }
+            }
+            val subjList = mutableListOf<PublishedSubjectClassStat>()
+            obj.optJSONArray("subjectAverages")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val s = arr.optJSONObject(i) ?: continue
+                    subjList.add(
+                        PublishedSubjectClassStat(
+                            subjectId = s.optString("subjectId", ""),
+                            subjectName = s.optString("subjectName", ""),
+                            questionCount = s.optInt("questionCount", 0),
+                            avgCorrect = s.optDouble("avgCorrect", 0.0),
+                            avgWrong = s.optDouble("avgWrong", 0.0),
+                            avgBlank = s.optDouble("avgBlank", 0.0),
+                            avgNet = s.optDouble("avgNet", 0.0),
+                            successPercent = s.optDouble("successPercent", 0.0),
+                            highestNet = s.optDouble("highestNet", 0.0)
+                        )
+                    )
+                }
+            }
+            val secList = mutableListOf<OpticalSectionSummary>()
+            obj.optJSONArray("sectionSummaries")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val sec = arr.optJSONObject(i) ?: continue
+                    secList.add(
+                        OpticalSectionSummary(
+                            sectionLabel = sec.optString("sectionLabel", ""),
+                            studentCount = sec.optInt("studentCount", 0),
+                            avgScore100 = sec.optDouble("avgScore100", 0.0),
+                            avgNet = sec.optDouble("avgNet", 0.0),
+                            maxScore100 = sec.optDouble("maxScore100", 0.0),
+                            minScore100 = sec.optDouble("minScore100", 0.0)
+                        )
+                    )
+                }
+            }
+            val qPctMap = LinkedHashMap<String, List<Double>>()
+            obj.optJSONObject("questionSuccessPercents")?.let { qObj ->
+                val keys = qObj.keys()
+                while (keys.hasNext()) {
+                    val sid = keys.next()
+                    val arr = qObj.optJSONArray(sid) ?: continue
+                    qPctMap[sid] = List(arr.length()) { idx -> arr.optDouble(idx, 0.0) }
+                }
+            }
+            val rankMap = LinkedHashMap<String, PublishedStudentStanding>()
+            obj.optJSONObject("studentRankings")?.let { rObj ->
+                val keys = rObj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val sObj = rObj.optJSONObject(k) ?: continue
+                    rankMap[k] = PublishedStudentStanding(
+                        rank = sObj.optInt("rank", 0),
+                        percentile = sObj.optDouble("percentile", 0.0),
+                        sectionLabel = sObj.optString("sectionLabel", ""),
+                        sectionRank = sObj.optInt("sectionRank", 0),
+                        sectionParticipantCount = sObj.optInt("sectionParticipantCount", 0)
+                    )
+                }
+            }
+            PublishedOpticalExamStats(
+                participantCount = obj.optInt("participantCount", 0),
+                avgScore100 = obj.optDouble("avgScore100", 0.0),
+                avgNet = obj.optDouble("avgNet", 0.0),
+                highestScore100 = obj.optDouble("highestScore100", 0.0),
+                lowestScore100 = obj.optDouble("lowestScore100", 0.0),
+                medianScore100 = obj.optDouble("medianScore100", 0.0),
+                scoreBuckets = buckets,
+                subjectAverages = subjList,
+                sectionSummaries = secList,
+                questionSuccessPercents = qPctMap,
+                studentRankings = rankMap
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     private fun examToJson(e: OpticalExamDefinition): JSONObject {
         return JSONObject().apply {
@@ -633,6 +1146,9 @@ object OpticalExamPersistenceHelper {
             put("bookletCount", e.bookletCount)
             put("penaltyRule", e.penaltyRule.name)
             put("layoutType", e.layoutType.name)
+            put("isPublishedToParents", e.isPublishedToParents)
+            put("publishedAt", e.publishedAt)
+            e.publishedClassStats?.let { put("publishedClassStatsJson", publishedStatsToJsonString(it)) }
             put("createdAt", e.createdAt)
             put("updatedAt", e.updatedAt)
 
@@ -712,13 +1228,16 @@ object OpticalExamPersistenceHelper {
             penaltyRule = penalty,
             layoutType = layoutType,
             answerKeysByBooklet = keysMap,
+            isPublishedToParents = obj.optBoolean("isPublishedToParents", false),
+            publishedAt = obj.optLong("publishedAt", 0L),
+            publishedClassStats = parsePublishedStatsFromJson(obj.optString("publishedClassStatsJson", "")),
             createdAt = obj.optLong("createdAt", 0L),
             updatedAt = obj.optLong("updatedAt", 0L)
         )
     }
 
     private fun examToFirestoreMap(e: OpticalExamDefinition): Map<String, Any> {
-        return mapOf(
+        val map = mutableMapOf<String, Any>(
             "id" to e.id,
             "classId" to e.classId,
             "title" to e.title,
@@ -733,9 +1252,15 @@ object OpticalExamPersistenceHelper {
                 mapOf("id" to it.id, "name" to it.name, "questionCount" to it.questionCount)
             },
             "answerKeysByBooklet" to e.answerKeysByBooklet,
+            "isPublishedToParents" to e.isPublishedToParents,
+            "publishedAt" to e.publishedAt,
             "createdAt" to e.createdAt,
             "updatedAt" to e.updatedAt
         )
+        e.publishedClassStats?.let { stats ->
+            map["publishedClassStatsJson"] = publishedStatsToJsonString(stats)
+        }
+        return map
     }
 
     private fun parseExamFromSnapshot(snap: DocumentSnapshot, fallbackClassId: String): OpticalExamDefinition? {
@@ -784,6 +1309,9 @@ object OpticalExamPersistenceHelper {
             penaltyRule = penalty,
             layoutType = layoutType,
             answerKeysByBooklet = keysMap,
+            isPublishedToParents = snap.getBoolean("isPublishedToParents") ?: false,
+            publishedAt = snap.getLong("publishedAt") ?: 0L,
+            publishedClassStats = parsePublishedStatsFromJson(snap.getString("publishedClassStatsJson")),
             createdAt = snap.getLong("createdAt") ?: 0L,
             updatedAt = snap.getLong("updatedAt") ?: 0L
         )

@@ -129,6 +129,8 @@ fun ParentDashboardHomeView(
     birthdayGiftEntry: BirthdayGiftEntry? = null,
     birthdayGiftClaim: BirthdayGiftClaim? = null,
     sentBirthdayPeerGifts: List<BirthdayPeerGiftRecord> = emptyList(),
+    badgeConfig: com.example.util.StudentMilestoneBadgesHelper.ClassBadgeConfig =
+        com.example.util.StudentMilestoneBadgesHelper.ClassBadgeConfig.DEFAULT,
     isDarkTheme: Boolean,
     onSelectActiveStudent: (String) -> Unit,
     onOpenLinkCodeDialog: () -> Unit,
@@ -645,18 +647,20 @@ fun ParentDashboardHomeView(
         }
 
         // =========================================================================
-        // 1b. OKUMA & BAŞARI DÖNÜM NOKTASI ROZETLERİ (OTOMATİK YEREL HESAPLAMA)
+        // 1b. OKUMA & BAŞARI DÖNÜM NOKTASI ROZETLERİ (ÖĞRETMEN AYARLI + ÖZEL ÖDÜLLER)
         // =========================================================================
-        item(key = "parent_milestone_badges_${student.id}") {
-            val milestoneSummary = remember(totalBooksReadCount, totalStars, studentSubs, student.id) {
-                com.example.util.StudentMilestoneBadgesHelper.computeMilestones(
-                    completedBooksCount = totalBooksReadCount,
-                    totalStars = totalStars,
-                    quizSubmissions = studentSubs,
-                    studentId = student.id
-                )
-            }
-            if (milestoneSummary.earnedBadges.isNotEmpty() || milestoneSummary.nextReadingGoal != null) {
+        if (badgeConfig.showInParentPortal) {
+            item(key = "parent_milestone_badges_${student.id}_${badgeConfig.updatedAt}") {
+                val milestoneSummary = remember(totalBooksReadCount, totalStars, studentSubs, student.id, badgeConfig) {
+                    com.example.util.StudentMilestoneBadgesHelper.computeMilestones(
+                        completedBooksCount = totalBooksReadCount,
+                        totalStars = totalStars,
+                        quizSubmissions = studentSubs,
+                        studentId = student.id,
+                        config = badgeConfig
+                    )
+                }
+                if (milestoneSummary.earnedBadges.isNotEmpty() || milestoneSummary.nextReadingGoal != null || milestoneSummary.nextStreakGoal != null) {
                 val badgeCardBg = if (isDarkTheme) Color(0xFF12213D) else Color.White
                 val badgeBorder = if (isDarkTheme) Color(0x45F59E0B) else Color(0xFFFDE68A)
                 Surface(
@@ -767,6 +771,7 @@ fun ParentDashboardHomeView(
                     }
                 }
             }
+        }
         }
 
         // =========================================================================

@@ -455,6 +455,20 @@ fun TeacherOpticalExamSubScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        if (ex.isPublishedToParents) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = if (sel) Color.White.copy(alpha = 0.22f) else Color(0xFF10B981).copy(alpha = 0.16f)
+                            ) {
+                                Text(
+                                    text = "YAYINDA",
+                                    color = if (sel) Color(0xFFA7F3D0) else Color(0xFF059669),
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Black,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -2000,6 +2014,9 @@ fun TeacherOpticalExamSubScreen(
                     results = results,
                     onEditResult = { manualEntryTarget = it },
                     onDeleteResult = { target -> studentResultPendingDelete = target },
+                    onExamUpdated = { updatedExam ->
+                        exams = listOf(updatedExam) + exams.filterNot { it.id == updatedExam.id }
+                    },
                     isDarkTheme = isDarkTheme,
                     onGoToScan = { activeTab = 2 },
                     modifier = Modifier.fillMaxSize()

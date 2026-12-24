@@ -8695,8 +8695,8 @@ class ExampleUnitTest {
     assertEquals("s3", ranking[2].studentId)
     assertEquals(85, ranking[2].starCount)
 
-    // Narrowed live quiz submissions window (90) preserves older cached history on merge
-    assertEquals(90L, com.example.util.DailyQuizPersistenceHelper.LIVE_SUBMISSIONS_WINDOW_LIMIT)
+    // Narrowed live quiz submissions window (45) preserves older cached history on merge
+    assertEquals(45L, com.example.util.DailyQuizPersistenceHelper.LIVE_SUBMISSIONS_WINDOW_LIMIT)
     val olderCached = com.example.data.model.DailyQuizSubmission(
       id = "q1_s1", classId = "c1", quizId = "q1", publishDateKey = "2026-12-08",
       studentId = "s1", studentName = "Ali", studentNumber = "1",
@@ -12432,6 +12432,268 @@ class ExampleUnitTest {
     assertTrue(current is com.example.util.BackgroundUpdateState.InstallAttention)
     assertEquals(fakeApk.absolutePath, com.example.util.AppUpdateDownloadController.getActiveKeepFilePath())
     com.example.util.AppUpdateDownloadController.markIdle()
+  }
+
+  @Test
+  fun testQuotaOptimizationPulseQuizzesAndCompactStarSummaries() {
+    val nowMs = 1_760_000_000_000L
+    val cachedQuiz = com.example.data.model.DailyQuiz(
+      id = "q_100",
+      classId = "58_merkez_suleyman_sami_kepenek_ilkokulu_4d",
+      title = "Matematik",
+      publishDateKey = "2026-12-24",
+      endDateKey = "2026-12-25",
+      createdAt = nowMs - 60_000L,
+      updatedAt = nowMs - 60_000L
+    )
+
+    // 1. Pulse confirms no teacher quiz change -> 0 quiz reads (SkipUnmodified)
+    val unchangedPulse = com.example.util.ClassActivityPulse(
+      initialized = true,
+      updatedAt = nowMs - 120_000L,
+      domainTimestamps = mapOf(
+        com.example.util.ActivityPulseDomain.DAILY_QUIZZES to (nowMs - 120_000L)
+      )
+    )
+    assertEquals(
+      com.example.util.DailyQuizPersistenceHelper.QuizFetchStrategy.SkipUnmodified,
+      com.example.util.DailyQuizPersistenceHelper.decideQuizFetchStrategy(
+        cachedQuizzes = listOf(cachedQuiz),
+        lastFullSyncAtMs = nowMs - 30_000L,
+        lastSyncMs = nowMs - 30_000L,
+        pulse = unchangedPulse,
+        force = false,
+        nowMs = nowMs
+      )
+    )
+
+    // 2. Teacher published/edited a quiz after last sync -> FullWindow refresh
+    val changedPulse = com.example.util.ClassActivityPulse(
+      initialized = true,
+      updatedAt = nowMs - 5_000L,
+      domainTimestamps = mapOf(
+        com.example.util.ActivityPulseDomain.DAILY_QUIZZES to (nowMs - 5_000L)
+      )
+    )
+    assertEquals(
+      com.example.util.DailyQuizPersistenceHelper.QuizFetchStrategy.FullWindow,
+      com.example.util.DailyQuizPersistenceHelper.decideQuizFetchStrategy(
+        cachedQuizzes = listOf(cachedQuiz),
+        lastFullSyncAtMs = nowMs - 120_000L,
+        lastSyncMs = nowMs - 120_000L,
+        pulse = changedPulse,
+        force = false,
+        nowMs = nowMs
+      )
+    )
+
+    // 3. Legacy teacher APK without dailyQuizzesAt stamp -> DeltaNewOnly within 6h
+    val legacyPulse = com.example.util.ClassActivityPulse(
+      initialized = true,
+      updatedAt = nowMs - 10_000L,
+      domainTimestamps = emptyMap()
+    )
+    val legacyStrategy = com.example.util.DailyQuizPersistenceHelper.decideQuizFetchStrategy(
+      cachedQuizzes = listOf(cachedQuiz),
+      lastFullSyncAtMs = nowMs - 60_000L,
+      lastSyncMs = nowMs - 60_000L,
+      pulse = legacyPulse,
+      force = false,
+      nowMs = nowMs
+    )
+    assertTrue(legacyStrategy is com.example.util.DailyQuizPersistenceHelper.QuizFetchStrategy.DeltaNewOnly)
+    assertEquals(
+      cachedQuiz.createdAt - com.example.util.DailyQuizPersistenceHelper.INCREMENTAL_WATERMARK_OVERLAP_MS,
+      (legacyStrategy as com.example.util.DailyQuizPersistenceHelper.QuizFetchStrategy.DeltaNewOnly).createdAfterMs
+    )
+
+    // 4. Compact student_star_summaries omits redundant classId/studentName/studentNumber/isLuckyBonus=false
+    // while keeping required fields for backward compatibility with older APKs
+    val starHelper = com.example.data.repository.StarRewardPersistenceHelper
+    val sampleRecord = com.example.data.model.StarRewardRecord(
+      id = "star_1",
+      classId = "58_merkez_suleyman_sami_kepenek_ilkokulu_4d",
+      studentId = "stu_7",
+      studentName = "Zeynep Yılmaz",
+      studentNumber = "145",
+      categoryId = "cat_hw",
+      categoryName = "Ödev",
+      starCount = 3,
+      note = "",
+      isLuckyBonus = false,
+      timestamp = nowMs - 10_000L
+    )
+    val compactMap = starHelper.buildCompactStarRecordMapForSummary(sampleRecord)
+    assertEquals("star_1", compactMap["id"])
+    assertEquals("stu_7", compactMap["studentId"])
+    assertEquals("cat_hw", compactMap["categoryId"])
+    assertEquals(3, compactMap["starCount"])
+    assertFalse(compactMap.containsKey("classId"))
+    assertFalse(compactMap.containsKey("studentName"))
+    assertFalse(compactMap.containsKey("studentNumber"))
+    assertFalse(compactMap.containsKey("isLuckyBonus"))
+    assertFalse(compactMap.containsKey("note"))
+
+    // 5. Monday/1st-of-month weekKey/monthKey rollover with 0 stars does NOT trigger rewrite storm
+    val summaryWeek1 = com.example.data.repository.StudentStarSummary(
+      studentId = "stu_7",
+      totalStars = 12,
+      totalRecords = 4,
+      categoryTotals = mapOf("Ödev" to 12),
+      recentStars = listOf(sampleRecord),
+      weekKey = "2026-W51",
+      thisWeekStars = 0,
+      monthKey = "2026-11",
+      thisMonthStars = 0,
+      initializedByTeacher = true
+    )
+    val summaryWeek2 = summaryWeek1.copy(weekKey = "2026-W52", monthKey = "2026-12")
+    assertEquals(
+      starHelper.computeStudentSummarySignature(summaryWeek1),
+      starHelper.computeStudentSummarySignature(summaryWeek2)
+    )
+  }
+
+  @Test
+  fun testTeacherBadgeConfigThresholdsAndSpecialAwards() {
+    val customAward = com.example.util.StudentMilestoneBadgesHelper.TeacherSpecialBadgeAward(
+      id = "aw_1",
+      emoji = "🎖️",
+      title = "Örnek Davranış",
+      note = "Sınıf dayanışması",
+      accentHex = 0xFF7C3AED,
+      awardedAt = 1_700_000_000_000L
+    )
+    val customConfig = com.example.util.StudentMilestoneBadgesHelper.ClassBadgeConfig(
+      showInParentPortal = true,
+      enableReadingBadges = true,
+      readingThresholds = listOf(3, 6, 12, 20),
+      enableStreakBadges = false,
+      enableExcellenceBadges = true,
+      perfectQuizThreshold = 2,
+      starThresholds = listOf(25, 60),
+      teacherAwardsByStudent = mapOf("stu_1" to listOf(customAward))
+    )
+
+    val summary = com.example.util.StudentMilestoneBadgesHelper.computeMilestonesFromMetrics(
+      completedBooksCount = 4,
+      totalStars = 30,
+      quizStreakDays = 7,
+      perfectQuizCount = 2,
+      config = customConfig,
+      teacherAwards = customConfig.awardsForStudent("stu_1")
+    )
+
+    // Teacher special award must appear first
+    assertEquals("teacher_aw_1", summary.earnedBadges.first().id)
+    assertEquals(com.example.util.StudentMilestoneBadgesHelper.BadgeDomain.TEACHER_AWARD, summary.earnedBadges.first().domain)
+    assertEquals("Sınıf dayanışması", summary.earnedBadges.first().subtitle)
+
+    // Custom reading threshold (3 books) unlocked; streak disabled so 0 streak badges
+    assertTrue(summary.earnedBadges.any { it.id == "books_5" && it.subtitle == "3+ Kitap" })
+    assertFalse(summary.earnedBadges.any { it.domain == com.example.util.StudentMilestoneBadgesHelper.BadgeDomain.QUIZ_STREAK })
+    assertNull(summary.nextStreakGoal)
+
+    // Custom star & perfect quiz thresholds unlocked
+    assertTrue(summary.earnedBadges.any { it.id == "perfect_3" })
+    assertTrue(summary.earnedBadges.any { it.id == "stars_50" && it.subtitle == "25+ Yıldız" })
+
+    // Next reading goal reflects custom threshold 6
+    assertEquals(6, summary.nextReadingGoal?.target)
+    assertEquals(2, summary.nextReadingGoal?.remaining)
+  }
+
+  @Test
+  fun testOpticalPublishedClassStatsAndSyntheticParentReport() {
+    val engine = com.example.data.model.OpticalExamAnalyticsEngine
+    val subjects = listOf(
+      com.example.data.model.OpticalSubjectConfig("turkce", "TÜRKÇE", 4),
+      com.example.data.model.OpticalSubjectConfig("mat", "MATEMATİK", 4)
+    )
+    val exam = com.example.data.model.OpticalExamDefinition(
+      id = "exam_pub_1",
+      classId = "cls_4a",
+      title = "1. Genel Deneme Sınavı",
+      subjects = subjects,
+      choiceCount = 4,
+      bookletCount = 1,
+      penaltyRule = com.example.data.model.OpticalPenaltyRule.NONE,
+      answerKeysByBooklet = mapOf(
+        "A" to mapOf(
+          "turkce" to listOf("A", "B", "C", "D"),
+          "mat" to listOf("A", "A", "B", "B")
+        )
+      )
+    )
+    val r1 = com.example.data.model.OpticalStudentScanResult(
+      id = "res_1",
+      examId = exam.id,
+      classId = exam.classId,
+      studentId = "s1",
+      studentName = "Ali Yılmaz",
+      studentNumber = "101",
+      gradeSectionLabel = "4-A",
+      booklet = "A",
+      answersBySubject = mapOf(
+        "turkce" to listOf("A", "B", "C", "D"), // 4/4
+        "mat" to listOf("A", "A", "B", "B")     // 4/4 -> 100.0
+      )
+    )
+    val r2 = com.example.data.model.OpticalStudentScanResult(
+      id = "res_2",
+      examId = exam.id,
+      classId = exam.classId,
+      studentId = "s2",
+      studentName = "Ayşe Kaya",
+      studentNumber = "102",
+      gradeSectionLabel = "4-A",
+      booklet = "A",
+      answersBySubject = mapOf(
+        "turkce" to listOf("A", "B", "C", "A"), // 3/4
+        "mat" to listOf("A", "A", "C", "")      // 2/4 -> 5/8 = 62.5
+      )
+    )
+    val r3 = com.example.data.model.OpticalStudentScanResult(
+      id = "res_3",
+      examId = exam.id,
+      classId = exam.classId,
+      studentId = "s3",
+      studentName = "Mehmet Demir",
+      studentNumber = "103",
+      gradeSectionLabel = "4-B",
+      booklet = "A",
+      answersBySubject = mapOf(
+        "turkce" to listOf("A", "C", "D", "A"), // 1/4
+        "mat" to listOf("A", "B", "C", "D")     // 1/4 -> 2/8 = 25.0
+      )
+    )
+
+    val stats = engine.buildPublishedClassStats(exam, listOf(r1, r2, r3))
+    assertEquals(3, stats.participantCount)
+    assertEquals(62.5, stats.avgScore100, 0.01)
+    assertEquals(62.5, stats.medianScore100, 0.01)
+    assertEquals(100.0, stats.highestScore100, 0.01)
+    assertEquals(25.0, stats.lowestScore100, 0.01)
+
+    // Standing lookup by studentId & number without leaking other student names
+    val s1Standing = stats.standingFor("s1", "101")
+    val s2Standing = stats.standingFor("s2", "102")
+    assertEquals(1, s1Standing?.rank)
+    assertEquals(2, s2Standing?.rank)
+    assertEquals("4-A", s2Standing?.sectionLabel)
+    assertEquals(2, s2Standing?.sectionRank)
+    assertEquals(2, s2Standing?.sectionParticipantCount)
+
+    // Question 1 of turkce was answered correctly by all 3 students -> 100.0%
+    assertEquals(100.0, stats.questionSuccessPercents["turkce"]?.get(0) ?: 0.0, 0.01)
+
+    // Synthetic parent report for PDF contains ONLY the child's evaluation but full class averages
+    val parentReport = engine.buildSyntheticReportForParent(exam, r2, stats)
+    assertEquals(1, parentReport.evaluations.size)
+    assertEquals("s2", parentReport.evaluations.first().result.studentId)
+    assertEquals(2, parentReport.evaluations.first().classRank)
+    assertEquals(3, parentReport.participantCount)
+    assertEquals(62.5, parentReport.avgScore100, 0.01)
   }
 }
 

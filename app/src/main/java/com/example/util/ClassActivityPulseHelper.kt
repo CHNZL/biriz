@@ -35,7 +35,10 @@ enum class ActivityPulseDomain(val fieldName: String) {
     SCHEDULE("scheduleAt"),
     SEATING("seatingAt"),
     GROUPS("groupsAt"),
-    STUDENTS("studentsAt")
+    STUDENTS("studentsAt"),
+    DAILY_QUIZZES("dailyQuizzesAt"),
+    OPTICAL_EXAMS("opticalExamsAt"),
+    BADGE_CONFIG("badgeConfigAt")
 }
 
 data class ClassActivityPulse(
@@ -53,12 +56,14 @@ object ClassActivityPulseHelper {
     private const val PREFS_NAME = "biriz_activity_pulse_prefs"
     private const val KEY_VERIFIED_AT_PREFIX = "pulse_verified_at_"
     private const val WRITE_DEBOUNCE_MS = 1_500L
+    const val FOREGROUND_PULSE_CACHE_TTL_MS = 90_000L
     const val TEACHER_BOOTSTRAP_TTL_MS = 24L * 60L * 60_000L
     const val DEFAULT_CLOCK_SKEW_TOLERANCE_MS = 10_000L
 
     private val syncScope = CoroutineScope(Dispatchers.IO)
     private val pendingDomainsByClass = ConcurrentHashMap<String, MutableSet<ActivityPulseDomain>>()
     private val debounceJobs = ConcurrentHashMap<String, Job>()
+    private val cachedPulseByClass = ConcurrentHashMap<String, Pair<Long, ClassActivityPulse?>>()
 
     fun shouldRunTeacherBootstrap(
         lastVerifiedAtMs: Long,
@@ -211,13 +216,67 @@ object ClassActivityPulseHelper {
                 .collection(META_COLLECTION).document(PULSE_DOC_ID)
                 .get()
                 .await()
-            parsePulseSnapshot(snap)
+            val parsed = parsePulseSnapshot(snap)
+            cachedPulseByClass[classId] = System.currentTimeMillis() to parsed
+            parsed
         } catch (e: Exception) {
             if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
                 FirestoreQuotaGuard.recordQuotaExceeded("BgSync.activityPulse")
             }
             null
         }
+    }
+
+    /**
+     * Ön plan ekranları (örn. Veli Günün Soruları) için kısa süreli bellek önbellekli
+     * 1 belgelik `meta/activity_pulse` okuyucusu. 90 saniye içinde birden fazla ekran/sekme
+     * aynı nabız belgesini tekrar okumaz.
+     */
+    suspend fun fetchActivityPulseCached(
+        context: Context,
+        classId: String,
+        ttlMs: Long = FOREGROUND_PULSE_CACHE_TTL_MS,
+        force: Boolean = false
+    ): ClassActivityPulse? {
+        if (classId.isBlank() || classId == "default") return null
+        val now = System.currentTimeMillis()
+        if (!force) {
+            val cached = cachedPulseByClass[classId]
+            if (cached != null && (now - cached.first) < ttlMs) {
+                return cached.second
+            }
+        }
+        if (FirestoreQuotaGuard.isForegroundCoolingDown()) return cachedPulseByClass[classId]?.second
+        val appCtx = context.applicationContext ?: context
+        val db = try {
+            FirestoreProvider.get(appCtx)
+        } catch (_: Exception) {
+            return cachedPulseByClass[classId]?.second
+        }
+        return fetchActivityPulse(db, classId)
+    }
+
+    /**
+     * Belirli bir modülün (`domain`) yerel son senkronizasyon zamanı (`lastLocalSyncMs`)
+     * göz önüne alındığında sunucudan yeniden okunması gerekip gerekmediğini hesaplar.
+     * - [requirePositiveDomainStamp] = true iken (örn. yeni eklenen `DAILY_QUIZZES` alanı),
+     *   sunucudaki nabız belgesinde bu alan henüz hiç yazılmamışsa (`domainTs <= 0`) geriye dönük
+     *   uyumluluk adına `null` (bilinmiyor -> delta/TTL akışına düş) döner.
+     */
+    fun hasDomainChangedSince(
+        pulse: ClassActivityPulse?,
+        domain: ActivityPulseDomain,
+        lastLocalSyncMs: Long,
+        requirePositiveDomainStamp: Boolean = true,
+        skewToleranceMs: Long = DEFAULT_CLOCK_SKEW_TOLERANCE_MS
+    ): Boolean? {
+        if (pulse == null || !pulse.initialized || lastLocalSyncMs <= 0L) return null
+        val domainTs = pulse.timestampFor(domain)
+        if (domainTs <= 0L) {
+            return if (requirePositiveDomainStamp) null else false
+        }
+        val threshold = (lastLocalSyncMs - skewToleranceMs.coerceAtLeast(0L)).coerceAtLeast(0L)
+        return domainTs > threshold
     }
 
     fun parsePulseSnapshot(snapshot: DocumentSnapshot?): ClassActivityPulse? {
