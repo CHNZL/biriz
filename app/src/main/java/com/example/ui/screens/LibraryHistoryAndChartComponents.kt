@@ -8,9 +8,11 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -25,6 +28,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
@@ -32,14 +36,11 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -48,7 +49,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -58,6 +59,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -66,21 +69,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.data.model.Book
 import com.example.data.model.ReadingRecord
 import com.example.data.model.Student
-import com.example.ui.theme.BirizBorder
-import com.example.ui.theme.BirizDarkCardBorder
-import com.example.ui.theme.BirizDarkCardGlass
-import com.example.ui.theme.BirizDarkTextPrimary
-import com.example.ui.theme.BirizDarkTextSecondary
-import com.example.ui.theme.BirizError
 import com.example.ui.theme.BirizGold
-import com.example.ui.theme.BirizNavyPrimary
-import com.example.ui.theme.BirizSuccess
-import com.example.ui.theme.BirizTextPrimary
-import com.example.ui.theme.BirizTextSecondary
-import com.example.ui.theme.BirizTurquoise
 import com.example.util.LibraryReadingAnalyticsHelper
 import com.example.util.LibraryReadingAnalyticsHelper.DatePresetFilter
 import com.example.util.LibraryReadingAnalyticsHelper.EndDateFilterMode
@@ -108,11 +102,11 @@ internal fun ReadingMovementsTableView(
     onDeleteMultipleMovements: (selectedRows: List<UnifiedMovementRow>) -> Unit,
     onClearAllReadingHistory: () -> Unit
 ) {
-    val primaryText = if (isDarkTheme) BirizDarkTextPrimary else BirizTextPrimary
-    val secondaryText = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
-    val accentColor = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
-    val neutralBg = if (isDarkTheme) Color(0x30334E68) else Color(0xFFF1F5F9)
-    val neutralBorder = if (isDarkTheme) Color(0x5064748B) else BirizBorder
+    val primaryText = CommDesignTokens.primaryText(isDarkTheme)
+    val secondaryText = CommDesignTokens.secondaryText(isDarkTheme)
+    val cardBg = CommDesignTokens.cardSurface(isDarkTheme)
+    val cardBorder = CommDesignTokens.cardBorder(isDarkTheme)
+    val brandAccent = if (isDarkTheme) CommDesignTokens.Turquoise else CommDesignTokens.OceanTeal
 
     var tableQuery by remember { mutableStateOf(MovementTableQuery()) }
     var showSearchDialog by remember { mutableStateOf(false) }
@@ -130,170 +124,198 @@ internal fun ReadingMovementsTableView(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .padding(horizontal = 12.dp, vertical = 10.dp)
     ) {
-        // ÜST KOMPAKT AKSİYON SATIRI (38.dp — Ara + Kayıt/Filtre Durumu + Kırmızı Sil)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        // CANLI OCEAN-TEAL ÜST AKSİYON ŞERİDİ
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = Color.Transparent,
+            shadowElevation = if (isDarkTheme) 0.dp else 3.dp,
+            modifier = Modifier.fillMaxWidth()
         ) {
-            val isSearchActive = tableQuery.searchQuery.isNotBlank()
-            // Ara Butonu
-            Surface(
-                onClick = { showSearchDialog = true },
-                shape = RoundedCornerShape(10.dp),
-                color = if (isSearchActive) {
-                    if (isDarkTheme) BirizTurquoise.copy(alpha = 0.25f) else BirizNavyPrimary.copy(alpha = 0.12f)
-                } else neutralBg,
-                border = BorderStroke(
-                    width = if (isSearchActive) 1.4.dp else 1.dp,
-                    color = if (isSearchActive) accentColor else neutralBorder
-                ),
+            Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .height(38.dp)
-                    .testTag("movements_search_button")
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = "Geçmişte Ara",
-                        tint = if (isSearchActive) accentColor else primaryText,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = "Ara",
-                        fontSize = 11.5.sp,
-                        fontWeight = if (isSearchActive) FontWeight.ExtraBold else FontWeight.SemiBold,
-                        color = if (isSearchActive) accentColor else primaryText,
-                        maxLines = 1
-                    )
-                }
-            }
-
-            // Orta Bilgi / Filtre Temizleme Kutusu
-            Surface(
-                onClick = {
-                    if (tableQuery.hasActiveFilters) {
-                        tableQuery = tableQuery.copy(
-                            searchQuery = "",
-                            selectedStudentIds = emptySet(),
-                            selectedBookNamesUpper = emptySet(),
-                            startDateFilter = DatePresetFilter.ALL,
-                            endDateFilter = EndDateFilterMode.ALL
+                    .fillMaxWidth()
+                    .background(CommDesignTokens.heroGradient(isDarkTheme))
+                    .drawBehind {
+                        drawCircle(
+                            color = Color.White.copy(alpha = 0.08f),
+                            radius = size.height * 0.85f,
+                            center = Offset(size.width * 0.90f, size.height * 0.15f)
                         )
                     }
-                },
-                enabled = tableQuery.hasActiveFilters,
-                shape = RoundedCornerShape(10.dp),
-                color = if (tableQuery.hasActiveFilters) {
-                    if (isDarkTheme) Color(0x3006B6D4) else Color(0xFFE0F2FE)
-                } else neutralBg,
-                border = BorderStroke(
-                    1.dp,
-                    if (tableQuery.hasActiveFilters) accentColor else neutralBorder
-                ),
-                modifier = Modifier
-                    .weight(1.35f)
-                    .height(38.dp)
-                    .testTag("movements_summary_or_reset_button")
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
+                val isSearchActive = tableQuery.searchQuery.isNotBlank()
+                // Ara Butonu (48.dp)
+                Surface(
+                    onClick = { showSearchDialog = true },
+                    shape = RoundedCornerShape(13.dp),
+                    color = if (isSearchActive) Color.White else Color.White.copy(alpha = 0.16f),
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (isSearchActive) Color.White else Color.White.copy(alpha = 0.28f)
+                    ),
+                    modifier = Modifier
+                        .weight(0.95f)
+                        .heightIn(min = 48.dp)
+                        .testTag("movements_search_button")
                 ) {
-                    if (tableQuery.hasActiveFilters) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
                         Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Filtreleri Temizle",
-                            tint = accentColor,
-                            modifier = Modifier.size(14.dp)
+                            imageVector = Icons.Default.Search,
+                            contentDescription = "Geçmişte Ara",
+                            tint = if (isSearchActive) CommDesignTokens.OceanNavy else Color.White,
+                            modifier = Modifier.size(16.dp)
                         )
-                        Spacer(modifier = Modifier.width(3.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
                         Text(
-                            text = "Sıfırla (${visibleRows.size})",
-                            fontSize = 11.sp,
+                            text = "Ara",
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            color = accentColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    } else {
-                        Text(
-                            text = "${visibleRows.size} Kayıt • $activeCount Okuyor",
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = secondaryText,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            color = if (isSearchActive) CommDesignTokens.OceanNavy else Color.White,
+                            maxLines = 1
                         )
                     }
                 }
-            }
 
-            // Kırmızı Sil Butonu (Tek Tek / Çoklu / Tümü Penceresini Açar)
-            Surface(
-                onClick = { if (allRows.isNotEmpty()) showDeleteDialog = true },
-                enabled = allRows.isNotEmpty(),
-                shape = RoundedCornerShape(10.dp),
-                color = when {
-                    allRows.isEmpty() -> neutralBg.copy(alpha = 0.5f)
-                    isDarkTheme -> Color(0x30DC2626)
-                    else -> Color(0xFFFEF2F2)
-                },
-                border = BorderStroke(
-                    1.dp,
-                    if (allRows.isEmpty()) neutralBorder else BirizError.copy(alpha = 0.8f)
-                ),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(38.dp)
-                    .testTag("movements_delete_button")
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
+                // Orta Durum / Filtre Sıfırlama Pill (48.dp)
+                Surface(
+                    onClick = {
+                        if (tableQuery.hasActiveFilters) {
+                            tableQuery = tableQuery.copy(
+                                searchQuery = "",
+                                selectedStudentIds = emptySet(),
+                                selectedBookNamesUpper = emptySet(),
+                                startDateFilter = DatePresetFilter.ALL,
+                                endDateFilter = EndDateFilterMode.ALL
+                            )
+                        }
+                    },
+                    enabled = tableQuery.hasActiveFilters,
+                    shape = RoundedCornerShape(13.dp),
+                    color = if (tableQuery.hasActiveFilters) {
+                        CommDesignTokens.TurquoiseGlow.copy(alpha = 0.24f)
+                    } else {
+                        Color.White.copy(alpha = 0.10f)
+                    },
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (tableQuery.hasActiveFilters) {
+                            CommDesignTokens.TurquoiseGlow.copy(alpha = 0.70f)
+                        } else {
+                            Color.White.copy(alpha = 0.20f)
+                        }
+                    ),
+                    modifier = Modifier
+                        .weight(1.45f)
+                        .heightIn(min = 48.dp)
+                        .testTag("movements_summary_or_reset_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Delete,
-                        contentDescription = "Geçmişten Sil",
-                        tint = if (allRows.isEmpty()) secondaryText.copy(alpha = 0.5f) else BirizError,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = "Sil",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (allRows.isEmpty()) secondaryText.copy(alpha = 0.5f) else BirizError,
-                        maxLines = 1
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        if (tableQuery.hasActiveFilters) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Filtreleri Temizle",
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Sıfırla (${visibleRows.size})",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.History,
+                                contentDescription = null,
+                                tint = CommDesignTokens.TurquoiseGlow,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = "${visibleRows.size} Kayıt • $activeCount Aktif",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White.copy(alpha = 0.94f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                // Kırmızı Sil Butonu (48.dp)
+                Surface(
+                    onClick = { if (allRows.isNotEmpty()) showDeleteDialog = true },
+                    enabled = allRows.isNotEmpty(),
+                    shape = RoundedCornerShape(13.dp),
+                    color = if (allRows.isEmpty()) {
+                        Color.White.copy(alpha = 0.08f)
+                    } else {
+                        CommDesignTokens.Rose.copy(alpha = 0.88f)
+                    },
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (allRows.isEmpty()) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.28f)
+                    ),
+                    modifier = Modifier
+                        .weight(0.90f)
+                        .heightIn(min = 48.dp)
+                        .testTag("movements_delete_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Delete,
+                            contentDescription = "Geçmişten Sil",
+                            tint = if (allRows.isEmpty()) Color.White.copy(alpha = 0.45f) else Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Sil",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (allRows.isEmpty()) Color.White.copy(alpha = 0.45f) else Color.White,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }
 
-        // Aktif Arama veya Sütun Filtresi Özeti
+        // Aktif Filtre Hapları
         if (tableQuery.hasActiveFilters) {
             Spacer(modifier = Modifier.height(6.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (tableQuery.searchQuery.isNotBlank()) {
                     ActiveMovementFilterPill(
-                        label = "🔍 \"${tableQuery.searchQuery}\"",
-                        accentColor = accentColor,
+                        label = "\"${tableQuery.searchQuery}\"",
+                        accentColor = brandAccent,
                         isDarkTheme = isDarkTheme,
                         onClear = { tableQuery = tableQuery.copy(searchQuery = "") }
                     )
@@ -301,7 +323,7 @@ internal fun ReadingMovementsTableView(
                 if (tableQuery.selectedStudentIds.isNotEmpty()) {
                     ActiveMovementFilterPill(
                         label = "Öğrenci: ${tableQuery.selectedStudentIds.size}",
-                        accentColor = accentColor,
+                        accentColor = brandAccent,
                         isDarkTheme = isDarkTheme,
                         onClear = { tableQuery = tableQuery.copy(selectedStudentIds = emptySet()) }
                     )
@@ -309,7 +331,7 @@ internal fun ReadingMovementsTableView(
                 if (tableQuery.selectedBookNamesUpper.isNotEmpty()) {
                     ActiveMovementFilterPill(
                         label = "Kitap: ${tableQuery.selectedBookNamesUpper.size}",
-                        accentColor = accentColor,
+                        accentColor = brandAccent,
                         isDarkTheme = isDarkTheme,
                         onClear = { tableQuery = tableQuery.copy(selectedBookNamesUpper = emptySet()) }
                     )
@@ -317,7 +339,7 @@ internal fun ReadingMovementsTableView(
                 if (tableQuery.startDateFilter != DatePresetFilter.ALL) {
                     ActiveMovementFilterPill(
                         label = "Başlama: ${tableQuery.startDateFilter.label}",
-                        accentColor = accentColor,
+                        accentColor = brandAccent,
                         isDarkTheme = isDarkTheme,
                         onClear = { tableQuery = tableQuery.copy(startDateFilter = DatePresetFilter.ALL) }
                     )
@@ -325,7 +347,7 @@ internal fun ReadingMovementsTableView(
                 if (tableQuery.endDateFilter != EndDateFilterMode.ALL) {
                     ActiveMovementFilterPill(
                         label = "Bitiş: ${tableQuery.endDateFilter.label}",
-                        accentColor = accentColor,
+                        accentColor = brandAccent,
                         isDarkTheme = isDarkTheme,
                         onClear = { tableQuery = tableQuery.copy(endDateFilter = EndDateFilterMode.ALL) }
                     )
@@ -335,17 +357,26 @@ internal fun ReadingMovementsTableView(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        // EXCEL TARZI 4 SÜTUNLU İNTERAKTİF BAŞLIK ÇUBUĞU (Sırala + Filtrele)
+        // EXCEL TARZI 4 SÜTUNLU CANLI BAŞLIK ÇUBUĞU (48.dp Dokunma Alanı)
         Surface(
-            shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp, bottomStart = 4.dp, bottomEnd = 4.dp),
-            color = if (isDarkTheme) Color(0xFF1E3247) else Color(0xFFE8EEF5),
-            border = BorderStroke(1.dp, if (isDarkTheme) Color(0x5564748B) else Color(0xFFCBD5E1)),
+            shape = RoundedCornerShape(14.dp),
+            color = Color.Transparent,
+            shadowElevation = if (isDarkTheme) 0.dp else 2.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(40.dp)
+                    .background(
+                        Brush.horizontalGradient(
+                            if (isDarkTheme) {
+                                listOf(Color(0xFF13294B), Color(0xFF163A59))
+                            } else {
+                                listOf(CommDesignTokens.OceanNavy, CommDesignTokens.OceanTeal)
+                            }
+                        )
+                    )
+                    .heightIn(min = 48.dp)
                     .padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -354,47 +385,39 @@ internal fun ReadingMovementsTableView(
                     isSorted = tableQuery.sortColumn == MovementSortColumn.STUDENT,
                     sortAscending = tableQuery.sortAscending,
                     hasFilter = tableQuery.selectedStudentIds.isNotEmpty(),
-                    accentColor = accentColor,
-                    primaryText = primaryText,
                     modifier = Modifier
                         .weight(1.18f)
                         .testTag("col_header_student"),
                     onClick = { activeColumnDialog = MovementSortColumn.STUDENT }
                 )
-                VerticalHeaderDivider(isDarkTheme)
+                VerticalHeaderDivider()
                 MovementColumnHeaderCell(
                     column = MovementSortColumn.BOOK,
                     isSorted = tableQuery.sortColumn == MovementSortColumn.BOOK,
                     sortAscending = tableQuery.sortAscending,
                     hasFilter = tableQuery.selectedBookNamesUpper.isNotEmpty(),
-                    accentColor = accentColor,
-                    primaryText = primaryText,
                     modifier = Modifier
                         .weight(1.22f)
                         .testTag("col_header_book"),
                     onClick = { activeColumnDialog = MovementSortColumn.BOOK }
                 )
-                VerticalHeaderDivider(isDarkTheme)
+                VerticalHeaderDivider()
                 MovementColumnHeaderCell(
                     column = MovementSortColumn.START_DATE,
                     isSorted = tableQuery.sortColumn == MovementSortColumn.START_DATE,
                     sortAscending = tableQuery.sortAscending,
                     hasFilter = tableQuery.startDateFilter != DatePresetFilter.ALL,
-                    accentColor = accentColor,
-                    primaryText = primaryText,
                     modifier = Modifier
                         .weight(0.80f)
                         .testTag("col_header_start_date"),
                     onClick = { activeColumnDialog = MovementSortColumn.START_DATE }
                 )
-                VerticalHeaderDivider(isDarkTheme)
+                VerticalHeaderDivider()
                 MovementColumnHeaderCell(
                     column = MovementSortColumn.END_DATE,
                     isSorted = tableQuery.sortColumn == MovementSortColumn.END_DATE,
                     sortAscending = tableQuery.sortAscending,
                     hasFilter = tableQuery.endDateFilter != EndDateFilterMode.ALL,
-                    accentColor = accentColor,
-                    primaryText = primaryText,
                     modifier = Modifier
                         .weight(0.80f)
                         .testTag("col_header_end_date"),
@@ -403,9 +426,8 @@ internal fun ReadingMovementsTableView(
             }
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
-        // BİRLEŞİK TABLO SATIRLARI (Aktif Okumalar Amber Fonlu + İade Al/İptal; Tamamlananlar Temiz Satırlar)
         if (visibleRows.isEmpty()) {
             Box(
                 modifier = Modifier
@@ -414,27 +436,37 @@ internal fun ReadingMovementsTableView(
                 contentAlignment = Alignment.Center
             ) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (isDarkTheme) Color(0x25334E68) else Color.White,
-                    border = BorderStroke(1.dp, neutralBorder),
+                    shape = RoundedCornerShape(20.dp),
+                    color = cardBg,
+                    border = BorderStroke(1.dp, cardBorder),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
-                        modifier = Modifier.padding(22.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                        modifier = Modifier.padding(26.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text(
-                            text = if (tableQuery.hasActiveFilters) "🔍" else "📖",
-                            fontSize = 28.sp
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Surface(
+                            shape = CircleShape,
+                            color = brandAccent.copy(alpha = 0.14f),
+                            modifier = Modifier.size(56.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (tableQuery.hasActiveFilters) Icons.Default.Search else Icons.Default.MenuBook,
+                                    contentDescription = null,
+                                    tint = brandAccent,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
+                        }
                         Text(
                             text = if (tableQuery.hasActiveFilters) {
-                                "Seçili filtre veya aramaya uygun kayıt bulunamadı"
+                                "Filtreye uygun kayıt bulunamadı"
                             } else {
-                                "Henüz bir okuma hareketi gerçekleşmedi"
+                                "Henüz okuma hareketi yok"
                             },
-                            fontSize = 13.sp,
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
                             color = primaryText,
                             textAlign = TextAlign.Center
@@ -445,14 +477,14 @@ internal fun ReadingMovementsTableView(
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                contentPadding = PaddingValues(bottom = 16.dp)
+                verticalArrangement = Arrangement.spacedBy(7.dp),
+                contentPadding = PaddingValues(bottom = 20.dp)
             ) {
                 items(visibleRows, key = { it.id }) { row ->
                     UnifiedMovementTableRowCard(
                         row = row,
                         isDarkTheme = isDarkTheme,
-                        accentColor = accentColor,
+                        accentColor = brandAccent,
                         primaryText = primaryText,
                         secondaryText = secondaryText,
                         onReturnBook = onReturnBook,
@@ -463,7 +495,7 @@ internal fun ReadingMovementsTableView(
         }
     }
 
-    // 1. ARAMA PENCERESİ (Öğrenci, Kitap ve Yazar adına göre canlı arama + filtreleme)
+    // 1. ARAMA PENCERESİ
     if (showSearchDialog) {
         MovementSearchDialog(
             allRows = allRows,
@@ -481,7 +513,7 @@ internal fun ReadingMovementsTableView(
         )
     }
 
-    // 2. SİLME PENCERESİ (Tek Tek • Çoklu • Tümü + Öğrenci/Kitap/Yazar aramalı)
+    // 2. SİLME PENCERESİ
     if (showDeleteDialog) {
         MovementDeleteDialog(
             allRows = allRows,
@@ -505,7 +537,7 @@ internal fun ReadingMovementsTableView(
         )
     }
 
-    // 3. EXCEL TARZI SÜTUN SIRALAMA & FİLTRELEME PENCERESİ
+    // 3. SÜTUN SIRALAMA & FİLTRELEME PENCERESİ
     activeColumnDialog?.let { col ->
         MovementColumnSortFilterDialog(
             column = col,
@@ -522,12 +554,12 @@ internal fun ReadingMovementsTableView(
 }
 
 @Composable
-private fun VerticalHeaderDivider(isDarkTheme: Boolean) {
+private fun VerticalHeaderDivider() {
     Box(
         modifier = Modifier
             .width(1.dp)
             .height(22.dp)
-            .background(if (isDarkTheme) Color(0x4564748B) else Color(0xFFCBD5E1))
+            .background(Color.White.copy(alpha = 0.22f))
     )
 }
 
@@ -537,15 +569,14 @@ private fun MovementColumnHeaderCell(
     isSorted: Boolean,
     sortAscending: Boolean,
     hasFilter: Boolean,
-    accentColor: Color,
-    primaryText: Color,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val activeTint = if (isSorted || hasFilter) Color(0xFF67E8F9) else Color.White
     Row(
         modifier = modifier
-            .fillMaxSize()
-            .clip(RoundedCornerShape(6.dp))
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(8.dp))
             .clickable { onClick() }
             .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -555,7 +586,7 @@ private fun MovementColumnHeaderCell(
             text = column.label,
             fontSize = 10.5.sp,
             fontWeight = FontWeight.ExtraBold,
-            color = if (isSorted || hasFilter) accentColor else primaryText,
+            color = activeTint,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false)
@@ -565,14 +596,14 @@ private fun MovementColumnHeaderCell(
             Icon(
                 imageVector = if (sortAscending) Icons.Default.ArrowUpward else Icons.Default.ArrowDownward,
                 contentDescription = "Sıralı",
-                tint = accentColor,
+                tint = Color(0xFF67E8F9),
                 modifier = Modifier.size(12.dp)
             )
         }
         Icon(
             imageVector = Icons.Default.FilterList,
             contentDescription = "${column.label} filtrele",
-            tint = if (hasFilter) accentColor else primaryText.copy(alpha = 0.45f),
+            tint = if (hasFilter) Color(0xFF67E8F9) else Color.White.copy(alpha = 0.60f),
             modifier = Modifier.size(12.dp)
         )
     }
@@ -587,18 +618,19 @@ private fun ActiveMovementFilterPill(
 ) {
     Surface(
         onClick = onClear,
-        shape = RoundedCornerShape(16.dp),
-        color = if (isDarkTheme) accentColor.copy(alpha = 0.22f) else accentColor.copy(alpha = 0.1f),
-        border = BorderStroke(0.9.dp, accentColor.copy(alpha = 0.55f))
+        shape = RoundedCornerShape(18.dp),
+        color = accentColor.copy(alpha = if (isDarkTheme) 0.22f else 0.12f),
+        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.50f)),
+        modifier = Modifier.minimumInteractiveComponentSize()
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = label,
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.Bold,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.ExtraBold,
                 color = accentColor,
                 maxLines = 1
             )
@@ -607,7 +639,7 @@ private fun ActiveMovementFilterPill(
                 imageVector = Icons.Default.Close,
                 contentDescription = "Filtreyi Kaldır",
                 tint = accentColor,
-                modifier = Modifier.size(12.dp)
+                modifier = Modifier.size(13.dp)
             )
         }
     }
@@ -623,187 +655,203 @@ private fun UnifiedMovementTableRowCard(
     onReturnBook: (Book) -> Unit,
     onCancelAssignment: (Book, String) -> Unit
 ) {
+    val ribbonColor = if (row.isActive) CommDesignTokens.AmberGold else CommDesignTokens.Emerald
     val cardBg = if (row.isActive) {
-        if (isDarkTheme) Color(0x4078350F) else Color(0xFFFFFBEB)
+        if (isDarkTheme) Color(0xFF241D0E) else Color(0xFFFFFBEB)
     } else {
-        if (isDarkTheme) BirizDarkCardGlass else Color.White
+        CommDesignTokens.cardSurface(isDarkTheme)
     }
     val cardBorder = if (row.isActive) {
-        Color(0xFFF59E0B).copy(alpha = 0.65f)
+        CommDesignTokens.AmberGold.copy(alpha = 0.55f)
     } else {
-        if (isDarkTheme) BirizDarkCardBorder else BirizBorder
+        CommDesignTokens.cardBorder(isDarkTheme)
     }
 
-    Card(
+    Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(10.dp),
-        colors = CardDefaults.cardColors(containerColor = cardBg),
-        border = BorderStroke(if (row.isActive) 1.2.dp else 0.9.dp, cardBorder)
+        shape = RoundedCornerShape(14.dp),
+        color = cardBg,
+        border = BorderStroke(if (row.isActive) 1.2.dp else 1.dp, cardBorder),
+        shadowElevation = if (isDarkTheme) 0.dp else 1.5.dp
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 8.dp)
+                .height(IntrinsicSize.Min)
         ) {
-            // 4 Sütunlu Veri Satırı (Başlıklarla Birebir Aynı Ağırlıkta)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+            // 4.dp Sol Semantik Durum Şeridi
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .fillMaxHeight()
+                    .background(ribbonColor)
+            )
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 9.dp, vertical = 9.dp)
             ) {
-                // 1. Öğrenci Adı
-                Column(
-                    modifier = Modifier
-                        .weight(1.18f)
-                        .padding(end = 4.dp)
-                ) {
-                    Text(
-                        text = row.studentName,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = primaryText,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        lineHeight = 14.sp
-                    )
-                    if (row.isActive) {
-                        val days = computeElapsedDays(row.startDate)
-                        Text(
-                            text = "${if (row.studentNumber.isNotBlank()) "No:${row.studentNumber} • " else ""}$days. gün",
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isDarkTheme) Color(0xFFFCD34D) else Color(0xFFB45309),
-                            maxLines = 1
-                        )
-                    } else {
-                        val starText = if (row.earnedStars > 0) "+${row.earnedStars} ⭐" else "Tekrar • 0 ⭐"
-                        Text(
-                            text = "${if (row.studentNumber.isNotBlank()) "#${row.studentNumber} • " else ""}$starText",
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (row.earnedStars > 0) BirizGold else secondaryText,
-                            maxLines = 1
-                        )
-                    }
-                }
-
-                // 2. Kitap Adı (ve yazar/sayfa alt bilgisi)
-                Column(
-                    modifier = Modifier
-                        .weight(1.22f)
-                        .padding(horizontal = 4.dp)
-                ) {
-                    Text(
-                        text = TurkishTextHelper.toTurkishTitleCase(row.bookName),
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (row.isActive) accentColor else primaryText,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        lineHeight = 14.sp
-                    )
-                    val bookSub = buildString {
-                        if (row.bookAuthor.isNotBlank()) {
-                            append(TurkishTextHelper.toTurkishTitleCase(row.bookAuthor))
-                            append(" • ")
-                        }
-                        append("${row.pageCount} syf")
-                    }
-                    Text(
-                        text = bookSub,
-                        fontSize = 9.5.sp,
-                        color = secondaryText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                // 3. Başlama Tarihi
-                Text(
-                    text = formatCompactDate(row.startDate),
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = primaryText,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    modifier = Modifier
-                        .weight(0.80f)
-                        .padding(horizontal = 2.dp)
-                )
-
-                // 4. Bitiş Tarihi (veya Okuyor rozeti)
-                Box(
-                    modifier = Modifier
-                        .weight(0.80f)
-                        .padding(start = 2.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (row.isActive) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = Color(0xFFD97706)
-                        ) {
-                            Text(
-                                text = "Okuyor",
-                                fontSize = 9.5.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    } else {
-                        Text(
-                            text = formatCompactDate(row.endDate),
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = BirizSuccess,
-                            textAlign = TextAlign.Center,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
-
-            // Aktif Okuma Satırında Hızlı İade Al / İptal Tuşları
-            if (row.isActive && row.sourceBook != null) {
-                Spacer(modifier = Modifier.height(6.dp))
-                HorizontalDivider(
-                    thickness = 0.5.dp,
-                    color = Color(0xFFF59E0B).copy(alpha = 0.35f)
-                )
-                Spacer(modifier = Modifier.height(6.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    OutlinedButton(
-                        onClick = { onCancelAssignment(row.sourceBook, row.studentId) },
-                        shape = RoundedCornerShape(7.dp),
-                        border = BorderStroke(1.dp, BirizError.copy(alpha = 0.6f)),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                        modifier = Modifier.height(28.dp)
+                    // 1. Öğrenci Adı
+                    Column(
+                        modifier = Modifier
+                            .weight(1.18f)
+                            .padding(end = 4.dp)
                     ) {
                         Text(
-                            text = "İptal",
-                            fontSize = 10.5.sp,
+                            text = row.studentName,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = primaryText,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            lineHeight = 14.sp
+                        )
+                        if (row.isActive) {
+                            val days = computeElapsedDays(row.startDate)
+                            Text(
+                                text = "${if (row.studentNumber.isNotBlank()) "#${row.studentNumber} • " else ""}$days. gün",
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isDarkTheme) Color(0xFFFCD34D) else Color(0xFFB45309),
+                                maxLines = 1
+                            )
+                        } else {
+                            val starText = if (row.earnedStars > 0) "+${row.earnedStars} ★" else "Tekrar • 0 ★"
+                            Text(
+                                text = "${if (row.studentNumber.isNotBlank()) "#${row.studentNumber} • " else ""}$starText",
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (row.earnedStars > 0) BirizGold else secondaryText,
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    // 2. Kitap Adı
+                    Column(
+                        modifier = Modifier
+                            .weight(1.22f)
+                            .padding(horizontal = 4.dp)
+                    ) {
+                        Text(
+                            text = TurkishTextHelper.toTurkishTitleCase(row.bookName),
+                            fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold,
-                            color = BirizError
+                            color = if (row.isActive) accentColor else primaryText,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            lineHeight = 14.sp
+                        )
+                        val bookSub = buildString {
+                            if (row.bookAuthor.isNotBlank()) {
+                                append(TurkishTextHelper.toTurkishTitleCase(row.bookAuthor))
+                                append(" • ")
+                            }
+                            append("${row.pageCount} syf")
+                        }
+                        Text(
+                            text = bookSub,
+                            fontSize = 9.5.sp,
+                            color = secondaryText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Button(
-                        onClick = { onReturnBook(row.sourceBook) },
-                        shape = RoundedCornerShape(7.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                        modifier = Modifier.height(28.dp)
+
+                    // 3. Başlama Tarihi
+                    Text(
+                        text = formatCompactDate(row.startDate),
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = primaryText,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .weight(0.80f)
+                            .padding(horizontal = 2.dp)
+                    )
+
+                    // 4. Bitiş Tarihi / Okuyor
+                    Box(
+                        modifier = Modifier
+                            .weight(0.80f)
+                            .padding(start = 2.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = "İade Al",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color.White
-                        )
+                        if (row.isActive) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = CommDesignTokens.CoralAmber
+                            ) {
+                                Text(
+                                    text = "Okuyor",
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = formatCompactDate(row.endDate),
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = CommDesignTokens.Emerald,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+
+                // Aktif Okuma Satırında Hızlı İade Al / İptal Tuşları
+                if (row.isActive && row.sourceBook != null) {
+                    Spacer(modifier = Modifier.height(7.dp))
+                    HorizontalDivider(
+                        thickness = 0.6.dp,
+                        color = CommDesignTokens.AmberGold.copy(alpha = 0.35f)
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            onClick = { onCancelAssignment(row.sourceBook, row.studentId) },
+                            shape = RoundedCornerShape(10.dp),
+                            color = CommDesignTokens.Rose.copy(alpha = if (isDarkTheme) 0.18f else 0.08f),
+                            border = BorderStroke(1.dp, CommDesignTokens.Rose.copy(alpha = 0.50f)),
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Text(
+                                text = "İptal",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = CommDesignTokens.Rose,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Surface(
+                            onClick = { onReturnBook(row.sourceBook) },
+                            shape = RoundedCornerShape(10.dp),
+                            color = CommDesignTokens.CoralAmber,
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Text(
+                                text = "İade Al",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -812,7 +860,7 @@ private fun UnifiedMovementTableRowCard(
 }
 
 // -------------------------------------------------------------------------
-// ARAMA PENCERESİ (ÖĞRENCİ, KİTAP VE YAZAR ADINA GÖRE CANLI ARAMA)
+// ARAMA PENCERESİ (FULL-BLEED DEGRADE BAŞLIKLI)
 // -------------------------------------------------------------------------
 @Composable
 private fun MovementSearchDialog(
@@ -824,169 +872,184 @@ private fun MovementSearchDialog(
     onReturnBook: (Book) -> Unit
 ) {
     var query by remember { mutableStateOf(initialQuery) }
-    val primaryText = if (isDarkTheme) BirizDarkTextPrimary else BirizTextPrimary
-    val secondaryText = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
-    val accentColor = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
+    val primaryText = CommDesignTokens.primaryText(isDarkTheme)
+    val secondaryText = CommDesignTokens.secondaryText(isDarkTheme)
+    val cardBorder = CommDesignTokens.cardBorder(isDarkTheme)
+    val subtleBg = CommDesignTokens.subtleSurface(isDarkTheme)
+    val brandAccent = if (isDarkTheme) CommDesignTokens.Turquoise else CommDesignTokens.OceanTeal
 
     val matching = remember(allRows, query) {
         allRows.filter { LibraryReadingAnalyticsHelper.matchesSearch(it, query) }
             .sortedByDescending { it.startDate }
     }
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        title = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Search, contentDescription = null, tint = accentColor, modifier = Modifier.size(19.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Geçmişte Ara", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = primaryText)
-                }
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = if (isDarkTheme) Color(0x35334E68) else Color(0xFFE2E8F0)
-                ) {
-                    Text(
-                        text = "${matching.size} kayıt",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = accentColor,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
-                }
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholder = { Text("Öğrenci, kitap veya yazar adı...", fontSize = 12.sp, maxLines = 1) },
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = accentColor, modifier = Modifier.size(18.dp)) },
-                    trailingIcon = {
-                        if (query.isNotEmpty()) {
-                            IconButton(onClick = { query = "" }, modifier = Modifier.size(24.dp)) {
-                                Icon(Icons.Default.Clear, contentDescription = "Temizle", modifier = Modifier.size(16.dp))
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(10.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = accentColor,
-                        unfocusedBorderColor = if (isDarkTheme) Color(0x5064748B) else BirizBorder
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("movements_search_dialog_input")
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.93f)
+                .widthIn(max = 520.dp),
+            shape = RoundedCornerShape(24.dp),
+            color = CommDesignTokens.dialogSurface(isDarkTheme),
+            border = BorderStroke(1.dp, cardBorder),
+            shadowElevation = 10.dp
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                CommGradientDialogHeader(
+                    title = "Geçmişte Ara",
+                    icon = Icons.Default.Search,
+                    gradient = CommDesignTokens.heroGradient(isDarkTheme),
+                    badgeText = "${matching.size} kayıt",
+                    onDismiss = onDismiss
                 )
 
-                Surface(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 120.dp, max = 290.dp),
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, if (isDarkTheme) Color(0x4564748B) else Color(0xFFCBD5E1)),
-                    color = if (isDarkTheme) Color(0x18334E68) else Color(0xFFF8FAFC)
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    if (matching.isEmpty()) {
-                        Box(modifier = Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
-                            Text("Eşleşen okuma kaydı bulunamadı", fontSize = 12.sp, color = secondaryText)
-                        }
-                    } else {
-                        LazyColumn(modifier = Modifier.fillMaxWidth()) {
-                            items(matching, key = { it.id }) { row ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .background(
-                                            if (row.isActive) {
-                                                if (isDarkTheme) Color(0x3078350F) else Color(0xFFFFFBEB)
-                                            } else Color.Transparent
-                                        )
-                                        .clickable { onApplySearch(row.bookName) }
-                                        .padding(horizontal = 10.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "${row.studentName} • ${TurkishTextHelper.toTurkishTitleCase(row.bookName)}",
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = primaryText,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        val sub = buildString {
-                                            if (row.bookAuthor.isNotBlank()) {
-                                                append(TurkishTextHelper.toTurkishTitleCase(row.bookAuthor))
-                                                append(" • ")
-                                            }
-                                            append(formatCompactDate(row.startDate))
-                                            append(" ➔ ")
-                                            append(if (row.isActive) "Okuyor" else formatCompactDate(row.endDate))
-                                        }
-                                        Text(
-                                            text = sub,
-                                            fontSize = 10.5.sp,
-                                            color = if (row.isActive) Color(0xFFD97706) else secondaryText,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    if (row.isActive && row.sourceBook != null) {
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Surface(
-                                            onClick = { onReturnBook(row.sourceBook) },
-                                            shape = RoundedCornerShape(6.dp),
-                                            color = Color(0xFFD97706)
-                                        ) {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        placeholder = { Text("Öğrenci, kitap veya yazar...", fontSize = 12.5.sp, maxLines = 1) },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = brandAccent, modifier = Modifier.size(18.dp)) },
+                        trailingIcon = {
+                            if (query.isNotEmpty()) {
+                                IconButton(onClick = { query = "" }) {
+                                    Icon(Icons.Default.Clear, contentDescription = "Temizle", modifier = Modifier.size(17.dp))
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = brandAccent,
+                            unfocusedBorderColor = cardBorder,
+                            focusedTextColor = primaryText,
+                            unfocusedTextColor = primaryText
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("movements_search_dialog_input")
+                    )
+
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 120.dp, max = 300.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, cardBorder),
+                        color = subtleBg
+                    ) {
+                        if (matching.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(24.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("Eşleşen okuma kaydı yok", fontSize = 12.5.sp, color = secondaryText)
+                            }
+                        } else {
+                            LazyColumn(modifier = Modifier.fillMaxWidth()) {
+                                items(matching, key = { it.id }) { row ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 52.dp)
+                                            .background(
+                                                if (row.isActive) {
+                                                    if (isDarkTheme) Color(0x3078350F) else Color(0xFFFFFBEB)
+                                                } else Color.Transparent
+                                            )
+                                            .clickable { onApplySearch(row.bookName) }
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
                                             Text(
-                                                text = "İade",
-                                                fontSize = 10.sp,
+                                                text = "${row.studentName} • ${TurkishTextHelper.toTurkishTitleCase(row.bookName)}",
+                                                fontSize = 12.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = Color.White,
-                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                                                color = primaryText,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            val sub = buildString {
+                                                if (row.bookAuthor.isNotBlank()) {
+                                                    append(TurkishTextHelper.toTurkishTitleCase(row.bookAuthor))
+                                                    append(" • ")
+                                                }
+                                                append(formatCompactDate(row.startDate))
+                                                append(" → ")
+                                                append(if (row.isActive) "Okuyor" else formatCompactDate(row.endDate))
+                                            }
+                                            Text(
+                                                text = sub,
+                                                fontSize = 10.5.sp,
+                                                color = if (row.isActive) CommDesignTokens.CoralAmber else secondaryText,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
+                                        if (row.isActive && row.sourceBook != null) {
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Surface(
+                                                onClick = { onReturnBook(row.sourceBook) },
+                                                shape = RoundedCornerShape(9.dp),
+                                                color = CommDesignTokens.CoralAmber,
+                                                modifier = Modifier.minimumInteractiveComponentSize()
+                                            ) {
+                                                Text(
+                                                    text = "İade",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = Color.White,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                                )
+                                            }
+                                        }
                                     }
+                                    HorizontalDivider(thickness = 0.6.dp, color = cardBorder.copy(alpha = 0.5f))
                                 }
-                                HorizontalDivider(thickness = 0.5.dp, color = if (isDarkTheme) Color(0x2564748B) else Color(0xFFE2E8F0))
                             }
                         }
                     }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = onDismiss,
+                            shape = RoundedCornerShape(13.dp),
+                            border = BorderStroke(1.dp, cardBorder),
+                            modifier = Modifier
+                                .weight(0.8f)
+                                .heightIn(min = 48.dp)
+                        ) {
+                            Text("Kapat", fontWeight = FontWeight.Bold, color = secondaryText)
+                        }
+                        CommGradientActionButton(
+                            text = if (query.isBlank()) "Tümünü Göster" else "Filtrele (${matching.size})",
+                            icon = Icons.Default.FilterList,
+                            gradient = CommDesignTokens.primaryActionGradient(isDarkTheme),
+                            onClick = { onApplySearch(query.trim()) },
+                            modifier = Modifier.weight(1.3f)
+                        )
+                    }
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onApplySearch(query.trim()) },
-                shape = RoundedCornerShape(8.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = accentColor)
-            ) {
-                Text(
-                    text = if (query.isBlank()) "Tümünü Göster" else "Tabloda Filtrele (${matching.size})",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Kapat") }
         }
-    )
+    }
 }
 
 // -------------------------------------------------------------------------
-// SİLME PENCERESİ (TEK TEK • ÇOKLU SEÇİM • TÜMÜ + ARAMA FİLTRESİ)
+// SİLME PENCERESİ (TEK TEK • ÇOKLU SEÇİM • TÜMÜ)
 // -------------------------------------------------------------------------
 @Composable
 private fun MovementDeleteDialog(
@@ -1001,8 +1064,10 @@ private fun MovementDeleteDialog(
     var searchQuery by remember { mutableStateOf("") }
     var selectedRowIds by remember { mutableStateOf<Set<String>>(emptySet()) }
 
-    val primaryText = if (isDarkTheme) BirizDarkTextPrimary else BirizTextPrimary
-    val secondaryText = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
+    val primaryText = CommDesignTokens.primaryText(isDarkTheme)
+    val secondaryText = CommDesignTokens.secondaryText(isDarkTheme)
+    val cardBorder = CommDesignTokens.cardBorder(isDarkTheme)
+    val subtleBg = CommDesignTokens.subtleSurface(isDarkTheme)
 
     val filtered = remember(allRows, searchQuery) {
         allRows.filter { LibraryReadingAnalyticsHelper.matchesSearch(it, searchQuery) }
@@ -1011,285 +1076,328 @@ private fun MovementDeleteDialog(
     val filteredIds = remember(filtered) { filtered.map { it.id }.toSet() }
     val allFilteredSelected = filteredIds.isNotEmpty() && filteredIds.all { it in selectedRowIds }
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Delete, contentDescription = null, tint = BirizError, modifier = Modifier.size(20.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Okuma Geçmişinden Sil", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = primaryText)
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                // 3 Mod Sekmesi: Tek Tek | Çoklu | Tümü
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.93f)
+                .widthIn(max = 520.dp),
+            shape = RoundedCornerShape(24.dp),
+            color = CommDesignTokens.dialogSurface(isDarkTheme),
+            border = BorderStroke(1.dp, cardBorder),
+            shadowElevation = 10.dp
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                CommGradientDialogHeader(
+                    title = "Geçmişten Sil",
+                    icon = Icons.Default.Delete,
+                    gradient = CommDesignTokens.crimsonGradient(isDarkTheme),
+                    badgeText = "${allRows.size} kayıt",
+                    onDismiss = onDismiss
+                )
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    val modes = listOf(
-                        "SINGLE" to "Tek Tek",
-                        "MULTI" to "Çoklu",
-                        "ALL" to "Tümü"
-                    )
-                    modes.forEach { (key, title) ->
-                        val active = mode == key
+                    // 3 Mod Sekmesi: Tek Tek | Çoklu | Tümü
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val modes = listOf(
+                            "SINGLE" to "Tek Tek",
+                            "MULTI" to "Çoklu",
+                            "ALL" to "Tümü"
+                        )
+                        modes.forEach { (key, title) ->
+                            val active = mode == key
+                            Surface(
+                                onClick = { mode = key },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (active) CommDesignTokens.Rose else subtleBg,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (active) CommDesignTokens.Rose else CommDesignTokens.Rose.copy(alpha = 0.35f)
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("delete_mode_${key.lowercase()}")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = title,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (active) Color.White else primaryText
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (mode == "ALL") {
                         Surface(
-                            onClick = { mode = key },
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (active) BirizError else if (isDarkTheme) Color(0x30334E68) else Color(0xFFF1F5F9),
-                            border = BorderStroke(1.dp, if (active) BirizError else BirizError.copy(alpha = 0.35f)),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(34.dp)
-                                .testTag("delete_mode_${key.lowercase()}")
+                            shape = RoundedCornerShape(16.dp),
+                            color = CommDesignTokens.Rose.copy(alpha = if (isDarkTheme) 0.16f else 0.08f),
+                            border = BorderStroke(1.dp, CommDesignTokens.Rose.copy(alpha = 0.55f)),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Security,
+                                    contentDescription = null,
+                                    tint = CommDesignTokens.Rose,
+                                    modifier = Modifier.size(30.dp)
+                                )
                                 Text(
-                                    text = title,
+                                    text = "Tüm Sınıfın Okuma Geçmişini Sil",
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 13.5.sp,
+                                    color = if (isDarkTheme) Color(0xFFFCA5A5) else Color(0xFFB91C1C),
+                                    textAlign = TextAlign.Center
+                                )
+                                Text(
+                                    text = "${allRows.size} kayıt ve ilişkili yıldızlar güvenlik onayıyla kalıcı silinir.",
                                     fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (active) Color.White else primaryText
+                                    color = secondaryText,
+                                    textAlign = TextAlign.Center
                                 )
                             }
                         }
-                    }
-                }
-
-                if (mode == "ALL") {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (isDarkTheme) Color(0x35DC2626) else Color(0xFFFEF2F2),
-                        border = BorderStroke(1.dp, BirizError.copy(alpha = 0.65f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Icon(Icons.Default.Security, contentDescription = null, tint = BirizError, modifier = Modifier.size(28.dp))
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = "Tüm Sınıfın Okuma Geçmişini Sil",
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 13.sp,
-                                color = if (isDarkTheme) Color(0xFFFCA5A5) else Color(0xFFB91C1C),
-                                textAlign = TextAlign.Center
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = "Toplam ${allRows.size} kayıt ve ilişkili Kitap Kurdu yıldızları güvenlik doğrulaması ile kalıcı olarak silinir. Devam etmek için aşağıdaki butona dokunun.",
-                                fontSize = 11.5.sp,
-                                color = secondaryText,
-                                textAlign = TextAlign.Center,
-                                lineHeight = 15.5.sp
-                            )
-                        }
-                    }
-                } else {
-                    // Öğrenci, Kitap veya Yazar adına göre arama kutusu
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        placeholder = { Text("Öğrenci, kitap veya yazar ara...", fontSize = 12.sp, maxLines = 1) },
-                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(17.dp)) },
-                        trailingIcon = {
-                            if (searchQuery.isNotEmpty()) {
-                                IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(22.dp)) {
-                                    Icon(Icons.Default.Clear, contentDescription = "Temizle", modifier = Modifier.size(15.dp))
-                                }
-                            }
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(9.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("movements_delete_search_input")
-                    )
-
-                    if (mode == "MULTI" && filtered.isNotEmpty()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Seçilen: ${selectedRowIds.size} / ${filtered.size}",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = secondaryText
-                            )
-                            Surface(
-                                onClick = {
-                                    selectedRowIds = if (allFilteredSelected) {
-                                        selectedRowIds - filteredIds
-                                    } else {
-                                        selectedRowIds + filteredIds
+                    } else {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = { Text("Öğrenci, kitap veya yazar...", fontSize = 12.sp, maxLines = 1) },
+                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = CommDesignTokens.Rose, modifier = Modifier.size(18.dp)) },
+                            trailingIcon = {
+                                if (searchQuery.isNotEmpty()) {
+                                    IconButton(onClick = { searchQuery = "" }) {
+                                        Icon(Icons.Default.Clear, contentDescription = "Temizle", modifier = Modifier.size(16.dp))
                                     }
-                                },
-                                shape = RoundedCornerShape(7.dp),
-                                color = if (isDarkTheme) Color(0x30DC2626) else Color(0xFFFEE2E2),
-                                border = BorderStroke(0.8.dp, BirizError.copy(alpha = 0.6f))
+                                }
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(13.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = CommDesignTokens.Rose,
+                                unfocusedBorderColor = cardBorder,
+                                focusedTextColor = primaryText,
+                                unfocusedTextColor = primaryText
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("movements_delete_search_input")
+                        )
+
+                        if (mode == "MULTI" && filtered.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = if (allFilteredSelected) "Seçimi Kaldır" else "Tümünü Seç (${filtered.size})",
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = BirizError,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    text = "Seçilen: ${selectedRowIds.size} / ${filtered.size}",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = secondaryText
                                 )
+                                Surface(
+                                    onClick = {
+                                        selectedRowIds = if (allFilteredSelected) {
+                                            selectedRowIds - filteredIds
+                                        } else {
+                                            selectedRowIds + filteredIds
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = CommDesignTokens.Rose.copy(alpha = if (isDarkTheme) 0.22f else 0.10f),
+                                    border = BorderStroke(1.dp, CommDesignTokens.Rose.copy(alpha = 0.50f)),
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Text(
+                                        text = if (allFilteredSelected) "Temizle" else "Tümünü Seç (${filtered.size})",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = CommDesignTokens.Rose,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
                             }
                         }
-                    }
 
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 120.dp, max = 270.dp),
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, if (isDarkTheme) Color(0x4564748B) else Color(0xFFCBD5E1)),
-                        color = if (isDarkTheme) Color(0x18334E68) else Color(0xFFF8FAFC)
-                    ) {
-                        if (filtered.isEmpty()) {
-                            Box(modifier = Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
-                                Text("Kayıt bulunamadı", fontSize = 12.sp, color = secondaryText)
-                            }
-                        } else {
-                            LazyColumn(modifier = Modifier.fillMaxWidth()) {
-                                items(filtered, key = { it.id }) { row ->
-                                    val isChecked = row.id in selectedRowIds
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .background(
-                                                when {
-                                                    mode == "MULTI" && isChecked -> BirizError.copy(alpha = if (isDarkTheme) 0.22f else 0.10f)
-                                                    row.isActive -> if (isDarkTheme) Color(0x2878350F) else Color(0xFFFFFBEB)
-                                                    else -> Color.Transparent
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 120.dp, max = 270.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, cardBorder),
+                            color = subtleBg
+                        ) {
+                            if (filtered.isEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(22.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("Kayıt bulunamadı", fontSize = 12.5.sp, color = secondaryText)
+                                }
+                            } else {
+                                LazyColumn(modifier = Modifier.fillMaxWidth()) {
+                                    items(filtered, key = { it.id }) { row ->
+                                        val isChecked = row.id in selectedRowIds
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 50.dp)
+                                                .background(
+                                                    when {
+                                                        mode == "MULTI" && isChecked -> CommDesignTokens.Rose.copy(alpha = if (isDarkTheme) 0.22f else 0.10f)
+                                                        row.isActive -> if (isDarkTheme) Color(0x2878350F) else Color(0xFFFFFBEB)
+                                                        else -> Color.Transparent
+                                                    }
+                                                )
+                                                .clickable {
+                                                    if (mode == "MULTI") {
+                                                        selectedRowIds = if (isChecked) selectedRowIds - row.id else selectedRowIds + row.id
+                                                    }
                                                 }
-                                            )
-                                            .clickable {
-                                                if (mode == "MULTI") {
-                                                    selectedRowIds = if (isChecked) selectedRowIds - row.id else selectedRowIds + row.id
+                                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            if (mode == "MULTI") {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(20.dp)
+                                                        .background(
+                                                            color = if (isChecked) CommDesignTokens.Rose else Color.Transparent,
+                                                            shape = RoundedCornerShape(6.dp)
+                                                        )
+                                                        .border(
+                                                            width = 1.5.dp,
+                                                            color = if (isChecked) CommDesignTokens.Rose else Color(0xFF94A3B8),
+                                                            shape = RoundedCornerShape(6.dp)
+                                                        ),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    if (isChecked) {
+                                                        Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
+                                                    }
                                                 }
+                                                Spacer(modifier = Modifier.width(9.dp))
                                             }
-                                            .padding(horizontal = 9.dp, vertical = 7.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        if (mode == "MULTI") {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(18.dp)
-                                                    .background(
-                                                        color = if (isChecked) BirizError else Color.Transparent,
-                                                        shape = RoundedCornerShape(4.dp)
-                                                    )
-                                                    .border(
-                                                        width = 1.4.dp,
-                                                        color = if (isChecked) BirizError else Color(0xFF94A3B8),
-                                                        shape = RoundedCornerShape(4.dp)
-                                                    ),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                if (isChecked) {
-                                                    Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
-                                                }
-                                            }
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                        }
 
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = "${row.studentName} • ${TurkishTextHelper.toTurkishTitleCase(row.bookName)}",
-                                                fontSize = 11.5.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = primaryText,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            val detail = buildString {
-                                                if (row.bookAuthor.isNotBlank()) {
-                                                    append(TurkishTextHelper.toTurkishTitleCase(row.bookAuthor))
-                                                    append(" • ")
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "${row.studentName} • ${TurkishTextHelper.toTurkishTitleCase(row.bookName)}",
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = primaryText,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                val detail = buildString {
+                                                    if (row.bookAuthor.isNotBlank()) {
+                                                        append(TurkishTextHelper.toTurkishTitleCase(row.bookAuthor))
+                                                        append(" • ")
+                                                    }
+                                                    append(formatCompactDate(row.startDate))
+                                                    append(" → ")
+                                                    append(if (row.isActive) "Okuyor (İptal)" else formatCompactDate(row.endDate))
                                                 }
-                                                append(formatCompactDate(row.startDate))
-                                                append(" ➔ ")
-                                                append(if (row.isActive) "Okuyor (İptal)" else formatCompactDate(row.endDate))
-                                            }
-                                            Text(
-                                                text = detail,
-                                                fontSize = 10.sp,
-                                                color = secondaryText,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-
-                                        if (mode == "SINGLE") {
-                                            IconButton(
-                                                onClick = { onDeleteSingle(row) },
-                                                modifier = Modifier.size(30.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Default.Delete,
-                                                    contentDescription = "Sil",
-                                                    tint = BirizError,
-                                                    modifier = Modifier.size(17.dp)
+                                                Text(
+                                                    text = detail,
+                                                    fontSize = 10.sp,
+                                                    color = secondaryText,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
                                             }
+
+                                            if (mode == "SINGLE") {
+                                                IconButton(onClick = { onDeleteSingle(row) }) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Delete,
+                                                        contentDescription = "Sil",
+                                                        tint = CommDesignTokens.Rose,
+                                                        modifier = Modifier.size(19.dp)
+                                                    )
+                                                }
+                                            }
                                         }
+                                        HorizontalDivider(thickness = 0.5.dp, color = cardBorder.copy(alpha = 0.5f))
                                     }
-                                    HorizontalDivider(thickness = 0.5.dp, color = if (isDarkTheme) Color(0x2064748B) else Color(0xFFE2E8F0))
                                 }
                             }
                         }
                     }
-                }
-            }
-        },
-        confirmButton = {
-            when (mode) {
-                "ALL" -> {
-                    Button(
-                        onClick = onDeleteAll,
-                        shape = RoundedCornerShape(8.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = BirizError)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Tümünü Güvenle Sil", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        if (mode != "SINGLE") {
+                            OutlinedButton(
+                                onClick = onDismiss,
+                                shape = RoundedCornerShape(13.dp),
+                                border = BorderStroke(1.dp, cardBorder),
+                                modifier = Modifier
+                                    .weight(0.8f)
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Text("Vazgeç", fontWeight = FontWeight.Bold, color = secondaryText)
+                            }
+                        }
+                        when (mode) {
+                            "ALL" -> {
+                                CommGradientActionButton(
+                                    text = "Tümünü Güvenle Sil",
+                                    icon = Icons.Default.Delete,
+                                    gradient = CommDesignTokens.crimsonGradient(isDarkTheme),
+                                    onClick = onDeleteAll,
+                                    modifier = Modifier.weight(1.3f)
+                                )
+                            }
+                            "MULTI" -> {
+                                CommGradientActionButton(
+                                    text = "Seçilenleri Sil (${selectedRowIds.size})",
+                                    icon = Icons.Default.Delete,
+                                    gradient = CommDesignTokens.crimsonGradient(isDarkTheme),
+                                    enabled = selectedRowIds.isNotEmpty(),
+                                    onClick = {
+                                        val chosen = allRows.filter { it.id in selectedRowIds }
+                                        if (chosen.isNotEmpty()) onDeleteMultiple(chosen)
+                                    },
+                                    modifier = Modifier.weight(1.3f)
+                                )
+                            }
+                            else -> {
+                                CommGradientActionButton(
+                                    text = "Tamam",
+                                    icon = Icons.Default.Check,
+                                    gradient = CommDesignTokens.primaryActionGradient(isDarkTheme),
+                                    onClick = onDismiss,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
                     }
                 }
-                "MULTI" -> {
-                    Button(
-                        onClick = {
-                            val chosen = allRows.filter { it.id in selectedRowIds }
-                            if (chosen.isNotEmpty()) onDeleteMultiple(chosen)
-                        },
-                        enabled = selectedRowIds.isNotEmpty(),
-                        shape = RoundedCornerShape(8.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = BirizError)
-                    ) {
-                        Text("Seçilenleri Sil (${selectedRowIds.size})", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                    }
-                }
-                else -> {
-                    Button(
-                        onClick = onDismiss,
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Text("Tamam", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-        },
-        dismissButton = {
-            if (mode != "SINGLE") {
-                TextButton(onClick = onDismiss) { Text("Vazgeç") }
             }
         }
-    )
+    }
 }
 
 // -------------------------------------------------------------------------
@@ -1307,233 +1415,341 @@ private fun MovementColumnSortFilterDialog(
     var draftQuery by remember(currentQuery) { mutableStateOf(currentQuery) }
     var filterSearch by remember { mutableStateOf("") }
 
-    val primaryText = if (isDarkTheme) BirizDarkTextPrimary else BirizTextPrimary
-    val secondaryText = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
-    val accentColor = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
+    val primaryText = CommDesignTokens.primaryText(isDarkTheme)
+    val secondaryText = CommDesignTokens.secondaryText(isDarkTheme)
+    val cardBorder = CommDesignTokens.cardBorder(isDarkTheme)
+    val subtleBg = CommDesignTokens.subtleSurface(isDarkTheme)
+    val brandAccent = if (isDarkTheme) CommDesignTokens.Turquoise else CommDesignTokens.OceanTeal
     val tr = Locale("tr")
 
     val isDateCol = column == MovementSortColumn.START_DATE || column == MovementSortColumn.END_DATE
-    val ascLabel = if (isDateCol) "Eskiden Yeniye" else "A ➔ Z"
-    val descLabel = if (isDateCol) "Yeniden Eskiye" else "Z ➔ A"
+    val ascLabel = if (isDateCol) "Eskiden Yeniye" else "A → Z"
+    val descLabel = if (isDateCol) "Yeniden Eskiye" else "Z → A"
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.FilterList, contentDescription = null, tint = accentColor, modifier = Modifier.size(19.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("${column.label} • Sırala & Filtrele", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = primaryText)
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                // 1. SIRALAMA
-                Text("SIRALAMA", fontSize = 10.5.sp, fontWeight = FontWeight.ExtraBold, color = secondaryText)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.93f)
+                .widthIn(max = 500.dp),
+            shape = RoundedCornerShape(24.dp),
+            color = CommDesignTokens.dialogSurface(isDarkTheme),
+            border = BorderStroke(1.dp, cardBorder),
+            shadowElevation = 10.dp
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                CommGradientDialogHeader(
+                    title = "${column.label} • Filtrele",
+                    icon = Icons.Default.FilterList,
+                    gradient = CommDesignTokens.heroGradient(isDarkTheme),
+                    onDismiss = onDismiss
+                )
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    val isAscSelected = draftQuery.sortColumn == column && draftQuery.sortAscending
-                    val isDescSelected = draftQuery.sortColumn == column && !draftQuery.sortAscending
-                    Surface(
-                        onClick = { draftQuery = draftQuery.copy(sortColumn = column, sortAscending = true) },
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (isAscSelected) accentColor else if (isDarkTheme) Color(0x30334E68) else Color(0xFFF1F5F9),
-                        border = BorderStroke(1.dp, if (isAscSelected) accentColor else BirizBorder),
-                        modifier = Modifier.weight(1f).height(34.dp)
+                    Text(
+                        text = "SIRALAMA",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = secondaryText
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxSize(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
+                        val isAscSelected = draftQuery.sortColumn == column && draftQuery.sortAscending
+                        val isDescSelected = draftQuery.sortColumn == column && !draftQuery.sortAscending
+                        Surface(
+                            onClick = { draftQuery = draftQuery.copy(sortColumn = column, sortAscending = true) },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isAscSelected) brandAccent else subtleBg,
+                            border = BorderStroke(1.dp, if (isAscSelected) brandAccent else cardBorder),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
                         ) {
-                            Icon(Icons.Default.ArrowUpward, contentDescription = null, tint = if (isAscSelected) Color.White else primaryText, modifier = Modifier.size(13.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(ascLabel, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (isAscSelected) Color.White else primaryText)
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ArrowUpward,
+                                    contentDescription = null,
+                                    tint = if (isAscSelected) Color.White else primaryText,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = ascLabel,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (isAscSelected) Color.White else primaryText
+                                )
+                            }
+                        }
+                        Surface(
+                            onClick = { draftQuery = draftQuery.copy(sortColumn = column, sortAscending = false) },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isDescSelected) brandAccent else subtleBg,
+                            border = BorderStroke(1.dp, if (isDescSelected) brandAccent else cardBorder),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ArrowDownward,
+                                    contentDescription = null,
+                                    tint = if (isDescSelected) Color.White else primaryText,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = descLabel,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (isDescSelected) Color.White else primaryText
+                                )
+                            }
                         }
                     }
-                    Surface(
-                        onClick = { draftQuery = draftQuery.copy(sortColumn = column, sortAscending = false) },
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (isDescSelected) accentColor else if (isDarkTheme) Color(0x30334E68) else Color(0xFFF1F5F9),
-                        border = BorderStroke(1.dp, if (isDescSelected) accentColor else BirizBorder),
-                        modifier = Modifier.weight(1f).height(34.dp)
+
+                    HorizontalDivider(thickness = 0.6.dp, color = cardBorder.copy(alpha = 0.7f))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxSize(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            Icon(Icons.Default.ArrowDownward, contentDescription = null, tint = if (isDescSelected) Color.White else primaryText, modifier = Modifier.size(13.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(descLabel, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (isDescSelected) Color.White else primaryText)
-                        }
-                    }
-                }
-
-                HorizontalDivider(thickness = 0.6.dp, color = if (isDarkTheme) Color(0x3064748B) else Color(0xFFE2E8F0))
-
-                // 2. SÜTUN FİLTRELEME
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("FİLTRELEME", fontSize = 10.5.sp, fontWeight = FontWeight.ExtraBold, color = secondaryText)
-                    val hasThisColFilter = when (column) {
-                        MovementSortColumn.STUDENT -> draftQuery.selectedStudentIds.isNotEmpty()
-                        MovementSortColumn.BOOK -> draftQuery.selectedBookNamesUpper.isNotEmpty()
-                        MovementSortColumn.START_DATE -> draftQuery.startDateFilter != DatePresetFilter.ALL
-                        MovementSortColumn.END_DATE -> draftQuery.endDateFilter != EndDateFilterMode.ALL
-                    }
-                    if (hasThisColFilter) {
                         Text(
-                            text = "Temizle",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = BirizError,
-                            modifier = Modifier.clickable {
-                                draftQuery = when (column) {
-                                    MovementSortColumn.STUDENT -> draftQuery.copy(selectedStudentIds = emptySet())
-                                    MovementSortColumn.BOOK -> draftQuery.copy(selectedBookNamesUpper = emptySet())
-                                    MovementSortColumn.START_DATE -> draftQuery.copy(startDateFilter = DatePresetFilter.ALL)
-                                    MovementSortColumn.END_DATE -> draftQuery.copy(endDateFilter = EndDateFilterMode.ALL)
-                                }
-                            }
+                            text = "FİLTRELEME",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = secondaryText
                         )
-                    }
-                }
-
-                when (column) {
-                    MovementSortColumn.STUDENT -> {
-                        val studentOptions = remember(allRows) {
-                            allRows.groupBy { it.studentId }
-                                .map { (id, list) -> Triple(id, list.first().studentName, list.size) }
-                                .sortedBy { it.second.lowercase(tr) }
+                        val hasThisColFilter = when (column) {
+                            MovementSortColumn.STUDENT -> draftQuery.selectedStudentIds.isNotEmpty()
+                            MovementSortColumn.BOOK -> draftQuery.selectedBookNamesUpper.isNotEmpty()
+                            MovementSortColumn.START_DATE -> draftQuery.startDateFilter != DatePresetFilter.ALL
+                            MovementSortColumn.END_DATE -> draftQuery.endDateFilter != EndDateFilterMode.ALL
                         }
-                        val filteredOptions = remember(studentOptions, filterSearch) {
-                            if (filterSearch.isBlank()) studentOptions else {
-                                val q = filterSearch.trim().lowercase(tr)
-                                studentOptions.filter { it.second.lowercase(tr).contains(q) }
-                            }
-                        }
-                        OutlinedTextField(
-                            value = filterSearch,
-                            onValueChange = { filterSearch = it },
-                            placeholder = { Text("Öğrenci ara...", fontSize = 12.sp) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Surface(
-                            modifier = Modifier.fillMaxWidth().heightIn(max = 210.dp),
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, if (isDarkTheme) Color(0x4064748B) else Color(0xFFCBD5E1))
-                        ) {
-                            LazyColumn {
-                                items(filteredOptions, key = { it.first }) { (stId, name, count) ->
-                                    val checked = stId in draftQuery.selectedStudentIds
-                                    FilterCheckRow(
-                                        title = name,
-                                        count = count,
-                                        checked = checked,
-                                        accentColor = accentColor,
-                                        primaryText = primaryText,
-                                        secondaryText = secondaryText,
-                                        isDarkTheme = isDarkTheme,
-                                        onToggle = {
-                                            val next = if (checked) draftQuery.selectedStudentIds - stId else draftQuery.selectedStudentIds + stId
-                                            draftQuery = draftQuery.copy(selectedStudentIds = next)
-                                        }
-                                    )
-                                }
+                        if (hasThisColFilter) {
+                            Surface(
+                                onClick = {
+                                    draftQuery = when (column) {
+                                        MovementSortColumn.STUDENT -> draftQuery.copy(selectedStudentIds = emptySet())
+                                        MovementSortColumn.BOOK -> draftQuery.copy(selectedBookNamesUpper = emptySet())
+                                        MovementSortColumn.START_DATE -> draftQuery.copy(startDateFilter = DatePresetFilter.ALL)
+                                        MovementSortColumn.END_DATE -> draftQuery.copy(endDateFilter = EndDateFilterMode.ALL)
+                                    }
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                color = CommDesignTokens.Rose.copy(alpha = 0.12f),
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                                Text(
+                                    text = "Temizle",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = CommDesignTokens.Rose,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                )
                             }
                         }
                     }
 
-                    MovementSortColumn.BOOK -> {
-                        val bookOptions = remember(allRows) {
-                            allRows.groupBy { TurkishTextHelper.toTurkishUpperCase(it.bookName.trim()) }
-                                .map { (upperKey, list) ->
-                                    val first = list.first()
-                                    val display = TurkishTextHelper.toTurkishTitleCase(first.bookName)
-                                    val author = TurkishTextHelper.toTurkishTitleCase(first.bookAuthor)
-                                    Pair(upperKey, Triple(display, author, list.size))
-                                }
-                                .sortedBy { it.second.first.lowercase(tr) }
-                        }
-                        val filteredBooks = remember(bookOptions, filterSearch) {
-                            if (filterSearch.isBlank()) bookOptions else {
-                                val q = filterSearch.trim().lowercase(tr)
-                                bookOptions.filter {
-                                    it.second.first.lowercase(tr).contains(q) ||
-                                        it.second.second.lowercase(tr).contains(q)
+                    when (column) {
+                        MovementSortColumn.STUDENT -> {
+                            val studentOptions = remember(allRows) {
+                                allRows.groupBy { it.studentId }
+                                    .map { (id, list) -> Triple(id, list.first().studentName, list.size) }
+                                    .sortedBy { it.second.lowercase(tr) }
+                            }
+                            val filteredOptions = remember(studentOptions, filterSearch) {
+                                if (filterSearch.isBlank()) studentOptions else {
+                                    val q = filterSearch.trim().lowercase(tr)
+                                    studentOptions.filter { it.second.lowercase(tr).contains(q) }
                                 }
                             }
-                        }
-                        OutlinedTextField(
-                            value = filterSearch,
-                            onValueChange = { filterSearch = it },
-                            placeholder = { Text("Kitap veya yazar ara...", fontSize = 12.sp) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Surface(
-                            modifier = Modifier.fillMaxWidth().heightIn(max = 210.dp),
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, if (isDarkTheme) Color(0x4064748B) else Color(0xFFCBD5E1))
-                        ) {
-                            LazyColumn {
-                                items(filteredBooks, key = { it.first }) { (upperKey, info) ->
-                                    val (title, author, count) = info
-                                    val checked = upperKey in draftQuery.selectedBookNamesUpper
-                                    FilterCheckRow(
-                                        title = title,
-                                        subtitle = author.takeIf { it.isNotBlank() },
-                                        count = count,
-                                        checked = checked,
-                                        accentColor = accentColor,
-                                        primaryText = primaryText,
-                                        secondaryText = secondaryText,
-                                        isDarkTheme = isDarkTheme,
-                                        onToggle = {
-                                            val next = if (checked) draftQuery.selectedBookNamesUpper - upperKey else draftQuery.selectedBookNamesUpper + upperKey
-                                            draftQuery = draftQuery.copy(selectedBookNamesUpper = next)
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    MovementSortColumn.START_DATE -> {
-                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            DatePresetFilter.entries.forEach { preset ->
-                                val selected = draftQuery.startDateFilter == preset
-                                Surface(
-                                    onClick = { draftQuery = draftQuery.copy(startDateFilter = preset) },
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = if (selected) accentColor.copy(alpha = if (isDarkTheme) 0.28f else 0.12f) else Color.Transparent,
-                                    border = BorderStroke(1.dp, if (selected) accentColor else BirizBorder),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = preset.label,
-                                            fontSize = 12.sp,
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (selected) accentColor else primaryText
+                            OutlinedTextField(
+                                value = filterSearch,
+                                onValueChange = { filterSearch = it },
+                                placeholder = { Text("Öğrenci ara...", fontSize = 12.sp) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = brandAccent,
+                                    unfocusedBorderColor = cardBorder,
+                                    focusedTextColor = primaryText,
+                                    unfocusedTextColor = primaryText
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 220.dp),
+                                shape = RoundedCornerShape(13.dp),
+                                color = subtleBg,
+                                border = BorderStroke(1.dp, cardBorder)
+                            ) {
+                                LazyColumn {
+                                    items(filteredOptions, key = { it.first }) { (stId, name, count) ->
+                                        val checked = stId in draftQuery.selectedStudentIds
+                                        FilterCheckRow(
+                                            title = name,
+                                            count = count,
+                                            checked = checked,
+                                            accentColor = brandAccent,
+                                            primaryText = primaryText,
+                                            secondaryText = secondaryText,
+                                            isDarkTheme = isDarkTheme,
+                                            onToggle = {
+                                                val next = if (checked) draftQuery.selectedStudentIds - stId else draftQuery.selectedStudentIds + stId
+                                                draftQuery = draftQuery.copy(selectedStudentIds = next)
+                                            }
                                         )
-                                        if (selected) {
-                                            Icon(Icons.Default.Check, contentDescription = null, tint = accentColor, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
+
+                        MovementSortColumn.BOOK -> {
+                            val bookOptions = remember(allRows) {
+                                allRows.groupBy { TurkishTextHelper.toTurkishUpperCase(it.bookName.trim()) }
+                                    .map { (upperKey, list) ->
+                                        val first = list.first()
+                                        val display = TurkishTextHelper.toTurkishTitleCase(first.bookName)
+                                        val author = TurkishTextHelper.toTurkishTitleCase(first.bookAuthor)
+                                        Pair(upperKey, Triple(display, author, list.size))
+                                    }
+                                    .sortedBy { it.second.first.lowercase(tr) }
+                            }
+                            val filteredBooks = remember(bookOptions, filterSearch) {
+                                if (filterSearch.isBlank()) bookOptions else {
+                                    val q = filterSearch.trim().lowercase(tr)
+                                    bookOptions.filter {
+                                        it.second.first.lowercase(tr).contains(q) ||
+                                            it.second.second.lowercase(tr).contains(q)
+                                    }
+                                }
+                            }
+                            OutlinedTextField(
+                                value = filterSearch,
+                                onValueChange = { filterSearch = it },
+                                placeholder = { Text("Kitap veya yazar ara...", fontSize = 12.sp) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = brandAccent,
+                                    unfocusedBorderColor = cardBorder,
+                                    focusedTextColor = primaryText,
+                                    unfocusedTextColor = primaryText
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 220.dp),
+                                shape = RoundedCornerShape(13.dp),
+                                color = subtleBg,
+                                border = BorderStroke(1.dp, cardBorder)
+                            ) {
+                                LazyColumn {
+                                    items(filteredBooks, key = { it.first }) { (upperKey, info) ->
+                                        val (title, author, count) = info
+                                        val checked = upperKey in draftQuery.selectedBookNamesUpper
+                                        FilterCheckRow(
+                                            title = title,
+                                            subtitle = author.takeIf { it.isNotBlank() },
+                                            count = count,
+                                            checked = checked,
+                                            accentColor = brandAccent,
+                                            primaryText = primaryText,
+                                            secondaryText = secondaryText,
+                                            isDarkTheme = isDarkTheme,
+                                            onToggle = {
+                                                val next = if (checked) draftQuery.selectedBookNamesUpper - upperKey else draftQuery.selectedBookNamesUpper + upperKey
+                                                draftQuery = draftQuery.copy(selectedBookNamesUpper = next)
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        MovementSortColumn.START_DATE -> {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                DatePresetFilter.entries.forEach { preset ->
+                                    val selected = draftQuery.startDateFilter == preset
+                                    Surface(
+                                        onClick = { draftQuery = draftQuery.copy(startDateFilter = preset) },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (selected) brandAccent.copy(alpha = if (isDarkTheme) 0.26f else 0.12f) else subtleBg,
+                                        border = BorderStroke(1.dp, if (selected) brandAccent else cardBorder),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = preset.label,
+                                                fontSize = 12.5.sp,
+                                                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                                                color = if (selected) brandAccent else primaryText
+                                            )
+                                            if (selected) {
+                                                Icon(Icons.Default.Check, contentDescription = null, tint = brandAccent, modifier = Modifier.size(18.dp))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        MovementSortColumn.END_DATE -> {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                EndDateFilterMode.entries.forEach { mode ->
+                                    val selected = draftQuery.endDateFilter == mode
+                                    Surface(
+                                        onClick = { draftQuery = draftQuery.copy(endDateFilter = mode) },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (selected) brandAccent.copy(alpha = if (isDarkTheme) 0.26f else 0.12f) else subtleBg,
+                                        border = BorderStroke(1.dp, if (selected) brandAccent else cardBorder),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = mode.label,
+                                                fontSize = 12.5.sp,
+                                                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                                                color = if (selected) brandAccent else primaryText
+                                            )
+                                            if (selected) {
+                                                Icon(Icons.Default.Check, contentDescription = null, tint = brandAccent, modifier = Modifier.size(18.dp))
+                                            }
                                         }
                                     }
                                 }
@@ -1541,52 +1757,32 @@ private fun MovementColumnSortFilterDialog(
                         }
                     }
 
-                    MovementSortColumn.END_DATE -> {
-                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            EndDateFilterMode.entries.forEach { mode ->
-                                val selected = draftQuery.endDateFilter == mode
-                                Surface(
-                                    onClick = { draftQuery = draftQuery.copy(endDateFilter = mode) },
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = if (selected) accentColor.copy(alpha = if (isDarkTheme) 0.28f else 0.12f) else Color.Transparent,
-                                    border = BorderStroke(1.dp, if (selected) accentColor else BirizBorder),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = mode.label,
-                                            fontSize = 12.sp,
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (selected) accentColor else primaryText
-                                        )
-                                        if (selected) {
-                                            Icon(Icons.Default.Check, contentDescription = null, tint = accentColor, modifier = Modifier.size(16.dp))
-                                        }
-                                    }
-                                }
-                            }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onDismiss,
+                            shape = RoundedCornerShape(13.dp),
+                            border = BorderStroke(1.dp, cardBorder),
+                            modifier = Modifier
+                                .weight(0.85f)
+                                .heightIn(min = 48.dp)
+                        ) {
+                            Text("İptal", fontWeight = FontWeight.Bold, color = secondaryText)
                         }
+                        CommGradientActionButton(
+                            text = "Uygula",
+                            icon = Icons.Default.Check,
+                            gradient = CommDesignTokens.primaryActionGradient(isDarkTheme),
+                            onClick = { onApply(draftQuery) },
+                            modifier = Modifier.weight(1.25f)
+                        )
                     }
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onApply(draftQuery) },
-                shape = RoundedCornerShape(8.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = accentColor)
-            ) {
-                Text("Uygula", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("İptal") }
         }
-    )
+    }
 }
 
 @Composable
@@ -1604,37 +1800,57 @@ private fun FilterCheckRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .background(if (checked) accentColor.copy(alpha = if (isDarkTheme) 0.22f else 0.10f) else Color.Transparent)
             .clickable { onToggle() }
-            .padding(horizontal = 10.dp, vertical = 7.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .size(17.dp)
-                .background(if (checked) accentColor else Color.Transparent, RoundedCornerShape(4.dp))
-                .border(1.3.dp, if (checked) accentColor else Color(0xFF94A3B8), RoundedCornerShape(4.dp)),
+                .size(19.dp)
+                .background(if (checked) accentColor else Color.Transparent, RoundedCornerShape(5.dp))
+                .border(1.4.dp, if (checked) accentColor else Color(0xFF94A3B8), RoundedCornerShape(5.dp)),
             contentAlignment = Alignment.Center
         ) {
             if (checked) {
-                Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(11.dp))
+                Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
             }
         }
-        Spacer(modifier = Modifier.width(8.dp))
+        Spacer(modifier = Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, fontSize = 11.5.sp, fontWeight = if (checked) FontWeight.Bold else FontWeight.Medium, color = primaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                text = title,
+                fontSize = 12.sp,
+                fontWeight = if (checked) FontWeight.ExtraBold else FontWeight.SemiBold,
+                color = primaryText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
             if (!subtitle.isNullOrBlank()) {
-                Text(subtitle, fontSize = 10.sp, color = secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    text = subtitle,
+                    fontSize = 10.sp,
+                    color = secondaryText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
-        Text(
-            text = "$count",
-            fontSize = 10.5.sp,
-            fontWeight = FontWeight.Bold,
-            color = secondaryText
-        )
+        Surface(
+            shape = CircleShape,
+            color = accentColor.copy(alpha = 0.14f)
+        ) {
+            Text(
+                text = "$count",
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = accentColor,
+                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+            )
+        }
     }
-    HorizontalDivider(thickness = 0.5.dp, color = if (isDarkTheme) Color(0x2064748B) else Color(0xFFE2E8F0))
+    HorizontalDivider(thickness = 0.5.dp, color = CommDesignTokens.cardBorder(isDarkTheme).copy(alpha = 0.5f))
 }
 
 // =========================================================================
@@ -1649,9 +1865,12 @@ internal fun DailyReadingPaceChartCard(
     isDarkTheme: Boolean,
     onSelectStudent: (String?) -> Unit
 ) {
-    val primaryText = if (isDarkTheme) BirizDarkTextPrimary else BirizTextPrimary
-    val secondaryText = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
-    val accentColor = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
+    val primaryText = CommDesignTokens.primaryText(isDarkTheme)
+    val secondaryText = CommDesignTokens.secondaryText(isDarkTheme)
+    val cardBg = CommDesignTokens.cardSurface(isDarkTheme)
+    val cardBorder = CommDesignTokens.cardBorder(isDarkTheme)
+    val subtleBg = CommDesignTokens.subtleSurface(isDarkTheme)
+    val brandAccent = if (isDarkTheme) CommDesignTokens.Turquoise else CommDesignTokens.OceanTeal
     val anomalyThreshold = LibraryReadingAnalyticsHelper.DEFAULT_ANOMALY_THRESHOLD_PAGES_PER_DAY
 
     val series = remember(records, selectedStudentId) {
@@ -1691,102 +1910,124 @@ internal fun DailyReadingPaceChartCard(
         students.firstOrNull { it.id == selectedStudentId }
     }
 
-    Card(
+    Surface(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("daily_reading_pace_chart_card"),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (isDarkTheme) BirizDarkCardGlass else Color.White
-        ),
-        border = BorderStroke(1.dp, if (isDarkTheme) BirizDarkCardBorder else BirizBorder)
+        shape = RoundedCornerShape(18.dp),
+        color = cardBg,
+        border = BorderStroke(1.dp, cardBorder),
+        shadowElevation = if (isDarkTheme) 0.dp else 2.dp
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            // Başlık & Kaydırma İpucu
+        Column(modifier = Modifier.padding(14.dp)) {
+            // Başlık & Kaydırma Rozeti
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "📈 Günlük Ortalama Okuma Grafiği",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = primaryText
-                    )
-                    Text(
-                        text = if (selectedStudentObj != null) {
-                            "${selectedStudentObj.fullName} • Günlük sayfa temposu"
-                        } else {
-                            "Tüm Sınıf • Aktif okuyucu başına günlük ortalama sayfa"
-                        },
-                        fontSize = 10.5.sp,
-                        color = secondaryText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = brandAccent.copy(alpha = if (isDarkTheme) 0.22f else 0.12f),
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.TrendingUp,
+                                contentDescription = null,
+                                tint = brandAccent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Günlük Okuma Grafiği",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = primaryText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (selectedStudentObj != null) {
+                                selectedStudentObj.fullName
+                            } else {
+                                "Sınıf ortalaması • sayfa / gün"
+                            },
+                            fontSize = 11.sp,
+                            color = secondaryText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = if (isDarkTheme) Color(0x30334E68) else Color(0xFFF1F5F9)
+                    shape = RoundedCornerShape(10.dp),
+                    color = brandAccent.copy(alpha = if (isDarkTheme) 0.20f else 0.10f)
                 ) {
                     Text(
-                        text = "← Geçmişe kaydır",
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = accentColor,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                        text = "← 90 gün",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = brandAccent,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
                 }
             }
 
-            // Olağan Dışı Yüksek Günlük Yoğunluk Tespiti (Nazik Öğretmen Takip Şeridi)
+            // Yüksek Günlük Yoğunluk Şeridi
             if (highPaceAlerts.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(10.dp))
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (isDarkTheme) Color(0x28DC2626) else Color(0xFFFFF7ED),
-                    border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.7f)),
+                    shape = RoundedCornerShape(13.dp),
+                    color = CommDesignTokens.CoralAmber.copy(alpha = if (isDarkTheme) 0.18f else 0.09f),
+                    border = BorderStroke(1.dp, CommDesignTokens.CoralAmber.copy(alpha = 0.45f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp)) {
+                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
                                 imageVector = Icons.Default.Warning,
                                 contentDescription = null,
-                                tint = Color(0xFFD97706),
-                                modifier = Modifier.size(14.dp)
+                                tint = CommDesignTokens.CoralAmber,
+                                modifier = Modifier.size(15.dp)
                             )
-                            Spacer(modifier = Modifier.width(5.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "Yüksek günlük yoğunluk (≥$anomalyThreshold syf/gün) — incelemek için dokunun:",
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Bold,
+                                text = "Yüksek yoğunluk (≥$anomalyThreshold syf/g)",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
                                 color = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFF9A3412)
                             )
                         }
-                        Spacer(modifier = Modifier.height(5.dp))
+                        Spacer(modifier = Modifier.height(6.dp))
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             highPaceAlerts.forEach { alert ->
                                 val isSelectedAlert = selectedStudentId == alert.studentId
                                 Surface(
                                     onClick = { onSelectStudent(alert.studentId) },
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = if (isSelectedAlert) BirizError else if (isDarkTheme) Color(0x35DC2626) else Color(0xFFFEE2E2),
-                                    border = BorderStroke(0.9.dp, BirizError.copy(alpha = 0.65f))
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (isSelectedAlert) CommDesignTokens.Rose else CommDesignTokens.Rose.copy(alpha = if (isDarkTheme) 0.25f else 0.12f),
+                                    border = BorderStroke(1.dp, CommDesignTokens.Rose.copy(alpha = 0.55f)),
+                                    modifier = Modifier.minimumInteractiveComponentSize()
                                 ) {
                                     Text(
-                                        text = "${alert.studentName} • ${alert.peakPagesPerDay} s/g (${alert.peakDateDisplay})",
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
+                                        text = "${alert.studentName} • ${alert.peakPagesPerDay} s/g",
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
                                         color = if (isSelectedAlert) Color.White else (if (isDarkTheme) Color(0xFFFCA5A5) else Color(0xFFB91C1C)),
-                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
                                     )
                                 }
                             }
@@ -1797,24 +2038,17 @@ internal fun DailyReadingPaceChartCard(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // KAYDIRILABİLİR GÜNLÜK SÜTUN GRAFİĞİ (Sağ kenar her zaman BUGÜN; sola doğru 90 gün geriye gider)
+            // KAYDIRILABİLİR SÜTUN GRAFİĞİ
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(
-                        color = if (isDarkTheme) Color(0x1E0F172A) else Color(0xFFF8FAFC),
-                        shape = RoundedCornerShape(10.dp)
-                    )
-                    .border(
-                        width = 0.8.dp,
-                        color = if (isDarkTheme) Color(0x3564748B) else Color(0xFFE2E8F0),
-                        shape = RoundedCornerShape(10.dp)
-                    )
-                    .padding(vertical = 8.dp, horizontal = 6.dp)
+                    .background(color = subtleBg, shape = RoundedCornerShape(14.dp))
+                    .border(width = 1.dp, color = cardBorder.copy(alpha = 0.7f), shape = RoundedCornerShape(14.dp))
+                    .padding(vertical = 10.dp, horizontal = 6.dp)
             ) {
                 LazyRow(
                     modifier = Modifier.fillMaxWidth(),
-                    reverseLayout = true, // 0. eleman (Bugün) sağ kenarda sabit başlar, sağa kaydırarak geçmişe gidilir
+                    reverseLayout = true,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     items(series, key = { it.dateKey }) { point ->
@@ -1828,26 +2062,25 @@ internal fun DailyReadingPaceChartCard(
 
                         Column(
                             modifier = Modifier
-                                .width(42.dp)
-                                .clip(RoundedCornerShape(8.dp))
+                                .width(46.dp)
+                                .clip(RoundedCornerShape(10.dp))
                                 .background(
                                     when {
-                                        isSelected -> accentColor.copy(alpha = if (isDarkTheme) 0.22f else 0.12f)
-                                        point.isToday -> accentColor.copy(alpha = if (isDarkTheme) 0.10f else 0.05f)
+                                        isSelected -> brandAccent.copy(alpha = if (isDarkTheme) 0.24f else 0.13f)
+                                        point.isToday -> brandAccent.copy(alpha = if (isDarkTheme) 0.10f else 0.05f)
                                         else -> Color.Transparent
                                     }
                                 )
                                 .clickable { selectedDateKey = point.dateKey }
-                                .padding(vertical = 4.dp, horizontal = 2.dp),
+                                .padding(vertical = 5.dp, horizontal = 2.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            // Sayfa değeri etiketi
                             Text(
                                 text = if (point.avgPagesPerDay > 0) "${point.avgPagesPerDay}" else "·",
                                 fontSize = 9.5.sp,
                                 fontWeight = if (point.isAnomaly || isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
                                 color = when {
-                                    point.isAnomaly -> BirizError
+                                    point.isAnomaly -> CommDesignTokens.Rose
                                     point.avgPagesPerDay > 0 -> primaryText
                                     else -> secondaryText.copy(alpha = 0.45f)
                                 },
@@ -1856,7 +2089,6 @@ internal fun DailyReadingPaceChartCard(
 
                             Spacer(modifier = Modifier.height(3.dp))
 
-                            // Sütun alanı (sabit 100.dp yükseklik, tabandan yukarı yükselir)
                             Box(
                                 modifier = Modifier
                                     .height(100.dp)
@@ -1866,54 +2098,49 @@ internal fun DailyReadingPaceChartCard(
                                 if (point.avgPagesPerDay > 0) {
                                     val barBrush = when {
                                         point.isAnomaly -> Brush.verticalGradient(
-                                            listOf(Color(0xFFEF4444), Color(0xFFF59E0B))
+                                            listOf(CommDesignTokens.Rose, CommDesignTokens.AmberGold)
                                         )
                                         point.isToday -> Brush.verticalGradient(
-                                            listOf(BirizTurquoise, BirizNavyPrimary)
+                                            listOf(CommDesignTokens.TurquoiseGlow, CommDesignTokens.OceanNavy)
                                         )
                                         else -> Brush.verticalGradient(
-                                            listOf(
-                                                accentColor.copy(alpha = 0.92f),
-                                                accentColor.copy(alpha = 0.55f)
-                                            )
+                                            listOf(CommDesignTokens.Turquoise, CommDesignTokens.OceanTeal)
                                         )
                                     }
                                     Box(
                                         modifier = Modifier
                                             .width(22.dp)
                                             .height(barHeightDp)
-                                            .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
+                                            .clip(RoundedCornerShape(topStart = 7.dp, topEnd = 7.dp))
                                             .background(barBrush)
                                             .then(
                                                 if (isSelected) {
                                                     Modifier.border(
-                                                        1.2.dp,
-                                                        if (point.isAnomaly) BirizError else accentColor,
-                                                        RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp)
+                                                        1.4.dp,
+                                                        if (point.isAnomaly) CommDesignTokens.Rose else brandAccent,
+                                                        RoundedCornerShape(topStart = 7.dp, topEnd = 7.dp)
                                                     )
                                                 } else Modifier
                                             )
                                     )
                                 } else {
-                                    // Okuma olmayan günler için ince taban çizgisi
                                     Box(
                                         modifier = Modifier
                                             .width(16.dp)
                                             .height(3.dp)
                                             .clip(CircleShape)
-                                            .background(if (isDarkTheme) Color(0x3564748B) else Color(0xFFCBD5E1))
+                                            .background(cardBorder)
                                     )
                                 }
                             }
 
                             Spacer(modifier = Modifier.height(4.dp))
 
-                            // Tarih Etiketi ("Bugün" veya "5 Ara")
                             Text(
                                 text = if (point.isToday) "Bugün" else "${point.dayOfMonth} ${point.shortMonth}",
                                 fontSize = 9.sp,
                                 fontWeight = if (point.isToday || isSelected) FontWeight.ExtraBold else FontWeight.Medium,
-                                color = if (point.isToday || isSelected) accentColor else primaryText,
+                                color = if (point.isToday || isSelected) brandAccent else primaryText,
                                 maxLines = 1
                             )
                             Text(
@@ -1927,23 +2154,23 @@ internal fun DailyReadingPaceChartCard(
                 }
             }
 
-            // SEÇİLİ GÜN DETAY ÖZETİ
+            // SEÇİLİ GÜN ÖZETİ
             if (selectedPoint != null) {
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(9.dp))
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(13.dp),
                     color = if (selectedPoint.isAnomaly) {
-                        if (isDarkTheme) Color(0x28DC2626) else Color(0xFFFEF2F2)
+                        CommDesignTokens.Rose.copy(alpha = if (isDarkTheme) 0.18f else 0.08f)
                     } else {
-                        if (isDarkTheme) Color(0x25334E68) else Color(0xFFF1F5F9)
+                        subtleBg
                     },
                     border = BorderStroke(
-                        0.9.dp,
-                        if (selectedPoint.isAnomaly) BirizError.copy(alpha = 0.6f) else (if (isDarkTheme) Color(0x4064748B) else BirizBorder)
+                        1.dp,
+                        if (selectedPoint.isAnomaly) CommDesignTokens.Rose.copy(alpha = 0.55f) else cardBorder
                     ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1951,44 +2178,43 @@ internal fun DailyReadingPaceChartCard(
                         ) {
                             Text(
                                 text = if (selectedPoint.isToday) "Bugün • ${selectedPoint.fullDisplayDate}" else selectedPoint.fullDisplayDate,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
                                 color = primaryText,
                                 modifier = Modifier.weight(1f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = if (selectedPoint.isAnomaly) BirizError else accentColor
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (selectedPoint.isAnomaly) CommDesignTokens.Rose else brandAccent
                             ) {
                                 Text(
-                                    text = "${selectedPoint.avgPagesPerDay} syf/gün",
+                                    text = "${selectedPoint.avgPagesPerDay} syf/g",
                                     fontSize = 10.5.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = Color.White,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                 )
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(3.dp))
+                        Spacer(modifier = Modifier.height(4.dp))
                         if (selectedPoint.avgPagesPerDay == 0) {
                             Text(
-                                text = "Bu günde tamamlanmış okuma kaydı bulunmuyor.",
-                                fontSize = 10.5.sp,
+                                text = "Bu günde tamamlanmış okuma yok",
+                                fontSize = 11.sp,
                                 color = secondaryText
                             )
                         } else {
                             val summaryLine = if (selectedStudentId == null) {
-                                "${selectedPoint.activeReaderCount} öğrenci okuma yaptı • Günlük toplam ~${selectedPoint.totalPagesOnDay} sayfa"
+                                "${selectedPoint.activeReaderCount} öğrenci • ~${selectedPoint.totalPagesOnDay} sayfa"
                             } else {
-                                val booksText = selectedPoint.contributingBooks.take(3).joinToString(", ")
-                                "Okunan kitaplar: $booksText"
+                                selectedPoint.contributingBooks.take(3).joinToString(", ")
                             }
                             Text(
                                 text = summaryLine,
-                                fontSize = 10.5.sp,
+                                fontSize = 11.sp,
                                 color = secondaryText,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
@@ -1996,11 +2222,10 @@ internal fun DailyReadingPaceChartCard(
                             if (selectedPoint.isAnomaly) {
                                 Spacer(modifier = Modifier.height(3.dp))
                                 Text(
-                                    text = "⚠️ Günlük ortalama $anomalyThreshold sayfanın üzerinde. Öğrenciyle okuma temposunu nazikçe gözden geçirebilirsiniz.",
+                                    text = "≥$anomalyThreshold syf/gün — okuma temposu incelenebilir",
                                     fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (isDarkTheme) Color(0xFFFCA5A5) else Color(0xFFB91C1C),
-                                    lineHeight = 14.sp
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isDarkTheme) Color(0xFFFCA5A5) else Color(0xFFB91C1C)
                                 )
                             }
                         }

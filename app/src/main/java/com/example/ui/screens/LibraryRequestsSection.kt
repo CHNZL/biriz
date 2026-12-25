@@ -5,9 +5,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -15,6 +17,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -28,9 +31,6 @@ import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
@@ -39,6 +39,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -48,6 +49,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -60,27 +64,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.data.model.Book
 import com.example.data.model.LibraryBookRequest
 import com.example.data.model.LibraryRequestStatus
 import com.example.data.model.LibraryRequestType
 import com.example.data.model.ReadingRecord
 import com.example.data.model.Student
-import com.example.ui.theme.BirizAmber
-import com.example.ui.theme.BirizBorder
-import com.example.ui.theme.BirizDarkCardBorder
-import com.example.ui.theme.BirizDarkCardGlass
-import com.example.ui.theme.BirizDarkTextMuted
-import com.example.ui.theme.BirizDarkTextPrimary
-import com.example.ui.theme.BirizDarkTextSecondary
-import com.example.ui.theme.BirizError
 import com.example.ui.theme.BirizGold
-import com.example.ui.theme.BirizNavyDark
-import com.example.ui.theme.BirizNavyPrimary
-import com.example.ui.theme.BirizSuccess
-import com.example.ui.theme.BirizTextPrimary
-import com.example.ui.theme.BirizTextSecondary
-import com.example.ui.theme.BirizTurquoise
 import com.example.util.LibraryPersistenceHelper
 import com.example.util.LibraryRequestPersistenceHelper
 import com.example.util.TurkishTextHelper
@@ -107,8 +99,6 @@ internal fun libraryRequestListItemKey(request: LibraryBookRequest): String {
 
 /**
  * Öğretmen Kitaplık > Veli Kitap İstekleri Onay Merkezi.
- * Velilerden gelen yeni kitap girişi / okumaya başlama ve kitap bitirme taleplerini
- * ayrıntılı inceleyip onaylama veya açıklama ile reddetme ekranı.
  */
 @Composable
 internal fun LibraryRequestsManagementView(
@@ -133,11 +123,12 @@ internal fun LibraryRequestsManagementView(
     var lastActionAtMs by remember { mutableLongStateOf(0L) }
     val listState = rememberLazyListState()
 
-    val primaryText = if (isDarkTheme) BirizDarkTextPrimary else BirizTextPrimary
-    val secondaryText = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
-    val mutedText = if (isDarkTheme) BirizDarkTextMuted else Color(0xFF64748B)
-    val cardBg = if (isDarkTheme) BirizDarkCardGlass else Color.White
-    val cardBorder = if (isDarkTheme) BirizDarkCardBorder else BirizBorder
+    val primaryText = CommDesignTokens.primaryText(isDarkTheme)
+    val secondaryText = CommDesignTokens.secondaryText(isDarkTheme)
+    val mutedText = CommDesignTokens.mutedText(isDarkTheme)
+    val cardBg = CommDesignTokens.cardSurface(isDarkTheme)
+    val cardBorder = CommDesignTokens.cardBorder(isDarkTheme)
+    val brandAccent = if (isDarkTheme) CommDesignTokens.Turquoise else CommDesignTokens.OceanTeal
 
     val pendingCount = remember(requests) { requests.count { it.status == LibraryRequestStatus.PENDING } }
     val approvedCount = remember(requests) { requests.count { it.status == LibraryRequestStatus.APPROVED } }
@@ -168,151 +159,150 @@ internal fun LibraryRequestsManagementView(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 14.dp, vertical = 8.dp)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
             .testTag("teacher_library_requests_root")
     ) {
-        // 1. Açık ve Karışıklığa Yer Bırakmayan 4'lü Durum & Filtre Kutuları
-        // Seçili "Bekleyen" kutusuna tekrar basıldığında artık gizlice "Tümü"ne geçmez;
-        // her sekme yalnızca kendi durumunu gösterir.
+        // Canlı Ocean-Teal Hero Panel + 4 Durum Sekmesi + Yenile
         val selectFilter: (LibraryRequestFilter) -> Unit = { target ->
             activeFilter = target
         }
-        val hasActiveFilter = activeFilter != LibraryRequestFilter.ALL
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = Color.Transparent,
+            shadowElevation = if (isDarkTheme) 0.dp else 4.dp,
+            modifier = Modifier.fillMaxWidth()
         ) {
-            RequestSummaryChip(
-                title = "Bekleyen",
-                count = pendingCount,
-                accentColor = Color(0xFFD97706),
-                isSelected = activeFilter == LibraryRequestFilter.PENDING,
-                dimmed = activeFilter != LibraryRequestFilter.PENDING,
-                isDarkTheme = isDarkTheme,
-                onClick = { selectFilter(LibraryRequestFilter.PENDING) },
+            Column(
                 modifier = Modifier
-                    .weight(1f)
-                    .testTag("library_request_filter_pending")
-            )
-            RequestSummaryChip(
-                title = "Onaylanan",
-                count = approvedCount,
-                accentColor = BirizSuccess,
-                isSelected = activeFilter == LibraryRequestFilter.APPROVED,
-                dimmed = activeFilter != LibraryRequestFilter.APPROVED,
-                isDarkTheme = isDarkTheme,
-                onClick = { selectFilter(LibraryRequestFilter.APPROVED) },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("library_request_filter_approved")
-            )
-            RequestSummaryChip(
-                title = "Reddedilen",
-                count = rejectedCount,
-                accentColor = BirizError,
-                isSelected = activeFilter == LibraryRequestFilter.REJECTED,
-                dimmed = activeFilter != LibraryRequestFilter.REJECTED,
-                isDarkTheme = isDarkTheme,
-                onClick = { selectFilter(LibraryRequestFilter.REJECTED) },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("library_request_filter_rejected")
-            )
-            RequestSummaryChip(
-                title = "Tümü",
-                count = requests.size,
-                accentColor = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary,
-                isSelected = activeFilter == LibraryRequestFilter.ALL,
-                dimmed = hasActiveFilter,
-                isDarkTheme = isDarkTheme,
-                onClick = { selectFilter(LibraryRequestFilter.ALL) },
-                modifier = Modifier
-                    .weight(0.92f)
-                    .testTag("library_request_filter_all")
-            )
-        }
-
-        // İnce, yer kaplamayan aktif filtre göstergesi + elle yenileme düğmesi
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 4.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = when (activeFilter) {
-                    LibraryRequestFilter.PENDING -> "Onay bekleyen talepler gösteriliyor ($pendingCount)"
-                    LibraryRequestFilter.APPROVED -> "Onaylanan talepler gösteriliyor ($approvedCount)"
-                    LibraryRequestFilter.REJECTED -> "Reddedilen talepler gösteriliyor ($rejectedCount)"
-                    LibraryRequestFilter.ALL -> "Tüm talepler gösteriliyor (${requests.size} • Bekleyenler üstte)"
-                },
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.Medium,
-                color = mutedText,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("library_request_active_filter_hint")
-            )
-            TextButton(
-                onClick = onSyncNowClick,
-                enabled = !isSyncing,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                modifier = Modifier
-                    .heightIn(min = 40.dp)
-                    .testTag("btn_refresh_library_requests")
+                    .fillMaxWidth()
+                    .background(CommDesignTokens.heroGradient(isDarkTheme))
+                    .drawBehind {
+                        drawCircle(
+                            color = Color.White.copy(alpha = 0.08f),
+                            radius = size.height * 0.72f,
+                            center = Offset(size.width * 0.92f, size.height * 0.14f)
+                        )
+                        drawCircle(
+                            color = CommDesignTokens.TurquoiseGlow.copy(alpha = 0.09f),
+                            radius = size.height * 0.50f,
+                            center = Offset(size.width * 0.10f, size.height * 0.96f)
+                        )
+                    }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Default.Refresh,
-                    contentDescription = "İstekleri yenile",
-                    tint = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary,
-                    modifier = Modifier.size(14.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = if (isSyncing) "Kontrol..." else "Yenile",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Veli Kitap İstekleri",
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = when (activeFilter) {
+                                LibraryRequestFilter.PENDING -> "Bekleyen ($pendingCount)"
+                                LibraryRequestFilter.APPROVED -> "Onaylanan ($approvedCount)"
+                                LibraryRequestFilter.REJECTED -> "Reddedilen ($rejectedCount)"
+                                LibraryRequestFilter.ALL -> "Tümü (${requests.size})"
+                            },
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White.copy(alpha = 0.80f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("library_request_active_filter_hint")
+                        )
+                    }
+
+                    CommIconActionButton(
+                        icon = Icons.Default.Refresh,
+                        contentDescription = if (isSyncing) "Kontrol ediliyor" else "İstekleri yenile",
+                        onClick = onSyncNowClick,
+                        enabled = !isSyncing,
+                        tint = Color.White,
+                        containerColor = Color.White.copy(alpha = 0.18f),
+                        borderColor = Color.White.copy(alpha = 0.28f),
+                        modifier = Modifier.testTag("btn_refresh_library_requests")
+                    )
+                }
+
+                // 4'lü Erişilebilir Durum Sekmeleri
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    RequestSummaryChip(
+                        title = "Bekleyen",
+                        count = pendingCount,
+                        dotColor = Color(0xFFFBBF24),
+                        isSelected = activeFilter == LibraryRequestFilter.PENDING,
+                        onClick = { selectFilter(LibraryRequestFilter.PENDING) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("library_request_filter_pending")
+                    )
+                    RequestSummaryChip(
+                        title = "Onaylı",
+                        count = approvedCount,
+                        dotColor = Color(0xFF34D399),
+                        isSelected = activeFilter == LibraryRequestFilter.APPROVED,
+                        onClick = { selectFilter(LibraryRequestFilter.APPROVED) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("library_request_filter_approved")
+                    )
+                    RequestSummaryChip(
+                        title = "Red",
+                        count = rejectedCount,
+                        dotColor = Color(0xFFFB7185),
+                        isSelected = activeFilter == LibraryRequestFilter.REJECTED,
+                        onClick = { selectFilter(LibraryRequestFilter.REJECTED) },
+                        modifier = Modifier
+                            .weight(0.92f)
+                            .testTag("library_request_filter_rejected")
+                    )
+                    RequestSummaryChip(
+                        title = "Tümü",
+                        count = requests.size,
+                        dotColor = Color(0xFF67E8F9),
+                        isSelected = activeFilter == LibraryRequestFilter.ALL,
+                        onClick = { selectFilter(LibraryRequestFilter.ALL) },
+                        modifier = Modifier
+                            .weight(0.92f)
+                            .testTag("library_request_filter_all")
+                    )
+                }
             }
         }
 
-        // Kota Geri Kazanımı / Giden Kutusu Eşitleme Durum Bandı
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Kota Geri Kazanımı / Giden Kutusu Eşitleme Bandı
         val showSyncBanner = pendingOutboxCount > 0 || needsQuotaRecovery || isQuotaCoolingDown || !syncStatusBanner.isNullOrBlank()
         if (showSyncBanner) {
             val isWarningBanner = pendingOutboxCount > 0 || needsQuotaRecovery || isQuotaCoolingDown
-            val bannerBg = if (isWarningBanner) {
-                if (isDarkTheme) Color(0x32D97706) else Color(0xFFFFFBEB)
-            } else {
-                if (isDarkTheme) Color(0x280284C7) else Color(0xFFF0F9FF)
-            }
-            val bannerBorder = if (isWarningBanner) {
-                if (isDarkTheme) Color(0xFFF59E0B) else Color(0xFFFCD34D)
-            } else {
-                if (isDarkTheme) Color(0xFF38BDF8) else Color(0xFFBAE6FD)
-            }
-            val bannerTextColor = if (isWarningBanner) {
-                if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFF92400E)
-            } else {
-                if (isDarkTheme) Color(0xFFBAE6FD) else Color(0xFF0369A1)
-            }
+            val bannerAccent = if (isWarningBanner) CommDesignTokens.CoralAmber else CommDesignTokens.Sky
             val bannerMessage = when {
                 pendingOutboxCount > 0 && needsQuotaRecovery ->
-                    "$pendingOutboxCount onay/red işleminiz sıraya alındı; kota yenilenince gönderilecek ve kaçırılan talepler getirilecek."
+                    "$pendingOutboxCount işlem sırada; kota yenilenince eşitlenecek."
                 pendingOutboxCount > 0 ->
-                    "$pendingOutboxCount onay/red işleminiz bulut eşitlemesi bekliyor."
+                    "$pendingOutboxCount işlem bulut eşitlemesi bekliyor."
                 needsQuotaRecovery || isQuotaCoolingDown ->
-                    "Kota kesintisi sırasında gelmiş olabilecek istekler kota yenilenince otomatik getirilecek."
+                    "Kota yenilenince kaçırılan talepler otomatik getirilecek."
                 else -> syncStatusBanner.orEmpty()
             }
             Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = bannerBg,
-                border = BorderStroke(1.dp, bannerBorder),
+                shape = RoundedCornerShape(14.dp),
+                color = bannerAccent.copy(alpha = if (isDarkTheme) 0.18f else 0.10f),
+                border = BorderStroke(1.dp, bannerAccent.copy(alpha = 0.45f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = 8.dp)
@@ -321,59 +311,53 @@ internal fun LibraryRequestsManagementView(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                        .padding(horizontal = 11.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Schedule,
                         contentDescription = null,
-                        tint = bannerTextColor,
+                        tint = bannerAccent,
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
                         text = bannerMessage,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = bannerTextColor,
-                        lineHeight = 14.sp,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = primaryText,
+                        lineHeight = 15.sp,
                         modifier = Modifier.weight(1f)
                     )
-                    OutlinedButton(
+                    Surface(
                         onClick = onSyncNowClick,
                         enabled = !isSyncing,
-                        shape = RoundedCornerShape(8.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        border = BorderStroke(1.dp, bannerBorder),
+                        shape = RoundedCornerShape(10.dp),
+                        color = bannerAccent,
                         modifier = Modifier
-                            .heightIn(min = 40.dp)
+                            .minimumInteractiveComponentSize()
                             .testTag("btn_sync_library_requests_now")
                     ) {
                         Text(
                             text = if (isSyncing) "..." else "Eşitle",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            color = bannerTextColor
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
                         )
                     }
                 }
             }
         }
 
-        // Son onay/red aksiyonunun anlık doğrulama şeridi
+        // Son onay/red aksiyonunun anlık geri bildirim şeridi
         if (lastActionFeedback != null && lastActionFeedback.second.isNotBlank()) {
             val (ok, msg) = lastActionFeedback
+            val fbAccent = if (ok) CommDesignTokens.Emerald else CommDesignTokens.Rose
             Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = if (ok) {
-                    if (isDarkTheme) Color(0x3010B981) else Color(0xFFECFDF5)
-                } else {
-                    if (isDarkTheme) Color(0x30EF4444) else Color(0xFFFEF2F2)
-                },
-                border = BorderStroke(
-                    1.dp,
-                    if (ok) BirizSuccess.copy(alpha = 0.55f) else BirizError.copy(alpha = 0.55f)
-                ),
+                shape = RoundedCornerShape(14.dp),
+                color = fbAccent.copy(alpha = if (isDarkTheme) 0.20f else 0.10f),
+                border = BorderStroke(1.dp, fbAccent.copy(alpha = 0.45f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = 8.dp)
@@ -382,30 +366,25 @@ internal fun LibraryRequestsManagementView(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                        .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = msg,
                         fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (ok) {
-                            if (isDarkTheme) Color(0xFF6EE7B7) else Color(0xFF047857)
-                        } else {
-                            if (isDarkTheme) Color(0xFFFCA5A5) else Color(0xFFB91C1C)
-                        },
+                        fontWeight = FontWeight.Bold,
+                        color = fbAccent,
                         lineHeight = 15.sp,
                         modifier = Modifier.weight(1f)
                     )
                     TextButton(
                         onClick = onDismissFeedback,
-                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-                        modifier = Modifier.heightIn(min = 40.dp)
+                        modifier = Modifier.heightIn(min = 48.dp)
                     ) {
                         Text(
                             text = "Kapat",
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold,
                             color = mutedText
                         )
                     }
@@ -413,7 +392,7 @@ internal fun LibraryRequestsManagementView(
             }
         }
 
-        // 3. Talep Listesi
+        // Talep Listesi
         if (filteredRequests.isEmpty()) {
             Box(
                 modifier = Modifier
@@ -422,7 +401,7 @@ internal fun LibraryRequestsManagementView(
                 contentAlignment = Alignment.Center
             ) {
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(20.dp),
                     color = cardBg,
                     border = BorderStroke(1.dp, cardBorder),
                     modifier = Modifier.fillMaxWidth()
@@ -431,53 +410,51 @@ internal fun LibraryRequestsManagementView(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 20.dp, vertical = 28.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Surface(
                             shape = CircleShape,
-                            color = if (isDarkTheme) Color(0x3010B981) else Color(0xFFECFDF5),
-                            modifier = Modifier.size(54.dp)
+                            color = CommDesignTokens.Emerald.copy(alpha = 0.14f),
+                            modifier = Modifier.size(56.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Default.DoneAll,
                                     contentDescription = null,
-                                    tint = BirizSuccess,
-                                    modifier = Modifier.size(26.dp)
+                                    tint = CommDesignTokens.Emerald,
+                                    modifier = Modifier.size(28.dp)
                                 )
                             }
                         }
-                        Spacer(modifier = Modifier.height(12.dp))
                         Text(
                             text = when (activeFilter) {
-                                LibraryRequestFilter.PENDING -> "Onay bekleyen veli kitap isteği yok"
-                                LibraryRequestFilter.APPROVED -> "Henüz onaylanan talep bulunmuyor"
-                                LibraryRequestFilter.REJECTED -> "Reddedilen talep bulunmuyor"
-                                LibraryRequestFilter.ALL -> "Henüz veli kitap isteği gönderilmedi"
+                                LibraryRequestFilter.PENDING -> "Bekleyen istek yok"
+                                LibraryRequestFilter.APPROVED -> "Onaylanan istek yok"
+                                LibraryRequestFilter.REJECTED -> "Reddedilen istek yok"
+                                LibraryRequestFilter.ALL -> "Henüz kitap isteği yok"
                             },
                             fontSize = 14.5.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = primaryText,
                             textAlign = TextAlign.Center
                         )
-                        Spacer(modifier = Modifier.height(5.dp))
-                        Text(
-                            text = "Veliler kitaplık bölümünden yeni kitap girişi yaptığında veya 'Kitap Bitti' bildirdiğinde tüm talepler anında buraya düşer.",
-                            fontSize = 12.sp,
-                            color = secondaryText,
-                            textAlign = TextAlign.Center
-                        )
                         if (activeFilter != LibraryRequestFilter.ALL && requests.isNotEmpty()) {
-                            Spacer(modifier = Modifier.height(10.dp))
-                            TextButton(
+                            Surface(
                                 onClick = { activeFilter = LibraryRequestFilter.ALL },
-                                modifier = Modifier.testTag("btn_show_all_library_requests")
+                                shape = RoundedCornerShape(12.dp),
+                                color = brandAccent.copy(alpha = if (isDarkTheme) 0.22f else 0.12f),
+                                border = BorderStroke(1.dp, brandAccent.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("btn_show_all_library_requests")
                             ) {
                                 Text(
-                                    text = "Tüm Talepleri Göster (${requests.size})",
-                                    fontSize = 12.5.sp,
+                                    text = "Tüm Talepler (${requests.size})",
+                                    fontSize = 12.sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
+                                    color = brandAccent,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                                 )
                             }
                         }
@@ -491,7 +468,7 @@ internal fun LibraryRequestsManagementView(
                     .fillMaxWidth()
                     .weight(1f)
                     .testTag("teacher_library_requests_list"),
-                contentPadding = PaddingValues(bottom = 20.dp),
+                contentPadding = PaddingValues(bottom = 22.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(filteredRequests, key = { libraryRequestListItemKey(it) }) { req ->
@@ -558,42 +535,21 @@ internal fun LibraryRequestsManagementView(
 private fun RequestSummaryChip(
     title: String,
     count: Int,
-    accentColor: Color,
+    dotColor: Color,
     isSelected: Boolean,
-    dimmed: Boolean,
-    isDarkTheme: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val containerColor = when {
-        isSelected -> accentColor
-        dimmed -> if (isDarkTheme) accentColor.copy(alpha = 0.09f) else accentColor.copy(alpha = 0.05f)
-        else -> if (isDarkTheme) accentColor.copy(alpha = 0.16f) else accentColor.copy(alpha = 0.10f)
-    }
-    val borderColor = when {
-        isSelected -> if (isDarkTheme) Color.White.copy(alpha = 0.85f) else accentColor
-        dimmed -> accentColor.copy(alpha = if (isDarkTheme) 0.25f else 0.18f)
-        else -> accentColor.copy(alpha = if (isDarkTheme) 0.48f else 0.32f)
-    }
-    val numberColor = when {
-        isSelected -> Color.White
-        dimmed -> if (isDarkTheme) accentColor.copy(alpha = 0.65f) else accentColor.copy(alpha = 0.65f)
-        else -> if (isDarkTheme) accentColor.copy(alpha = 0.96f) else accentColor
-    }
-    val labelColor = when {
-        isSelected -> Color.White.copy(alpha = 0.95f)
-        dimmed -> if (isDarkTheme) BirizDarkTextMuted else Color(0xFF64748B)
-        else -> if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
-    }
-
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(14.dp),
-        color = containerColor,
-        border = BorderStroke(if (isSelected) 2.dp else 1.dp, borderColor),
-        shadowElevation = if (isSelected) 4.dp else 0.dp,
+        color = if (isSelected) Color.White.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.11f),
+        border = BorderStroke(
+            width = if (isSelected) 1.6.dp else 1.dp,
+            color = if (isSelected) dotColor else Color.White.copy(alpha = 0.20f)
+        ),
         modifier = modifier
-            .heightIn(min = 56.dp)
+            .heightIn(min = 54.dp)
             .semantics {
                 role = Role.Tab
                 selected = isSelected
@@ -611,34 +567,31 @@ private fun RequestSummaryChip(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Text(
-                text = count.toString(),
-                fontSize = 17.sp,
-                fontWeight = FontWeight.Black,
-                color = numberColor
-            )
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                if (isSelected) {
-                    Icon(
-                        imageVector = Icons.Default.Check,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(11.dp)
-                    )
-                    Spacer(modifier = Modifier.width(2.dp))
-                }
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(dotColor)
+                )
                 Text(
-                    text = title,
-                    fontSize = 10.sp,
-                    fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Bold,
-                    color = labelColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    text = count.toString(),
+                    fontSize = 16.5.sp,
+                    fontWeight = FontWeight.Black,
+                    color = Color.White
                 )
             }
+            Text(
+                text = title,
+                fontSize = 10.sp,
+                fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                color = if (isSelected) Color.White else Color.White.copy(alpha = 0.78f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -680,376 +633,344 @@ private fun TeacherLibraryRequestCard(
     }
 
     val typeBadgeColor = when {
-        isFinish -> Color(0xFF059669)
-        isExistingLibraryBook -> Color(0xFF0284C7)
+        isFinish -> CommDesignTokens.Emerald
+        isExistingLibraryBook -> CommDesignTokens.Sky
         else -> Color(0xFF7C3AED)
     }
     val typeBadgeLabel = when {
-        isFinish -> "🏁 Kitap Bitti Talebi"
-        isExistingLibraryBook -> "📖 Kitaplıktan Okuma"
-        else -> "📘 Yeni Kitap & Okuma"
+        isFinish -> "Kitap Bitti"
+        isExistingLibraryBook -> "Kitaplıktan Okuma"
+        else -> "Yeni Kitap"
     }
 
-    val borderStrokeColor = when (request.status) {
-        LibraryRequestStatus.PENDING -> typeBadgeColor.copy(alpha = if (isDarkTheme) 0.65f else 0.45f)
-        LibraryRequestStatus.APPROVED -> BirizSuccess.copy(alpha = 0.35f)
-        LibraryRequestStatus.REJECTED -> BirizError.copy(alpha = 0.35f)
+    val ribbonColor = when (request.status) {
+        LibraryRequestStatus.PENDING -> typeBadgeColor
+        LibraryRequestStatus.APPROVED -> CommDesignTokens.Emerald
+        LibraryRequestStatus.REJECTED -> CommDesignTokens.Rose
     }
+
+    val subtleBg = CommDesignTokens.subtleSurface(isDarkTheme)
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         color = cardBg,
-        border = BorderStroke(1.2.dp, borderStrokeColor),
-        shadowElevation = if (request.status == LibraryRequestStatus.PENDING && !isDarkTheme) 2.dp else 0.dp,
+        border = BorderStroke(
+            width = if (request.status == LibraryRequestStatus.PENDING) 1.2.dp else 1.dp,
+            color = if (request.status == LibraryRequestStatus.PENDING) ribbonColor.copy(alpha = 0.45f) else cardBorder
+        ),
+        shadowElevation = if (request.status == LibraryRequestStatus.PENDING && !isDarkTheme) 2.5.dp else 0.dp,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("teacher_library_request_card_${request.id}")
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            // Üst Satır: Talep Türü Rozeti + Durum Rozeti
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min)
+        ) {
+            // 4.dp Sol Semantik Durum Şeridi
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .fillMaxHeight()
+                    .background(ribbonColor)
+            )
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(14.dp)
             ) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = typeBadgeColor.copy(alpha = if (isDarkTheme) 0.25f else 0.12f),
-                    border = BorderStroke(0.8.dp, typeBadgeColor.copy(alpha = 0.5f))
-                ) {
-                    Text(
-                        text = typeBadgeLabel,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = if (isDarkTheme) typeBadgeColor.copy(alpha = 0.95f) else typeBadgeColor,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
-                }
-
-                val (statusBg, statusFg, statusText) = when (request.status) {
-                    LibraryRequestStatus.PENDING -> Triple(
-                        if (isDarkTheme) Color(0x35F59E0B) else Color(0xFFFEF3C7),
-                        if (isDarkTheme) Color(0xFFFCD34D) else Color(0xFFB45309),
-                        "⏳ Onay Bekliyor"
-                    )
-                    LibraryRequestStatus.APPROVED -> Triple(
-                        if (isDarkTheme) Color(0x3510B981) else Color(0xFFECFDF5),
-                        if (isDarkTheme) Color(0xFF6EE7B7) else Color(0xFF047857),
-                        "✅ Onaylandı"
-                    )
-                    LibraryRequestStatus.REJECTED -> Triple(
-                        if (isDarkTheme) Color(0x35EF4444) else Color(0xFFFEF2F2),
-                        if (isDarkTheme) Color(0xFFFCA5A5) else Color(0xFFB91C1C),
-                        "❌ Reddedildi"
-                    )
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = statusBg
-                ) {
-                    Text(
-                        text = statusText,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = statusFg,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Öğrenci & Veli Bilgisi
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    color = if (isGirl) Color(0xFFFCE7F3) else Color(0xFFE0F2FE),
-                    modifier = Modifier.size(34.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            text = resolvedStudentNumber.ifBlank { "•" },
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = if (isGirl) Color(0xFFDB2777) else Color(0xFF0284C7)
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = resolvedStudentName,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = primaryText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "Gönderen Veli: ${request.parentName.ifBlank { "Veli" }} • ${dateTimeFmt.format(Date(request.createdAt))}",
-                        fontSize = 11.sp,
-                        color = secondaryText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Kitap Detay Kutusu
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = if (isDarkTheme) Color(0x281E293B) else Color(0xFFF8FAFC),
-                border = BorderStroke(1.dp, cardBorder),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(11.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.MenuBook,
-                                contentDescription = null,
-                                tint = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(7.dp))
-                            Text(
-                                text = TurkishTextHelper.toTurkishTitleCase(request.bookName),
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = primaryText,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        if (matchedBook != null) {
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = if (isDarkTheme) Color(0x350284C7) else Color(0xFFE0F2FE)
-                            ) {
-                                Text(
-                                    text = "Kitaplık #${matchedBook.registrationNo}",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isDarkTheme) Color(0xFF7DD3FC) else Color(0xFF0369A1),
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    if (request.author.isNotBlank()) {
-                        Text(
-                            text = "Yazar: ${TurkishTextHelper.toTurkishTitleCase(request.author)}",
-                            fontSize = 11.5.sp,
-                            color = secondaryText
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        val dateSummary = if (isFinish) {
-                            val startText = if (request.startDate > 0L) dateFmt.format(Date(request.startDate)) else "-"
-                            val endText = request.endDate?.takeIf { it > 0L }?.let { dateFmt.format(Date(it)) } ?: "-"
-                            "📄 $resolvedPages s. • Başlama: $startText → Bitiş: $endText"
-                        } else {
-                            val startText = if (request.startDate > 0L) dateFmt.format(Date(request.startDate)) else "-"
-                            "📄 $resolvedPages Sayfa • Başlama: $startText"
-                        }
-                        Text(
-                            text = dateSummary,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = secondaryText,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (isRepeatRead) {
-                                if (isDarkTheme) Color(0x3564748B) else Color(0xFFE2E8F0)
-                            } else {
-                                BirizGold.copy(alpha = 0.18f)
-                            },
-                            border = BorderStroke(
-                                0.8.dp,
-                                if (isRepeatRead) {
-                                    if (isDarkTheme) Color(0xFF64748B) else Color(0xFF94A3B8)
-                                } else BirizGold
-                            )
-                        ) {
-                            Text(
-                                text = if (isRepeatRead) "Tekrar • 0 ⭐" else "+$expectedStars ⭐",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = if (isRepeatRead) {
-                                    if (isDarkTheme) BirizDarkTextSecondary else Color(0xFF475569)
-                                } else {
-                                    if (isDarkTheme) Color(0xFFFCD34D) else Color(0xFFB45309)
-                                },
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-
-                    // Öğrenci kitabı daha önce okuduysa net uyarı şeridi
-                    if (request.status == LibraryRequestStatus.PENDING && previousReadCount > 0) {
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (isDarkTheme) Color(0x30D97706) else Color(0xFFFFF7ED),
-                            border = BorderStroke(1.dp, if (isDarkTheme) Color(0xFFF59E0B) else Color(0xFFFDBA74)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = "🔁 Daha önce ${previousReadCount}x okudu: Öğrenci sevdiği kitabı tekrar okuyabilir; ancak Kitap Kurdu yıldız ödülü yalnızca ilk okumada verilir (0 ⭐).",
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFF9A3412),
-                                lineHeight = 14.sp,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
-
-                    // Onaylandığında ne olacağını özetleyen mini açıklama (sadece bekleyenlerde)
-                    if (request.status == LibraryRequestStatus.PENDING) {
-                        val impactInfo = when {
-                            isFinish && isRepeatRead ->
-                                "Onaylandığında okuma geçmişine tekrar okuma olarak işlenir; yıldız yalnızca ilk okumada verildiği için 0 ⭐ eklenir."
-                            isFinish ->
-                                "Onaylandığında okuma geçmişine eklenir ve öğrenciye +$expectedStars ⭐ Kitap Kurdu yıldızı verilir."
-                            matchedBook != null ->
-                                "Kitap kütüphanede zaten kayıtlı. Onaylandığında belirtilen tarihte öğrencinin okuma kaydı başlar."
-                            else ->
-                                "Onaylandığında kitap sınıf kitaplığına eklenir ve belirtilen tarihte öğrencinin okuma kaydı başlar."
-                        }
-                        Text(
-                            text = "ℹ️ $impactInfo",
-                            fontSize = 10.5.sp,
-                            color = mutedText,
-                            lineHeight = 14.sp
-                        )
-                    }
-                }
-            }
-
-            // Reddedilme gerekçesi varsa göster
-            if (request.status == LibraryRequestStatus.REJECTED && request.rejectionReason.isNotBlank()) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (isDarkTheme) Color(0x30DC2626) else Color(0xFFFEF2F2),
-                    border = BorderStroke(1.dp, BirizError.copy(alpha = 0.35f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "Reddetme Notu: ${request.rejectionReason}",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (isDarkTheme) Color(0xFFFCA5A5) else Color(0xFFB91C1C),
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
-                    )
-                }
-            }
-
-            // Onay / Reddet İşlem Butonları (Bekleyen talepler için)
-            if (request.status == LibraryRequestStatus.PENDING) {
-                Spacer(modifier = Modifier.height(12.dp))
+                // Üst Satır: Talep Türü + Durum Rozeti
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    OutlinedButton(
-                        onClick = onRejectClick,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.2.dp, BirizError.copy(alpha = 0.7f)),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("reject_library_request_${request.id}")
+                    Surface(
+                        shape = RoundedCornerShape(9.dp),
+                        color = typeBadgeColor.copy(alpha = if (isDarkTheme) 0.24f else 0.12f),
+                        border = BorderStroke(1.dp, typeBadgeColor.copy(alpha = 0.35f))
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Reddet",
-                            tint = BirizError,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "Reddet",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = BirizError
+                            text = typeBadgeLabel,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = typeBadgeColor,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
                         )
                     }
 
-                    Button(
-                        onClick = onApprove,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = BirizSuccess
-                        ),
-                        modifier = Modifier
-                            .weight(1.35f)
-                            .heightIn(min = 48.dp)
-                            .testTag("approve_library_request_${request.id}")
+                    val (statusColor, statusText) = when (request.status) {
+                        LibraryRequestStatus.PENDING -> CommDesignTokens.Amber to "Bekliyor"
+                        LibraryRequestStatus.APPROVED -> CommDesignTokens.Emerald to "Onaylandı"
+                        LibraryRequestStatus.REJECTED -> CommDesignTokens.Rose to "Reddedildi"
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = statusColor.copy(alpha = if (isDarkTheme) 0.22f else 0.12f)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Check,
-                            contentDescription = "Onayla",
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = when {
-                                isFinish && isRepeatRead -> "Onayla (Tekrar • 0 ⭐)"
-                                isFinish -> "Onayla & Yıldız Ver"
-                                else -> "Onayla & Kaydet"
-                            },
-                            fontSize = 12.5.sp,
+                            text = statusText,
+                            fontSize = 10.5.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            color = Color.White,
+                            color = statusColor,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Öğrenci & Veli Bilgisi
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                if (isGirl) CommDesignTokens.PinkParent.copy(alpha = if (isDarkTheme) 0.25f else 0.13f)
+                                else CommDesignTokens.Sky.copy(alpha = if (isDarkTheme) 0.25f else 0.13f)
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = resolvedStudentNumber.ifBlank { "•" },
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Black,
+                            color = if (isGirl) CommDesignTokens.PinkParent else CommDesignTokens.Sky
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = resolvedStudentName,
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = primaryText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${request.parentName.ifBlank { "Veli" }} • ${dateTimeFmt.format(Date(request.createdAt))}",
+                            fontSize = 11.sp,
+                            color = secondaryText,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
-            } else if (request.reviewedAt != null && request.reviewedAt > 0L) {
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = if (request.status == LibraryRequestStatus.APPROVED) Icons.Default.CheckCircle else Icons.Default.Schedule,
-                        contentDescription = null,
-                        tint = mutedText,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = "İşlem tarihi: ${dateTimeFmt.format(Date(request.reviewedAt))}",
-                        fontSize = 10.5.sp,
-                        color = mutedText
-                    )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Kitap Detay Paneli
+                Surface(
+                    shape = RoundedCornerShape(13.dp),
+                    color = subtleBg,
+                    border = BorderStroke(1.dp, cardBorder.copy(alpha = 0.7f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(11.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.MenuBook,
+                                    contentDescription = null,
+                                    tint = CommDesignTokens.Turquoise,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(7.dp))
+                                Text(
+                                    text = TurkishTextHelper.toTurkishTitleCase(request.bookName),
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = primaryText,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            if (matchedBook != null) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(7.dp),
+                                    color = CommDesignTokens.Sky.copy(alpha = if (isDarkTheme) 0.25f else 0.13f)
+                                ) {
+                                    Text(
+                                        text = "#${matchedBook.registrationNo}",
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = CommDesignTokens.Sky,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        if (request.author.isNotBlank()) {
+                            Text(
+                                text = TurkishTextHelper.toTurkishTitleCase(request.author),
+                                fontSize = 11.5.sp,
+                                color = secondaryText
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val dateSummary = if (isFinish) {
+                                val startText = if (request.startDate > 0L) dateFmt.format(Date(request.startDate)) else "-"
+                                val endText = request.endDate?.takeIf { it > 0L }?.let { dateFmt.format(Date(it)) } ?: "-"
+                                "$resolvedPages syf • $startText → $endText"
+                            } else {
+                                val startText = if (request.startDate > 0L) dateFmt.format(Date(request.startDate)) else "-"
+                                "$resolvedPages syf • Başlama: $startText"
+                            }
+                            Text(
+                                text = dateSummary,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = secondaryText,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Surface(
+                                shape = RoundedCornerShape(9.dp),
+                                color = if (isRepeatRead) {
+                                    cardBorder.copy(alpha = 0.55f)
+                                } else {
+                                    BirizGold.copy(alpha = 0.18f)
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isRepeatRead) mutedText.copy(alpha = 0.45f) else BirizGold
+                                )
+                            ) {
+                                Text(
+                                    text = if (isRepeatRead) "Tekrar • 0 ★" else "+$expectedStars ★",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (isRepeatRead) secondaryText else (if (isDarkTheme) Color(0xFFFCD34D) else Color(0xFFB45309)),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+
+                        if (request.status == LibraryRequestStatus.PENDING && previousReadCount > 0) {
+                            Surface(
+                                shape = RoundedCornerShape(9.dp),
+                                color = CommDesignTokens.CoralAmber.copy(alpha = if (isDarkTheme) 0.22f else 0.10f),
+                                border = BorderStroke(1.dp, CommDesignTokens.CoralAmber.copy(alpha = 0.45f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Daha önce ${previousReadCount}x okudu • Tekrar okumada 0 ★ verilir",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFF9A3412),
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Reddetme Notu
+                if (request.status == LibraryRequestStatus.REJECTED && request.rejectionReason.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = CommDesignTokens.Rose.copy(alpha = if (isDarkTheme) 0.20f else 0.09f),
+                        border = BorderStroke(1.dp, CommDesignTokens.Rose.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Not: ${request.rejectionReason}",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isDarkTheme) Color(0xFFFCA5A5) else Color(0xFFB91C1C),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                        )
+                    }
+                }
+
+                // Onay / Reddet İşlem Butonları
+                if (request.status == LibraryRequestStatus.PENDING) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onRejectClick,
+                            shape = RoundedCornerShape(13.dp),
+                            border = BorderStroke(1.2.dp, CommDesignTokens.Rose.copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .weight(0.95f)
+                                .heightIn(min = 48.dp)
+                                .testTag("reject_library_request_${request.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Reddet",
+                                tint = CommDesignTokens.Rose,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = "Reddet",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = CommDesignTokens.Rose
+                            )
+                        }
+
+                        CommGradientActionButton(
+                            text = when {
+                                isFinish && isRepeatRead -> "Onayla (0 ★)"
+                                isFinish -> "Onayla (+$expectedStars ★)"
+                                else -> "Onayla"
+                            },
+                            icon = Icons.Default.Check,
+                            gradient = CommDesignTokens.emeraldGradient(isDarkTheme),
+                            onClick = onApprove,
+                            modifier = Modifier
+                                .weight(1.35f)
+                                .testTag("approve_library_request_${request.id}")
+                        )
+                    }
+                } else if (request.reviewedAt != null && request.reviewedAt > 0L) {
+                    Spacer(modifier = Modifier.height(7.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = if (request.status == LibraryRequestStatus.APPROVED) Icons.Default.CheckCircle else Icons.Default.Schedule,
+                            contentDescription = null,
+                            tint = mutedText,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = dateTimeFmt.format(Date(request.reviewedAt)),
+                            fontSize = 10.5.sp,
+                            color = mutedText
+                        )
+                    }
                 }
             }
         }
@@ -1080,104 +1001,129 @@ private fun RejectLibraryRequestDialog(
         }
     }
 
-    val primaryText = if (isDarkTheme) BirizDarkTextPrimary else BirizTextPrimary
-    val secondaryText = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
+    val primaryText = CommDesignTokens.primaryText(isDarkTheme)
+    val secondaryText = CommDesignTokens.secondaryText(isDarkTheme)
+    val cardBorder = CommDesignTokens.cardBorder(isDarkTheme)
+    val subtleBg = CommDesignTokens.subtleSurface(isDarkTheme)
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = "Talebi Reddet",
-                fontWeight = FontWeight.ExtraBold,
-                fontSize = 17.sp,
-                color = primaryText
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "${request.studentName} için gönderilen \"${TurkishTextHelper.toTurkishTitleCase(request.bookName)}\" talebini reddetmek üzeresiniz. Veliye bildirim gidecektir.",
-                    fontSize = 12.5.sp,
-                    color = secondaryText
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .widthIn(max = 480.dp),
+            shape = RoundedCornerShape(24.dp),
+            color = CommDesignTokens.dialogSurface(isDarkTheme),
+            border = BorderStroke(1.dp, cardBorder),
+            shadowElevation = 10.dp
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                CommGradientDialogHeader(
+                    title = "Talebi Reddet",
+                    subtitle = "${request.studentName} • ${TurkishTextHelper.toTurkishTitleCase(request.bookName)}",
+                    icon = Icons.Default.Close,
+                    gradient = CommDesignTokens.crimsonGradient(isDarkTheme),
+                    onDismiss = onDismiss
                 )
 
-                Text(
-                    text = "Hızlı Gerekçe (İsteğe bağlı)",
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = primaryText
-                )
-
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    quickReasons.forEach { quick ->
-                        val selected = reason == quick
-                        Surface(
-                            onClick = { reason = if (selected) "" else quick },
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (selected) {
-                                if (isDarkTheme) Color(0x40EF4444) else Color(0xFFFEE2E2)
-                            } else {
-                                if (isDarkTheme) Color(0x28334E68) else Color(0xFFF8FAFC)
-                            },
-                            border = BorderStroke(
-                                1.dp,
-                                if (selected) BirizError else if (isDarkTheme) BirizDarkCardBorder else BirizBorder
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = quick,
-                                fontSize = 12.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (selected) {
-                                    if (isDarkTheme) Color(0xFFFCA5A5) else Color(0xFFB91C1C)
-                                } else {
-                                    primaryText
-                                },
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
-                            )
-                        }
-                    }
-                }
-
-                HorizontalDivider(color = if (isDarkTheme) BirizDarkCardBorder else BirizBorder)
-
-                OutlinedTextField(
-                    value = reason,
-                    onValueChange = { reason = it },
-                    label = { Text("Veliye Açıklama (İsteğe bağlı)", fontSize = 12.sp) },
-                    placeholder = { Text("Örn: Sayfa sayısını kontrol edip tekrar gönderir misiniz?", fontSize = 11.5.sp) },
-                    maxLines = 3,
-                    shape = RoundedCornerShape(10.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = BirizError,
-                        unfocusedBorderColor = if (isDarkTheme) Color(0xFF334155) else Color(0xFFCBD5E1)
-                    ),
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("reject_library_request_reason_input")
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onConfirmReject(reason.trim()) },
-                colors = ButtonDefaults.buttonColors(containerColor = BirizError),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("confirm_reject_library_request_button")
-            ) {
-                Text("Reddet ve Bildir", fontWeight = FontWeight.Bold, color = Color.White)
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.heightIn(min = 48.dp)
-            ) {
-                Text("Vazgeç", fontWeight = FontWeight.Bold, color = if (isDarkTheme) BirizDarkTextSecondary else BirizNavyDark)
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Hızlı Gerekçe",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = secondaryText
+                    )
+
+                    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                        quickReasons.forEach { quick ->
+                            val selected = reason == quick
+                            Surface(
+                                onClick = { reason = if (selected) "" else quick },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selected) CommDesignTokens.Rose.copy(alpha = if (isDarkTheme) 0.28f else 0.12f) else subtleBg,
+                                border = BorderStroke(1.dp, if (selected) CommDesignTokens.Rose else cardBorder),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = quick,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                                        color = if (selected) CommDesignTokens.Rose else primaryText,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (selected) {
+                                        Icon(
+                                            imageVector = Icons.Default.Check,
+                                            contentDescription = null,
+                                            tint = CommDesignTokens.Rose,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = cardBorder.copy(alpha = 0.7f))
+
+                    OutlinedTextField(
+                        value = reason,
+                        onValueChange = { reason = it },
+                        label = { Text("Veliye Not (İsteğe bağlı)", fontSize = 12.sp) },
+                        placeholder = { Text("Kısa açıklama...", fontSize = 12.sp) },
+                        maxLines = 3,
+                        shape = RoundedCornerShape(13.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = CommDesignTokens.Rose,
+                            unfocusedBorderColor = cardBorder,
+                            focusedTextColor = primaryText,
+                            unfocusedTextColor = primaryText
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("reject_library_request_reason_input")
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onDismiss,
+                            shape = RoundedCornerShape(13.dp),
+                            border = BorderStroke(1.dp, cardBorder),
+                            modifier = Modifier
+                                .weight(0.85f)
+                                .heightIn(min = 48.dp)
+                        ) {
+                            Text("Vazgeç", fontWeight = FontWeight.Bold, color = secondaryText)
+                        }
+                        CommGradientActionButton(
+                            text = "Reddet ve Bildir",
+                            icon = Icons.Default.Close,
+                            gradient = CommDesignTokens.crimsonGradient(isDarkTheme),
+                            onClick = { onConfirmReject(reason.trim()) },
+                            modifier = Modifier
+                                .weight(1.3f)
+                                .testTag("confirm_reject_library_request_button")
+                        )
+                    }
+                }
             }
         }
-    )
+    }
 }
