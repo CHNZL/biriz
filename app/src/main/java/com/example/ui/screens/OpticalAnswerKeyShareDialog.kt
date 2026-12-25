@@ -64,6 +64,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.data.model.Announcement
 import com.example.data.model.AnnouncementTargetType
 import com.example.data.model.ClassRoom
@@ -187,64 +188,37 @@ fun OpticalAnswerKeyShareDialog(
         }
     }
 
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
         Surface(
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(24.dp),
             color = surfaceColor,
             border = BorderStroke(1.dp, borderColor),
-            tonalElevation = 2.dp,
+            shadowElevation = 20.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 460.dp)
+                .padding(horizontal = 14.dp)
+                .widthIn(max = 480.dp)
                 .testTag("optical_answer_key_share_dialog")
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                // Sade Üst Başlık
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+            Column(modifier = Modifier.fillMaxWidth()) {
+                CommGradientDialogHeader(
+                    title = "Cevap Anahtarını Paylaş",
+                    subtitle = "${exam.title} • ${targetBooklets.joinToString(", ")} Kitapçığı",
+                    icon = Icons.Default.Share,
+                    gradient = CommDesignTokens.heroGradient(isDarkTheme),
+                    onDismiss = onDismiss
+                )
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(primaryAccent.copy(alpha = 0.11f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Share,
-                            contentDescription = null,
-                            tint = primaryAccent,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Cevap Anahtarını Paylaş",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "${exam.title} • ${targetBooklets.joinToString(", ")} Kitapçığı",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Default.Close, contentDescription = "Kapat")
-                    }
-                }
 
                 // Kitapçık Seçimi (birden fazla kitapçık doluysa) + Önizleme Aç/Kapa
                 Row(
@@ -819,6 +793,7 @@ fun OpticalAnswerKeyShareDialog(
                         }
                     }
                 }
+            }
             }
         }
     }

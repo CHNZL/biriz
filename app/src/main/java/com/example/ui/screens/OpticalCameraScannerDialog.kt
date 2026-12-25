@@ -1914,62 +1914,31 @@ fun OpticalCameraScannerDialog(
                 // %95 Altında Kayıt Onay Uyarısı Diyaloğu
                 val pendingActionNow = pendingLowConfidenceSaveAction
                 if (pendingActionNow != null) {
-                    AlertDialog(
-                        onDismissRequest = { pendingLowConfidenceSaveAction = null },
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Default.Warning,
-                                contentDescription = null,
-                                tint = Color(0xFFD97706),
-                                modifier = Modifier.size(34.dp)
-                            )
-                        },
-                        title = {
-                            Text(
-                                text = "Hatalı Okuma Uyarısı (%$scanConfidencePercent)",
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                        },
-                        text = {
-                            Text(
-                                text = "Bu optik formun okuma doğruluğu %$scanConfidencePercent olup gereken %${OpticalOmrScannerEngine.MIN_AUTO_SAVE_CONFIDENCE_PERCENT} sınırının altındadır.\n\nBu haliyle kaydederseniz bazı sorularda hatalı, eksik veya yanlış şık okuması olabilir. Kaydetmeden önce yukarıdaki görseli ve cevap tablosunu kontrol ettiğinizden emin olun.\n\nKontrol ettiyseniz yine de kaydetmek istiyor musunuz?",
-                                fontSize = 13.5.sp,
-                                lineHeight = 19.sp
-                            )
-                        },
-                        confirmButton = {
-                            Button(
-                                onClick = {
-                                    val chosen = pendingActionNow
-                                    pendingLowConfidenceSaveAction = null
-                                    when (chosen) {
-                                        LowConfidencePendingAction.SAVE_STUDENT_FINISH ->
-                                            executeConfirmedStudentSave(continueScanning = false)
-                                        LowConfidencePendingAction.SAVE_STUDENT_NEXT ->
-                                            executeConfirmedStudentSave(continueScanning = true)
-                                        LowConfidencePendingAction.SAVE_ANSWER_KEY ->
-                                            executeConfirmedAnswerKeySave()
-                                    }
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("optical_low_confidence_confirm_save_button")
-                            ) {
-                                Text("Kontrol Ettim, Kaydet", fontWeight = FontWeight.ExtraBold)
+                    OpticalGradientConfirmDialog(
+                        title = "Düşük Okuma Doğruluğu",
+                        subtitle = "Okuma doğruluğu: %$scanConfidencePercent (hedef %${OpticalOmrScannerEngine.MIN_AUTO_SAVE_CONFIDENCE_PERCENT}+)",
+                        message = "Bazı şıklarda eksik veya hatalı okuma olabilir. Yukarıdaki tabloyu kontrol ettiyseniz kaydedebilirsiniz.",
+                        icon = Icons.Default.Warning,
+                        gradient = CommDesignTokens.amberGradient(true),
+                        confirmText = "Kontrol Ettim, Kaydet",
+                        cancelText = "Kontrol Et",
+                        isDarkTheme = true,
+                        dialogTestTag = "optical_low_confidence_confirm_dialog",
+                        confirmTestTag = "optical_low_confidence_confirm_save_button",
+                        cancelTestTag = "optical_low_confidence_cancel_save_button",
+                        onDismiss = { pendingLowConfidenceSaveAction = null },
+                        onConfirm = {
+                            val chosen = pendingActionNow
+                            pendingLowConfidenceSaveAction = null
+                            when (chosen) {
+                                LowConfidencePendingAction.SAVE_STUDENT_FINISH ->
+                                    executeConfirmedStudentSave(continueScanning = false)
+                                LowConfidencePendingAction.SAVE_STUDENT_NEXT ->
+                                    executeConfirmedStudentSave(continueScanning = true)
+                                LowConfidencePendingAction.SAVE_ANSWER_KEY ->
+                                    executeConfirmedAnswerKeySave()
                             }
-                        },
-                        dismissButton = {
-                            TextButton(
-                                onClick = { pendingLowConfidenceSaveAction = null },
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("optical_low_confidence_cancel_save_button")
-                            ) {
-                                Text("Geri Dön ve Kontrol Et", fontWeight = FontWeight.Bold)
-                            }
-                        },
-                        modifier = Modifier.testTag("optical_low_confidence_confirm_dialog")
+                        }
                     )
                 }
             }
@@ -1985,34 +1954,28 @@ fun OpticalCameraScannerDialog(
         } ?: 100
         val belowThresholdOnDismiss = scanAnalysis != null &&
             !OpticalOmrScannerEngine.meetsAutoSaveConfidenceThreshold(scanAnalysis!!.averageConfidence)
-        AlertDialog(
-            onDismissRequest = { showAnswerKeyDismissPrompt = false },
-            title = { Text("Okunan Cevap Anahtarı Kaydedilsin mi?", fontWeight = FontWeight.ExtraBold) },
-            text = {
-                Text(
-                    if (belowThresholdOnDismiss) {
-                        "$selectedBooklet kitapçığı için $readCount soru okundu ancak okuma doğruluğu %$activeScanConfPct (%${OpticalOmrScannerEngine.MIN_AUTO_SAVE_CONFIDENCE_PERCENT} altında). Hatalı okuma olabileceğinden kontrol etmeniz önerilir. Yine de kaydetmek ister misiniz?"
-                    } else {
-                        "$selectedBooklet kitapçığı için $readCount soru optik formdan okundu. Çıkmadan önce cevap anahtarı olarak kaydetmek ister misiniz?"
-                    }
-                )
+        OpticalGradientConfirmDialog(
+            title = "Cevap Anahtarı Kaydedilsin mi?",
+            subtitle = "$selectedBooklet Kitapçığı • $readCount soru okundu",
+            message = if (belowThresholdOnDismiss) {
+                "Okuma doğruluğu %$activeScanConfPct (%${OpticalOmrScannerEngine.MIN_AUTO_SAVE_CONFIDENCE_PERCENT} altında). Yine de kaydetmek ister misiniz?"
+            } else {
+                "Çıkmadan önce okunan cevapları anahtar olarak kaydetmek ister misiniz?"
             },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showAnswerKeyDismissPrompt = false
-                        onAnswerKeyScanned?.invoke(selectedBooklet, editableAnswers)
-                        onDismiss()
-                    }
-                ) { Text(if (belowThresholdOnDismiss) "Yine de Kaydet" else "Evet, Kaydet") }
+            icon = if (belowThresholdOnDismiss) Icons.Default.Warning else Icons.Default.Save,
+            gradient = if (belowThresholdOnDismiss) CommDesignTokens.amberGradient(true) else CommDesignTokens.emeraldGradient(true),
+            confirmText = if (belowThresholdOnDismiss) "Yine de Kaydet" else "Kaydet",
+            cancelText = "Kaydetmeden Çık",
+            isDarkTheme = true,
+            onDismiss = { showAnswerKeyDismissPrompt = false },
+            onCancel = {
+                showAnswerKeyDismissPrompt = false
+                onDismiss()
             },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        showAnswerKeyDismissPrompt = false
-                        onDismiss()
-                    }
-                ) { Text("Kaydetmeden Çık") }
+            onConfirm = {
+                showAnswerKeyDismissPrompt = false
+                onAnswerKeyScanned?.invoke(selectedBooklet, editableAnswers)
+                onDismiss()
             }
         )
     }

@@ -1,15 +1,22 @@
 package com.example.ui.screens
 
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -17,24 +24,22 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonRemove
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.SystemUpdate
-import androidx.compose.material.icons.filled.QrCode2
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -43,50 +48,54 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
 import com.example.data.model.ClassRoom
+import com.example.data.model.Student
 import com.example.data.model.UserRole
+import com.example.data.repository.StarRewardPersistenceHelper
+import com.example.ui.components.AcademicYearTransitionWizardDialog
 import com.example.ui.components.AppUpdateDialog
-import com.example.ui.components.BentoCard
 import com.example.ui.components.NotificationPreferencesSection
 import com.example.ui.components.ParentDownloadQrDialog
-import com.example.data.repository.StarRewardPersistenceHelper
+import com.example.ui.theme.BirizAmber
+import com.example.ui.theme.BirizError
+import com.example.ui.theme.BirizNavyPrimary
+import com.example.ui.theme.BirizSuccess
+import com.example.ui.theme.BirizTurquoise
+import com.example.util.AcademicYearTransitionHelper
 import com.example.util.AppCrashDiagnosticsHelper
 import com.example.util.AppUpdateManager
+import com.example.util.FullClassArchiveExcelHelper
 import com.example.util.LibraryPersistenceHelper
 import com.example.util.NotificationCategory
 import com.example.util.NotificationPreferencesHelper
+import com.example.util.ParentNotificationDeferralConfig
 import com.example.util.QuietHoursConfig
 import com.example.util.WebDataMigrationHelper
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import com.example.ui.theme.BirizAmber
-import com.example.ui.theme.BirizBorder
-import com.example.ui.theme.BirizDarkCardBorder
-import com.example.ui.theme.BirizDarkTextMuted
-import com.example.ui.theme.BirizDarkTextPrimary
-import com.example.ui.theme.BirizDarkTextSecondary
-import com.example.ui.theme.BirizError
-import com.example.ui.theme.BirizNavyDark
-import com.example.ui.theme.BirizNavyPrimary
-import com.example.ui.theme.BirizSuccess
-import com.example.ui.theme.BirizTextPrimary
-import com.example.ui.theme.BirizTextSecondary
-import com.example.ui.theme.BirizTurquoise
+import kotlinx.coroutines.withContext
 
 @Composable
 fun ProfileSettingsSubScreen(
     classRoom: ClassRoom,
     studentCount: Int,
-    students: List<com.example.data.model.Student> = emptyList(),
+    students: List<Student> = emptyList(),
     isDarkTheme: Boolean,
     notificationPreferences: Map<String, Boolean> = NotificationPreferencesHelper.defaultPreferences(),
     onToggleNotificationCategory: (NotificationCategory, Boolean) -> Unit = { _, _ -> },
@@ -95,7 +104,7 @@ fun ProfileSettingsSubScreen(
     deferredQuietCount: Int = 0,
     onToggleQuietHours: (Boolean) -> Unit = {},
     onUpdateQuietHoursWindow: (Int, Int, Int, Int) -> Unit = { _, _, _, _ -> },
-    teacherParentDeferralConfig: com.example.util.ParentNotificationDeferralConfig = classRoom.parentNotificationDeferral,
+    teacherParentDeferralConfig: ParentNotificationDeferralConfig = classRoom.parentNotificationDeferral,
     onToggleTeacherParentDeferral: (Boolean) -> Unit = {},
     onUpdateTeacherParentDeferralWindow: (Int, Int, Int, Int) -> Unit = { _, _, _, _ -> },
     onDeleteTeacherRoleAndClass: () -> Unit,
@@ -105,14 +114,17 @@ fun ProfileSettingsSubScreen(
     onOpenUpdateDialog: (() -> Unit)? = null,
     onSyncWebMigrationData: (String?) -> Unit = {},
     onAcademicYearTransition: (
-        com.example.util.AcademicYearTransitionHelper.TransitionPlan,
+        AcademicYearTransitionHelper.TransitionPlan,
         (Boolean, String) -> Unit
     ) -> Unit = { _, cb -> cb(false, "") }
 ) {
     val context = LocalContext.current
+    val archiveScope = rememberCoroutineScope()
     var showUpdateDialog by remember { mutableStateOf(false) }
     var showParentQrDialog by remember { mutableStateOf(false) }
     var showAcademicYearWizard by remember { mutableStateOf(false) }
+    var isExportingArchive by remember { mutableStateOf(false) }
+
     val jsonPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri ->
@@ -128,160 +140,213 @@ fun ProfileSettingsSubScreen(
             }
         }
     }
+
+    val localBooks = remember(classRoom.id, studentCount) {
+        LibraryPersistenceHelper.loadBooks(context, classRoom.id)
+    }
+    val localRecords = remember(classRoom.id, studentCount) {
+        LibraryPersistenceHelper.loadReadingRecords(context, classRoom.id)
+    }
+    val localStars = remember(classRoom.id, studentCount) {
+        StarRewardPersistenceHelper.loadStarRecords(context, classRoom.id)
+    }
+    val isMigrated = WebDataMigrationHelper.hasCompletedMigration(context, classRoom.id) ||
+        (localBooks.size >= 113 && localStars.size >= 1325)
+    val activeLoanCount = localBooks.count { it.activeAssignments.isNotEmpty() }
+    val totalStarsSum = localStars.sumOf { it.starCount }
+    val nextSuggestedGrade = AcademicYearTransitionHelper.suggestNextGradeLevel(classRoom.gradeLevel)
+
+    var crashHistory by remember {
+        mutableStateOf(AppCrashDiagnosticsHelper.loadRecentCrashHistory(context))
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Geri Dön Butonu
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.clickable { onBackToClassList() }
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = "Geri",
-                tint = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary,
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = "Sınıf Listesine Dön",
-                fontWeight = FontWeight.Bold,
-                color = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary,
-                fontSize = 14.sp
-            )
-        }
-
-        // 1. Profil ve Kimlik Bento Kartı
-        BentoCard(
-            isDark = isDarkTheme,
+        // ═══════════════════════════════════════════════════════════════════════
+        // 1. ÖĞRETMEN KİMLİK & AYARLAR HERO KARTI (Luminous Ocean-Teal)
+        // ═══════════════════════════════════════════════════════════════════════
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = Color.Transparent,
+            shadowElevation = if (isDarkTheme) 4.dp else 10.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Surface(
-                    shape = CircleShape,
-                    color = if (isDarkTheme) Color(0x3528B8C2) else BirizNavyPrimary,
-                    modifier = Modifier.size(52.dp),
-                    border = BorderStroke(1.5.dp, BirizTurquoise)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            text = classRoom.teacherName.take(1).uppercase(),
-                            color = if (isDarkTheme) BirizTurquoise else Color.White,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 22.sp
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(CommDesignTokens.heroGradient(isDarkTheme))
+                    .drawBehind {
+                        drawCircle(
+                            color = Color.White.copy(alpha = 0.08f),
+                            radius = size.height * 0.78f,
+                            center = Offset(size.width * 0.92f, size.height * 0.14f)
+                        )
+                        drawCircle(
+                            color = CommDesignTokens.TurquoiseGlow.copy(alpha = 0.10f),
+                            radius = size.height * 0.52f,
+                            center = Offset(size.width * 0.10f, size.height * 0.98f)
                         )
                     }
-                }
-
-                Spacer(modifier = Modifier.width(14.dp))
-
-                Column {
-                    Text(
-                        text = classRoom.teacherName,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 17.sp,
-                        color = if (isDarkTheme) BirizDarkTextPrimary else BirizNavyPrimary
-                    )
-                    Text(
-                        text = classRoom.teacherEmail,
-                        fontSize = 13.sp,
-                        color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = BirizTurquoise.copy(alpha = 0.15f)
+                    .padding(horizontal = 14.dp, vertical = 14.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "Yönetici Sınıf Öğretmeni • Aktif",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = BirizTurquoise,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        CommIconActionButton(
+                            icon = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Sınıf Listesine Dön",
+                            onClick = onBackToClassList,
+                            tint = Color.White,
+                            containerColor = Color.White.copy(alpha = 0.16f),
+                            borderColor = Color.White.copy(alpha = 0.28f),
+                            visualSize = 38.dp,
+                            iconSize = 19.dp
+                        )
+
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color.White.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.26f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.VerifiedUser,
+                                    contentDescription = null,
+                                    tint = Color(0xFF6EE7B7),
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = "Sınıf Sahibi • Aktif",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.White.copy(alpha = 0.18f),
+                            border = BorderStroke(2.dp, Color(0xFF5EEAD4)),
+                            modifier = Modifier.size(56.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = classRoom.teacherName.take(1).uppercase().ifBlank { "Ö" },
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 23.sp
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.width(14.dp))
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = classRoom.teacherName,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 18.sp,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = classRoom.teacherEmail,
+                                fontSize = 12.sp,
+                                color = Color.White.copy(alpha = 0.80f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                text = classRoom.schoolName,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF99F6E4),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    // Frosted KPI Pills
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        HeroKpiPill(
+                            label = "Şube",
+                            value = "${classRoom.gradeLevel}/${classRoom.section}",
+                            modifier = Modifier.weight(1f)
+                        )
+                        HeroKpiPill(
+                            label = "Öğrenci",
+                            value = "$studentCount",
+                            modifier = Modifier.weight(1f)
+                        )
+                        HeroKpiPill(
+                            label = "Sürüm",
+                            value = "v${BuildConfig.VERSION_NAME}",
+                            modifier = Modifier.weight(1f)
                         )
                     }
                 }
             }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            ProfileDetailRow(
-                label = "Yetki Düzeyi",
-                value = "Sınıf Sahibi & KVKK Veri Sorumlusu",
-                isDark = isDarkTheme
-            )
         }
 
-        // 2. Okul ve Sınıf Detay Bento Kartı
-        BentoCard(
-            isDark = isDarkTheme,
-            modifier = Modifier.fillMaxWidth()
+        // ═══════════════════════════════════════════════════════════════════════
+        // 2. OKUL, ŞUBE & DÖNEM YÖNETİMİ
+        // ═══════════════════════════════════════════════════════════════════════
+        ProfileStudioSectionCard(
+            title = "Okul ve Şube",
+            icon = Icons.Default.School,
+            accentColor = CommDesignTokens.Sky,
+            badgeText = "${classRoom.gradeLevel}/${classRoom.section}",
+            isDark = isDarkTheme
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Default.School,
-                    contentDescription = null,
-                    tint = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "Tanımlı Okul ve Şube",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp,
-                    color = if (isDarkTheme) BirizDarkTextPrimary else BirizNavyPrimary
-                )
-            }
+            ProfileDetailRow("Okul", classRoom.schoolName, isDark = isDarkTheme)
+            ProfileDetailRow("Konum", "${classRoom.cityName} / ${classRoom.districtName}", isDark = isDarkTheme)
+            ProfileDetailRow("Mevcut", "$studentCount Öğrenci", isDark = isDarkTheme)
+            ProfileDetailRow("Yetki", "Sınıf Sahibi & KVKK", isDark = isDarkTheme)
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
-            ProfileDetailRow("Okul Adı", classRoom.schoolName, isDark = isDarkTheme)
-            ProfileDetailRow("İl / İlçe", "${classRoom.cityName} / ${classRoom.districtName}", isDark = isDarkTheme)
-            ProfileDetailRow("Sınıf ve Şube", "${classRoom.gradeLevel}/${classRoom.section} Şubesi", isDark = isDarkTheme)
-            ProfileDetailRow("Kayıtlı Öğrenci", "$studentCount Öğrenci", isDark = isDarkTheme)
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            val nextSuggestedGrade = com.example.util.AcademicYearTransitionHelper.suggestNextGradeLevel(classRoom.gradeLevel)
-            OutlinedButton(
+            CommGradientActionButton(
+                text = "Yeni Eğitim Yılına Geçiş (${classRoom.gradeLevel}/${classRoom.section} → $nextSuggestedGrade/${classRoom.section})",
+                icon = Icons.Default.School,
+                gradient = CommDesignTokens.violetGradient(isDarkTheme),
                 onClick = { showAcademicYearWizard = true },
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, BirizTurquoise.copy(alpha = 0.55f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("btn_open_academic_year_wizard")
-            ) {
-                Icon(
-                    imageVector = Icons.Default.School,
-                    contentDescription = null,
-                    tint = BirizTurquoise,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "🎓 Yeni Eğitim Yılına Geçiş (${classRoom.gradeLevel}/${classRoom.section} → $nextSuggestedGrade/${classRoom.section})",
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
-                )
-            }
+            )
 
-            Spacer(modifier = Modifier.height(8.dp))
-
-            var isExportingArchive by remember { mutableStateOf(false) }
-            val archiveScope = androidx.compose.runtime.rememberCoroutineScope()
             OutlinedButton(
                 onClick = {
                     if (!isExportingArchive) {
                         isExportingArchive = true
                         archiveScope.launch {
-                            val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            val res = withContext(Dispatchers.IO) {
                                 runCatching {
-                                    com.example.util.FullClassArchiveExcelHelper.exportFullClassArchive(
+                                    FullClassArchiveExcelHelper.exportFullClassArchive(
                                         context = context,
                                         classRoom = classRoom,
                                         students = students
@@ -290,48 +355,52 @@ fun ProfileSettingsSubScreen(
                             }
                             isExportingArchive = false
                             res.onSuccess { exported ->
-                                android.widget.Toast.makeText(
+                                Toast.makeText(
                                     context,
-                                    "📦 Tam sınıf yedeği hazırlandı (${exported.studentCount} öğrenci, ${exported.bookCount} kitap).",
-                                    android.widget.Toast.LENGTH_LONG
+                                    "Tam sınıf yedeği hazır (${exported.studentCount} öğrenci, ${exported.bookCount} kitap).",
+                                    Toast.LENGTH_LONG
                                 ).show()
-                                com.example.util.FullClassArchiveExcelHelper.shareArchiveExcel(
+                                FullClassArchiveExcelHelper.shareArchiveExcel(
                                     context = context,
                                     result = exported,
                                     classLabel = "${classRoom.gradeLevel}/${classRoom.section}"
                                 )
                             }.onFailure { err ->
-                                android.widget.Toast.makeText(
+                                Toast.makeText(
                                     context,
                                     "Yedek oluşturulamadı: ${err.localizedMessage ?: "Hata"}",
-                                    android.widget.Toast.LENGTH_LONG
+                                    Toast.LENGTH_LONG
                                 ).show()
                             }
                         }
                     }
                 },
                 enabled = !isExportingArchive,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, Color(0xFF059669).copy(alpha = 0.55f)),
+                shape = RoundedCornerShape(13.dp),
+                border = BorderStroke(1.2.dp, CommDesignTokens.Emerald.copy(alpha = 0.65f)),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 48.dp)
                     .testTag("btn_export_full_class_archive")
             ) {
+                Icon(
+                    imageVector = Icons.Default.Download,
+                    contentDescription = null,
+                    tint = if (isDarkTheme) Color(0xFF6EE7B7) else CommDesignTokens.Emerald,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = if (isExportingArchive) {
-                        "⏳ Tam Sınıf Excel Yedeği Hazırlanıyor..."
-                    } else {
-                        "📦 Tam Sınıf Excel Yedeği İndir / Drive'a Paylaş"
-                    },
+                    text = if (isExportingArchive) "Excel Yedeği Hazırlanıyor..." else "Tam Sınıf Excel Yedeği",
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    color = if (isDarkTheme) Color(0xFF6EE7B7) else Color(0xFF047857)
+                    color = if (isDarkTheme) Color(0xFF6EE7B7) else CommDesignTokens.Emerald
                 )
             }
         }
 
         if (showAcademicYearWizard) {
-            com.example.ui.components.AcademicYearTransitionWizardDialog(
+            AcademicYearTransitionWizardDialog(
                 classRoom = classRoom,
                 students = students,
                 isDarkTheme = isDarkTheme,
@@ -340,39 +409,16 @@ fun ProfileSettingsSubScreen(
             )
         }
 
-        // 2b. Bildirim Tercihleri (Kategori Bazlı Açma/Kapama) Bento Kartı
-        BentoCard(
+        // ═══════════════════════════════════════════════════════════════════════
+        // 3. BİLDİRİM TERCİHLERİ
+        // ═══════════════════════════════════════════════════════════════════════
+        ProfileStudioSectionCard(
+            title = "Bildirim Tercihleri",
+            icon = Icons.Default.Notifications,
+            accentColor = BirizTurquoise,
             isDark = isDarkTheme,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("teacher_notification_preferences_card")
+            modifier = Modifier.testTag("teacher_notification_preferences_card")
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Default.Notifications,
-                    contentDescription = "Bildirim Tercihleri",
-                    tint = BirizTurquoise,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "🔔 Bildirim Tercihleri",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp,
-                    color = if (isDarkTheme) BirizDarkTextPrimary else BirizNavyPrimary
-                )
-            }
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            Text(
-                text = "Yalnızca takip etmek istediğiniz bildirim kategorilerini açık bırakabilirsiniz.",
-                fontSize = 11.5.sp,
-                color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
-            )
-
-            Spacer(modifier = Modifier.height(10.dp))
-
             NotificationPreferencesSection(
                 role = UserRole.TEACHER,
                 preferences = notificationPreferences,
@@ -389,305 +435,150 @@ fun ProfileSettingsSubScreen(
             )
         }
 
-        // 2c. Web Sitemden Veri Aktarımı (Sınıf • Kitaplık • Yıldızlar) Bento Kartı
-        val localBooks = remember(classRoom.id, studentCount) {
-            LibraryPersistenceHelper.loadBooks(context, classRoom.id)
-        }
-        val localRecords = remember(classRoom.id, studentCount) {
-            LibraryPersistenceHelper.loadReadingRecords(context, classRoom.id)
-        }
-        val localStars = remember(classRoom.id, studentCount) {
-            StarRewardPersistenceHelper.loadStarRecords(context, classRoom.id)
-        }
-        val isMigrated = WebDataMigrationHelper.hasCompletedMigration(context, classRoom.id) ||
-            (localBooks.size >= 113 && localStars.size >= 1325)
-        val activeLoanCount = localBooks.count { it.activeAssignments.isNotEmpty() }
-        val totalStarsSum = localStars.sumOf { it.starCount }
-
-        BentoCard(
+        // ═══════════════════════════════════════════════════════════════════════
+        // 4. WEB VERİ AKTARIMI
+        // ═══════════════════════════════════════════════════════════════════════
+        ProfileStudioSectionCard(
+            title = "Web Veri Aktarımı",
+            icon = Icons.Default.CloudSync,
+            accentColor = if (isMigrated) BirizSuccess else BirizTurquoise,
+            badgeText = if (isMigrated) "Senkronize" else "Hazır",
             isDark = isDarkTheme,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("web_data_migration_card")
+            modifier = Modifier.testTag("web_data_migration_card")
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Default.CloudSync,
-                        contentDescription = "Web Veri Aktarımı",
-                        tint = BirizTurquoise,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "📦 Web Sitemden Veri Aktarımı",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp,
-                        color = if (isDarkTheme) BirizDarkTextPrimary else BirizNavyPrimary
-                    )
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = if (isMigrated) BirizSuccess.copy(alpha = 0.16f) else BirizTurquoise.copy(alpha = 0.15f)
-                ) {
-                    Text(
-                        text = if (isMigrated) "✅ Senkronize" else "Hazır",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isMigrated) BirizSuccess else BirizTurquoise,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
-                }
+                CompactStatTile("Öğrenci", "$studentCount", CommDesignTokens.Sky, isDarkTheme, Modifier.weight(1f))
+                CompactStatTile("Kitap", "${localBooks.size}", Color(0xFF7C3AED), isDarkTheme, Modifier.weight(1f))
+                CompactStatTile("Okuma", "${localRecords.size}", CommDesignTokens.Emerald, isDarkTheme, Modifier.weight(1f))
+                CompactStatTile("Yıldız", "$totalStarsSum", BirizAmber, isDarkTheme, Modifier.weight(1f))
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
-
-            ProfileDetailRow(
-                label = "Sınıf Listesi",
-                value = "$studentCount Öğrenci",
-                isDark = isDarkTheme
-            )
-            ProfileDetailRow(
-                label = "Kitaplık Envanteri",
-                value = "${localBooks.size} Kitap (${localBooks.size - activeLoanCount} Rafta, $activeLoanCount Okunuyor)",
-                isDark = isDarkTheme
-            )
-            ProfileDetailRow(
-                label = "Okuma Geçmişi",
-                value = "${localRecords.size} Tamamlanan Okuma",
-                isDark = isDarkTheme
-            )
-            ProfileDetailRow(
-                label = "Yıldızlar Sınıfı",
-                value = "${localStars.size} İşlem • Toplam $totalStarsSum ⭐",
-                isDark = isDarkTheme
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Button(
-                    onClick = { onSyncWebMigrationData(null) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("sync_web_migration_button"),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = BirizTurquoise,
-                        contentColor = Color.White
-                    )
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.CloudSync,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "🔄 Web Verilerimi Şimdi Eşitle (25 Öğrenci • 113 Kitap • 10.084 ⭐)",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.5.sp
-                    )
-                }
-
-                OutlinedButton(
-                    onClick = { jsonPickerLauncher.launch("application/json") },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("pick_web_migration_json_button"),
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.2.dp, if (isDarkTheme) BirizTurquoise else BirizNavyPrimary)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.FileOpen,
-                        contentDescription = null,
-                        tint = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "📂 Cihazdan .JSON Yedek Dosyası Seçerek Yükle",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.5.sp,
-                        color = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
-                    )
-                }
-            }
-        }
-
-        // 3. UYGULAMA SÜRÜMÜ VE OTOMATİK GÜNCELLEME (APK & GITHUB) BENTO KARTI
-        BentoCard(
-            isDark = isDarkTheme,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Default.SystemUpdate,
-                        contentDescription = null,
-                        tint = BirizTurquoise,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Uygulama Sürümü & Güncelleme",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp,
-                        color = if (isDarkTheme) BirizDarkTextPrimary else BirizNavyPrimary
-                    )
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = BirizTurquoise.copy(alpha = 0.15f)
-                ) {
-                    Text(
-                        text = "v${BuildConfig.VERSION_NAME}",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = BirizTurquoise,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
-                }
+            if (activeLoanCount > 0) {
+                ProfileDetailRow(
+                    label = "Kitaplık Durumu",
+                    value = "${localBooks.size - activeLoanCount} Rafta • $activeLoanCount Okunuyor",
+                    isDark = isDarkTheme
+                )
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
-
-            ProfileDetailRow(label = "Uygulama Adı", value = "BİRİZ", isDark = isDarkTheme)
-            ProfileDetailRow(label = "Kurulu Sürüm", value = "v${BuildConfig.VERSION_NAME} (#${BuildConfig.VERSION_CODE})", isDark = isDarkTheme)
-            
-            val currentRepo = AppUpdateManager.getGitHubRepo(context).ifEmpty { "Otomatik / Yapılandırılmadı" }
-            ProfileDetailRow(label = "GitHub Deposu", value = currentRepo, isDark = isDarkTheme)
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            Text(
-                text = "GitHub'a her kod senkronizasyonu yaptığınızda otomatik olarak yeni bir Biriz.apk derlenir. Aşağıdaki butona dokunarak veya uygulamayı açtığınızda en yeni sürüme tek tıkla doğrudan güncelleyebilirsiniz.",
-                fontSize = 11.5.sp,
-                color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary,
-                lineHeight = 16.sp
+            CommGradientActionButton(
+                text = "Web Verilerini Eşitle",
+                icon = Icons.Default.CloudSync,
+                gradient = CommDesignTokens.primaryActionGradient(isDarkTheme),
+                onClick = { onSyncWebMigrationData(null) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("sync_web_migration_button")
             )
 
-            Spacer(modifier = Modifier.height(14.dp))
-
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+            OutlinedButton(
+                onClick = { jsonPickerLauncher.launch("application/json") },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("pick_web_migration_json_button"),
+                shape = RoundedCornerShape(13.dp),
+                border = BorderStroke(1.2.dp, if (isDarkTheme) BirizTurquoise else BirizNavyPrimary)
             ) {
-                Button(
-                    onClick = {
-                        if (onOpenUpdateDialog != null) {
-                            onOpenUpdateDialog()
-                        } else {
-                            showUpdateDialog = true
-                        }
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("check_updates_button"),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = BirizTurquoise,
-                        contentColor = Color.White
-                    )
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.SystemUpdate,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        "🚀 Sürümü ve Güncellemeleri Denetle",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.5.sp
-                    )
-                }
-
-                OutlinedButton(
-                    onClick = { showParentQrDialog = true },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("show_parent_qr_button"),
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.2.dp, if (isDarkTheme) BirizTurquoise else BirizNavyPrimary)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.QrCode2,
-                        contentDescription = null,
-                        tint = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        "📲 Veli İndirme Karekodu ve Bağlantısı",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp,
-                        color = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
-                    )
-                }
-            }
-        }
-
-        // 3b. Otomatik Hata & Kararlılık İzleme Kartı
-        var crashHistory by remember {
-            mutableStateOf(AppCrashDiagnosticsHelper.loadRecentCrashHistory(context))
-        }
-        BentoCard(
-            isDark = isDarkTheme,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("crash_diagnostics_card")
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
-                    imageVector = Icons.Default.Security,
-                    contentDescription = "Hata ve Kararlılık İzleme",
-                    tint = if (crashHistory.isEmpty()) BirizSuccess else BirizAmber,
-                    modifier = Modifier.size(20.dp)
+                    imageVector = Icons.Default.FileOpen,
+                    contentDescription = null,
+                    tint = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary,
+                    modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "Otomatik Hata & Kararlılık İzleme",
+                    text = ".JSON Yedek Dosyası Yükle",
                     fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp,
-                    color = if (isDarkTheme) BirizDarkTextPrimary else BirizNavyPrimary
+                    fontSize = 12.5.sp,
+                    color = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
                 )
             }
+        }
 
-            Spacer(modifier = Modifier.height(8.dp))
+        // ═══════════════════════════════════════════════════════════════════════
+        // 5. UYGULAMA SÜRÜMÜ & VELİ KAREKODU
+        // ═══════════════════════════════════════════════════════════════════════
+        val currentRepo = AppUpdateManager.getGitHubRepo(context).ifEmpty { "Otomatik" }
+        ProfileStudioSectionCard(
+            title = "Sürüm & Güncelleme",
+            icon = Icons.Default.SystemUpdate,
+            accentColor = CommDesignTokens.Emerald,
+            badgeText = "v${BuildConfig.VERSION_NAME}",
+            isDark = isDarkTheme
+        ) {
+            ProfileDetailRow("Kurulu Sürüm", "v${BuildConfig.VERSION_NAME} (#${BuildConfig.VERSION_CODE})", isDark = isDarkTheme)
+            ProfileDetailRow("Güncelleme Kanalı", currentRepo, isDark = isDarkTheme)
 
+            Spacer(modifier = Modifier.height(4.dp))
+
+            CommGradientActionButton(
+                text = "Güncellemeleri Denetle",
+                icon = Icons.Default.SystemUpdate,
+                gradient = CommDesignTokens.emeraldGradient(isDarkTheme),
+                onClick = {
+                    if (onOpenUpdateDialog != null) {
+                        onOpenUpdateDialog()
+                    } else {
+                        showUpdateDialog = true
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("check_updates_button")
+            )
+
+            OutlinedButton(
+                onClick = { showParentQrDialog = true },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("show_parent_qr_button"),
+                shape = RoundedCornerShape(13.dp),
+                border = BorderStroke(1.2.dp, if (isDarkTheme) BirizTurquoise else BirizNavyPrimary)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.QrCode2,
+                    contentDescription = null,
+                    tint = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Veli İndirme Karekodu",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.5.sp,
+                    color = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
+                )
+            }
+        }
+
+        // ═══════════════════════════════════════════════════════════════════════
+        // 6. KARARLILIK & HATA İZLEME
+        // ═══════════════════════════════════════════════════════════════════════
+        ProfileStudioSectionCard(
+            title = "Kararlılık İzleme",
+            icon = Icons.Default.Security,
+            accentColor = if (crashHistory.isEmpty()) BirizSuccess else BirizAmber,
+            badgeText = if (crashHistory.isEmpty()) "Sorunsuz" else "${crashHistory.size} Kayıt",
+            isDark = isDarkTheme,
+            modifier = Modifier.testTag("crash_diagnostics_card")
+        ) {
             Text(
                 text = if (crashHistory.isEmpty()) {
-                    "Aktif ve sorunsuz: Bu cihazda kayıtlı çökme bulunmuyor. Beklenmedik bir hata yaşanırsa kişisel veri içermeden otomatik kaydedilir."
+                    "Cihazda kayıtlı çökme veya kritik hata bulunmuyor."
                 } else {
-                    "Bu cihazda ${crashHistory.size} hata/çökme kaydı yakalandı. Son olay: ${crashHistory.first().exceptionType} (${crashHistory.first().lastScreen})."
+                    "Son olay: ${crashHistory.first().exceptionType} (${crashHistory.first().lastScreen})"
                 },
                 fontSize = 12.sp,
-                color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary,
+                color = CommDesignTokens.secondaryText(isDarkTheme),
                 lineHeight = 17.sp
             )
 
             if (crashHistory.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -697,15 +588,16 @@ fun ProfileSettingsSubScreen(
                             val summary = AppCrashDiagnosticsHelper.formatCrashSummaryForSharing(crashHistory)
                             onCopyCode(summary)
                         },
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .weight(1.2f)
+                            .heightIn(min = 48.dp)
                             .testTag("copy_crash_diagnostics_button")
                     ) {
                         Icon(
                             imageVector = Icons.Default.ContentCopy,
                             contentDescription = null,
-                            modifier = Modifier.size(15.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Raporu Kopyala", fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -715,130 +607,76 @@ fun ProfileSettingsSubScreen(
                             AppCrashDiagnosticsHelper.clearCrashHistory(context)
                             crashHistory = emptyList()
                         },
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .weight(0.8f)
+                            .heightIn(min = 48.dp)
                             .testTag("clear_crash_diagnostics_button")
                     ) {
+                        Icon(
+                            imageVector = Icons.Default.DeleteSweep,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text("Temizle", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
         }
 
-        // 4. TEHLİKELİ ALAN & CASCADE VERİ SİLME BENTO KARTLARI
-        BentoCard(
-            isDark = isDarkTheme,
-            glowColor = BirizAmber.copy(alpha = 0.7f),
-            modifier = Modifier.fillMaxWidth()
+        // ═══════════════════════════════════════════════════════════════════════
+        // 7. TEHLİKELİ ALAN — ROL & HESAP SİLME
+        // ═══════════════════════════════════════════════════════════════════════
+        ProfileStudioSectionCard(
+            title = "Rol ve Sınıfı Sıfırla",
+            icon = Icons.Default.PersonRemove,
+            accentColor = CommDesignTokens.CoralAmber,
+            isDark = isDarkTheme
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Default.PersonRemove,
-                    contentDescription = null,
-                    tint = BirizAmber,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "Öğretmen Rolümü ve Sınıfımı Sil",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp,
-                    color = BirizAmber
-                )
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
             Text(
-                text = "Bu işlem '${classRoom.schoolName}' ${classRoom.gradeLevel}/${classRoom.section} sınıfınızı ve tüm öğrencilerini veritabanından kalıcı olarak temizler. Rolünüz 'Üye' statüsüne döner ve şube diğer öğretmenlerin seçimine açılır.",
+                text = "${classRoom.gradeLevel}/${classRoom.section} sınıfı ve kayıtları kalıcı silinir, Rol Seçimine dönülür.",
                 fontSize = 12.sp,
-                color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary,
-                lineHeight = 17.sp
+                color = CommDesignTokens.secondaryText(isDarkTheme),
+                lineHeight = 16.5.sp
             )
 
-            Spacer(modifier = Modifier.height(14.dp))
-
-            Button(
+            CommGradientActionButton(
+                text = "Öğretmen Rolümü ve Sınıfımı Sil",
+                icon = Icons.Default.PersonRemove,
+                gradient = CommDesignTokens.amberGradient(isDarkTheme),
                 onClick = onDeleteTeacherRoleAndClass,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(46.dp)
-                    .testTag("delete_teacher_role_button"),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Color(0xFFD97706),
-                    contentColor = Color.White
-                )
-            ) {
-                Icon(
-                    imageVector = Icons.Default.PersonRemove,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Öğretmen Rolümü ve Sınıfımı Sil", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-            }
+                    .testTag("delete_teacher_role_button")
+            )
         }
 
-        // 4. Hesabı Tamamen Sil Kartı
-        BentoCard(
-            isDark = isDarkTheme,
-            glowColor = BirizError.copy(alpha = 0.7f),
-            modifier = Modifier.fillMaxWidth()
+        ProfileStudioSectionCard(
+            title = "Hesabı Kalıcı Sil",
+            icon = Icons.Default.DeleteForever,
+            accentColor = BirizError,
+            isDark = isDarkTheme
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Default.DeleteForever,
-                    contentDescription = null,
-                    tint = BirizError,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "Hesabımı Tamamen Sil",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp,
-                    color = BirizError
-                )
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
             Text(
-                text = "KVKK gereği tüm hesap bilgileriniz, kimlik kayıtlarınız, sınıfınız ve tüm öğrenci listeleriniz veritabanından kalıcı olarak silinir. Bu işlem geri alınamaz.",
+                text = "KVKK gereği tüm hesap, sınıf ve öğrenci verileri geri alınamaz biçimde silinir.",
                 fontSize = 12.sp,
-                color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary,
-                lineHeight = 17.sp
+                color = CommDesignTokens.secondaryText(isDarkTheme),
+                lineHeight = 16.5.sp
             )
 
-            Spacer(modifier = Modifier.height(14.dp))
-
-            Button(
+            CommGradientActionButton(
+                text = "Hesabımı Kalıcı Olarak Sil",
+                icon = Icons.Default.DeleteForever,
+                gradient = CommDesignTokens.crimsonGradient(isDarkTheme),
                 onClick = onDeleteEntireAccount,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(46.dp)
-                    .testTag("delete_entire_account_button"),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = BirizError,
-                    contentColor = Color.White
-                )
-            ) {
-                Icon(
-                    imageVector = Icons.Default.DeleteForever,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Hesabımı Kalıcı Olarak Sil", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-            }
+                    .testTag("delete_entire_account_button")
+            )
         }
 
-        Spacer(modifier = Modifier.height(80.dp)) // Floating dock payı
+        Spacer(modifier = Modifier.height(84.dp))
     }
 
     if (showUpdateDialog) {
@@ -857,24 +695,194 @@ fun ProfileSettingsSubScreen(
 }
 
 @Composable
+private fun HeroKpiPill(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = Color.White.copy(alpha = 0.14f),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.20f)),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = value,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Black,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = label,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White.copy(alpha = 0.76f),
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun CompactStatTile(
+    label: String,
+    value: String,
+    accent: Color,
+    isDark: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = accent.copy(alpha = if (isDark) 0.16f else 0.08f),
+        border = BorderStroke(1.dp, accent.copy(alpha = if (isDark) 0.35f else 0.22f)),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = value,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Black,
+                color = if (isDark) Color.White else accent,
+                maxLines = 1
+            )
+            Text(
+                text = label,
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = CommDesignTokens.secondaryText(isDark),
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProfileStudioSectionCard(
+    title: String,
+    icon: ImageVector,
+    accentColor: Color,
+    isDark: Boolean,
+    badgeText: String? = null,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = CommDesignTokens.cardSurface(isDark),
+        border = BorderStroke(1.dp, if (isDark) accentColor.copy(alpha = 0.28f) else CommDesignTokens.cardBorder(isDark)),
+        shadowElevation = if (isDark) 2.dp else 4.dp,
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min)
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .fillMaxHeight()
+                    .background(accentColor)
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(15.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(11.dp),
+                            color = accentColor.copy(alpha = if (isDark) 0.22f else 0.12f),
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = title,
+                                    tint = accentColor,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = title,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 14.5.sp,
+                            color = CommDesignTokens.primaryText(isDark),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    if (!badgeText.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(9.dp),
+                            color = accentColor.copy(alpha = if (isDark) 0.22f else 0.12f)
+                        ) {
+                            Text(
+                                text = badgeText,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = accentColor,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider(
+                    thickness = 0.7.dp,
+                    color = CommDesignTokens.cardBorder(isDark).copy(alpha = 0.7f)
+                )
+
+                content()
+            }
+        }
+    }
+}
+
+@Composable
 private fun ProfileDetailRow(label: String, value: String, isDark: Boolean) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp),
+            .padding(vertical = 2.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = label,
-            fontSize = 13.sp,
-            color = if (isDark) BirizDarkTextSecondary else BirizTextSecondary
+            fontSize = 12.5.sp,
+            color = CommDesignTokens.secondaryText(isDark)
         )
+        Spacer(modifier = Modifier.width(12.dp))
         Text(
             text = value,
-            fontSize = 13.sp,
+            fontSize = 12.5.sp,
             fontWeight = FontWeight.Bold,
-            color = if (isDark) BirizDarkTextPrimary else BirizNavyPrimary
+            color = CommDesignTokens.primaryText(isDark),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

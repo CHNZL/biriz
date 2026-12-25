@@ -55,8 +55,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -67,6 +71,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.ui.screens.CommDesignTokens
+import com.example.ui.screens.CommIconActionButton
 import com.example.ui.theme.BirizAmber
 import com.example.ui.theme.BirizBorder
 import com.example.ui.theme.BirizDarkCardBorder
@@ -247,16 +253,20 @@ fun AppUserGuideDialog(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(
-                            Brush.horizontalGradient(
-                                colors = if (isDarkTheme) {
-                                    listOf(Color(0xFF10203D), Color(0xFF183059), Color(0xFF0F2942))
-                                } else {
-                                    listOf(BirizNavyPrimary, BirizNavyLight, Color(0xFF0E4D7A))
-                                }
+                        .background(CommDesignTokens.heroGradient(isDarkTheme))
+                        .drawBehind {
+                            drawCircle(
+                                color = Color.White.copy(alpha = 0.09f),
+                                radius = size.height * 0.95f,
+                                center = Offset(size.width * 0.92f, size.height * 0.14f)
                             )
-                        )
-                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                            drawCircle(
+                                color = CommDesignTokens.TurquoiseGlow.copy(alpha = 0.09f),
+                                radius = size.height * 0.65f,
+                                center = Offset(size.width * 0.12f, size.height * 1.1f)
+                            )
+                        }
+                        .padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 12.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -305,19 +315,16 @@ fun AppUserGuideDialog(
                             }
                         }
 
-                        IconButton(
+                        CommIconActionButton(
+                            icon = Icons.Default.Close,
+                            contentDescription = "Kılavuzu Kapat",
                             onClick = onDismissRequest,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("guide_close_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "Kılavuzu Kapat",
-                                tint = Color.White.copy(alpha = 0.9f),
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
+                            tint = Color.White,
+                            containerColor = Color.White.copy(alpha = 0.16f),
+                            visualSize = 36.dp,
+                            iconSize = 19.dp,
+                            modifier = Modifier.testTag("guide_close_button")
+                        )
                     }
                 }
 
@@ -665,6 +672,7 @@ fun AppUserGuideDialog(
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                             modifier = Modifier
                                 .weight(1f)
+                                .heightIn(min = 48.dp)
                                 .testTag("guide_download_pdf_button")
                         ) {
                             if (isExportingPdf) {
@@ -720,7 +728,9 @@ fun AppUserGuideDialog(
                                 if (isDarkTheme) BirizTurquoise.copy(alpha = 0.6f) else BirizNavyPrimary.copy(alpha = 0.35f)
                             ),
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-                            modifier = Modifier.testTag("guide_share_pdf_button")
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("guide_share_pdf_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Share,
@@ -764,21 +774,28 @@ private fun GuideFilterChip(
         border = BorderStroke(
             1.dp,
             if (isSelected) accentColor else (if (isDarkTheme) BirizDarkCardBorder else Color(0xFFCBD5E1))
-        )
+        ),
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .heightIn(min = 38.dp)
     ) {
-        Text(
-            text = label,
-            fontSize = 11.5.sp,
-            fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
-            color = if (isSelected) {
-                Color.White
-            } else if (isDarkTheme) {
-                Color(0xFFE2E8F0)
-            } else {
-                BirizNavyPrimary
-            },
-            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
-        )
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+        ) {
+            Text(
+                text = label,
+                fontSize = 11.5.sp,
+                fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                color = if (isSelected) {
+                    Color.White
+                } else if (isDarkTheme) {
+                    Color(0xFFE2E8F0)
+                } else {
+                    BirizNavyPrimary
+                }
+            )
+        }
     }
 }
 
@@ -800,12 +817,23 @@ private fun GuideSectionCard(
         border = BorderStroke(1.dp, if (isDarkTheme) accent.copy(alpha = 0.35f) else borderColor),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .height(IntrinsicSize.Min)
         ) {
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .fillMaxHeight()
+                    .background(accent)
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
             // Bölüm Başlığı
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -939,6 +967,7 @@ private fun GuideSectionCard(
                         )
                     }
                 }
+            }
             }
         }
     }

@@ -1906,44 +1906,38 @@ fun TeacherOpticalExamSubScreen(
         val safeBForTitle = if (keyBooklet in activeExam.bookletLetters) keyBooklet else activeExam.bookletLetters.first()
         val safeSubj = activeExam.subjects.getOrElse(keySubjectIdx) { activeExam.subjects.first() }
         var rawText by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showPasteKeyDialog = false },
-            title = { Text("Hızlı Anahtar ($safeBForTitle • ${safeSubj.name})", fontWeight = FontWeight.ExtraBold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "${safeSubj.questionCount} sorunun cevaplarını peş peşe yazın veya yapıştırın (ör. ABCDABCD...).",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    OutlinedTextField(
-                        value = rawText,
-                        onValueChange = { rawText = it },
-                        placeholder = { Text("ABCDABCD...") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
+        OpticalGradientConfirmDialog(
+            title = "Hızlı Cevap Anahtarı",
+            subtitle = "$safeBForTitle Kitapçığı • ${safeSubj.name}",
+            message = "${safeSubj.questionCount} sorunun cevaplarını peş peşe yapıştırın (ör. ABCDABCD...).",
+            icon = Icons.Default.ContentPaste,
+            gradient = CommDesignTokens.heroGradient(isDarkTheme),
+            confirmText = "Uygula",
+            isDarkTheme = isDarkTheme,
+            extraContent = {
+                OutlinedTextField(
+                    value = rawText,
+                    onValueChange = { rawText = it },
+                    placeholder = { Text("ABCDABCD...") },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
             },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val validSet = activeExam.choiceLetters.toSet()
-                        val cleaned = rawText.uppercase(Locale.US).map { it.toString() }.filter { it in validSet }
-                        val filled = List(safeSubj.questionCount) { idx -> cleaned.getOrElse(idx) { "" } }
-                        val safeB = if (keyBooklet in activeExam.bookletLetters) keyBooklet else activeExam.bookletLetters.first()
-                        val bMap = activeExam.answerKeysByBooklet[safeB].orEmpty().toMutableMap()
-                        bMap[safeSubj.id] = filled
-                        val allMap = activeExam.answerKeysByBooklet.toMutableMap()
-                        allMap[safeB] = bMap
-                        persistExamChange(
-                            activeExam.copy(answerKeysByBooklet = allMap),
-                            "${safeSubj.name} (${cleaned.take(safeSubj.questionCount).size} soru) işlendi!"
-                        )
-                        showPasteKeyDialog = false
-                    }
-                ) { Text("Uygula") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showPasteKeyDialog = false }) { Text("Vazgeç") }
+            onDismiss = { showPasteKeyDialog = false },
+            onConfirm = {
+                val validSet = activeExam.choiceLetters.toSet()
+                val cleaned = rawText.uppercase(Locale.US).map { it.toString() }.filter { it in validSet }
+                val filled = List(safeSubj.questionCount) { idx -> cleaned.getOrElse(idx) { "" } }
+                val safeB = if (keyBooklet in activeExam.bookletLetters) keyBooklet else activeExam.bookletLetters.first()
+                val bMap = activeExam.answerKeysByBooklet[safeB].orEmpty().toMutableMap()
+                bMap[safeSubj.id] = filled
+                val allMap = activeExam.answerKeysByBooklet.toMutableMap()
+                allMap[safeB] = bMap
+                persistExamChange(
+                    activeExam.copy(answerKeysByBooklet = allMap),
+                    "${safeSubj.name} (${cleaned.take(safeSubj.questionCount).size} soru) işlendi!"
+                )
+                showPasteKeyDialog = false
             }
         )
     }
@@ -1952,30 +1946,25 @@ fun TeacherOpticalExamSubScreen(
     if (showClearSubjectKeyConfirm && activeExam != null) {
         val safeB = if (keyBooklet in activeExam.bookletLetters) keyBooklet else activeExam.bookletLetters.first()
         val safeSubj = activeExam.subjects.getOrElse(keySubjectIdx) { activeExam.subjects.first() }
-        AlertDialog(
-            onDismissRequest = { showClearSubjectKeyConfirm = false },
-            title = { Text("Ders Anahtarını Temizle", fontWeight = FontWeight.ExtraBold) },
-            text = {
-                Text("$safeB kitapçığındaki '${safeSubj.name}' dersine ait tüm cevap anahtarı işaretlemeleri silinecek. Emin misiniz?")
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showClearSubjectKeyConfirm = false
-                        val bMap = activeExam.answerKeysByBooklet[safeB].orEmpty().toMutableMap()
-                        bMap[safeSubj.id] = List(safeSubj.questionCount) { "" }
-                        val allMap = activeExam.answerKeysByBooklet.toMutableMap()
-                        allMap[safeB] = bMap
-                        persistExamChange(
-                            activeExam.copy(answerKeysByBooklet = allMap),
-                            "${safeSubj.name} cevap anahtarı temizlendi."
-                        )
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) { Text("Temizle") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showClearSubjectKeyConfirm = false }) { Text("Vazgeç") }
+        OpticalGradientConfirmDialog(
+            title = "Ders Anahtarını Temizle",
+            subtitle = "$safeB Kitapçığı • ${safeSubj.name}",
+            message = "Bu derse ait tüm cevap anahtarı işaretlemeleri silinecek.",
+            icon = Icons.Default.Delete,
+            gradient = CommDesignTokens.crimsonGradient(isDarkTheme),
+            confirmText = "Temizle",
+            isDarkTheme = isDarkTheme,
+            onDismiss = { showClearSubjectKeyConfirm = false },
+            onConfirm = {
+                showClearSubjectKeyConfirm = false
+                val bMap = activeExam.answerKeysByBooklet[safeB].orEmpty().toMutableMap()
+                bMap[safeSubj.id] = List(safeSubj.questionCount) { "" }
+                val allMap = activeExam.answerKeysByBooklet.toMutableMap()
+                allMap[safeB] = bMap
+                persistExamChange(
+                    activeExam.copy(answerKeysByBooklet = allMap),
+                    "${safeSubj.name} cevap anahtarı temizlendi."
+                )
             }
         )
     }
@@ -2010,65 +1999,51 @@ fun TeacherOpticalExamSubScreen(
 
     studentResultPendingDelete?.let { target ->
         if (activeExam != null) {
-            AlertDialog(
-                onDismissRequest = { studentResultPendingDelete = null },
-                title = { Text("Öğrenci Sonucunu Sil", fontWeight = FontWeight.ExtraBold) },
-                text = {
-                    Text(
-                        "'${target.studentName}' (No: ${target.studentNumber.ifBlank { "-" }}) adlı öğrencinin '${activeExam.title}' sınavındaki okuma kaydı silinecek.\n\nSınavın kendisi ve diğer öğrenciler korunur."
-                    )
-                },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            studentResultPendingDelete = null
-                            results = results.filterNot { it.id == target.id }
-                            Toast.makeText(context, "${target.studentName} kaydı silindi.", Toast.LENGTH_SHORT).show()
-                            scope.launch {
-                                OpticalExamPersistenceHelper.deleteScanResult(context, classRoom.id, activeExam.id, target.id)
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                        modifier = Modifier.testTag("optical_confirm_delete_student_result_button")
-                    ) { Text("Öğrenci Kaydını Sil") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { studentResultPendingDelete = null }) { Text("Vazgeç") }
+            OpticalGradientConfirmDialog(
+                title = "Öğrenci Sonucunu Sil",
+                subtitle = "${target.studentName} • No ${target.studentNumber.ifBlank { "-" }}",
+                message = "'${activeExam.title}' sınavındaki bu okuma kaydı silinecek. Diğer öğrenciler etkilenmez.",
+                icon = Icons.Default.Delete,
+                gradient = CommDesignTokens.crimsonGradient(isDarkTheme),
+                confirmText = "Öğrenci Kaydını Sil",
+                isDarkTheme = isDarkTheme,
+                confirmTestTag = "optical_confirm_delete_student_result_button",
+                onDismiss = { studentResultPendingDelete = null },
+                onConfirm = {
+                    studentResultPendingDelete = null
+                    results = results.filterNot { it.id == target.id }
+                    Toast.makeText(context, "${target.studentName} kaydı silindi.", Toast.LENGTH_SHORT).show()
+                    scope.launch {
+                        OpticalExamPersistenceHelper.deleteScanResult(context, classRoom.id, activeExam.id, target.id)
+                    }
                 }
             )
         }
     }
 
     if (showDeleteExamConfirm && activeExam != null) {
-        AlertDialog(
-            onDismissRequest = { showDeleteExamConfirm = false },
-            title = { Text("Tüm Sınavı Sil", fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.error) },
-            text = {
-                Text(
-                    "'${activeExam.title}' sınavı, cevap anahtarı ve bu sınava ait ${results.size} öğrencinin TÜM sonuçları kalıcı olarak silinecek.\n\nTek bir öğrenciyi silmek için öğrenci satırındaki çöp simgesini kullanın."
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val delId = activeExam.id
-                        val delTitle = activeExam.title
-                        showDeleteExamConfirm = false
-                        val remaining = exams.filterNot { it.id == delId }
-                        exams = remaining
-                        selectedExamId = remaining.firstOrNull()?.id.orEmpty()
-                        results = emptyList()
-                        Toast.makeText(context, "'$delTitle' sınavı silindi.", Toast.LENGTH_SHORT).show()
-                        scope.launch {
-                            OpticalExamPersistenceHelper.deleteExam(context, classRoom.id, delId)
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                    modifier = Modifier.testTag("optical_confirm_delete_exam_button")
-                ) { Text("Tüm Sınavı Sil") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDeleteExamConfirm = false }) { Text("Vazgeç") }
+        OpticalGradientConfirmDialog(
+            title = "Tüm Sınavı Sil",
+            subtitle = "${activeExam.title} • ${results.size} okuma kaydı",
+            message = "Sınav, cevap anahtarı ve tüm öğrenci sonuçları kalıcı olarak silinecek.",
+            icon = Icons.Default.Delete,
+            gradient = CommDesignTokens.crimsonGradient(isDarkTheme),
+            confirmText = "Tüm Sınavı Sil",
+            isDarkTheme = isDarkTheme,
+            confirmTestTag = "optical_confirm_delete_exam_button",
+            onDismiss = { showDeleteExamConfirm = false },
+            onConfirm = {
+                val delId = activeExam.id
+                val delTitle = activeExam.title
+                showDeleteExamConfirm = false
+                val remaining = exams.filterNot { it.id == delId }
+                exams = remaining
+                selectedExamId = remaining.firstOrNull()?.id.orEmpty()
+                results = emptyList()
+                Toast.makeText(context, "'$delTitle' sınavı silindi.", Toast.LENGTH_SHORT).show()
+                scope.launch {
+                    OpticalExamPersistenceHelper.deleteExam(context, classRoom.id, delId)
+                }
             }
         )
     }

@@ -1508,113 +1508,84 @@ fun OpticalEvaluationTab(
 
     if (showPublishConfirmDialog) {
         val isUpdate = exam.isPublishedToParents
-        AlertDialog(
-            onDismissRequest = { if (!isPublishing) showPublishConfirmDialog = false },
-            title = {
-                Text(
-                    text = if (isUpdate) "Yayınlanan Sonuçları Güncelle" else "Sınavı Velilere Yayınla",
-                    fontWeight = FontWeight.ExtraBold
-                )
+        OpticalGradientConfirmDialog(
+            title = if (isUpdate) "Sonuçları Güncelle" else "Velilere Yayınla",
+            subtitle = "${exam.title} • ${results.size} Öğrenci",
+            message = if (isUpdate) {
+                "Güncel sonuçlar ve sınıf ortalamaları yeniden hesaplanarak velilere yansıtılacak."
+            } else {
+                "KVKK uyumlu olarak her veli yalnızca kendi öğrencisinin karnesini ve anonim sınıf ortalamasını görür."
             },
-            text = {
-                Text(
-                    text = if (isUpdate) {
-                        "Güncel ${results.size} öğrencinin sınav verileri ve sınıf ortalamaları yeniden hesaplanarak veli Sınavlar sekmesine yansıtılacak.\n\nHer veli yalnızca kendi öğrencisinin kişisel sonuç belgesini ve sınıf ortalamasını görür."
-                    } else {
-                        "\"${exam.title}\" sınavının sonuçları (${results.size} öğrenci) Veli Portalındaki Sınavlar bölümünde yayınlanacak ve velilere bildirim gönderilecek.\n\nKVKK koruması: Her veli yalnızca kendi öğrencisinin karne verisini, derecesini ve anonim sınıf ortalamalarını görür; diğer öğrencilerin adları ve puanları paylaşılmaz."
+            icon = Icons.Default.CloudUpload,
+            gradient = CommDesignTokens.emeraldGradient(isDarkTheme),
+            confirmText = if (isUpdate) "Güncelle" else "Yayınla",
+            isDarkTheme = isDarkTheme,
+            confirmEnabled = !isPublishing,
+            cancelEnabled = !isPublishing,
+            onDismiss = { if (!isPublishing) showPublishConfirmDialog = false },
+            onConfirm = {
+                showPublishConfirmDialog = false
+                isPublishing = true
+                scope.launch {
+                    val res = OpticalExamPersistenceHelper.publishExamToParents(
+                        context = context,
+                        classId = classRoom.id,
+                        exam = exam,
+                        results = results,
+                        notifyParents = !isUpdate
+                    )
+                    isPublishing = false
+                    res.onSuccess { updated ->
+                        onExamUpdated(updated)
+                        Toast.makeText(
+                            context,
+                            if (isUpdate) "Veli sınav sonuçları güncellendi!" else "Sınav velilere yayınlandı!",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }.onFailure { err ->
+                        Toast.makeText(
+                            context,
+                            "Yayınlama tamamlanamadı: ${err.message ?: "Bağlantı hatası"}",
+                            Toast.LENGTH_LONG
+                        ).show()
                     }
-                )
-            },
-            confirmButton = {
-                Button(
-                    enabled = !isPublishing,
-                    onClick = {
-                        showPublishConfirmDialog = false
-                        isPublishing = true
-                        scope.launch {
-                            val res = OpticalExamPersistenceHelper.publishExamToParents(
-                                context = context,
-                                classId = classRoom.id,
-                                exam = exam,
-                                results = results,
-                                notifyParents = !isUpdate
-                            )
-                            isPublishing = false
-                            res.onSuccess { updated ->
-                                onExamUpdated(updated)
-                                Toast.makeText(
-                                    context,
-                                    if (isUpdate) "Veli sınav sonuçları güncellendi!" else "Sınav velilere yayınlandı!",
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            }.onFailure { err ->
-                                Toast.makeText(
-                                    context,
-                                    "Yayınlama tamamlanamadı: ${err.message ?: "Bağlantı hatası"}",
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            }
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = emerald, contentColor = Color.White)
-                ) {
-                    Text(if (isUpdate) "Güncelle" else "Yayınla", fontWeight = FontWeight.ExtraBold)
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    enabled = !isPublishing,
-                    onClick = { showPublishConfirmDialog = false }
-                ) {
-                    Text("Vazgeç")
                 }
             }
         )
     }
 
     if (showUnpublishConfirmDialog) {
-        AlertDialog(
-            onDismissRequest = { if (!isPublishing) showUnpublishConfirmDialog = false },
-            title = { Text("Sınavı Yayından Kaldır", fontWeight = FontWeight.ExtraBold) },
-            text = {
-                Text("\"${exam.title}\" sınavı Veli Portalındaki Sınavlar bölümünden gizlenecek. Öğretmen analiziniz ve okunan kağıtlarınız silinmez; istediğiniz zaman tekrar yayınlayabilirsiniz.")
-            },
-            confirmButton = {
-                Button(
-                    enabled = !isPublishing,
-                    onClick = {
-                        showUnpublishConfirmDialog = false
-                        isPublishing = true
-                        scope.launch {
-                            val res = OpticalExamPersistenceHelper.unpublishExamFromParents(
-                                context = context,
-                                classId = classRoom.id,
-                                exam = exam
-                            )
-                            isPublishing = false
-                            res.onSuccess { updated ->
-                                onExamUpdated(updated)
-                                Toast.makeText(context, "Sınav veli görünümünden kaldırıldı.", Toast.LENGTH_SHORT).show()
-                            }.onFailure { err ->
-                                Toast.makeText(
-                                    context,
-                                    "Kaldırılamadı: ${err.message ?: "Bağlantı hatası"}",
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            }
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = rose, contentColor = Color.White)
-                ) {
-                    Text("Yayından Kaldır", fontWeight = FontWeight.ExtraBold)
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    enabled = !isPublishing,
-                    onClick = { showUnpublishConfirmDialog = false }
-                ) {
-                    Text("Vazgeç")
+        OpticalGradientConfirmDialog(
+            title = "Yayından Kaldır",
+            subtitle = exam.title,
+            message = "Sınav veli portalından gizlenecek; okunan kağıtlar ve öğretmen analiziniz korunur.",
+            icon = Icons.Default.VisibilityOff,
+            gradient = CommDesignTokens.crimsonGradient(isDarkTheme),
+            confirmText = "Yayından Kaldır",
+            isDarkTheme = isDarkTheme,
+            confirmEnabled = !isPublishing,
+            cancelEnabled = !isPublishing,
+            onDismiss = { if (!isPublishing) showUnpublishConfirmDialog = false },
+            onConfirm = {
+                showUnpublishConfirmDialog = false
+                isPublishing = true
+                scope.launch {
+                    val res = OpticalExamPersistenceHelper.unpublishExamFromParents(
+                        context = context,
+                        classId = classRoom.id,
+                        exam = exam
+                    )
+                    isPublishing = false
+                    res.onSuccess { updated ->
+                        onExamUpdated(updated)
+                        Toast.makeText(context, "Sınav veli görünümünden kaldırıldı.", Toast.LENGTH_SHORT).show()
+                    }.onFailure { err ->
+                        Toast.makeText(
+                            context,
+                            "Kaldırılamadı: ${err.message ?: "Bağlantı hatası"}",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
                 }
             }
         )

@@ -45,6 +45,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -55,6 +60,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.model.ClassRoom
 import com.example.data.model.Student
+import com.example.ui.screens.CommDesignTokens
+import com.example.ui.screens.CommGradientActionButton
+import com.example.ui.screens.CommGradientDialogHeader
 import com.example.ui.theme.BirizAmber
 import com.example.ui.theme.BirizBorder
 import com.example.ui.theme.BirizDarkCardBorder
@@ -139,59 +147,53 @@ fun AcademicYearTransitionWizardDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            shape = RoundedCornerShape(22.dp),
-            color = surfaceBg,
+            shape = RoundedCornerShape(26.dp),
+            color = CommDesignTokens.dialogSurface(isDarkTheme),
             border = BorderStroke(1.dp, borderCol),
+            shadowElevation = 20.dp,
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 18.dp)
+                .fillMaxWidth(0.93f)
+                .widthIn(max = 520.dp)
                 .testTag("academic_year_transition_dialog")
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(18.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                // Başlık
+            Column(modifier = Modifier.fillMaxWidth()) {
+                CommGradientDialogHeader(
+                    title = "Yeni Eğitim Yılına Geçiş",
+                    subtitle = "Adım $step / 3 • ${plan.currentLabel} → ${plan.targetLabel}",
+                    icon = Icons.Default.School,
+                    gradient = CommDesignTokens.violetGradient(isDarkTheme),
+                    onDismiss = { if (!isExecuting) onDismiss() }
+                )
+
+                // 3 Adımlı İlerleme Çubuğu
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 18.dp, end = 18.dp, top = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = BirizTurquoise.copy(alpha = 0.16f),
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.School,
-                            contentDescription = "Yeni Eğitim Yılına Geçiş",
-                            tint = BirizTurquoise,
-                            modifier = Modifier.padding(8.dp)
+                    (1..3).forEach { s ->
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(
+                                    if (s <= step) Color(0xFF7C3AED)
+                                    else borderCol.copy(alpha = 0.6f)
+                                )
                         )
-                    }
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Yeni Eğitim Yılına Geçiş",
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = if (isDarkTheme) BirizDarkTextPrimary else BirizNavyPrimary
-                        )
-                        Text(
-                            text = "Adım $step / 3 • ${plan.currentLabel} → ${plan.targetLabel}",
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = BirizTurquoise
-                        )
-                    }
-                    if (!isExecuting) {
-                        IconButton(onClick = onDismiss, modifier = Modifier.size(36.dp)) {
-                            Icon(Icons.Default.Close, contentDescription = "Kapat", tint = secondaryText)
-                        }
                     }
                 }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 520.dp)
+                        .padding(18.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
 
                 when (step) {
                     1 -> {
@@ -351,9 +353,10 @@ fun AcademicYearTransitionWizardDialog(
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = if (archiveExported) BirizSuccess else Color(0xFF0284C7)
                                     ),
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
                                         .testTag("transition_export_archive_pdf_button")
                                 ) {
                                     if (isExportingPdf) {
@@ -510,18 +513,20 @@ fun AcademicYearTransitionWizardDialog(
                     }
                 }
 
-                // Adım Navigasyon Butonları
+                // Adım Navigasyon Butonları (48.dp)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     if (step > 1) {
                         OutlinedButton(
                             onClick = { step -= 1 },
                             enabled = !isExecuting,
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 11.dp),
-                            modifier = Modifier.weight(0.8f)
+                            shape = RoundedCornerShape(13.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                            modifier = Modifier
+                                .weight(0.8f)
+                                .heightIn(min = 48.dp)
                         ) {
                             Text("Geri", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                         }
@@ -529,27 +534,27 @@ fun AcademicYearTransitionWizardDialog(
                         OutlinedButton(
                             onClick = onDismiss,
                             enabled = !isExecuting,
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 11.dp),
-                            modifier = Modifier.weight(0.8f)
+                            shape = RoundedCornerShape(13.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                            modifier = Modifier
+                                .weight(0.8f)
+                                .heightIn(min = 48.dp)
                         ) {
                             Text("Vazgeç", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                         }
                     }
 
                     if (step < 3) {
-                        Button(
+                        CommGradientActionButton(
+                            text = "Devam Et",
+                            icon = null,
+                            gradient = CommDesignTokens.violetGradient(isDarkTheme),
                             onClick = { step += 1 },
                             enabled = plan.isValid,
-                            colors = ButtonDefaults.buttonColors(containerColor = BirizTurquoise),
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 11.dp),
                             modifier = Modifier
                                 .weight(1.3f)
                                 .testTag("transition_next_step_button")
-                        ) {
-                            Text("Devam Et ›", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold)
-                        }
+                        )
                     } else {
                         Button(
                             onClick = {
@@ -564,10 +569,11 @@ fun AcademicYearTransitionWizardDialog(
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = if (plan.resetSummaryItems().isNotEmpty()) BirizError else BirizSuccess
                             ),
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 11.dp),
+                            shape = RoundedCornerShape(13.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                             modifier = Modifier
                                 .weight(1.4f)
+                                .heightIn(min = 48.dp)
                                 .testTag("transition_execute_button")
                         ) {
                             if (isExecuting) {
@@ -583,6 +589,7 @@ fun AcademicYearTransitionWizardDialog(
                             }
                         }
                     }
+                }
                 }
             }
         }

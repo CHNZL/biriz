@@ -1039,62 +1039,60 @@ fun OpticalExamEditorDialog(
     }
 
     if (showUnsavedExitDialog) {
-        AlertDialog(
+        Dialog(
             onDismissRequest = { showUnsavedExitDialog = false },
-            modifier = Modifier.testTag("optical_exam_unsaved_dialog"),
-            icon = {
-                Icon(
-                    Icons.Default.Save,
-                    contentDescription = null,
-                    tint = OpticalDesignTokens.Amber,
-                    modifier = Modifier.size(28.dp)
-                )
-            },
-            title = {
-                Text(
-                    text = "Değişiklikler Kaydedilmedi",
-                    fontWeight = FontWeight.ExtraBold,
-                    textAlign = TextAlign.Center
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = if (isEditing) {
-                            "Yaptığınız değişiklikler henüz kaydedilmedi. Çıkmadan önce kaydetmek ister misiniz?"
-                        } else {
-                            "Hazırladığınız sınav formundaki değişiklikler henüz kaydedilmedi. Çıkmadan önce kaydetmek ister misiniz?"
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = if (isDarkTheme) Color(0xFF0F1E36) else Color.White,
+                border = BorderStroke(1.dp, OpticalDesignTokens.cardBorder(isDarkTheme)),
+                shadowElevation = 20.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .widthIn(max = 440.dp)
+                    .testTag("optical_exam_unsaved_dialog")
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    CommGradientDialogHeader(
+                        title = "Kaydedilmemiş Değişiklikler",
+                        subtitle = if (isEditing) "Sınav düzenleme" else "Yeni sınav formu",
+                        icon = Icons.Default.Save,
+                        gradient = CommDesignTokens.amberGradient(isDarkTheme),
+                        onDismiss = { showUnsavedExitDialog = false }
                     )
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Çıkmadan önce yaptığınız değişiklikleri kaydetmek ister misiniz?",
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        CommGradientActionButton(
+                            text = if (isEditing) "Kaydet ve Çık" else "Oluştur ve Çık",
+                            icon = Icons.Default.Save,
+                            gradient = CommDesignTokens.emeraldGradient(isDarkTheme),
                             onClick = { performSave() },
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = OpticalDesignTokens.Emerald,
-                                contentColor = Color.White
-                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 48.dp)
                                 .testTag("optical_unsaved_save_button")
-                        ) {
-                            Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = if (isEditing) "Kaydet ve Çık" else "Oluştur ve Çık",
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                        }
+                        )
+
                         OutlinedButton(
                             onClick = {
                                 showUnsavedExitDialog = false
                                 onDismiss()
                             },
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1103,6 +1101,7 @@ fun OpticalExamEditorDialog(
                         ) {
                             Text("Kaydetmeden Çık", fontWeight = FontWeight.Bold)
                         }
+
                         TextButton(
                             onClick = { showUnsavedExitDialog = false },
                             modifier = Modifier
@@ -1114,10 +1113,8 @@ fun OpticalExamEditorDialog(
                         }
                     }
                 }
-            },
-            confirmButton = {},
-            dismissButton = {}
-        )
+            }
+        }
     }
 }
 

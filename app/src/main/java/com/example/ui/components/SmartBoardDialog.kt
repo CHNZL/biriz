@@ -63,6 +63,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -75,6 +77,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.ui.screens.CommDesignTokens
+import com.example.ui.screens.CommIconActionButton
 import com.example.ui.theme.BirizAmber
 import com.example.ui.theme.BirizBorder
 import com.example.ui.theme.BirizDarkCardBorder
@@ -164,15 +168,25 @@ fun SmartBoardDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(
-                            brush = Brush.horizontalGradient(
-                                colors = if (isConnected) {
-                                    listOf(BirizNavyDark, BirizNavyPrimary, Color(0xFF10485C))
-                                } else {
-                                    listOf(BirizNavyDark, BirizNavyPrimary, BirizNavyLight)
-                                }
-                            )
+                            brush = if (isConnected) {
+                                CommDesignTokens.emeraldGradient(isDarkTheme)
+                            } else {
+                                CommDesignTokens.heroGradient(isDarkTheme)
+                            }
                         )
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .drawBehind {
+                            drawCircle(
+                                color = Color.White.copy(alpha = 0.09f),
+                                radius = size.height * 0.95f,
+                                center = Offset(size.width * 0.92f, size.height * 0.14f)
+                            )
+                            drawCircle(
+                                color = Color.White.copy(alpha = 0.05f),
+                                radius = size.height * 0.65f,
+                                center = Offset(size.width * 0.12f, size.height * 1.1f)
+                            )
+                        }
+                        .padding(start = 16.dp, end = 6.dp, top = 11.dp, bottom = 11.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -250,22 +264,17 @@ fun SmartBoardDialog(
                             }
                         }
 
-                        IconButton(
+                        CommIconActionButton(
+                            icon = Icons.Default.Close,
+                            contentDescription = "Kumandayı Kapat",
                             onClick = { if (!isConnecting) onDismiss() },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.12f))
-                                .testTag("smart_board_close_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "Kumandayı Kapat",
-                                tint = Color.White,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
+                            tint = Color.White,
+                            containerColor = Color.White.copy(alpha = 0.16f),
+                            visualSize = 36.dp,
+                            iconSize = 18.dp,
+                            enabled = !isConnecting,
+                            modifier = Modifier.testTag("smart_board_close_button")
+                        )
                     }
                 }
 
@@ -353,17 +362,16 @@ fun SmartBoardDialog(
                             )
 
                             Surface(
+                                onClick = onDisconnect,
                                 modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable { onDisconnect() }
+                                    .heightIn(min = 48.dp)
                                     .testTag("smart_board_disconnect_button"),
-                                shape = RoundedCornerShape(10.dp),
-                                color = BirizError.copy(alpha = if (isDarkTheme) 0.20f else 0.10f),
-                                border = BorderStroke(1.dp, BirizError.copy(alpha = 0.45f))
+                                shape = RoundedCornerShape(12.dp),
+                                color = BirizError.copy(alpha = if (isDarkTheme) 0.22f else 0.10f),
+                                border = BorderStroke(1.dp, BirizError.copy(alpha = 0.48f))
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 8.dp),
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
@@ -371,11 +379,11 @@ fun SmartBoardDialog(
                                         imageVector = Icons.Default.LinkOff,
                                         contentDescription = "Tahta Bağlantısını Kes",
                                         tint = BirizError,
-                                        modifier = Modifier.size(15.dp)
+                                        modifier = Modifier.size(16.dp)
                                     )
                                     Text(
                                         text = "Kes",
-                                        fontSize = 11.5.sp,
+                                        fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = BirizError
                                     )
@@ -505,7 +513,7 @@ fun SmartBoardDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(if (isDarkTheme) Color(0x1600B4D8) else Color(0xFFF8FAFC))
-                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -517,53 +525,45 @@ fun SmartBoardDialog(
                             imageVector = Icons.Default.Language,
                             contentDescription = "Tahta Web Adresi",
                             tint = BirizTurquoise,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(17.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "cihanogretmen.com/tahta",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = BirizTurquoise,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "Tahta tarayıcısında açılacak adres",
-                                fontSize = 10.sp,
-                                color = mutedText,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        Text(
+                            text = "cihanogretmen.com/tahta",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = BirizTurquoise,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
 
                     Spacer(modifier = Modifier.width(8.dp))
 
                     Surface(
+                        onClick = { SmartBoardHelper.copySmartBoardUrl(context) },
                         modifier = Modifier
-                            .clip(RoundedCornerShape(9.dp))
-                            .clickable { SmartBoardHelper.copySmartBoardUrl(context) }
+                            .heightIn(min = 48.dp)
                             .testTag("smart_board_copy_url_button"),
-                        shape = RoundedCornerShape(9.dp),
+                        shape = RoundedCornerShape(11.dp),
                         color = BirizTurquoise.copy(alpha = if (isDarkTheme) 0.22f else 0.12f),
-                        border = BorderStroke(1.dp, BirizTurquoise.copy(alpha = 0.4f))
+                        border = BorderStroke(1.dp, BirizTurquoise.copy(alpha = 0.45f))
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.ContentCopy,
                                 contentDescription = "Adresi Kopyala",
                                 tint = BirizTurquoise,
-                                modifier = Modifier.size(13.dp)
+                                modifier = Modifier.size(15.dp)
                             )
                             Text(
                                 text = "Kopyala",
-                                fontSize = 11.sp,
+                                fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = BirizTurquoise
                             )
@@ -777,7 +777,7 @@ private fun DisconnectedPairingWorkspace(
                 if (!statusMessage.isNullOrBlank()) {
                     Spacer(modifier = Modifier.height(8.dp))
                     Surface(
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(10.dp),
                         color = if (statusMessage.startsWith("✅")) {
                             BirizSuccess.copy(alpha = 0.14f)
                         } else {
@@ -793,13 +793,6 @@ private fun DisconnectedPairingWorkspace(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
                         )
                     }
-                } else {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "Tahta ekranındaki kodu girip Bağlan butonuna dokunun.",
-                        fontSize = 10.5.sp,
-                        color = mutedText
-                    )
                 }
             }
         }
@@ -818,10 +811,9 @@ private fun WorkspaceSegmentButton(
     onClick: () -> Unit
 ) {
     Surface(
-        modifier = modifier
-            .clip(RoundedCornerShape(9.dp))
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(9.dp),
+        onClick = onClick,
+        modifier = modifier.heightIn(min = 48.dp),
+        shape = RoundedCornerShape(10.dp),
         color = when {
             selected -> BirizNavyPrimary
             else -> Color.Transparent
@@ -831,7 +823,7 @@ private fun WorkspaceSegmentButton(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 9.dp),
+                .padding(horizontal = 10.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -24,8 +25,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -536,3 +540,110 @@ fun OpticalScoreDistributionBar(
         }
     }
 }
+
+/**
+ * Optik Sınav ve Asistan aksiyonları için tam kenarlıklı gradyan onay/giriş penceresi.
+ */
+@Composable
+fun OpticalGradientConfirmDialog(
+    title: String,
+    subtitle: String? = null,
+    message: String? = null,
+    icon: ImageVector,
+    gradient: Brush,
+    confirmText: String,
+    cancelText: String = "Vazgeç",
+    isDarkTheme: Boolean,
+    confirmEnabled: Boolean = true,
+    cancelEnabled: Boolean = true,
+    dialogTestTag: String? = null,
+    confirmTestTag: String? = null,
+    cancelTestTag: String? = null,
+    extraContent: (@Composable ColumnScope.() -> Unit)? = null,
+    onDismiss: () -> Unit,
+    onCancel: () -> Unit = onDismiss,
+    onConfirm: () -> Unit
+) {
+    val surfaceBg = if (isDarkTheme) Color(0xFF0F1E36) else Color.White
+    val cardBorder = if (isDarkTheme) BirizDarkCardBorder else Color(0xFFE2E8F0)
+    val secondaryColor = if (isDarkTheme) Color(0xFFCBD5E1) else Color(0xFF475569)
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = surfaceBg,
+            border = BorderStroke(1.dp, cardBorder),
+            shadowElevation = 20.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .widthIn(max = 440.dp)
+                .let { if (dialogTestTag != null) it.testTag(dialogTestTag) else it }
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                CommGradientDialogHeader(
+                    title = title,
+                    subtitle = subtitle,
+                    icon = icon,
+                    gradient = gradient,
+                    onDismiss = onDismiss
+                )
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    if (!message.isNullOrBlank()) {
+                        Text(
+                            text = message,
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp,
+                            color = secondaryColor
+                        )
+                    }
+
+                    if (extraContent != null) {
+                        extraContent()
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(
+                            enabled = cancelEnabled,
+                            onClick = onCancel,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .let { if (cancelTestTag != null) it.testTag(cancelTestTag) else it }
+                        ) {
+                            Text(
+                                text = cancelText,
+                                fontWeight = FontWeight.SemiBold,
+                                color = secondaryColor
+                            )
+                        }
+
+                        CommGradientActionButton(
+                            text = confirmText,
+                            icon = icon,
+                            gradient = gradient,
+                            enabled = confirmEnabled,
+                            onClick = onConfirm,
+                            modifier = Modifier
+                                .weight(1f)
+                                .let { if (confirmTestTag != null) it.testTag(confirmTestTag) else it }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
