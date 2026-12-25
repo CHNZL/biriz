@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -335,43 +336,55 @@ fun ParentBirthdayPeerGiftDialog(
                                 listOf(Color(0xFF7E22CE), Color(0xFFDB2777), Color(0xFFF59E0B))
                             )
                         )
-                        .padding(horizontal = 16.dp, vertical = 14.dp)
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .offset(x = 24.dp, y = (-20).dp)
+                            .size(110.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.12f))
+                    )
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color.White.copy(alpha = 0.18f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("🎂", fontSize = 22.sp)
+                        }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "🎂 Doğum Günü Hediyesi Gönder",
+                                text = "Doğum Günü Hediyesi",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Black,
                                 color = Color.White
                             )
                             Text(
-                                text = "🎉 ${recipient.fullName}",
-                                style = MaterialTheme.typography.bodyMedium,
+                                text = "🎉 ${recipient.fullName} • ⏳ $remainingText",
+                                style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Color(0xFFFEF08A),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Text(
-                                text = "⏳ Kalan süre: $remainingText",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.92f)
-                            )
                         }
-                        IconButton(
+                        CommIconActionButton(
+                            icon = Icons.Default.Close,
+                            contentDescription = "Kapat",
                             onClick = { if (!isSending) onDismiss() },
+                            containerColor = Color.White.copy(alpha = 0.18f),
+                            tint = Color.White,
                             modifier = Modifier.testTag("birthday_peer_dialog_close")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "Kapat",
-                                tint = Color.White
-                            )
-                        }
+                        )
                     }
                 }
 

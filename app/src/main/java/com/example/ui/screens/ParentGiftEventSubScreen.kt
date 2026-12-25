@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -493,41 +494,48 @@ fun ParentGiftEventSubScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                IconButton(
+                CommIconActionButton(
+                    icon = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Geri Dön",
                     onClick = onBack,
+                    containerColor = Color.White.copy(alpha = 0.16f),
+                    tint = Color.White,
                     modifier = Modifier.testTag("gift_event_back_button")
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Geri Dön",
-                        tint = Color.White,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "${theme.emoji} ${config.effectiveTitle}",
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.ExtraBold,
+                        fontWeight = FontWeight.Black,
                         color = Color.White,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     if (effectiveStatus == GiftEventWindowStatus.ACTIVE && config.hasEndTime && config.endAtMs > nowMs) {
-                        Text(
-                            text = "⏳ Paylaşım için kalan süre: ${GiftEventEngine.formatRemainingCountdown(config.endAtMs, nowMs)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = accent,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color.White.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = "⏳ ${GiftEventEngine.formatRemainingCountdown(config.endAtMs, nowMs)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = accent,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp)
+                            )
+                        }
                     } else {
                         Text(
                             text = student.fullName,
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.78f)
+                            color = Color.White.copy(alpha = 0.82f)
                         )
                     }
                 }
@@ -837,7 +845,8 @@ fun ParentGiftEventSubScreen(
                                                     border = BorderStroke(
                                                         1.dp,
                                                         if (isSel) accent else Color.White.copy(alpha = 0.24f)
-                                                    )
+                                                    ),
+                                                    modifier = Modifier.heightIn(min = 48.dp)
                                                 ) {
                                                     Box(
                                                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),

@@ -84,9 +84,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -302,215 +306,214 @@ fun StarsClassroomSubScreen(
                 .padding(bottom = 76.dp) // Alt dock payı
                 .testTag("screen_stars_classroom")
         ) {
-            // --- 1. ÜST KONTROL & ETKİNLİKLİ YILDIZ BARI ---
+            // --- 1. CANLI YILDIZLAR SINIFI HERO BAŞLIK & AKSİYON BARI ---
             Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = if (isDarkTheme) Color(0x700E1A38) else Color(0xFFF8FAFC),
-                border = BorderStroke(1.dp, if (isDarkTheme) BirizDarkCardBorder else BirizBorder)
+                shape = RoundedCornerShape(20.dp),
+                color = Color.Transparent,
+                shadowElevation = if (isDarkTheme) 0.dp else 5.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
             ) {
-                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(CommDesignTokens.heroGradient(isDarkTheme))
+                        .drawBehind {
+                            drawCircle(
+                                color = Color.White.copy(alpha = 0.08f),
+                                radius = size.height * 0.9f,
+                                center = Offset(size.width * 0.92f, size.height * 0.1f)
+                            )
+                            drawCircle(
+                                color = CommDesignTokens.AmberGold.copy(alpha = 0.12f),
+                                radius = size.height * 0.6f,
+                                center = Offset(size.width * 0.12f, size.height * 1.1f)
+                            )
+                        }
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        // Sol Bilgi Rozeti: Toplam Yıldız & Hızlı Sıralama Erişimi
-                        Surface(
-                            onClick = { showAllClassRankingDialog = true },
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (isDarkTheme) Color(0x35F59E0B) else Color(0xFFFEF3C7),
-                            border = BorderStroke(1.dp, BirizAmber)
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.5.dp)
-                            ) {
-                                Text("⭐", fontSize = 13.sp)
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text(
-                                    text = "Sınıf Toplamı: $totalClassStars Yıldız",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFFB45309)
-                                )
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Icon(
-                                    imageVector = Icons.Default.Leaderboard,
-                                    contentDescription = "Sıralama",
-                                    tint = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFFB45309),
-                                    modifier = Modifier.size(13.dp)
-                                )
-                            }
-                        }
-
-                        // Sağ Aksiyon Grubu: Rozet Yönetimi + Etkinlikli Yıldız
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
+                            Text(
+                                text = "Yıldızlar Sınıfı",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Black,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                             Surface(
-                                onClick = { showBadgeManagementDialog = true },
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (isDarkTheme) Color(0x357C3AED) else Color(0xFFF3E8FF),
-                                border = BorderStroke(1.dp, Color(0xFF8B5CF6)),
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("btn_teacher_badges_management")
+                                onClick = { showAllClassRankingDialog = true },
+                                shape = RoundedCornerShape(9.dp),
+                                color = CommDesignTokens.AmberGold.copy(alpha = 0.28f),
+                                border = BorderStroke(1.dp, CommDesignTokens.AmberGold.copy(alpha = 0.6f))
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.WorkspacePremium,
-                                        contentDescription = "Rozet Yönetimi",
-                                        tint = if (isDarkTheme) Color(0xFFDDD6FE) else Color(0xFF6D28D9),
-                                        modifier = Modifier.size(16.dp)
+                                        imageVector = Icons.Default.Star,
+                                        contentDescription = null,
+                                        tint = Color(0xFFFDE047),
+                                        modifier = Modifier.size(14.dp)
                                     )
-                                    Spacer(modifier = Modifier.width(4.dp))
                                     Text(
-                                        text = "Rozetler",
+                                        text = "$totalClassStars Yıldız",
                                         fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = if (isDarkTheme) Color(0xFFEDE9FE) else Color(0xFF6D28D9)
+                                        fontWeight = FontWeight.Black,
+                                        color = Color(0xFFFEF08A)
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Default.Leaderboard,
+                                        contentDescription = "Sıralama",
+                                        tint = Color(0xFFFEF08A),
+                                        modifier = Modifier.size(13.dp)
                                     )
                                 }
                             }
+                        }
 
-                            Button(
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            CommIconActionButton(
+                                icon = Icons.Default.WorkspacePremium,
+                                contentDescription = "Rozet Yönetimi",
+                                onClick = { showBadgeManagementDialog = true },
+                                tint = Color(0xFFE9D5FF),
+                                containerColor = Color(0xFF7C3AED).copy(alpha = 0.45f),
+                                borderColor = Color(0xFFC4B5FD).copy(alpha = 0.45f),
+                                visualSize = 38.dp,
+                                iconSize = 19.dp,
+                                modifier = Modifier.testTag("btn_teacher_badges_management")
+                            )
+
+                            Surface(
                                 onClick = { showActivityWizard = true },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0xFF6366F1), // Canlı Mor renk
-                                    contentColor = Color.White
-                                ),
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color.White,
+                                shadowElevation = 2.dp,
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
                                     .testTag("btn_activity_star_wizard")
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.AutoAwesome,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(15.dp),
-                                    tint = Color.White
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "Etkinlikli",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = CommDesignTokens.OceanTeal,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "Etkinlikli",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = CommDesignTokens.OceanNavy
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
 
-            // --- 2. PROFESYONEL LİDER KÜRSÜSÜ & TÜM SIRALAMA ERİŞİMİ ---
+            // --- 2. LİDER KÜRSÜSÜ ---
             if (searchQuery.isBlank()) {
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 2.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (isDarkTheme) Color(0x280F172A) else Color(0xFFFAF5FF),
-                    border = BorderStroke(1.dp, if (isDarkTheme) Color(0x40A855F7) else Color(0xFFE9D5FF)),
-                    shadowElevation = 1.dp
+                    shape = RoundedCornerShape(18.dp),
+                    color = CommDesignTokens.cardSurface(isDarkTheme),
+                    border = BorderStroke(1.2.dp, CommDesignTokens.AmberGold.copy(alpha = if (isDarkTheme) 0.35f else 0.28f)),
+                    shadowElevation = if (isDarkTheme) 0.dp else 3.dp
                 ) {
-                    Column(modifier = Modifier.padding(10.dp)) {
-                        // Liderlik Kartı Başlığı & "Tüm Sıralama" Butonu
+                    Column(modifier = Modifier.padding(12.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
                                 Surface(
-                                    shape = CircleShape,
-                                    color = BirizAmber.copy(alpha = 0.18f),
-                                    modifier = Modifier.size(28.dp)
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = CommDesignTokens.AmberGold.copy(alpha = if (isDarkTheme) 0.22f else 0.14f),
+                                    modifier = Modifier.size(30.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
                                             imageVector = Icons.Default.EmojiEvents,
                                             contentDescription = null,
-                                            tint = BirizAmber,
-                                            modifier = Modifier.size(17.dp)
+                                            tint = CommDesignTokens.AmberGold,
+                                            modifier = Modifier.size(18.dp)
                                         )
                                     }
                                 }
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Column {
-                                    Text(
-                                        text = "Haftanın Yıldızları (Lider Kürsüsü)",
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = if (isDarkTheme) Color(0xFFF1F5F9) else BirizNavyPrimary
-                                    )
-                                    Text(
-                                        text = "En çok yıldız toplayan şampiyonlar",
-                                        fontSize = 10.sp,
-                                        color = if (isDarkTheme) BirizDarkTextMuted else BirizTextMuted
-                                    )
-                                }
+                                Text(
+                                    text = "Lider Kürsüsü",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = CommDesignTokens.primaryText(isDarkTheme)
+                                )
                             }
 
-                            // Tüm Sınıf Sıralaması Butonu
-                            Surface(
+                            CommFilterPill(
+                                label = "Tüm Sıralama",
+                                selected = false,
+                                isDark = isDarkTheme,
+                                accentColor = CommDesignTokens.OceanTeal,
                                 onClick = { showAllClassRankingDialog = true },
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (isDarkTheme) Color(0x356366F1) else Color(0xFFEEF2FF),
-                                border = BorderStroke(1.dp, Color(0xFF818CF8)),
                                 modifier = Modifier.testTag("btn_all_class_ranking_podium")
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Leaderboard,
-                                        contentDescription = null,
-                                        tint = Color(0xFF6366F1),
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = "Tüm Sıralama",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF6366F1)
-                                    )
-                                }
-                            }
+                            )
                         }
 
-                        Spacer(modifier = Modifier.height(6.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
 
                         if (topStudents.isEmpty()) {
-                            // Henüz yıldız verilmemişse
                             Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (isDarkTheme) Color(0x201E293B) else Color.White,
-                                border = BorderStroke(0.8.dp, if (isDarkTheme) BirizDarkCardBorder else Color(0xFFE2E8F0)),
+                                shape = RoundedCornerShape(12.dp),
+                                color = CommDesignTokens.subtleSurface(isDarkTheme),
+                                border = BorderStroke(1.dp, CommDesignTokens.cardBorder(isDarkTheme)),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Text("✨", fontSize = 16.sp)
-                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Icon(
+                                        imageVector = Icons.Default.Star,
+                                        contentDescription = null,
+                                        tint = CommDesignTokens.AmberGold,
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                     Text(
-                                        text = "Sınıfınızda henüz yıldız verilmemiş. Öğrencilerinize dokunarak veya 'Etkinlikli Yıldız' ile ilk yıldızlarını dağıtın!",
-                                        fontSize = 11.sp,
-                                        color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
+                                        text = "Henüz yıldız verilmedi",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = CommDesignTokens.secondaryText(isDarkTheme)
                                     )
                                 }
                             }
                         } else {
-                            // 3'lü Olimpiyat Kürsüsü: Sol: 2. (Gümüş), Orta: 1. (Altın - Yüksek), Sağ: 3. (Bronz)
                             val first = topStudents.getOrNull(0)
                             val second = topStudents.getOrNull(1)
                             val third = topStudents.getOrNull(2)
@@ -520,7 +523,6 @@ fun StarsClassroomSubScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.Bottom
                             ) {
-                                // 2. SIRA (Gümüş Kürsü - Sol)
                                 if (second != null) {
                                     PodiumPillarItem(
                                         rank = 2,
@@ -535,7 +537,6 @@ fun StarsClassroomSubScreen(
                                     Spacer(modifier = Modifier.weight(1f))
                                 }
 
-                                // 1. SIRA (Altın Kürsü - Orta / Yüksek & Taçlı)
                                 if (first != null) {
                                     PodiumPillarItem(
                                         rank = 1,
@@ -549,7 +550,6 @@ fun StarsClassroomSubScreen(
                                     )
                                 }
 
-                                // 3. SIRA (Bronz Kürsü - Sağ)
                                 if (third != null) {
                                     PodiumPillarItem(
                                         rank = 3,
@@ -569,45 +569,44 @@ fun StarsClassroomSubScreen(
                 }
             }
 
-            // --- 2.5. KOMPAKT ÖĞRENCİ ARAMA VE SIRALAMA ÇUBUĞU (LİDER KÜRSÜSÜNÜN ALTINDA) ---
+            // --- 2.5. ARAMA VE SIRALAMA ÇUBUĞU ---
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 2.dp),
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Arama Çubuğu (Kompakt 38.dp)
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (isDarkTheme) Color(0x301E293B) else Color.White,
-                    border = BorderStroke(1.dp, if (isDarkTheme) BirizDarkCardBorder else BirizBorder),
+                    shape = RoundedCornerShape(13.dp),
+                    color = CommDesignTokens.cardSurface(isDarkTheme),
+                    border = BorderStroke(1.dp, CommDesignTokens.cardBorder(isDarkTheme)),
                     modifier = Modifier
                         .weight(1f)
-                        .height(38.dp)
+                        .height(44.dp)
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 10.dp),
+                            .padding(start = 12.dp, end = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             imageVector = Icons.Default.Search,
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                            tint = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
+                            modifier = Modifier.size(18.dp),
+                            tint = CommDesignTokens.OceanTeal
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
                         Box(
                             modifier = Modifier.weight(1f),
                             contentAlignment = Alignment.CenterStart
                         ) {
                             if (searchQuery.isEmpty()) {
                                 Text(
-                                    text = "Öğrenci adı veya no ara...",
-                                    fontSize = 12.sp,
-                                    color = if (isDarkTheme) BirizDarkTextMuted else BirizTextMuted
+                                    text = "Öğrenci ara...",
+                                    fontSize = 12.5.sp,
+                                    color = CommDesignTokens.mutedText(isDarkTheme)
                                 )
                             }
                             BasicTextField(
@@ -615,60 +614,44 @@ fun StarsClassroomSubScreen(
                                 onValueChange = { searchQuery = it },
                                 singleLine = true,
                                 textStyle = TextStyle(
-                                    fontSize = 12.5.sp,
+                                    fontSize = 13.sp,
                                     fontWeight = FontWeight.Medium,
-                                    color = if (isDarkTheme) Color.White else BirizNavyPrimary
+                                    color = CommDesignTokens.primaryText(isDarkTheme)
                                 ),
-                                cursorBrush = SolidColor(if (isDarkTheme) BirizTurquoise else BirizNavyPrimary),
+                                cursorBrush = SolidColor(CommDesignTokens.OceanTeal),
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
                         if (searchQuery.isNotEmpty()) {
-                            IconButton(
-                                onClick = { searchQuery = "" },
-                                modifier = Modifier.size(20.dp)
-                            ) {
+                            IconButton(onClick = { searchQuery = "" }) {
                                 Icon(
                                     imageVector = Icons.Default.Close,
                                     contentDescription = "Temizle",
-                                    modifier = Modifier.size(14.dp),
-                                    tint = if (isDarkTheme) Color.White.copy(alpha = 0.7f) else BirizTextMuted
+                                    modifier = Modifier.size(16.dp),
+                                    tint = CommDesignTokens.mutedText(isDarkTheme)
                                 )
                             }
                         }
                     }
                 }
 
-                // Sıralama Butonu (Kompakt 38.dp)
-                Surface(
+                CommFilterPill(
+                    label = when (sortOrder) {
+                        "STARS_DESC" -> "Puan"
+                        "NAME_ASC" -> "İsim"
+                        else -> "No"
+                    },
+                    selected = true,
+                    isDark = isDarkTheme,
+                    accentColor = CommDesignTokens.OceanTeal,
                     onClick = {
                         sortOrder = when (sortOrder) {
                             "STARS_DESC" -> "NAME_ASC"
                             "NAME_ASC" -> "NUMBER_ASC"
                             else -> "STARS_DESC"
                         }
-                    },
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (isDarkTheme) Color(0x303B82F6) else Color(0xFFEFF6FF),
-                    border = BorderStroke(1.dp, if (isDarkTheme) Color(0x503B82F6) else Color(0xFFBFDBFE)),
-                    modifier = Modifier.height(38.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 10.dp)
-                    ) {
-                        Text(
-                            text = when (sortOrder) {
-                                "STARS_DESC" -> "⭐ Puan"
-                                "NAME_ASC" -> "🔤 İsim"
-                                else -> "🔢 No"
-                            },
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isDarkTheme) BirizTurquoise else Color(0xFF1D4ED8)
-                        )
                     }
-                }
+                )
             }
 
             // --- 3. ÖĞRENCİ LİSTESİ VE YILDIZ KARTLARI ---
@@ -1083,39 +1066,58 @@ fun AllClassStarRankingDialog(
     }
 
     if (showResetConfirmDialog) {
-        AlertDialog(
-            onDismissRequest = { showResetConfirmDialog = false },
-            title = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("⚠️", fontSize = 18.sp)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Tüm Yıldızları Sıfırla?", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                }
-            },
-            text = {
-                Text(
-                    text = "Sınıftaki tüm öğrencilerin kazanmış olduğu yıldızlar ve geçmiş yıldız kayıtları tamamen silinecektir.\n\nBu işlem geri alınamaz! Devam etmek istediğinize emin misiniz?",
-                    fontSize = 13.sp,
-                    color = if (isDarkTheme) Color(0xFFCBD5E1) else Color(0xFF475569)
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showResetConfirmDialog = false
-                        onResetAllStars()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444))
-                ) {
-                    Text("Evet, Tümünü Sıfırla", fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showResetConfirmDialog = false }) {
-                    Text("Vazgeç")
+        Dialog(onDismissRequest = { showResetConfirmDialog = false }) {
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = CommDesignTokens.dialogSurface(isDarkTheme),
+                border = BorderStroke(1.dp, CommDesignTokens.cardBorder(isDarkTheme)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    CommGradientDialogHeader(
+                        title = "Yıldızları Sıfırla",
+                        subtitle = "$totalClassStars yıldız silinecek",
+                        icon = Icons.Default.DeleteOutline,
+                        gradient = CommDesignTokens.crimsonGradient(isDarkTheme),
+                        onDismiss = { showResetConfirmDialog = false }
+                    )
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Text(
+                            text = "Tüm yıldız kayıtları kalıcı olarak silinecek.",
+                            fontSize = 13.sp,
+                            color = CommDesignTokens.secondaryText(isDarkTheme)
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { showResetConfirmDialog = false },
+                                shape = RoundedCornerShape(13.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Text("Vazgeç", fontWeight = FontWeight.Bold)
+                            }
+                            CommGradientActionButton(
+                                text = "Sıfırla",
+                                icon = Icons.Default.Delete,
+                                gradient = CommDesignTokens.crimsonGradient(isDarkTheme),
+                                onClick = {
+                                    showResetConfirmDialog = false
+                                    onResetAllStars()
+                                },
+                                modifier = Modifier.weight(1.2f)
+                            )
+                        }
+                    }
                 }
             }
-        )
+        }
     }
 
     Dialog(
@@ -1124,66 +1126,28 @@ fun AllClassStarRankingDialog(
     ) {
         Surface(
             shape = RoundedCornerShape(22.dp),
-            color = if (isDarkTheme) Color(0xFF0F172A) else Color.White,
-            border = BorderStroke(1.dp, if (isDarkTheme) BirizDarkCardBorder else BirizBorder),
+            color = CommDesignTokens.dialogSurface(isDarkTheme),
+            border = BorderStroke(1.dp, CommDesignTokens.cardBorder(isDarkTheme)),
             shadowElevation = 16.dp,
             modifier = Modifier
                 .fillMaxWidth(0.94f)
-                .fillMaxHeight(0.85f)
+                .fillMaxHeight(0.86f)
                 .testTag("dialog_all_class_ranking")
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(16.dp)
-            ) {
-                // Başlık Satırı
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+            Column(modifier = Modifier.fillMaxSize()) {
+                CommGradientDialogHeader(
+                    title = "Yıldız Sıralaması",
+                    subtitle = "${students.size} öğrenci • $totalClassStars ⭐ • Ort: $classAverage",
+                    icon = Icons.Default.Leaderboard,
+                    gradient = CommDesignTokens.heroGradient(isDarkTheme),
+                    onDismiss = onDismiss
+                )
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(14.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Surface(
-                            shape = CircleShape,
-                            color = BirizAmber.copy(alpha = 0.18f),
-                            modifier = Modifier.size(38.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Default.Leaderboard,
-                                    contentDescription = null,
-                                    tint = BirizAmber,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column {
-                            Text(
-                                text = "Sınıf Yıldız Sıralaması",
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Black,
-                                color = if (isDarkTheme) Color(0xFFF1F5F9) else BirizNavyPrimary
-                            )
-                            Text(
-                                text = "${students.size} Öğrenci • Toplam $totalClassStars ⭐ • Ort: $classAverage ⭐",
-                                fontSize = 11.sp,
-                                color = if (isDarkTheme) BirizDarkTextMuted else BirizTextMuted
-                            )
-                        }
-                    }
-
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Kapat",
-                            tint = if (isDarkTheme) Color.White.copy(alpha = 0.7f) else BirizTextSecondary
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
 
                 // Hızlı Arama Çubuğu (Öğrenci sorunca anında bulabilmek için)
                 Surface(
@@ -1397,7 +1361,7 @@ fun AllClassStarRankingDialog(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                // Alt Aksiyon Butonları (Tümünü Sıfırla & Kapat)
+                // Alt Aksiyon Butonları
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1405,32 +1369,27 @@ fun AllClassStarRankingDialog(
                 ) {
                     OutlinedButton(
                         onClick = { showResetConfirmDialog = true },
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = Color(0xFFEF4444)
-                        ),
-                        border = BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.5f)),
-                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = CommDesignTokens.Rose),
+                        border = BorderStroke(1.dp, CommDesignTokens.Rose.copy(alpha = 0.55f)),
+                        shape = RoundedCornerShape(13.dp),
                         modifier = Modifier
                             .weight(1f)
-                            .height(42.dp)
+                            .heightIn(min = 48.dp)
                             .testTag("btn_reset_all_stars")
                     ) {
-                        Text("🗑️ Tümünü Sıfırla", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFEF4444))
+                        Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Sıfırla", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                     }
 
-                    Button(
+                    CommGradientActionButton(
+                        text = "Kapat",
+                        icon = null,
+                        gradient = CommDesignTokens.primaryActionGradient(isDarkTheme),
                         onClick = onDismiss,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (isDarkTheme) Color(0xFF334155) else Color(0xFFF1F5F9),
-                            contentColor = if (isDarkTheme) Color.White else BirizNavyPrimary
-                        ),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(42.dp)
-                    ) {
-                        Text("Kapat", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    }
+                        modifier = Modifier.weight(1f)
+                    )
+                }
                 }
             }
         }
@@ -1541,24 +1500,15 @@ private fun StudentStarRowItem(
                     }
                 }
 
-                Button(
+                CommIconActionButton(
+                    icon = Icons.Default.Add,
+                    contentDescription = "Yıldız Ver",
                     onClick = onGiveStarClick,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary,
-                        contentColor = if (isDarkTheme) BirizNavyDark else Color.White
-                    ),
-                    shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    modifier = Modifier.height(30.dp)
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(13.dp))
-                    Spacer(modifier = Modifier.width(2.dp))
-                    Text(
-                        text = "Yıldız Ver",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+                    tint = Color.White,
+                    containerColor = CommDesignTokens.OceanTeal,
+                    visualSize = 34.dp,
+                    iconSize = 18.dp
+                )
             }
         }
     }
@@ -1798,55 +1748,12 @@ private fun CategoryGridPickerDialog(
                 .fillMaxHeight(0.82f)
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                // Başlık & Kapat Butonu
-                Surface(
-                    color = if (isDarkTheme) Color(0x351E293B) else Color(0xFFF8FAFC),
-                    border = BorderStroke(1.dp, if (isDarkTheme) BirizDarkCardBorder else Color(0xFFE2E8F0)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Surface(
-                                shape = CircleShape,
-                                color = Color(0xFFEEF2FF),
-                                modifier = Modifier.size(34.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Default.AutoAwesome,
-                                        contentDescription = null,
-                                        tint = Color(0xFF6366F1),
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column {
-                                Text(
-                                    text = "Yıldız Kategorisi Seçin",
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Black,
-                                    color = if (isDarkTheme) Color.White else BirizNavyPrimary
-                                )
-                                Text(
-                                    text = "Kategori kutusuna dokunarak hemen seçebilirsiniz",
-                                    fontSize = 11.sp,
-                                    color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
-                                )
-                            }
-                        }
-
-                        IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
-                            Icon(Icons.Default.Close, contentDescription = "Kapat")
-                        }
-                    }
-                }
+                CommGradientDialogHeader(
+                    title = "Yıldız Kategorisi",
+                    icon = Icons.Default.AutoAwesome,
+                    gradient = CommDesignTokens.heroGradient(isDarkTheme),
+                    onDismiss = onDismiss
+                )
 
                 // Filtreleme Sekmeleri: [Tümü (17)] [Dersler (9)] [Değerler (8)]
                 Row(
@@ -2149,158 +2056,109 @@ private fun IndividualStarAwardDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = if (isDarkTheme) BirizDarkSurfaceGlass else Color.White,
-            border = BorderStroke(1.dp, if (isDarkTheme) BirizDarkCardBorder else BirizBorder),
-            shadowElevation = 8.dp,
+            shape = RoundedCornerShape(22.dp),
+            color = CommDesignTokens.dialogSurface(isDarkTheme),
+            border = BorderStroke(1.dp, CommDesignTokens.cardBorder(isDarkTheme)),
+            shadowElevation = 10.dp,
             modifier = Modifier
                 .fillMaxWidth(0.94f)
-                .fillMaxHeight(0.90f)
+                .fillMaxHeight(0.88f)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(16.dp)
-            ) {
-                // Başlık
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Surface(
-                            shape = CircleShape,
-                            color = Color(0xFFFEF3C7),
-                            modifier = Modifier.size(36.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text("⭐", fontSize = 18.sp)
-                            }
-                        }
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column {
-                            Text(
-                                text = "Yıldız Ver",
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Black,
-                                color = if (isDarkTheme) Color.White else Color(0xFF0F172A)
-                            )
-                            Text(
-                                text = "${student.studentNumber} ${student.fullName}",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isDarkTheme) BirizTurquoise else Color(0xFF0284C7)
-                            )
-                        }
-                    }
-
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Default.Close, contentDescription = "Kapat")
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
+            Column(modifier = Modifier.fillMaxSize()) {
+                CommGradientDialogHeader(
+                    title = "Yıldız Ver",
+                    subtitle = "${student.studentNumber} • ${student.fullName}",
+                    icon = Icons.Default.Star,
+                    gradient = CommDesignTokens.amberGradient(isDarkTheme),
+                    onDismiss = onDismiss
+                )
 
                 Column(
                     modifier = Modifier
-                        .weight(1f)
-                        .verticalScroll(rememberScrollState())
+                        .fillMaxSize()
+                        .padding(16.dp)
                 ) {
-                    // ADIM 1: KATEGORİ SEÇİN (Açılır Kapanır 3 Sütunlu Pencere Butonu)
-                    Text(
-                        text = "1. KATEGORİ SEÇİN:",
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Black,
-                        color = if (isDarkTheme) Color(0xFFF1F5F9) else Color(0xFF0F172A),
-                        letterSpacing = 0.5.sp
-                    )
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    SelectedCategorySummaryCard(
-                        category = selectedCategory,
-                        isDarkTheme = isDarkTheme,
-                        onOpenPicker = { showCategoryPicker = true }
-                    )
-
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    // ADIM 2: AÇIKLAMA / BAŞARI NOTU (İSTEĞE BAĞLI)
-                    Text(
-                        text = "2. AÇIKLAMA / BAŞARI NOTU (İSTEĞE BAĞLI):",
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Black,
-                        color = if (isDarkTheme) Color(0xFFF1F5F9) else Color(0xFF0F172A),
-                        letterSpacing = 0.5.sp
-                    )
-
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    OutlinedTextField(
-                        value = noteText,
-                        onValueChange = { noteText = it },
-                        placeholder = { Text("Örn: Hafta boyunca örnek davranış sergiledi...", fontSize = 12.5.sp, color = if (isDarkTheme) Color(0xFF94A3B8) else Color(0xFF64748B)) },
-                        shape = RoundedCornerShape(10.dp),
-                        textStyle = TextStyle(fontSize = 13.sp, color = if (isDarkTheme) Color.White else BirizNavyPrimary),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary,
-                            unfocusedBorderColor = if (isDarkTheme) BirizDarkCardBorder else BirizBorder
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(56.dp)
-                    )
-
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    // ADIM 3: VERİLECEK YILDIZ MİKTARI
-                    Text(
-                        text = "3. VERİLECEK YILDIZ MİKTARI:",
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Black,
-                        color = if (isDarkTheme) Color(0xFFF1F5F9) else Color(0xFF0F172A),
-                        letterSpacing = 0.5.sp
-                    )
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    StarRewardSelectorCard(
-                        starCount = starCount,
-                        onStarCountChange = { starCount = it },
-                        isDarkTheme = isDarkTheme
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // Kaydet Butonları
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = onDismiss,
-                        shape = RoundedCornerShape(12.dp),
+                    Column(
                         modifier = Modifier
                             .weight(1f)
-                            .height(44.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text("Vazgeç")
+                        Text(
+                            text = "KATEGORİ",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Black,
+                            color = CommDesignTokens.secondaryText(isDarkTheme),
+                            letterSpacing = 0.6.sp
+                        )
+
+                        SelectedCategorySummaryCard(
+                            category = selectedCategory,
+                            isDarkTheme = isDarkTheme,
+                            onOpenPicker = { showCategoryPicker = true }
+                        )
+
+                        Text(
+                            text = "NOT (İSTEĞE BAĞLI)",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Black,
+                            color = CommDesignTokens.secondaryText(isDarkTheme),
+                            letterSpacing = 0.6.sp
+                        )
+
+                        OutlinedTextField(
+                            value = noteText,
+                            onValueChange = { noteText = it },
+                            placeholder = { Text("Kısa başarı notu...", fontSize = 12.5.sp, color = CommDesignTokens.mutedText(isDarkTheme)) },
+                            shape = RoundedCornerShape(12.dp),
+                            textStyle = TextStyle(fontSize = 13.sp, color = CommDesignTokens.primaryText(isDarkTheme)),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = CommDesignTokens.OceanTeal,
+                                unfocusedBorderColor = CommDesignTokens.cardBorder(isDarkTheme)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(54.dp)
+                        )
+
+                        Text(
+                            text = "YILDIZ MİKTARI",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Black,
+                            color = CommDesignTokens.secondaryText(isDarkTheme),
+                            letterSpacing = 0.6.sp
+                        )
+
+                        StarRewardSelectorCard(
+                            starCount = starCount,
+                            onStarCountChange = { starCount = it },
+                            isDarkTheme = isDarkTheme
+                        )
                     }
 
-                    Button(
-                        onClick = { onAwardStar(selectedCategory, starCount, noteText.trim()) },
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFF6366F1),
-                            contentColor = Color.White
-                        ),
-                        modifier = Modifier
-                            .weight(1.5f)
-                            .height(44.dp)
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text("⭐ +$starCount Yıldız Ver", fontWeight = FontWeight.Bold)
+                        OutlinedButton(
+                            onClick = onDismiss,
+                            shape = RoundedCornerShape(13.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                        ) {
+                            Text("Vazgeç", fontWeight = FontWeight.Bold)
+                        }
+
+                        CommGradientActionButton(
+                            text = "+$starCount Yıldız Ver",
+                            icon = Icons.Default.Star,
+                            gradient = CommDesignTokens.amberGradient(isDarkTheme),
+                            onClick = { onAwardStar(selectedCategory, starCount, noteText.trim()) },
+                            modifier = Modifier.weight(1.5f)
+                        )
                     }
                 }
             }
@@ -2395,79 +2253,14 @@ private fun ActivityStarWizardDialog(
                 .padding(vertical = 4.dp)
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                // --- ÜST BAR (Adım Göstergesi & Kapat Butonu) ---
-                Surface(
-                    color = if (isDarkTheme) Color(0x351E293B) else Color(0xFFF8FAFC),
-                    border = BorderStroke(1.dp, if (isDarkTheme) BirizDarkCardBorder else Color(0xFFE2E8F0)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = Color(0xFFEEF2FF),
-                                modifier = Modifier.size(34.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Default.AutoAwesome,
-                                        contentDescription = null,
-                                        tint = Color(0xFF6366F1),
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column {
-                                Text(
-                                    text = "ETKİNLİKLİ YILDIZ DAĞITIMI",
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Black,
-                                    color = if (isDarkTheme) Color.White else Color(0xFF0F172A),
-                                    letterSpacing = 0.3.sp
-                                )
-                                Spacer(modifier = Modifier.height(3.dp))
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Surface(
-                                        shape = RoundedCornerShape(6.dp),
-                                        color = Color(0xFF6366F1)
-                                    ) {
-                                        Text(
-                                            text = if (currentStep == 1) "Adım 1/2: Kazanım & Kurallar" else "Adım 2/2: Öğrenci Seçimi",
-                                            fontSize = 10.5.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = Color.White,
-                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.5.dp)
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = if (currentStep == 1) "Kategori, açıklama ve süre kuralları"
-                                        else "${students.size} Öğrenci - Tek dokunuşla seçin",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = if (isDarkTheme) Color(0xFFCBD5E1) else Color(0xFF475569),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-
-                        IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
-                            Icon(Icons.Default.Close, contentDescription = "Kapat", tint = if (isDarkTheme) Color.White else Color(0xFF0F172A), modifier = Modifier.size(20.dp))
-                        }
-                    }
-                }
+                CommGradientDialogHeader(
+                    title = "Etkinlikli Yıldız",
+                    subtitle = if (currentStep == 1) "Kazanım ve kurallar" else "${students.size} öğrenci",
+                    badgeText = if (currentStep == 1) "ADIM 1/2" else "ADIM 2/2",
+                    icon = Icons.Default.AutoAwesome,
+                    gradient = CommDesignTokens.royalGradient(isDarkTheme),
+                    onDismiss = onDismiss
+                )
 
                 // --- ADIM 1: KAZANIM VE KURALLAR ---
                 if (currentStep == 1) {
@@ -3715,179 +3508,146 @@ private fun StudentStarHistoryDialog(
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = if (isDarkTheme) BirizDarkSurfaceGlass else Color.White,
-            border = BorderStroke(1.dp, if (isDarkTheme) BirizDarkCardBorder else BirizBorder),
-            shadowElevation = 8.dp,
+            shape = RoundedCornerShape(22.dp),
+            color = CommDesignTokens.dialogSurface(isDarkTheme),
+            border = BorderStroke(1.dp, CommDesignTokens.cardBorder(isDarkTheme)),
+            shadowElevation = 10.dp,
             modifier = Modifier
                 .fillMaxWidth(0.96f)
                 .fillMaxHeight(0.80f)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(16.dp)
-            ) {
-                // Başlık
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+            Column(modifier = Modifier.fillMaxSize()) {
+                CommGradientDialogHeader(
+                    title = student.fullName,
+                    subtitle = "$totalStars Yıldız • ${records.size} kayıt",
+                    icon = Icons.Default.History,
+                    gradient = CommDesignTokens.amberGradient(isDarkTheme),
+                    onDismiss = onDismiss
+                )
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(14.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Surface(
-                            shape = CircleShape,
-                            color = Color(0xFFFEF3C7),
-                            modifier = Modifier.size(38.dp)
+                    if (records.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text("⭐", fontSize = 18.sp)
-                            }
-                        }
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column {
                             Text(
-                                text = student.fullName,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isDarkTheme) BirizDarkTextPrimary else BirizNavyPrimary
-                            )
-                            Text(
-                                text = "Toplam: $totalStars Yıldız • ${records.size} İşlem",
-                                fontSize = 11.5.sp,
+                                text = "Henüz yıldız kaydı yok",
+                                fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (isDarkTheme) BirizTurquoise else Color(0xFF0284C7)
+                                color = CommDesignTokens.mutedText(isDarkTheme)
                             )
                         }
-                    }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(records, key = { it.id }) { record ->
+                                val category = StarCategory.findById(record.categoryId)
 
-                    IconButton(onClick = onDismiss) {
-                        Icon(
-                            Icons.Default.Close,
-                            contentDescription = "Kapat",
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                if (records.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "Bu öğrencinin henüz kayıtlı yıldızı bulunmamaktadır.",
-                            fontSize = 12.5.sp,
-                            color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
-                        )
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(records, key = { it.id }) { record ->
-                            val category = StarCategory.findById(record.categoryId)
-
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (isDarkTheme) Color(0x351E293B) else Color(0xFFF8FAFC),
-                                border = BorderStroke(1.dp, if (isDarkTheme) BirizDarkCardBorder else Color(0xFFE2E8F0)),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = CommDesignTokens.subtleSurface(isDarkTheme),
+                                    border = BorderStroke(1.dp, CommDesignTokens.cardBorder(isDarkTheme)),
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Icon(
-                                        imageVector = category.icon,
-                                        contentDescription = null,
-                                        tint = Color(category.colorHex),
-                                        modifier = Modifier.size(18.dp)
-                                    )
-
-                                    Spacer(modifier = Modifier.width(8.dp))
-
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = record.categoryName,
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis,
-                                                color = if (isDarkTheme) BirizDarkTextPrimary else BirizNavyPrimary,
-                                                modifier = Modifier.weight(1f, fill = false)
-                                            )
-                                            if (record.isLuckyBonus) {
-                                                Spacer(modifier = Modifier.width(6.dp))
-                                                Text(
-                                                    text = "👑 Şanslı",
-                                                    fontSize = 10.sp,
-                                                    maxLines = 1,
-                                                    softWrap = false,
-                                                    color = Color(0xFFEA580C)
-                                                )
-                                            }
-                                        }
-                                        if (record.note.isNotBlank()) {
-                                            Text(
-                                                text = record.note,
-                                                fontSize = 11.sp,
-                                                color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
-                                            )
-                                        }
-                                        Text(
-                                            text = dateFormat.format(Date(record.timestamp)),
-                                            fontSize = 9.5.sp,
-                                            color = if (isDarkTheme) BirizDarkTextMuted else BirizTextMuted
-                                        )
-                                    }
-
-                                    Spacer(modifier = Modifier.width(6.dp))
-
-                                    Text(
-                                        text = if (record.starCount >= 0) "+${record.starCount} ⭐" else "${record.starCount} ⭐",
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Black,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        color = if (record.starCount >= 0) BirizAmber else Color(0xFFE11D48)
-                                    )
-
-                                    IconButton(
-                                        onClick = { onDeleteRecord(record.id) }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Default.Delete,
-                                            contentDescription = "Sil",
-                                            tint = BirizError,
-                                            modifier = Modifier.size(18.dp)
+                                            imageVector = category.icon,
+                                            contentDescription = null,
+                                            tint = Color(category.colorHex),
+                                            modifier = Modifier.size(19.dp)
                                         )
+
+                                        Spacer(modifier = Modifier.width(10.dp))
+
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = record.categoryName,
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    color = CommDesignTokens.primaryText(isDarkTheme),
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                if (record.isLuckyBonus) {
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text(
+                                                        text = "Şanslı",
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        maxLines = 1,
+                                                        color = Color(0xFFEA580C)
+                                                    )
+                                                }
+                                            }
+                                            if (record.note.isNotBlank()) {
+                                                Text(
+                                                    text = record.note,
+                                                    fontSize = 11.sp,
+                                                    color = CommDesignTokens.secondaryText(isDarkTheme)
+                                                )
+                                            }
+                                            Text(
+                                                text = dateFormat.format(Date(record.timestamp)),
+                                                fontSize = 10.sp,
+                                                color = CommDesignTokens.mutedText(isDarkTheme)
+                                            )
+                                        }
+
+                                        Spacer(modifier = Modifier.width(6.dp))
+
+                                        Text(
+                                            text = if (record.starCount >= 0) "+${record.starCount} ⭐" else "${record.starCount} ⭐",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Black,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            color = if (record.starCount >= 0) BirizAmber else CommDesignTokens.Rose
+                                        )
+
+                                        IconButton(onClick = { onDeleteRecord(record.id) }) {
+                                            Icon(
+                                                imageVector = Icons.Default.Delete,
+                                                contentDescription = "Sil",
+                                                tint = CommDesignTokens.Rose,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
 
-                OutlinedButton(
-                    onClick = onDismiss,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Kapat")
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        shape = RoundedCornerShape(13.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Text("Kapat", fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }

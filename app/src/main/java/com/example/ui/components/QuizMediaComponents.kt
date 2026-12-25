@@ -436,28 +436,28 @@ fun QuizMediaPickerActionBar(
     ) {
         // Galeri (Photo Picker - sıfır depolama izni)
         Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = if (hasImage) Color(0xFF0EA5E9).copy(alpha = 0.14f) else chipBg,
+            shape = RoundedCornerShape(12.dp),
+            color = if (hasImage) Color(0xFF0EA5E9).copy(alpha = 0.16f) else chipBg,
             border = BorderStroke(1.dp, if (hasImage) Color(0xFF0EA5E9) else chipBorder),
             modifier = Modifier
-                .heightIn(min = 38.dp)
+                .heightIn(min = 48.dp)
                 .clickable(onClick = onPickFromGallery)
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = hPad, vertical = 6.dp),
+                modifier = Modifier.padding(horizontal = hPad, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Icon(
                     imageVector = Icons.Default.Image,
                     contentDescription = "Galeriden görsel seç",
                     tint = Color(0xFF0284C7),
-                    modifier = Modifier.size(15.dp)
+                    modifier = Modifier.size(16.dp)
                 )
                 Text(
                     text = if (hasImage) "Değiştir" else "Fotoğraf",
                     fontSize = fontSize,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Bold,
                     color = chipText
                 )
             }
@@ -465,28 +465,28 @@ fun QuizMediaPickerActionBar(
 
         // Kamera
         Surface(
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(12.dp),
             color = chipBg,
             border = BorderStroke(1.dp, chipBorder),
             modifier = Modifier
-                .heightIn(min = 38.dp)
+                .heightIn(min = 48.dp)
                 .clickable(onClick = onTakePhoto)
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = hPad, vertical = 6.dp),
+                modifier = Modifier.padding(horizontal = hPad, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Icon(
                     imageVector = Icons.Default.CameraAlt,
                     contentDescription = "Kamera ile çek",
                     tint = Color(0xFF7C3AED),
-                    modifier = Modifier.size(15.dp)
+                    modifier = Modifier.size(16.dp)
                 )
                 Text(
                     text = "Kamera",
                     fontSize = fontSize,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Bold,
                     color = chipText
                 )
             }
@@ -495,7 +495,7 @@ fun QuizMediaPickerActionBar(
         // Ses Kaydı (Mikrofon)
         val recBg = when {
             isRecordingThisTarget -> Color(0xFFDC2626)
-            hasAudio -> Color(0xFF6366F1).copy(alpha = 0.14f)
+            hasAudio -> Color(0xFF6366F1).copy(alpha = 0.16f)
             else -> chipBg
         }
         val recBorder = when {
@@ -504,29 +504,29 @@ fun QuizMediaPickerActionBar(
             else -> chipBorder
         }
         Surface(
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(12.dp),
             color = recBg,
             border = BorderStroke(1.dp, recBorder),
             modifier = Modifier
-                .heightIn(min = 38.dp)
+                .heightIn(min = 48.dp)
                 .clickable(onClick = onToggleRecordAudio)
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = hPad, vertical = 6.dp),
+                modifier = Modifier.padding(horizontal = hPad, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Icon(
                     imageVector = if (isRecordingThisTarget) Icons.Default.Stop else Icons.Default.Mic,
                     contentDescription = if (isRecordingThisTarget) "Ses kaydını bitir" else "Ses kaydet",
                     tint = if (isRecordingThisTarget) Color.White else Color(0xFFDC2626),
-                    modifier = Modifier.size(15.dp)
+                    modifier = Modifier.size(16.dp)
                 )
                 Text(
                     text = when {
                         isRecordingThisTarget -> "Bitir (${recordingSeconds} sn)"
-                        hasAudio -> "Yeniden Kaydet"
-                        else -> "Ses Kaydet"
+                        hasAudio -> "Yenile"
+                        else -> "Ses"
                     },
                     fontSize = fontSize,
                     fontWeight = FontWeight.Bold,

@@ -39,7 +39,11 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.WorkspacePremium
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -247,19 +251,23 @@ fun TeacherBadgesManagementDialog(
                     .statusBarsPadding()
                     .navigationBarsPadding()
             ) {
-                // --- ÜST PROFESYONEL BAŞLIK ---
+                // --- ÜST CANLI BAŞLIK ---
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(
-                            Brush.horizontalGradient(
-                                if (isDarkTheme) {
-                                    listOf(Color(0xFF0F172A), Color(0xFF1E3A5F), Color(0xFF2B224C))
-                                } else {
-                                    listOf(BirizNavyDark, BirizNavyPrimary, Color(0xFF312E81))
-                                }
+                        .background(CommDesignTokens.heroGradient(isDarkTheme))
+                        .drawBehind {
+                            drawCircle(
+                                color = Color.White.copy(alpha = 0.08f),
+                                radius = size.height * 0.9f,
+                                center = Offset(size.width * 0.92f, size.height * 0.1f)
                             )
-                        )
+                            drawCircle(
+                                color = CommDesignTokens.AmberGold.copy(alpha = 0.12f),
+                                radius = size.height * 0.6f,
+                                center = Offset(size.width * 0.12f, size.height * 1.1f)
+                            )
+                        }
                         .padding(horizontal = 16.dp, vertical = 12.dp)
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -933,36 +941,65 @@ fun TeacherBadgesManagementDialog(
 
     // --- ÖZEL ROZET KALDIRMA ONAYI ---
     awardToRevoke?.let { (student, award) ->
-        AlertDialog(
-            onDismissRequest = { awardToRevoke = null },
-            title = { Text("Özel Rozeti Kaldır", fontWeight = FontWeight.ExtraBold) },
-            text = {
-                Text("${student.fullName} öğrencisinin \"${award.emoji} ${award.title}\" özel rozetini kaldırmak istiyor musunuz?")
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val remaining = config.awardsForStudent(student.id).filterNot { it.id == award.id }
-                        val updatedMap = config.teacherAwardsByStudent.toMutableMap().apply {
-                            if (remaining.isEmpty()) remove(student.id) else put(student.id, remaining)
-                        }
-                        awardToRevoke = null
-                        persistConfig(
-                            config.copy(teacherAwardsByStudent = updatedMap),
-                            "Özel rozet kaldırıldı."
+        Dialog(onDismissRequest = { awardToRevoke = null }) {
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = CommDesignTokens.dialogSurface(isDarkTheme),
+                border = BorderStroke(1.dp, CommDesignTokens.cardBorder(isDarkTheme)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    CommGradientDialogHeader(
+                        title = "Rozeti Kaldır",
+                        subtitle = student.fullName,
+                        icon = Icons.Default.DeleteOutline,
+                        gradient = CommDesignTokens.crimsonGradient(isDarkTheme),
+                        onDismiss = { awardToRevoke = null }
+                    )
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Text(
+                            text = "\"${award.emoji} ${award.title}\" rozeti kaldırılacak.",
+                            fontSize = 13.sp,
+                            color = CommDesignTokens.secondaryText(isDarkTheme)
                         )
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626))
-                ) {
-                    Text("Kaldır", fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { awardToRevoke = null }) {
-                    Text("Vazgeç")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { awardToRevoke = null },
+                                shape = RoundedCornerShape(13.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Text("Vazgeç", fontWeight = FontWeight.Bold)
+                            }
+                            CommGradientActionButton(
+                                text = "Kaldır",
+                                icon = Icons.Default.Delete,
+                                gradient = CommDesignTokens.crimsonGradient(isDarkTheme),
+                                onClick = {
+                                    val remaining = config.awardsForStudent(student.id).filterNot { it.id == award.id }
+                                    val updatedMap = config.teacherAwardsByStudent.toMutableMap().apply {
+                                        if (remaining.isEmpty()) remove(student.id) else put(student.id, remaining)
+                                    }
+                                    awardToRevoke = null
+                                    persistConfig(
+                                        config.copy(teacherAwardsByStudent = updatedMap),
+                                        "Özel rozet kaldırıldı."
+                                    )
+                                },
+                                modifier = Modifier.weight(1.2f)
+                            )
+                        }
+                    }
                 }
             }
-        )
+        }
     }
 }
 
@@ -983,153 +1020,168 @@ private fun AwardSpecialBadgeDialog(
 
     val canSubmit = if (useCustom) customTitle.trim().length >= 2 else selectedPreset != null
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Column {
-                Text("🎖️ Özel Rozet Ver", fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
-                Text(
-                    text = student.fullName,
-                    fontSize = 12.5.sp,
-                    color = if (isDarkTheme) BirizDarkTextMuted else BirizTextMuted
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = CommDesignTokens.dialogSurface(isDarkTheme),
+            border = BorderStroke(1.dp, CommDesignTokens.cardBorder(isDarkTheme)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                CommGradientDialogHeader(
+                    title = "Özel Rozet Ver",
+                    subtitle = student.fullName,
+                    icon = Icons.Default.WorkspacePremium,
+                    gradient = CommDesignTokens.violetGradient(isDarkTheme),
+                    onDismiss = onDismiss
                 )
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FilterChip(
-                        selected = !useCustom,
-                        onClick = { useCustom = false },
-                        label = { Text("Hazır Rozetler", fontSize = 12.sp, fontWeight = FontWeight.Bold) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                    )
-                    FilterChip(
-                        selected = useCustom,
-                        onClick = { useCustom = true },
-                        label = { Text("Özel Oluştur", fontSize = 12.sp, fontWeight = FontWeight.Bold) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                    )
-                }
 
-                if (!useCustom) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        StudentMilestoneBadgesHelper.PRESET_TEACHER_BADGES.forEach { preset ->
-                            val isSelected = selectedPreset?.id == preset.id
-                            val accent = Color(preset.accentHex)
-                            Surface(
-                                onClick = { selectedPreset = preset },
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (isSelected) accent.copy(alpha = 0.22f) else Color.Transparent,
-                                border = BorderStroke(
-                                    width = if (isSelected) 1.6.dp else 1.dp,
-                                    color = if (isSelected) accent else Color.Gray.copy(alpha = 0.35f)
-                                ),
-                                modifier = Modifier.heightIn(min = 48.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Text(preset.emoji, fontSize = 15.sp)
-                                    Text(
-                                        text = preset.title,
-                                        fontSize = 12.sp,
-                                        fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Medium
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    selectedPreset?.let { preset ->
-                        Text(
-                            text = preset.description,
-                            fontSize = 11.5.sp,
-                            color = if (isDarkTheme) BirizDarkTextMuted else BirizTextMuted
-                        )
-                    }
-                } else {
-                    Row(
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            .heightIn(max = 380.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        customEmojis.forEach { em ->
-                            Surface(
-                                onClick = { customEmoji = em },
-                                shape = CircleShape,
-                                color = if (customEmoji == em) Color(0xFF7C3AED).copy(alpha = 0.22f) else Color.Transparent,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (customEmoji == em) Color(0xFF7C3AED) else Color.Gray.copy(alpha = 0.35f)
-                                ),
-                                modifier = Modifier.size(48.dp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CommFilterPill(
+                                label = "Hazır Rozetler",
+                                selected = !useCustom,
+                                isDark = isDarkTheme,
+                                accentColor = Color(0xFF7C3AED),
+                                onClick = { useCustom = false },
+                                modifier = Modifier.weight(1f)
+                            )
+                            CommFilterPill(
+                                label = "Özel Oluştur",
+                                selected = useCustom,
+                                isDark = isDarkTheme,
+                                accentColor = Color(0xFF7C3AED),
+                                onClick = { useCustom = true },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        if (!useCustom) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(em, fontSize = 20.sp)
+                                StudentMilestoneBadgesHelper.PRESET_TEACHER_BADGES.forEach { preset ->
+                                    val isSelected = selectedPreset?.id == preset.id
+                                    val accent = Color(preset.accentHex)
+                                    Surface(
+                                        onClick = { selectedPreset = preset },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (isSelected) accent.copy(alpha = 0.22f) else CommDesignTokens.subtleSurface(isDarkTheme),
+                                        border = BorderStroke(
+                                            width = if (isSelected) 1.6.dp else 1.dp,
+                                            color = if (isSelected) accent else CommDesignTokens.cardBorder(isDarkTheme)
+                                        ),
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Text(preset.emoji, fontSize = 15.sp)
+                                            Text(
+                                                text = preset.title,
+                                                fontSize = 12.sp,
+                                                fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Medium,
+                                                color = CommDesignTokens.primaryText(isDarkTheme)
+                                            )
+                                        }
+                                    }
                                 }
                             }
+                        } else {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                customEmojis.forEach { em ->
+                                    Surface(
+                                        onClick = { customEmoji = em },
+                                        shape = CircleShape,
+                                        color = if (customEmoji == em) Color(0xFF7C3AED).copy(alpha = 0.22f) else Color.Transparent,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (customEmoji == em) Color(0xFF7C3AED) else CommDesignTokens.cardBorder(isDarkTheme)
+                                        ),
+                                        modifier = Modifier.size(48.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(em, fontSize = 20.sp)
+                                        }
+                                    }
+                                }
+                            }
+                            OutlinedTextField(
+                                value = customTitle,
+                                onValueChange = { if (it.length <= 28) customTitle = it },
+                                label = { Text("Rozet Başlığı") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
                         }
-                    }
-                    OutlinedTextField(
-                        value = customTitle,
-                        onValueChange = { if (it.length <= 28) customTitle = it },
-                        label = { Text("Rozet Başlığı") },
-                        placeholder = { Text("Örn: Haftanın Kitap Elçisi") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
 
-                OutlinedTextField(
-                    value = note,
-                    onValueChange = { if (it.length <= 60) note = it },
-                    label = { Text("Kısa Öğretmen Notu (İsteğe bağlı)") },
-                    placeholder = { Text("Örn: Sınıf içi örnek dayanışma") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                enabled = canSubmit,
-                onClick = {
-                    if (useCustom) {
-                        onConfirmAward(customEmoji, customTitle.trim(), note.trim(), 0xFF7C3AED)
-                    } else {
-                        val p = selectedPreset ?: return@Button
-                        onConfirmAward(p.emoji, p.title, note.trim(), p.accentHex)
+                        OutlinedTextField(
+                            value = note,
+                            onValueChange = { if (it.length <= 60) note = it },
+                            label = { Text("Kısa Not (İsteğe bağlı)") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7C3AED))
-            ) {
-                Text("Rozeti Ver", fontWeight = FontWeight.Bold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("İptal")
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onDismiss,
+                            shape = RoundedCornerShape(13.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                        ) {
+                            Text("İptal", fontWeight = FontWeight.Bold)
+                        }
+                        CommGradientActionButton(
+                            text = "Rozeti Ver",
+                            icon = Icons.Default.WorkspacePremium,
+                            gradient = CommDesignTokens.violetGradient(isDarkTheme),
+                            enabled = canSubmit,
+                            onClick = {
+                                if (useCustom) {
+                                    onConfirmAward(customEmoji, customTitle.trim(), note.trim(), 0xFF7C3AED)
+                                } else {
+                                    val p = selectedPreset ?: return@CommGradientActionButton
+                                    onConfirmAward(p.emoji, p.title, note.trim(), p.accentHex)
+                                }
+                            },
+                            modifier = Modifier.weight(1.4f)
+                        )
+                    }
+                }
             }
         }
-    )
+    }
 }
 
 @Composable

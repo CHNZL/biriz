@@ -5,10 +5,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -166,87 +169,106 @@ fun ParentGiftHistoryTabContent(
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            val subTabs = listOf(
-                "📥 Gelen (${receivedRows.size})" to "gift_history_received_tab",
-                "📤 Gönderdiğim (${sentRows.size})" to "gift_history_sent_tab"
-            )
-            subTabs.forEachIndexed { idx, (label, tag) ->
-                val isSel = innerTab == idx
-                Surface(
-                    onClick = { innerTab = idx },
-                    shape = RoundedCornerShape(10.dp),
-                    color = when {
-                        isSel -> if (isDarkTheme) BirizAmber else Color(0xFFFEF3C7)
-                        else -> cardBg
-                    },
-                    border = BorderStroke(
-                        1.dp,
-                        if (isSel) BirizAmber else cardBorder
-                    ),
+            Surface(
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(16.dp),
+                color = if (isDarkTheme) Color.White.copy(alpha = 0.08f) else Color(0xFFF1F5F9),
+                border = BorderStroke(1.dp, cardBorder)
+            ) {
+                Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag(tag)
+                        .fillMaxWidth()
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
-                    ) {
-                        Text(
-                            text = label,
-                            fontSize = 12.sp,
-                            fontWeight = if (isSel) FontWeight.ExtraBold else FontWeight.SemiBold,
+                    val subTabs = listOf(
+                        "📥 Gelen (${receivedRows.size})" to "gift_history_received_tab",
+                        "📤 Gönderdiğim (${sentRows.size})" to "gift_history_sent_tab"
+                    )
+                    subTabs.forEachIndexed { idx, (label, tag) ->
+                        val isSel = innerTab == idx
+                        Surface(
+                            onClick = { innerTab = idx },
+                            shape = RoundedCornerShape(12.dp),
                             color = when {
-                                isSel -> if (isDarkTheme) BirizNavyDark else Color(0xFF92400E)
-                                else -> secondaryText
+                                isSel && idx == 0 -> BirizAmber
+                                isSel -> Color(0xFF059669)
+                                else -> Color.Transparent
                             },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                            shadowElevation = if (isSel) 2.dp else 0.dp,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag(tag)
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (isSel) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                    color = when {
+                                        isSel && idx == 0 -> BirizNavyDark
+                                        isSel -> Color.White
+                                        else -> secondaryText
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                 }
             }
 
-            IconButton(
-                onClick = {
-                    if (isRefreshing || classId.isBlank()) return@IconButton
-                    scope.launch {
-                        isRefreshing = true
-                        val (recv, sent) = BirthdayGiftPersistenceHelper.fetchParentGiftHistoryIfStale(
-                            context = context,
-                            classId = classId,
-                            studentId = student.id,
-                            force = true
-                        )
-                        val peerSent = BirthdayGiftPersistenceHelper.fetchSentBirthdayPeerGiftsIfStale(
-                            context = context,
-                            classId = classId,
-                            senderId = student.id,
-                            force = true
-                        )
-                        cachedReceived = recv
-                        cachedSentClaims = sent
-                        cachedSentPeerGifts = peerSent
-                        isRefreshing = false
-                    }
-                },
-                modifier = Modifier.testTag("gift_history_refresh_button")
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = (if (isDarkTheme) BirizTurquoise else BirizNavyPrimary).copy(alpha = 0.12f),
+                border = BorderStroke(1.dp, (if (isDarkTheme) BirizTurquoise else BirizNavyPrimary).copy(alpha = 0.25f))
             ) {
-                if (isRefreshing) {
-                    CircularProgressIndicator(
-                        strokeWidth = 2.dp,
-                        color = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Default.Refresh,
-                        contentDescription = "Hediyeleri Yenile",
-                        tint = secondaryText,
-                        modifier = Modifier.size(20.dp)
-                    )
+                IconButton(
+                    onClick = {
+                        if (isRefreshing || classId.isBlank()) return@IconButton
+                        scope.launch {
+                            isRefreshing = true
+                            val (recv, sent) = BirthdayGiftPersistenceHelper.fetchParentGiftHistoryIfStale(
+                                context = context,
+                                classId = classId,
+                                studentId = student.id,
+                                force = true
+                            )
+                            val peerSent = BirthdayGiftPersistenceHelper.fetchSentBirthdayPeerGiftsIfStale(
+                                context = context,
+                                classId = classId,
+                                senderId = student.id,
+                                force = true
+                            )
+                            cachedReceived = recv
+                            cachedSentClaims = sent
+                            cachedSentPeerGifts = peerSent
+                            isRefreshing = false
+                        }
+                    },
+                    modifier = Modifier.testTag("gift_history_refresh_button")
+                ) {
+                    if (isRefreshing) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            color = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Hediyeleri Yenile",
+                            tint = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
         }
@@ -305,41 +327,43 @@ fun ParentGiftHistoryTabContent(
                 item(key = "gifts_total_banner_$innerTab") {
                     val totalStars = activeList.sumOf { it.stars }
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (innerTab == 0) {
-                            if (isDarkTheme) Color(0x33F59E0B) else Color(0xFFFFFBEB)
-                        } else {
-                            if (isDarkTheme) Color(0x3310B981) else Color(0xFFECFDF5)
-                        },
-                        border = BorderStroke(
-                            1.dp,
-                            if (innerTab == 0) BirizAmber.copy(alpha = 0.45f) else Color(0xFF10B981).copy(alpha = 0.45f)
-                        ),
+                        shape = RoundedCornerShape(16.dp),
+                        shadowElevation = 3.dp,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                .background(
+                                    if (innerTab == 0) CommDesignTokens.amberGradient(isDarkTheme)
+                                    else CommDesignTokens.emeraldGradient(isDarkTheme)
+                                )
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
                                 text = if (innerTab == 0) {
-                                    "Toplam ${activeList.size} gelen hediye"
+                                    "🎁 ${activeList.size} gelen hediye"
                                 } else {
-                                    "Toplam ${activeList.size} gönderilen hediye"
+                                    "💌 ${activeList.size} gönderilen hediye"
                                 },
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = primaryText
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White
                             )
-                            Text(
-                                text = "+$totalStars ⭐",
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.Black,
-                                color = if (innerTab == 0) BirizAmber else Color(0xFF059669)
-                            )
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color.White.copy(alpha = 0.22f)
+                            ) {
+                                Text(
+                                    text = "+$totalStars ⭐",
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -373,90 +397,102 @@ private fun GiftHistoryCompactRowCard(
 ) {
     val dateLabel = remember(row.timestamp) { GiftEventEngine.formatShortDayMonthTr(row.timestamp) }
 
+    val accentColor = when {
+        row.isFromTeacher -> BirizAmber
+        isReceivedTab -> BirizTurquoise
+        else -> Color(0xFF10B981)
+    }
+
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         color = cardBg,
-        border = BorderStroke(
-            1.dp,
-            if (row.isFromTeacher) BirizAmber.copy(alpha = 0.5f) else cardBorder
-        ),
+        border = BorderStroke(1.dp, accentColor.copy(alpha = if (row.isFromTeacher) 0.45f else 0.25f)),
+        shadowElevation = if (isDarkTheme) 0.dp else 1.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                .height(IntrinsicSize.Min)
         ) {
             Box(
                 modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(
-                        if (row.isFromTeacher) BirizAmber.copy(alpha = 0.18f)
-                        else if (isReceivedTab) BirizTurquoise.copy(alpha = 0.15f)
-                        else Color(0xFF10B981).copy(alpha = 0.15f)
-                    ),
-                contentAlignment = Alignment.Center
+                    .width(4.dp)
+                    .fillMaxHeight()
+                    .background(accentColor)
+            )
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(row.emoji, fontSize = 18.sp)
-            }
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(accentColor.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(row.emoji, fontSize = 18.sp)
+                }
 
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = row.personName,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = primaryText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (dateLabel.isNotBlank()) {
+                            Text(
+                                text = "• $dateLabel",
+                                fontSize = 11.sp,
+                                color = secondaryText
+                            )
+                        }
+                    }
+                    Text(
+                        text = row.occasionText,
+                        fontSize = 12.sp,
+                        color = secondaryText,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        lineHeight = 16.sp
+                    )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isReceivedTab) {
+                        if (isDarkTheme) Color(0x33F59E0B) else Color(0xFFFEF3C7)
+                    } else {
+                        if (isDarkTheme) Color(0x3310B981) else Color(0xFFD1FAE5)
+                    }
                 ) {
                     Text(
-                        text = row.personName,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = primaryText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
+                        text = "+${row.stars} ⭐",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Black,
+                        color = if (isReceivedTab) {
+                            if (isDarkTheme) BirizAmber else Color(0xFF92400E)
+                        } else {
+                            if (isDarkTheme) Color(0xFF34D399) else Color(0xFF065F46)
+                        },
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
                     )
-                    if (dateLabel.isNotBlank()) {
-                        Text(
-                            text = "• $dateLabel",
-                            fontSize = 11.sp,
-                            color = secondaryText
-                        )
-                    }
                 }
-                Text(
-                    text = row.occasionText,
-                    fontSize = 12.sp,
-                    color = secondaryText,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    lineHeight = 16.sp
-                )
-            }
-
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = if (isReceivedTab) {
-                    if (isDarkTheme) Color(0x33F59E0B) else Color(0xFFFEF3C7)
-                } else {
-                    if (isDarkTheme) Color(0x3310B981) else Color(0xFFD1FAE5)
-                }
-            ) {
-                Text(
-                    text = "+${row.stars} ⭐",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Black,
-                    color = if (isReceivedTab) {
-                        if (isDarkTheme) BirizAmber else Color(0xFF92400E)
-                    } else {
-                        if (isDarkTheme) Color(0xFF34D399) else Color(0xFF065F46)
-                    },
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
-                )
             }
         }
     }

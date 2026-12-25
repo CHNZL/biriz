@@ -65,6 +65,9 @@ import com.example.ui.theme.BirizSuccess
 import com.example.ui.theme.BirizTextPrimary
 import com.example.ui.theme.BirizTextSecondary
 import com.example.ui.theme.BirizTurquoise
+import com.example.ui.screens.CommDesignTokens
+import com.example.ui.screens.CommGradientActionButton
+import com.example.ui.screens.CommGradientDialogHeader
 import com.example.util.DailyQuizAnalyticsHelper
 import com.example.util.SmartBoardHelper
 import kotlinx.coroutines.launch
@@ -146,9 +149,10 @@ fun DailyQuizSmartBoardReviewDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(24.dp),
             color = surfaceBg,
             border = BorderStroke(1.dp, borderCol),
+            shadowElevation = 16.dp,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 18.dp)
@@ -157,49 +161,30 @@ fun DailyQuizSmartBoardReviewDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(16.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .verticalScroll(rememberScrollState())
             ) {
-                // Başlık ve Tahta Durumu
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
+                CommGradientDialogHeader(
+                    title = "Sınıfla İnceleme",
+                    subtitle = if (isBoardConnected) {
+                        if (isSyncingBoard) "Tahtaya aktarılıyor..." else "Akıllı Tahta Canlı • İsimsiz"
+                    } else {
+                        "Önizleme Modu"
+                    },
+                    icon = if (isBoardConnected) Icons.Default.CastConnected else Icons.Default.Cast,
+                    gradient = if (isBoardConnected) {
+                        CommDesignTokens.emeraldGradient(isDarkTheme)
+                    } else {
+                        CommDesignTokens.heroGradient(isDarkTheme)
+                    },
+                    onDismiss = onDismiss
+                )
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = (if (isBoardConnected) BirizSuccess else BirizAmber).copy(alpha = 0.16f),
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (isBoardConnected) Icons.Default.CastConnected else Icons.Default.Cast,
-                            contentDescription = "Akıllı Tahta İnceleme",
-                            tint = if (isBoardConnected) BirizSuccess else BirizAmber,
-                            modifier = Modifier.padding(8.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Sınıfla Birlikte İnceleme",
-                            fontSize = 15.5.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = if (isDarkTheme) BirizDarkTextPrimary else BirizNavyPrimary
-                        )
-                        Text(
-                            text = if (isBoardConnected) {
-                                if (isSyncingBoard) "Tahtaya aktarılıyor..." else "🟢 Akıllı Tahtaya canlı yansıyor • KVKK korumalı"
-                            } else {
-                                "Tahta bağlı değil — telefondan önizleme modu"
-                            },
-                            fontSize = 11.sp,
-                            color = if (isBoardConnected) BirizSuccess else secondaryText
-                        )
-                    }
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.Default.Close, contentDescription = "Kapat", tint = secondaryText)
-                    }
-                }
 
                 // Sıralama seçimi & Sınıf özeti
                 Row(
@@ -408,38 +393,28 @@ fun DailyQuizSmartBoardReviewDialog(
                             }
                         },
                         enabled = safeIndex > 0,
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                        modifier = Modifier.testTag("quiz_review_prev_btn")
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(0.dp),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("quiz_review_prev_btn")
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Önceki", modifier = Modifier.size(18.dp))
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Önceki", modifier = Modifier.size(22.dp))
                     }
 
-                    Button(
+                    CommGradientActionButton(
+                        text = if (revealAnswer) "Gizle (${safeIndex + 1}/${deck.questions.size})" else "Cevabı Göster (${safeIndex + 1}/${deck.questions.size})",
+                        icon = if (revealAnswer) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                        gradient = if (revealAnswer) {
+                            CommDesignTokens.heroGradient(isDarkTheme)
+                        } else {
+                            CommDesignTokens.emeraldGradient(isDarkTheme)
+                        },
                         onClick = { revealAnswer = !revealAnswer },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (revealAnswer) BirizNavyPrimary else BirizSuccess
-                        ),
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         modifier = Modifier
                             .weight(1f)
                             .testTag("quiz_review_reveal_btn")
-                    ) {
-                        Icon(
-                            imageVector = if (revealAnswer) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (revealAnswer) "Cevabı Gizle (${safeIndex + 1}/${deck.questions.size})" else "Doğru Cevabı Göster (${safeIndex + 1}/${deck.questions.size})",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color.White
-                        )
-                    }
+                    )
 
                     OutlinedButton(
                         onClick = {
@@ -449,20 +424,22 @@ fun DailyQuizSmartBoardReviewDialog(
                             }
                         },
                         enabled = safeIndex < deck.questions.lastIndex,
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                        modifier = Modifier.testTag("quiz_review_next_btn")
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(0.dp),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("quiz_review_next_btn")
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Sonraki", modifier = Modifier.size(18.dp))
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Sonraki", modifier = Modifier.size(22.dp))
                     }
                 }
 
                 // Tahtadan Kapat / Çıkış
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    if (isBoardConnected && isCastingLive) {
+                if (isBoardConnected && isCastingLive) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
                         OutlinedButton(
                             onClick = {
                                 SmartBoardHelper.stopBoardCast(context, classId, activeSessionCode)
@@ -470,20 +447,17 @@ fun DailyQuizSmartBoardReviewDialog(
                                 Toast.makeText(context, "Akıllı Tahta sınıf ekranına döndürüldü.", Toast.LENGTH_SHORT).show()
                                 onDismiss()
                             },
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.testTag("quiz_review_stop_cast_btn")
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, BirizError.copy(alpha = 0.5f)),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("quiz_review_stop_cast_btn")
                         ) {
-                            Text("Tahtadan Kapat", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = BirizError)
-                        }
-                    } else {
-                        OutlinedButton(
-                            onClick = onDismiss,
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Text("Kapat", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text("Tahtadan Kapat", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = BirizError)
                         }
                     }
                 }
+            }
             }
         }
     }

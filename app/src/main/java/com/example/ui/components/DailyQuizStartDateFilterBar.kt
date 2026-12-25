@@ -101,10 +101,10 @@ fun DailyQuizStartDateFilterBar(
     val canGoOlder = selectedIndex in 0 until (options.size - 1)
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         color = cardBg,
-        border = BorderStroke(1.dp, borderCol),
-        shadowElevation = if (isDarkTheme) 0.dp else 1.dp,
+        border = BorderStroke(1.2.dp, borderCol),
+        shadowElevation = if (isDarkTheme) 0.dp else 2.dp,
         modifier = modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -112,8 +112,8 @@ fun DailyQuizStartDateFilterBar(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 56.dp)
-                        .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
+                        .heightIn(min = 58.dp)
+                        .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
                         .testTag("${testTagPrefix}_dropdown_trigger")
                         .clickable { menuExpanded = true }
                         .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -122,19 +122,19 @@ fun DailyQuizStartDateFilterBar(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
                             .background(
-                                if (selectedOption != null) accentBlue.copy(alpha = 0.14f)
-                                else textSecondary.copy(alpha = 0.12f)
+                                if (selectedOption != null) accentBlue.copy(alpha = 0.16f)
+                                else Color(0xFF0E7490).copy(alpha = 0.14f)
                             ),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = if (selectedOption != null) Icons.Default.CalendarMonth else Icons.Default.FilterList,
                             contentDescription = "Başlangıç günü filtresi",
-                            tint = if (selectedOption != null) accentBlue else textSecondary,
-                            modifier = Modifier.size(19.dp)
+                            tint = if (selectedOption != null) accentBlue else Color(0xFF0E7490),
+                            modifier = Modifier.size(20.dp)
                         )
                     }
 
@@ -413,20 +413,20 @@ fun DailyQuizStartDateFilterBar(
 
                         Surface(
                             shape = RoundedCornerShape(999.dp),
-                            color = accentBlue.copy(alpha = 0.12f),
+                            color = accentBlue.copy(alpha = 0.14f),
                             modifier = Modifier
-                                .heightIn(min = 34.dp)
+                                .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(999.dp))
                                 .testTag("${testTagPrefix}_show_all_button")
                                 .clickable { onSelectDateKey(null) }
                         ) {
                             Box(
                                 contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp)
                             ) {
                                 Text(
                                     text = "Tümü ($totalQuizCount)",
-                                    fontSize = 11.5.sp,
+                                    fontSize = 12.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = accentBlue
                                 )
@@ -440,12 +440,13 @@ fun DailyQuizStartDateFilterBar(
                             Icon(
                                 imageVector = Icons.Default.DateRange,
                                 contentDescription = null,
-                                tint = textSecondary,
-                                modifier = Modifier.size(15.dp)
+                                tint = accentBlue,
+                                modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = "Başlangıç gününe göre filtreleyebilirsiniz",
-                                fontSize = 11.sp,
+                                text = "${options.size} gün kayıtlı",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
                                 color = textSecondary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -453,20 +454,20 @@ fun DailyQuizStartDateFilterBar(
                         }
                         Surface(
                             shape = RoundedCornerShape(999.dp),
-                            color = accentBlue.copy(alpha = 0.12f),
+                            color = accentBlue.copy(alpha = 0.14f),
                             modifier = Modifier
-                                .heightIn(min = 34.dp)
+                                .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(999.dp))
                                 .testTag("${testTagPrefix}_jump_latest_button")
                                 .clickable { onSelectDateKey(options.first().dateKey) }
                         ) {
                             Box(
                                 contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp)
                             ) {
                                 Text(
                                     text = "En Yeni Gün",
-                                    fontSize = 11.5.sp,
+                                    fontSize = 12.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = accentBlue
                                 )
@@ -502,12 +503,12 @@ private fun QuickStepDateButton(
     val border = if (isDarkTheme) Color(0xFF334155) else Color(0xFFCBD5E1)
 
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(12.dp),
         color = bg,
         border = BorderStroke(1.dp, border.copy(alpha = if (enabled) 0.9f else 0.4f)),
         modifier = Modifier
-            .heightIn(min = 34.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(12.dp))
             .testTag(testTag)
             .clickable(enabled = enabled, onClick = onClick)
     ) {

@@ -4,15 +4,20 @@ import android.app.DatePickerDialog
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -219,102 +224,111 @@ fun TeacherBirthdayGiftTab(
             contentPadding = PaddingValues(top = 4.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // 1. Öğretmen Bilgilendirme / Planlama İpucu Kartı
-            item(key = "bday_teacher_tip") {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = Color(0xFF7E22CE).copy(alpha = 0.10f),
-                    border = BorderStroke(1.dp, Color(0xFF7E22CE).copy(alpha = 0.30f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Info,
-                            contentDescription = null,
-                            tint = Color(0xFF7E22CE),
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text(
-                                text = "💡 Gizli Doğum Günü Planlama",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color(0xFF6B21A8)
-                            )
-                            Text(
-                                text = "Her öğrenci için hediye tarihini ve yıldız miktarını (varsayılan 100 ⭐) önceden seçebilirsin. " +
-                                    "Öğrenci belirlenen gün gelene kadar hiçbir şey görmez; günü geldiğinde sürpriz olarak açılır! " +
-                                    "Doğum günü geçmiş ya da yaz tatiline denk gelen öğrenciler için de dilediğin ortak bir günü planlayabilirsin.",
-                                style = MaterialTheme.typography.bodySmall,
-                                lineHeight = 17.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 2. Özet İstatistik + Önizleme & Yenile Çubuğu
+            // 1. Birleşik Violet Hero Özet & Hızlı Aksiyon Kartı
             item(key = "bday_summary_bar") {
+                val isDark = isSystemInDarkTheme()
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, cardBorder),
+                    shape = RoundedCornerShape(22.dp),
+                    shadowElevation = 5.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(CommDesignTokens.violetGradient(isDark))
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .offset(x = 24.dp, y = (-20).dp)
+                                .size(110.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.10f))
+                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            BirthdayStatChip("Planlı", "$scheduledCount/${sortedStudents.size}", Color(0xFF7E22CE), Modifier.weight(1f))
-                            BirthdayStatChip("Bekleyen", "$awaitingCount", Color(0xFFD97706), Modifier.weight(1f))
-                            BirthdayStatChip("Aldı", "$openedCount", Color(0xFF059669), Modifier.weight(1f))
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            OutlinedButton(
-                                onClick = { showPreviewDialog = true },
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("teacher_birthday_preview_button")
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Icon(Icons.Default.Visibility, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Doğum Günü Önizle", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            }
-                            IconButton(
-                                onClick = {
-                                    scope.launch {
-                                        isLoading = true
-                                        claims = BirthdayGiftPersistenceHelper.fetchAllBirthdayClaimsForTeacher(
-                                            context = context,
-                                            classId = classRoom.id,
-                                            force = true
-                                        )
-                                        isLoading = false
-                                        Toast.makeText(context, "Doğum günü durumları güncellendi.", Toast.LENGTH_SHORT).show()
-                                    }
-                                },
-                                enabled = !isLoading
-                            ) {
-                                if (isLoading) {
-                                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
-                                } else {
-                                    Icon(Icons.Default.Refresh, contentDescription = "Durumları Yenile")
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Color.White.copy(alpha = 0.16f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("🎂", fontSize = 22.sp)
                                 }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Gizli Doğum Günü Planı",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Black,
+                                        color = Color.White
+                                    )
+                                    Text(
+                                        text = "Günü gelince sürpriz açılır",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White.copy(alpha = 0.85f)
+                                    )
+                                }
+                                CommIconActionButton(
+                                    icon = Icons.Default.Visibility,
+                                    contentDescription = "Doğum Günü Önizle",
+                                    onClick = { showPreviewDialog = true },
+                                    containerColor = Color.White.copy(alpha = 0.18f),
+                                    tint = Color.White,
+                                    modifier = Modifier.testTag("teacher_birthday_preview_button")
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = Color.White.copy(alpha = 0.18f)
+                                ) {
+                                    IconButton(
+                                        onClick = {
+                                            scope.launch {
+                                                isLoading = true
+                                                claims = BirthdayGiftPersistenceHelper.fetchAllBirthdayClaimsForTeacher(
+                                                    context = context,
+                                                    classId = classRoom.id,
+                                                    force = true
+                                                )
+                                                isLoading = false
+                                                Toast.makeText(context, "Doğum günü durumları güncellendi.", Toast.LENGTH_SHORT).show()
+                                            }
+                                        },
+                                        enabled = !isLoading
+                                    ) {
+                                        if (isLoading) {
+                                            CircularProgressIndicator(
+                                                strokeWidth = 2.dp,
+                                                color = Color.White,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        } else {
+                                            Icon(
+                                                Icons.Default.Refresh,
+                                                contentDescription = "Durumları Yenile",
+                                                tint = Color.White
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                BirthdayHeroStatTile("Planlı", "$scheduledCount/${sortedStudents.size}", Modifier.weight(1f))
+                                BirthdayHeroStatTile("Bekleyen", "$awaitingCount", Modifier.weight(1f))
+                                BirthdayHeroStatTile("Aldı", "$openedCount", Modifier.weight(1f))
                             }
                         }
                     }
@@ -447,27 +461,37 @@ fun TeacherBirthdayGiftTab(
                 val claim = entry?.let { claimsByKey["${student.id}_${it.scheduledDateYmd}"] }
                 val isOpened = claim?.isOpened == true
                 val isRevealed = entry != null && entry.scheduledDateYmd <= todayYmd
+                val ribbonColor = when {
+                    isOpened -> Color(0xFF10B981)
+                    isRevealed -> Color(0xFFF59E0B)
+                    entry != null -> Color(0xFF7E22CE)
+                    else -> MaterialTheme.colorScheme.outlineVariant
+                }
 
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(
-                        1.dp,
-                        when {
-                            isOpened -> Color(0xFF10B981).copy(alpha = 0.45f)
-                            isRevealed -> Color(0xFFF59E0B).copy(alpha = 0.55f)
-                            entry != null -> Color(0xFF7E22CE).copy(alpha = 0.35f)
-                            else -> cardBorder
-                        }
-                    ),
+                    border = BorderStroke(1.dp, ribbonColor.copy(alpha = 0.35f)),
+                    shadowElevation = 1.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                            .height(IntrinsicSize.Min)
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .width(4.dp)
+                                .fillMaxHeight()
+                                .background(ribbonColor)
+                        )
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -626,21 +650,31 @@ fun TeacherBirthdayGiftTab(
                             }
                         }
                     }
+                    }
                 }
             }
         }
 
         // Alt Sabit Kaydet Çubuğu (Tek belgede tüm sınıfı kaydeder — maksimum kota tasarrufu!)
+        val isDarkBottom = isSystemInDarkTheme()
         Surface(
             color = MaterialTheme.colorScheme.surface,
             shadowElevation = 6.dp,
             border = BorderStroke(1.dp, cardBorder),
-            shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
+            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Button(
+            CommGradientActionButton(
+                text = when {
+                    isSaving -> "Kaydediliyor..."
+                    hasUnsavedChanges -> "Planı Kaydet ($scheduledCount öğrenci)"
+                    else -> "Plan Güncel • Kaydet"
+                },
+                icon = Icons.Default.Save,
+                gradient = if (hasUnsavedChanges) CommDesignTokens.violetGradient(isDarkBottom) else CommDesignTokens.heroGradient(isDarkBottom),
+                enabled = !isSaving,
                 onClick = {
-                    if (isSaving) return@Button
+                    if (isSaving) return@CommGradientActionButton
                     isSaving = true
                     scope.launch {
                         val toSave = config
@@ -669,34 +703,11 @@ fun TeacherBirthdayGiftTab(
                         }
                     }
                 },
-                enabled = !isSaving,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (hasUnsavedChanges) Color(0xFF7E22CE) else MaterialTheme.colorScheme.primary
-                ),
-                shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(vertical = 13.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 10.dp)
                     .testTag("teacher_birthday_save_button")
-            ) {
-                if (isSaving) {
-                    CircularProgressIndicator(
-                        color = Color.White,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Kaydediliyor...", fontWeight = FontWeight.ExtraBold)
-                } else {
-                    Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = if (hasUnsavedChanges) "Doğum Günü Planını Kaydet ($scheduledCount öğrenci)" else "Plan Güncel • Tekrar Kaydet",
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                }
-            }
+            )
         }
     }
 
@@ -766,23 +777,23 @@ fun TeacherBirthdayGiftTab(
 }
 
 @Composable
-private fun BirthdayStatChip(
+private fun BirthdayHeroStatTile(
     label: String,
     value: String,
-    color: Color,
     modifier: Modifier = Modifier
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(12.dp),
-        color = color.copy(alpha = 0.11f)
+        shape = RoundedCornerShape(14.dp),
+        color = Color.White.copy(alpha = 0.15f),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f))
     ) {
         Column(
-            modifier = Modifier.padding(vertical = 7.dp, horizontal = 8.dp),
+            modifier = Modifier.padding(vertical = 8.dp, horizontal = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text(label, fontSize = 10.5.sp, color = color, fontWeight = FontWeight.Bold)
-            Text(value, fontSize = 15.sp, color = color, fontWeight = FontWeight.Black)
+            Text(value, fontSize = 16.sp, color = Color.White, fontWeight = FontWeight.Black)
+            Text(label, fontSize = 10.5.sp, color = Color.White.copy(alpha = 0.85f), fontWeight = FontWeight.Bold)
         }
     }
 }

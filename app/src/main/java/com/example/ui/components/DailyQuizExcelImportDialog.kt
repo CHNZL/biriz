@@ -35,6 +35,9 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.data.model.DailyQuestionType
 import com.example.data.model.DailyQuizQuestion
 import com.example.data.model.StarCategory
+import com.example.ui.screens.CommDesignTokens
+import com.example.ui.screens.CommGradientActionButton
+import com.example.ui.screens.CommGradientDialogHeader
 import com.example.util.DailyQuizExcelHelper
 
 /**
@@ -67,85 +70,35 @@ fun DailyQuizExcelActionDialog(
             shape = RoundedCornerShape(24.dp),
             color = cardBg,
             border = BorderStroke(1.dp, borderCol),
-            tonalElevation = 6.dp,
+            shadowElevation = 16.dp,
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 520.dp)
                 .padding(horizontal = 16.dp)
         ) {
-            Column(
-                modifier = Modifier.padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                // Başlık
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(emerald.copy(alpha = 0.15f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.TableChart,
-                            contentDescription = "Excel ile soru yükle",
-                            tint = emerald,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Excel'den Soru Yükle",
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = textPrimary
-                        )
-                        Text(
-                            text = "Şablonu indirip doldurun, soruları tek seferde aktarın",
-                            fontSize = 12.sp,
-                            color = textSecondary
-                        )
-                    }
-                }
+            Column(modifier = Modifier.fillMaxWidth()) {
+                CommGradientDialogHeader(
+                    title = "Excel'den Soru Yükle",
+                    subtitle = ".xlsx / .csv uyumlu",
+                    icon = Icons.Default.TableChart,
+                    gradient = CommDesignTokens.emeraldGradient(isDarkTheme),
+                    onDismiss = { if (!isParsing) onDismiss() }
+                )
 
-                // Desteklenen 3 Soru Türü Rozetleri
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = surfaceSoft,
-                    border = BorderStroke(1.dp, borderCol),
-                    modifier = Modifier.fillMaxWidth()
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text(
-                            text = "Üç soru türüne de tam uyumludur:",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = textPrimary
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            QuestionTypeBadge(DailyQuestionType.MULTIPLE_CHOICE)
-                            QuestionTypeBadge(DailyQuestionType.TRUE_FALSE)
-                            QuestionTypeBadge(DailyQuestionType.SHORT_ANSWER)
-                        }
-                        Text(
-                            text = "Şablonda her tür için hazır örnek satırlar ve ayrı bir 'Kılavuz' sekmesi yer alır. .xlsx ve .csv dosyaları desteklenir.",
-                            fontSize = 11.5.sp,
-                            color = textSecondary,
-                            lineHeight = 16.sp
-                        )
+                        QuestionTypeBadge(DailyQuestionType.MULTIPLE_CHOICE)
+                        QuestionTypeBadge(DailyQuestionType.TRUE_FALSE)
+                        QuestionTypeBadge(DailyQuestionType.SHORT_ANSWER)
                     }
-                }
 
                 // Hata mesajı (varsa)
                 if (!errorMessage.isNullOrBlank()) {
@@ -272,51 +225,36 @@ fun DailyQuizExcelActionDialog(
                     }
                 }
 
-                // 2) Dosya Seç ve Yükle
-                Button(
-                    onClick = onPickExcelFile,
-                    enabled = !isParsing,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = emerald),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 52.dp)
-                        .testTag("quiz_excel_upload_file_button")
-                ) {
+                    // 2) Dosya Seç ve Yükle
                     if (isParsing) {
-                        CircularProgressIndicator(
-                            color = Color.White,
-                            strokeWidth = 2.5.dp,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text("Dosya Okunuyor...", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
+                        Button(
+                            onClick = {},
+                            enabled = false,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = emerald),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp)
+                                .testTag("quiz_excel_upload_file_button")
+                        ) {
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                strokeWidth = 2.5.dp,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text("Dosya Okunuyor...", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
+                        }
                     } else {
-                        Icon(
-                            imageVector = Icons.Default.UploadFile,
-                            contentDescription = "Excel dosyası seç",
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
+                        CommGradientActionButton(
                             text = "Excel / CSV Listesi Yükle",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.ExtraBold
+                            icon = Icons.Default.UploadFile,
+                            gradient = CommDesignTokens.emeraldGradient(isDarkTheme),
+                            onClick = onPickExcelFile,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("quiz_excel_upload_file_button")
                         )
-                    }
-                }
-
-                // Kapat
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    TextButton(
-                        onClick = onDismiss,
-                        enabled = !isParsing,
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    ) {
-                        Text("Kapat", fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -364,64 +302,43 @@ fun DailyQuizExcelPreviewDialog(
             shape = RoundedCornerShape(24.dp),
             color = cardBg,
             border = BorderStroke(1.dp, borderCol),
-            tonalElevation = 6.dp,
+            shadowElevation = 16.dp,
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 580.dp)
                 .fillMaxHeight(0.88f)
                 .padding(horizontal = 14.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                // Başlık
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+            Column(modifier = Modifier.fillMaxSize()) {
+                CommGradientDialogHeader(
+                    title = "${parseResult.items.size} Soru Okundu",
+                    subtitle = parseResult.sourceFileName.ifBlank { "Excel Önizleme" },
+                    icon = Icons.Default.TableChart,
+                    gradient = CommDesignTokens.emeraldGradient(isDarkTheme),
+                    onDismiss = onDismiss
+                )
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(emerald.copy(alpha = 0.15f)),
-                        contentAlignment = Alignment.Center
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.TableChart,
-                            contentDescription = "Excel önizleme",
-                            tint = emerald,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "${parseResult.items.size} Soru Okundu",
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = textPrimary
-                        )
-                        if (parseResult.sourceFileName.isNotBlank()) {
-                            Text(
-                                text = parseResult.sourceFileName,
-                                fontSize = 11.5.sp,
-                                color = textSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                        OutlinedButton(
+                            onClick = onPickAnotherFile,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, borderCol),
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Icon(Icons.Default.FolderOpen, contentDescription = "Başka dosya seç", modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Dosya Değiştir", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                     }
-                    TextButton(
-                        onClick = onPickAnotherFile,
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    ) {
-                        Icon(Icons.Default.FolderOpen, contentDescription = "Başka dosya seç", modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Değiştir", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
 
                 // Tür Dağılımı + Tümünü Seç
                 Row(
@@ -707,28 +624,23 @@ fun DailyQuizExcelPreviewDialog(
                     ) {
                         Text("Vazgeç", fontWeight = FontWeight.Bold)
                     }
-                    Button(
+                    CommGradientActionButton(
+                        text = "Kartlara Aktar (${selectedIds.size})",
+                        icon = Icons.Default.CheckCircle,
+                        gradient = CommDesignTokens.emeraldGradient(isDarkTheme),
+                        enabled = selectedIds.isNotEmpty(),
                         onClick = {
                             val chosen = parseResult.items
                                 .map { it.question }
                                 .filter { it.id in selectedIds }
                             onConfirmImport(chosen)
                         },
-                        enabled = selectedIds.isNotEmpty(),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = emerald),
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 48.dp)
                             .testTag("quiz_excel_import_confirm_button")
-                    ) {
-                        Text(
-                            text = "Kartlara Aktar (${selectedIds.size})",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                    }
+                    )
                 }
+            }
             }
         }
     }

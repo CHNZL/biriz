@@ -610,99 +610,142 @@ fun ParentDailyQuizSubScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Üst Başlık + Geri
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        // Canlı Ocean-Teal Hero Başlık Kartı
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = Color.Transparent,
+            shadowElevation = 6.dp,
+            modifier = Modifier.fillMaxWidth()
         ) {
-            IconButton(
-                onClick = onBack,
-                modifier = Modifier.testTag("parent_daily_quiz_back_button")
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(CommDesignTokens.heroGradient(isDarkTheme))
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Ana sayfaya dön",
-                    tint = textPrimary
+                Box(
+                    modifier = Modifier
+                        .size(110.dp)
+                        .align(Alignment.TopEnd)
+                        .offset(x = 24.dp, y = (-24).dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.08f))
                 )
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Günün Yıldızlı Soruları",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = textPrimary
-                )
-                Text(
-                    text = "${student.fullName} • Günlük Görevler ve Gelişim",
-                    fontSize = 12.sp,
-                    color = textSecondary
-                )
-            }
-            if (onRefreshFromCloud != null) {
-                IconButton(
-                    onClick = { if (!isSyncing) onRefreshFromCloud() },
-                    modifier = Modifier.testTag("parent_daily_quiz_refresh_button")
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (isSyncing) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.2.dp,
-                            color = Color(0xFF0EA5E9)
+                    CommIconActionButton(
+                        icon = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Ana sayfaya dön",
+                        onClick = onBack,
+                        containerColor = Color.White.copy(alpha = 0.16f),
+                        tint = Color.White,
+                        modifier = Modifier.testTag("parent_daily_quiz_back_button")
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Günün Soruları",
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Black,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = "Soruları sunucudan yenile",
-                            tint = textPrimary
+                        Text(
+                            text = student.fullName,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White.copy(alpha = 0.80f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
+                    }
+                    if (onRefreshFromCloud != null) {
+                        Surface(
+                            onClick = { if (!isSyncing) onRefreshFromCloud() },
+                            shape = CircleShape,
+                            color = Color.White.copy(alpha = 0.16f),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("parent_daily_quiz_refresh_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                if (isSyncing) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(20.dp),
+                                        strokeWidth = 2.2.dp,
+                                        color = Color.White
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.Refresh,
+                                        contentDescription = "Soruları sunucudan yenile",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
 
-        // 2 Sekmeli Seçici: Günün Soruları | Genel Başarı
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        // 2 Sekmeli Modern Seçici: Günün Soruları | Genel Başarı (48.dp)
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = if (isDarkTheme) Color(0xFF0F172A) else Color(0xFFEFF4F9),
+            border = BorderStroke(1.dp, borderCol),
+            modifier = Modifier.fillMaxWidth()
         ) {
-            val tabs = listOf(
-                Triple(0, "Günün Soruları", Icons.Default.Quiz),
-                Triple(1, "Genel Başarı", Icons.Default.Insights)
-            )
-            tabs.forEach { (idx, title, icon) ->
-                val active = selectedTab == idx
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (active) Color(0xFF0EA5E9) else cardBg,
-                    border = BorderStroke(1.dp, if (active) Color(0xFF0EA5E9) else borderCol),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 46.dp)
-                        .testTag("parent_daily_quiz_tab_$idx")
-                        .clickable { selectedTab = idx }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                val tabs = listOf(
+                    Triple(0, "Sorular", Icons.Default.Quiz),
+                    Triple(1, "Genel Başarı", Icons.Default.Insights)
+                )
+                tabs.forEach { (idx, title, icon) ->
+                    val active = selectedTab == idx
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (active) Color(0xFF0E7490) else Color.Transparent,
+                        shadowElevation = if (active) 3.dp else 0.dp,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .testTag("parent_daily_quiz_tab_$idx")
+                            .clickable { selectedTab = idx }
                     ) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = null,
-                            tint = if (active) Color.White else textSecondary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = title,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (active) Color.White else textPrimary
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                tint = if (active) Color.White else textSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = title,
+                                fontSize = 13.sp,
+                                fontWeight = if (active) FontWeight.Black else FontWeight.Bold,
+                                color = if (active) Color.White else textPrimary
+                            )
+                        }
                     }
                 }
             }
@@ -724,7 +767,7 @@ fun ParentDailyQuizSubScreen(
                 )
             }
 
-            // Filtrenin Altında 2 Alt Sekme: Bekleyen | Çözülmüş
+            // Filtrenin Altında 2 Alt Sekme: Bekleyen | Çözülmüş (48.dp)
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = if (isDarkTheme) Color(0xFF0F172A) else Color(0xFFF1F5F9),
@@ -745,21 +788,21 @@ fun ParentDailyQuizSubScreen(
                         val active = quizStatusTab == idx
                         val activeBg = when {
                             !active -> Color.Transparent
-                            idx == 0 -> Color(0xFFF59E0B)
-                            else -> Color(0xFF10B981)
+                            idx == 0 -> Color(0xFFD97706)
+                            else -> Color(0xFF059669)
                         }
                         Surface(
                             shape = RoundedCornerShape(11.dp),
                             color = activeBg,
                             modifier = Modifier
                                 .weight(1f)
-                                .heightIn(min = 44.dp)
+                                .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(11.dp))
                                 .testTag(if (idx == 0) "parent_quiz_subtab_pending" else "parent_quiz_subtab_solved")
                                 .clickable { quizStatusTab = idx }
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.Center
                             ) {
@@ -2602,29 +2645,55 @@ private fun ParentQuizReviewScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = Color.Transparent,
+            shadowElevation = 6.dp,
+            modifier = Modifier.fillMaxWidth()
         ) {
-            IconButton(onClick = onClose) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Geri", tint = textPrimary)
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(quiz.title, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = textPrimary)
-                Text(
-                    text = if (submission.isLateSubmission) {
-                        "${submission.correctCount} Doğru • ${submission.wrongCount} Yanlış • Telafi (0 ⭐)"
-                    } else {
-                        "${submission.correctCount} Doğru • ${submission.wrongCount} Yanlış • +${submission.totalStarsEarned} ⭐"
-                    },
-                    fontSize = 12.sp,
-                    color = Color(0xFF10B981),
-                    fontWeight = FontWeight.SemiBold
-                )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(CommDesignTokens.emeraldGradient(isDarkTheme))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CommIconActionButton(
+                        icon = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Geri",
+                        onClick = onClose,
+                        containerColor = Color.White.copy(alpha = 0.18f),
+                        tint = Color.White
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = quiz.title,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Black,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (submission.isLateSubmission) {
+                                "${submission.correctCount}D • ${submission.wrongCount}Y • Telafi"
+                            } else {
+                                "${submission.correctCount}D • ${submission.wrongCount}Y • +${submission.totalStarsEarned} ⭐"
+                            },
+                            fontSize = 12.sp,
+                            color = Color.White.copy(alpha = 0.88f),
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
             }
         }
 

@@ -8,11 +8,14 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -157,47 +160,68 @@ fun TeacherGiftTrackingTab(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            TrackingSubTabPill(
-                label = "🎁 Etkinlik",
-                selected = subTab == 0,
-                badgeCount = 0,
-                onClick = { subTab = 0 },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("track_subtab_events")
-            )
-            TrackingSubTabPill(
-                label = "🎂 Doğum G.",
-                selected = subTab == 1,
-                badgeCount = awaitingBirthdayStudents.size,
-                onClick = { subTab = 1 },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("track_subtab_birthdays")
-            )
-            TrackingSubTabPill(
-                label = "💌 Arkadaş",
-                selected = subTab == 2,
-                badgeCount = activePeerEntries.size,
-                onClick = { subTab = 2 },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("track_subtab_peer")
-            )
-            IconButton(
-                onClick = { if (!isLoading) onRefreshAll() },
-                modifier = Modifier.testTag("teacher_gift_refresh_claims_button")
+            Surface(
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                border = BorderStroke(1.dp, cardBorderColor)
             ) {
-                if (isLoading) {
-                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
-                } else {
-                    Icon(
-                        imageVector = Icons.Default.Refresh,
-                        contentDescription = "Takip Verilerini Yenile",
-                        modifier = Modifier.size(22.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    TrackingSubTabPill(
+                        label = "🎁 Etkinlik",
+                        selected = subTab == 0,
+                        badgeCount = 0,
+                        onClick = { subTab = 0 },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("track_subtab_events")
                     )
+                    TrackingSubTabPill(
+                        label = "🎂 Doğum G.",
+                        selected = subTab == 1,
+                        badgeCount = awaitingBirthdayStudents.size,
+                        onClick = { subTab = 1 },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("track_subtab_birthdays")
+                    )
+                    TrackingSubTabPill(
+                        label = "💌 Arkadaş",
+                        selected = subTab == 2,
+                        badgeCount = activePeerEntries.size,
+                        onClick = { subTab = 2 },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("track_subtab_peer")
+                    )
+                }
+            }
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f))
+            ) {
+                IconButton(
+                    onClick = { if (!isLoading) onRefreshAll() },
+                    modifier = Modifier.testTag("teacher_gift_refresh_claims_button")
+                ) {
+                    if (isLoading) {
+                        CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Takip Verilerini Yenile",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
                 }
             }
         }
@@ -460,18 +484,30 @@ fun TeacherGiftTrackingTab(
                                 )
                             },
                             color = surfaceColor,
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, cardBorderColor),
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.25f)),
+                            shadowElevation = 1.dp,
                             modifier = Modifier.testTag("track_campaign_student_${st.id}")
                         ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 56.dp)
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    .height(IntrinsicSize.Min)
                             ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(4.dp)
+                                        .fillMaxHeight()
+                                        .background(badgeColor)
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 58.dp)
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
                                 Box(
                                     modifier = Modifier
                                         .size(38.dp)
@@ -544,6 +580,7 @@ fun TeacherGiftTrackingTab(
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
+                            }
                             }
                         }
                     }
@@ -705,18 +742,30 @@ fun TeacherGiftTrackingTab(
                                 )
                             },
                             color = surfaceColor,
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, cardBorderColor),
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, statusColor.copy(alpha = 0.28f)),
+                            shadowElevation = 1.dp,
                             modifier = Modifier.testTag("track_bday_student_${st.id}")
                         ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 56.dp)
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    .height(IntrinsicSize.Min)
                             ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(4.dp)
+                                        .fillMaxHeight()
+                                        .background(statusColor)
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 58.dp)
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
                                 Box(
                                     modifier = Modifier
                                         .size(38.dp)
@@ -788,6 +837,7 @@ fun TeacherGiftTrackingTab(
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
+                            }
                             }
                         }
                     }
@@ -1104,26 +1154,25 @@ private fun TrackingSubTabPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val bg = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface
-    val fg = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
-    val border = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
+    val bg = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent
+    val fg = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(12.dp),
         color = bg,
-        border = BorderStroke(1.dp, border),
+        shadowElevation = if (selected) 2.dp else 0.dp,
         modifier = modifier.heightIn(min = 48.dp)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
             Text(
                 text = label,
                 color = fg,
-                fontWeight = FontWeight.Bold,
-                fontSize = 12.sp,
+                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Bold,
+                fontSize = 11.5.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -1156,16 +1205,17 @@ private fun FilterChipPill(
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(14.dp),
         color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
         border = BorderStroke(
             1.dp,
-            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
+            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
         ),
+        shadowElevation = if (selected) 2.dp else 0.dp,
         modifier = modifier.heightIn(min = 48.dp)
     ) {
         Box(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
@@ -1189,15 +1239,17 @@ private fun TrackingKpiPill(
 ) {
     Surface(
         modifier = modifier,
-        color = accent.copy(alpha = 0.1f),
-        shape = RoundedCornerShape(12.dp)
+        color = accent.copy(alpha = 0.10f),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.24f))
     ) {
         Column(
             modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(text = label, fontSize = 11.sp, color = accent, fontWeight = FontWeight.Bold, maxLines = 1)
-            Text(text = value, fontSize = 14.sp, color = accent, fontWeight = FontWeight.Black, maxLines = 1)
+            Text(text = value, fontSize = 15.sp, color = accent, fontWeight = FontWeight.Black, maxLines = 1)
         }
     }
 }

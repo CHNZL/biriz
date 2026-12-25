@@ -250,31 +250,30 @@ fun ParentBirthdayGiftSubScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                IconButton(
+                CommIconActionButton(
+                    icon = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Geri Dön",
                     onClick = onBack,
+                    containerColor = Color.White.copy(alpha = 0.18f),
+                    tint = Color.White,
                     modifier = Modifier.testTag("birthday_gift_back_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Geri Dön",
-                        tint = Color.White
-                    )
-                }
+                )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "🎂 Doğum Günü Sürprizi",
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.ExtraBold,
+                        fontWeight = FontWeight.Black,
                         color = Color.White
                     )
                     Text(
                         text = student.fullName,
                         style = MaterialTheme.typography.labelSmall,
                         color = Color(0xFFFDE047),
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.ExtraBold
                     )
                 }
             }
@@ -319,16 +318,31 @@ fun ParentBirthdayGiftSubScreen(
             ) {
                 Spacer(modifier = Modifier.height(6.dp))
 
-                // Animasyonlu Doğum Günü Pastası
-                AnimatedBirthdayCakeArtwork(
-                    candlesLit = !isOpened,
-                    modifier = Modifier
-                        .size(170.dp)
-                        .graphicsLayer {
-                            scaleX = scaleAnim
-                            scaleY = scaleAnim
-                        }
-                )
+                // Animasyonlu Doğum Günü Pastası + Parıltılı Hale
+                Box(contentAlignment = Alignment.Center) {
+                    Box(
+                        modifier = Modifier
+                            .size(190.dp)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.radialGradient(
+                                    listOf(
+                                        Color(0xFFFDE047).copy(alpha = 0.24f),
+                                        Color.Transparent
+                                    )
+                                )
+                            )
+                    )
+                    AnimatedBirthdayCakeArtwork(
+                        candlesLit = !isOpened,
+                        modifier = Modifier
+                            .size(170.dp)
+                            .graphicsLayer {
+                                scaleX = scaleAnim
+                                scaleY = scaleAnim
+                            }
+                    )
+                }
 
                 Text(
                     text = "İyi ki Doğdun, $firstName! 🎉",

@@ -66,6 +66,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.model.DailyQuizQuestion
 import com.example.data.model.StarCategory
+import com.example.ui.screens.CommDesignTokens
+import com.example.ui.screens.CommGradientActionButton
+import com.example.ui.screens.CommGradientDialogHeader
 import com.example.util.DailyQuizExcelHelper
 import com.example.util.DailyQuizQuestionBankHelper
 
@@ -93,96 +96,108 @@ fun SaveToQuestionBankDialog(
         mutableStateOf(suggestedTopics.firstOrNull() ?: "Genel Tekrar")
     }
 
-    AlertDialog(
+    val dialogBg = if (isDarkTheme) Color(0xFF111827) else Color.White
+    val borderCol = if (isDarkTheme) Color(0xFF1F2D45) else Color(0xFFE2E8F0)
+
+    Dialog(
         onDismissRequest = onDismiss,
-        icon = {
-            Icon(
-                imageVector = Icons.Default.BookmarkAdd,
-                contentDescription = null,
-                tint = Color(0xFF0EA5E9)
-            )
-        },
-        title = {
-            Text(
-                text = "Soru Bankasına Kaydet",
-                fontWeight = FontWeight.ExtraBold,
-                fontSize = 16.sp
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Ders: ${category.name} • +${question.starReward} ⭐",
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color(category.colorHex)
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = dialogBg,
+            border = BorderStroke(1.dp, borderCol),
+            shadowElevation = 16.dp,
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .padding(vertical = 16.dp)
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                CommGradientDialogHeader(
+                    title = "Soru Bankasına Kaydet",
+                    subtitle = "${category.name} • +${question.starReward} ⭐",
+                    icon = Icons.Default.BookmarkAdd,
+                    gradient = CommDesignTokens.heroGradient(isDarkTheme),
+                    onDismiss = onDismiss
                 )
-                if (question.prompt.isNotBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (isDarkTheme) Color(0xFF0F172A) else Color(0xFFF8FAFC),
-                        border = BorderStroke(1.dp, if (isDarkTheme) Color(0xFF334155) else Color(0xFFE2E8F0))
-                    ) {
-                        Text(
-                            text = question.prompt.trim(),
-                            fontSize = 12.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 10.dp, vertical = 8.dp)
-                        )
-                    }
-                }
-                OutlinedTextField(
-                    value = topicInput,
-                    onValueChange = { if (it.length <= 40) topicInput = it },
-                    label = { Text("Konu Etiketi", fontSize = 12.sp) },
-                    placeholder = { Text("Örn: Kesirler, Yazım Kuralları") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
+
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("question_bank_topic_input")
-                )
-                Text(
-                    text = "Hızlı Konu Önerileri:",
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (isDarkTheme) Color(0xFF94A3B8) else Color(0xFF64748B)
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    suggestedTopics.forEach { tag ->
-                        val selected = topicInput.trim().equals(tag, ignoreCase = true)
-                        FilterChip(
-                            selected = selected,
-                            onClick = { topicInput = tag },
-                            label = { Text(tag, fontSize = 11.sp) }
+                    if (question.prompt.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isDarkTheme) Color(0xFF0F172A) else Color(0xFFF8FAFC),
+                            border = BorderStroke(1.dp, borderCol)
+                        ) {
+                            Text(
+                                text = question.prompt.trim(),
+                                fontSize = 12.5.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = topicInput,
+                        onValueChange = { if (it.length <= 40) topicInput = it },
+                        label = { Text("Konu Etiketi", fontSize = 12.sp) },
+                        placeholder = { Text("Örn: Kesirler, Yazım Kuralları") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("question_bank_topic_input")
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        suggestedTopics.forEach { tag ->
+                            val selected = topicInput.trim().equals(tag, ignoreCase = true)
+                            FilterChip(
+                                selected = selected,
+                                onClick = { topicInput = tag },
+                                label = { Text(tag, fontSize = 11.5.sp) }
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onDismiss,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, borderCol),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                        ) {
+                            Text("Vazgeç", fontWeight = FontWeight.Bold)
+                        }
+                        CommGradientActionButton(
+                            text = "Kaydet",
+                            icon = Icons.Default.BookmarkAdd,
+                            gradient = CommDesignTokens.primaryActionGradient(isDarkTheme),
+                            onClick = {
+                                onConfirmSave(DailyQuizQuestionBankHelper.normalizeTopicTag(topicInput))
+                            },
+                            modifier = Modifier
+                                .weight(1.3f)
+                                .testTag("confirm_save_to_question_bank_button")
                         )
                     }
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    onConfirmSave(DailyQuizQuestionBankHelper.normalizeTopicTag(topicInput))
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0EA5E9)),
-                modifier = Modifier.testTag("confirm_save_to_question_bank_button")
-            ) {
-                Text("Bankaya Kaydet", fontWeight = FontWeight.Bold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Vazgeç")
-            }
         }
-    )
+    }
 }
 
 /**
@@ -252,54 +267,30 @@ fun QuestionBankPickerDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(24.dp),
             color = surfaceBg,
             border = BorderStroke(1.dp, borderCol),
+            shadowElevation = 16.dp,
             modifier = Modifier
                 .fillMaxWidth(0.95f)
-                .heightIn(max = 680.dp)
+                .heightIn(max = 690.dp)
                 .testTag("question_bank_picker_dialog")
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                // Başlık
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+            Column(modifier = Modifier.fillMaxWidth()) {
+                CommGradientDialogHeader(
+                    title = "Kişisel Soru Bankam",
+                    subtitle = "${items.size} kayıtlı soru",
+                    icon = Icons.Default.LibraryBooks,
+                    gradient = CommDesignTokens.royalGradient(isDarkTheme),
+                    onDismiss = onDismiss
+                )
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.LibraryBooks,
-                            contentDescription = null,
-                            tint = Color(0xFF0EA5E9),
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Column {
-                            Text(
-                                text = "Kişisel Soru Bankam",
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = textPrimary
-                            )
-                            Text(
-                                text = "${items.size} kayıtlı soru • Seçip pakete ekleyin",
-                                fontSize = 11.5.sp,
-                                color = textSecondary
-                            )
-                        }
-                    }
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Default.Close, contentDescription = "Kapat", tint = textSecondary)
-                    }
-                }
 
                 // Excel İndirme & Yükleme Çubuğu (Günün Soruları Excel şablonuyla birebir uyumlu)
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -408,11 +399,6 @@ fun QuestionBankPickerDialog(
                             )
                         }
                     }
-                    Text(
-                        text = "📊 Günün Soruları Excel şablonu (.xlsx / .csv) ile birebir uyumludur.",
-                        fontSize = 10.5.sp,
-                        color = textSecondary
-                    )
                 }
 
                 // Arama kutusu
@@ -623,14 +609,13 @@ fun QuestionBankPickerDialog(
                                         onClick = {
                                             selectedIds.remove(bankItem.id)
                                             onDeleteItem(bankItem.id)
-                                        },
-                                        modifier = Modifier.size(32.dp)
+                                        }
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.Delete,
                                             contentDescription = "Bankadan sil",
                                             tint = Color(0xFFEF4444).copy(alpha = 0.85f),
-                                            modifier = Modifier.size(18.dp)
+                                            modifier = Modifier.size(19.dp)
                                         )
                                     }
                                 }
@@ -645,34 +630,33 @@ fun QuestionBankPickerDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TextButton(
+                    OutlinedButton(
                         onClick = onDismiss,
-                        modifier = Modifier.weight(1f)
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, borderCol),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
                     ) {
-                        Text("Kapat")
+                        Text("Kapat", fontWeight = FontWeight.Bold)
                     }
-                    Button(
+                    CommGradientActionButton(
+                        text = if (selectedIds.isEmpty()) "Soru Seçin" else "Ekle (${selectedIds.size})",
+                        icon = Icons.Default.CheckCircle,
+                        gradient = CommDesignTokens.royalGradient(isDarkTheme),
+                        enabled = selectedIds.isNotEmpty(),
                         onClick = {
                             val chosen = items.filter { it.id in selectedIds }
                             if (chosen.isNotEmpty()) {
                                 onImportSelected(chosen)
                             }
                         },
-                        enabled = selectedIds.isNotEmpty(),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0EA5E9)),
                         modifier = Modifier
                             .weight(1.6f)
-                            .heightIn(min = 46.dp)
                             .testTag("confirm_import_from_question_bank_button")
-                    ) {
-                        Text(
-                            text = if (selectedIds.isEmpty()) "Soru Seçin" else "Seçilenleri Ekle (${selectedIds.size})",
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 13.sp
-                        )
-                    }
+                    )
                 }
+            }
             }
         }
     }

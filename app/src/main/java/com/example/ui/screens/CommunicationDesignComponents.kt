@@ -128,6 +128,26 @@ object CommDesignTokens {
         )
     }
 
+    fun royalGradient(isDark: Boolean): Brush = if (isDark) {
+        Brush.linearGradient(
+            colors = listOf(Color(0xFF0F2557), Color(0xFF1D4ED8), Color(0xFF0284C7))
+        )
+    } else {
+        Brush.linearGradient(
+            colors = listOf(Color(0xFF1E3A8A), Color(0xFF2563EB), Color(0xFF0284C7))
+        )
+    }
+
+    fun violetGradient(isDark: Boolean): Brush = if (isDark) {
+        Brush.linearGradient(
+            colors = listOf(Color(0xFF3B0764), Color(0xFF6D28D9), Color(0xFF9333EA))
+        )
+    } else {
+        Brush.linearGradient(
+            colors = listOf(Color(0xFF5B21B6), Color(0xFF7C3AED), Color(0xFFA855F7))
+        )
+    }
+
     fun primaryActionGradient(isDark: Boolean): Brush = if (isDark) {
         Brush.horizontalGradient(listOf(Color(0xFF0EA5E9), Color(0xFF14B8A6)))
     } else {

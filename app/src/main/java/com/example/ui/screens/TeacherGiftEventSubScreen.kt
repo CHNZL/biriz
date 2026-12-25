@@ -16,9 +16,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -34,7 +36,6 @@ import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -259,11 +260,11 @@ fun TeacherGiftEventSubScreen(
     ) {
         // --- ÜST HERO BAŞLIK + SEKME SEÇİCİ ---
         Surface(
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(24.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = 10.dp, bottom = 10.dp),
-            shadowElevation = 4.dp
+            shadowElevation = 6.dp
         ) {
             Box(
                 modifier = Modifier
@@ -273,9 +274,29 @@ fun TeacherGiftEventSubScreen(
                             listOf(Color(theme.bgTopHex), Color(theme.bgBottomHex))
                         )
                     )
-                    .padding(16.dp)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = 28.dp, y = (-26).dp)
+                        .size(120.dp)
+                        .clip(CircleShape)
+                        .background(accentColor.copy(alpha = 0.14f))
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .offset(x = (-22).dp, y = 24.dp)
+                        .size(90.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.08f))
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -284,37 +305,48 @@ fun TeacherGiftEventSubScreen(
                         Box(
                             modifier = Modifier
                                 .size(48.dp)
-                                .clip(CircleShape)
-                                .background(accentColor.copy(alpha = 0.22f)),
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color.White.copy(alpha = 0.16f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(theme.emoji, fontSize = 24.sp)
                         }
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
                             Text(
                                 text = config.effectiveTitle,
                                 style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.ExtraBold,
+                                fontWeight = FontWeight.Black,
                                 color = Color.White,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             val status = GiftEventEngine.resolveWindowStatus(savedConfig)
                             val statusLabel = when (status) {
-                                GiftEventWindowStatus.DISABLED -> "Kapalı — Veliler görmüyor"
+                                GiftEventWindowStatus.DISABLED -> "Kapalı"
                                 GiftEventWindowStatus.SCHEDULED_LOCKED ->
-                                    "Planlı — ${GiftEventEngine.formatShortDateTimeTr(savedConfig.scheduledRevealAtMs)}"
+                                    "Planlı • ${GiftEventEngine.formatShortDateTimeTr(savedConfig.scheduledRevealAtMs)}"
                                 GiftEventWindowStatus.ACTIVE ->
-                                    if (savedConfig.testOnlyStudentId.isNotBlank()) "Aktif (Sadece 1 Test Öğrencisi)"
-                                    else "Aktif — Öğrenciler kutularını açabilir!"
-                                GiftEventWindowStatus.ENDED -> "Süresi Doldu (Hatıra Görünümü)"
+                                    if (savedConfig.testOnlyStudentId.isNotBlank()) "Aktif • Test Modu"
+                                    else "Aktif • Kutular Açık"
+                                GiftEventWindowStatus.ENDED -> "Süresi Doldu"
                             }
-                            Text(
-                                text = statusLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = accentColor,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color.White.copy(alpha = 0.15f)
+                            ) {
+                                Text(
+                                    text = statusLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = accentColor,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                )
+                            }
                         }
                         if (isLoadingConfig) {
                             CircularProgressIndicator(
@@ -326,33 +358,41 @@ fun TeacherGiftEventSubScreen(
                     }
 
                     // 3 Sekmeli Geçiş Barı: Etkinlik | Doğum Günü | Takip
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color.Black.copy(alpha = 0.18f)
                     ) {
-                        listOf("🎁 Etkinlik", "🎂 Doğum Günü", "📊 Takip").forEachIndexed { idx, label ->
-                            val selected = activeTab == idx
-                            Surface(
-                                onClick = { activeTab = idx },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("teacher_gift_tab_$idx"),
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (selected) accentColor else Color.White.copy(alpha = 0.14f)
-                            ) {
-                                Box(
-                                    modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp),
-                                    contentAlignment = Alignment.Center
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            listOf("🎁 Etkinlik", "🎂 Doğum Günü", "📊 Takip").forEachIndexed { idx, label ->
+                                val selected = activeTab == idx
+                                Surface(
+                                    onClick = { activeTab = idx },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("teacher_gift_tab_$idx"),
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (selected) accentColor else Color.Transparent,
+                                    shadowElevation = if (selected) 2.dp else 0.dp
                                 ) {
-                                    Text(
-                                        text = label,
-                                        color = if (selected) Color(0xFF1E1B18) else Color.White,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 12.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    Box(
+                                        modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            color = if (selected) Color(0xFF1E1B18) else Color.White.copy(alpha = 0.9f),
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -395,12 +435,8 @@ fun TeacherGiftEventSubScreen(
                                         fontWeight = FontWeight.ExtraBold
                                     )
                                     Text(
-                                        text = if (config.isEnabled) {
-                                            "Açık: Ayarlanan zamana göre veli portalında görünür."
-                                        } else {
-                                            "Kapalı: Veliler hiçbir şey görmez, bildirim gitmez."
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
+                                        text = if (config.isEnabled) "Veli portalında görünür" else "Velilere gizli",
+                                        style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
@@ -419,15 +455,17 @@ fun TeacherGiftEventSubScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 listOf(
-                                    false to "📅 Tarih/Saat Planla",
-                                    true to "⚡ Şimdi Hemen Aç"
+                                    false to "📅 Tarih Planla",
+                                    true to "⚡ Şimdi Aç"
                                 ).forEach { (immediate, label) ->
                                     val sel = config.openImmediately == immediate
                                     Surface(
                                         onClick = { config = config.copy(openImmediately = immediate) },
-                                        modifier = Modifier.weight(1f),
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp),
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
                                         border = BorderStroke(1.dp, if (sel) MaterialTheme.colorScheme.primary else cardBorderColor)
                                     ) {
                                         Box(
@@ -535,16 +573,27 @@ fun TeacherGiftEventSubScreen(
                                 .padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text(
-                                text = "🎨 Etkinlik Teması (Tasarım & Bildirim Dili)",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                            Text(
-                                text = "Seçtiğiniz tema; arka plan animasyonlarını, hediye kutularının renklerini, iyi dilek etiketlerini ve bildirim metinlerini otomatik uyarlar.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "🎨 Etkinlik Teması",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                TextButton(
+                                    onClick = {
+                                        config = config.copy(
+                                            customTitle = config.theme.defaultTitle,
+                                            teacherGreetingMessage = config.theme.defaultGreetingTemplate
+                                        )
+                                    }
+                                ) {
+                                    Text("Varsayılan Metin", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -571,12 +620,14 @@ fun TeacherGiftEventSubScreen(
                                             )
                                         },
                                         shape = RoundedCornerShape(14.dp),
-                                        color = if (isSel) Color(itemTheme.bgTopHex) else MaterialTheme.colorScheme.surfaceVariant,
+                                        color = if (isSel) Color(itemTheme.bgTopHex) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
                                         border = BorderStroke(
                                             1.5.dp,
                                             if (isSel) Color(itemTheme.accentHex) else cardBorderColor
                                         ),
-                                        modifier = Modifier.testTag("teacher_gift_theme_${itemTheme.name}")
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("teacher_gift_theme_${itemTheme.name}")
                                     ) {
                                         Row(
                                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
@@ -593,16 +644,6 @@ fun TeacherGiftEventSubScreen(
                                         }
                                     }
                                 }
-                            }
-                            TextButton(
-                                onClick = {
-                                    config = config.copy(
-                                        customTitle = config.theme.defaultTitle,
-                                        teacherGreetingMessage = config.theme.defaultGreetingTemplate
-                                    )
-                                }
-                            ) {
-                                Text("Seçili temanın varsayılan başlık ve tebrik metnini yükle", fontSize = 12.sp)
                             }
                         }
                     }
@@ -855,7 +896,7 @@ fun TeacherGiftEventSubScreen(
                 item(key = "silent_test_section") {
                     Surface(
                         color = surfaceColor,
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(20.dp),
                         border = BorderStroke(1.5.dp, accentColor.copy(alpha = 0.65f))
                     ) {
                         Column(
@@ -865,14 +906,9 @@ fun TeacherGiftEventSubScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                text = "🔒 Sürprizi Bozmadan Güvenli Test & Önizleme",
+                                text = "🔒 Güvenli Test & Canlı Önizleme",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.ExtraBold
-                            )
-                            Text(
-                                text = "Velilere hiçbir bildirim göndermeden ve gerçek yıldız yazmadan tüm akışı kendi ekranınızda deneyebilirsiniz.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Button(
                                 onClick = { showPreviewSandbox = true },
@@ -881,13 +917,15 @@ fun TeacherGiftEventSubScreen(
                                     contentColor = Color.White
                                 ),
                                 shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(vertical = 13.dp, horizontal = 16.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
                                     .testTag("teacher_gift_preview_sandbox_button")
                             ) {
                                 Icon(Icons.Default.Visibility, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Veli Gözüyle Canlı Önizle (0 Bildirim, 0 Kayıt)", fontWeight = FontWeight.ExtraBold)
+                                Text("Veli Gözüyle Canlı Önizle", fontWeight = FontWeight.ExtraBold)
                             }
 
                             // Opsiyonel: Sadece tek test öğrencisine açma (sessiz bulut testi)
@@ -895,16 +933,18 @@ fun TeacherGiftEventSubScreen(
                             Box {
                                 OutlinedButton(
                                     onClick = { showTestStudentMenu = true },
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.fillMaxWidth()
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
                                 ) {
                                     Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
                                         text = if (selectedTestStudent != null) {
-                                            "Hedef Kitle: Sadece ${selectedTestStudent.fullName} (Sessiz Test)"
+                                            "Hedef: Sadece ${selectedTestStudent.fullName} (Test)"
                                         } else {
-                                            "Hedef Kitle: Tüm Sınıf (Normal Yayın)"
+                                            "Hedef: Tüm Sınıf"
                                         },
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1,
@@ -940,7 +980,11 @@ fun TeacherGiftEventSubScreen(
                 // 7. Kaydet & Yeni Kampanya Başlat Butonları
                 item(key = "save_actions") {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(
+                        CommGradientActionButton(
+                            text = if (isSaving) "Kaydediliyor..." else "Ayarları Kaydet ve Uygula",
+                            icon = Icons.Default.Save,
+                            gradient = CommDesignTokens.heroGradient(isDarkTheme),
+                            enabled = !isSaving && boxValidationError == null,
                             onClick = {
                                 val shouldNotifyNow = config.isEnabled &&
                                     config.openImmediately &&
@@ -955,36 +999,21 @@ fun TeacherGiftEventSubScreen(
                                     }
                                 )
                             },
-                            enabled = !isSaving && boxValidationError == null,
-                            shape = RoundedCornerShape(16.dp),
-                            contentPadding = PaddingValues(vertical = 15.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("teacher_gift_save_button")
-                        ) {
-                            if (isSaving) {
-                                CircularProgressIndicator(
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Kaydediliyor...", fontWeight = FontWeight.ExtraBold)
-                            } else {
-                                Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(20.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Ayarları Kaydet ve Uygula", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
-                            }
-                        }
+                        )
 
                         OutlinedButton(
                             onClick = { showResetConfirmDialog = true },
                             shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
                         ) {
                             Icon(Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Yeni Etkinlik Turu Başlat (Eski Yıldızlar Korunur)", fontSize = 13.sp)
+                            Text("Yeni Etkinlik Turu Başlat", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -1105,38 +1134,72 @@ fun TeacherGiftEventSubScreen(
 
     // --- YENİ KAMPANYA / SIFIRLAMA ONAY DİYALOĞU ---
     if (showResetConfirmDialog) {
-        AlertDialog(
+        Dialog(
             onDismissRequest = { showResetConfirmDialog = false },
-            title = { Text("Yeni Hediye Etkinliği Başlat", fontWeight = FontWeight.ExtraBold) },
-            text = {
-                Text(
-                    "Yeni bir kampanya kimliği oluşturulur ve tüm öğrenciler yeni etkinlikte tekrar kutu açabilir. " +
-                        "Önceki etkinlikte kazanılan yıldızlar kesinlikle silinmez, Yıldız Geçmişi'nde korunur."
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showResetConfirmDialog = false
-                        val freshCampaign = config.copy(
-                            campaignId = "gift_${System.currentTimeMillis()}",
-                            isEnabled = false
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth(0.92f)
+                    .widthIn(max = 460.dp),
+                shape = RoundedCornerShape(28.dp),
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 16.dp
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    CommGradientDialogHeader(
+                        title = "Yeni Etkinlik Turu",
+                        subtitle = "Eski yıldızlar korunur",
+                        icon = Icons.Default.RestartAlt,
+                        gradient = CommDesignTokens.amberGradient(isDarkTheme),
+                        onDismiss = { showResetConfirmDialog = false }
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        Text(
+                            text = "Yeni kampanya kimliği oluşturulur ve tüm öğrenciler tekrar kutu açabilir. Önceki yıldızlar Yıldız Geçmişi'nde korunur.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        persistConfig(
-                            newConfig = freshCampaign,
-                            notifyNow = false,
-                            successToast = "Yeni etkinlik turu hazırlandı (şimdilik kapalı). Hazır olunca aktif edebilirsiniz."
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { showResetConfirmDialog = false },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Text("Vazgeç", fontWeight = FontWeight.Bold)
+                            }
+                            CommGradientActionButton(
+                                text = "Yeni Tur Başlat",
+                                icon = Icons.Default.CardGiftcard,
+                                gradient = CommDesignTokens.amberGradient(isDarkTheme),
+                                onClick = {
+                                    showResetConfirmDialog = false
+                                    val freshCampaign = config.copy(
+                                        campaignId = "gift_${System.currentTimeMillis()}",
+                                        isEnabled = false
+                                    )
+                                    persistConfig(
+                                        newConfig = freshCampaign,
+                                        notifyNow = false,
+                                        successToast = "Yeni etkinlik turu hazırlandı (şimdilik kapalı). Hazır olunca aktif edebilirsiniz."
+                                    )
+                                },
+                                modifier = Modifier.weight(1.3f)
+                            )
+                        }
                     }
-                ) {
-                    Text("Yeni Tur Oluştur")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showResetConfirmDialog = false }) {
-                    Text("Vazgeç")
                 }
             }
-        )
+        }
     }
 }

@@ -96,6 +96,10 @@ import com.example.ui.theme.BirizSuccess
 import com.example.ui.theme.BirizTextPrimary
 import com.example.ui.theme.BirizTextSecondary
 import com.example.ui.theme.BirizTurquoise
+import com.example.ui.screens.CommDesignTokens
+import com.example.ui.screens.CommGradientActionButton
+import com.example.ui.screens.CommGradientDialogHeader
+import com.example.ui.screens.CommIconActionButton
 import com.example.util.SilenceBarometerEngine
 import com.example.util.SilenceBarometerService
 import kotlin.math.cos
@@ -237,10 +241,10 @@ fun SilenceBarometerDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(26.dp),
             color = surfaceBg,
             border = BorderStroke(1.dp, borderCol),
-            shadowElevation = 10.dp,
+            shadowElevation = 14.dp,
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 500.dp)
@@ -251,158 +255,161 @@ fun SilenceBarometerDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(9.dp)
             ) {
-                // 1) ÜST BAR: Başlık + Kilitli Ekran Rozeti + Akıllı Tahta Anahtarı + Küçült/Kapat
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
+                // 1) TAM GENİŞLİKLİ CANLI GRADIENT HERO HEADER
+                val headerGradient = when {
+                    isListening && currentZone == SilenceBarometerEngine.SilenceZone.CALM ->
+                        CommDesignTokens.emeraldGradient(isDarkTheme)
+                    isListening && currentZone == SilenceBarometerEngine.SilenceZone.WHISPER ->
+                        CommDesignTokens.amberGradient(isDarkTheme)
+                    isListening ->
+                        CommDesignTokens.crimsonGradient(isDarkTheme)
+                    else ->
+                        CommDesignTokens.heroGradient(isDarkTheme)
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(headerGradient)
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(11.dp),
-                        color = zoneColor.copy(alpha = 0.16f),
-                        border = BorderStroke(1.dp, zoneColor.copy(alpha = 0.35f)),
-                        modifier = Modifier.size(34.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = when {
-                                    isCalibratingVoice -> "🎙️"
-                                    isListening -> currentZone.emoji
-                                    else -> "🌿"
-                                },
-                                fontSize = 17.sp
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Sessizlik Barometresi",
-                            fontSize = 14.5.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = if (isDarkTheme) BirizDarkTextPrimary else BirizNavyPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color.White.copy(alpha = 0.20f),
+                            modifier = Modifier.size(38.dp)
                         ) {
-                            if (isListening) {
-                                Icon(
-                                    imageVector = Icons.Default.Lock,
-                                    contentDescription = null,
-                                    tint = BirizSuccess,
-                                    modifier = Modifier.size(11.dp)
-                                )
+                            Box(contentAlignment = Alignment.Center) {
                                 Text(
-                                    text = "Ekran kilitlense de canlı",
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = BirizSuccess,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.testTag("barometer_lockscreen_active_pill")
-                                )
-                            } else {
-                                Text(
-                                    text = "Cihaz içi ölçer • Ses kaydedilmez",
-                                    fontSize = 10.5.sp,
-                                    color = secondaryText,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    text = when {
+                                        isCalibratingVoice -> "🎙️"
+                                        isListening -> currentZone.emoji
+                                        else -> "🌿"
+                                    },
+                                    fontSize = 18.sp
                                 )
                             }
                         }
-                    }
-
-                    // Tek Dokunuşla Akıllı Tahta Yansıtma Rozeti
-                    val boardActive = castToBoard && isSmartBoardConnected
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = when {
-                            boardActive -> BirizTurquoise.copy(alpha = if (isDarkTheme) 0.28f else 0.16f)
-                            isSmartBoardConnected -> innerBg
-                            else -> innerBg.copy(alpha = 0.6f)
-                        },
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = if (boardActive) BirizTurquoise else borderCol
-                        ),
-                        modifier = Modifier
-                            .heightIn(min = 36.dp)
-                            .clickable {
-                                if (!isSmartBoardConnected) {
-                                    Toast.makeText(
-                                        context,
-                                        "Önce Akıllı Tahta'yı bağlayın (telefondan tek başına da çalışır).",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Sessizlik Barometresi",
+                                fontSize = 15.5.sp,
+                                fontWeight = FontWeight.Black,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                if (isListening) {
+                                    Icon(
+                                        imageVector = Icons.Default.Lock,
+                                        contentDescription = null,
+                                        tint = Color.White.copy(alpha = 0.9f),
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                    Text(
+                                        text = "Kilitli ekranda da canlı",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White.copy(alpha = 0.88f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.testTag("barometer_lockscreen_active_pill")
+                                    )
                                 } else {
-                                    SilenceBarometerService.updateCastToBoard(context, !castToBoard)
+                                    Text(
+                                        text = "Cihaz içi ölçer",
+                                        fontSize = 11.sp,
+                                        color = Color.White.copy(alpha = 0.78f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
-                            .testTag("barometer_smartboard_switch")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        }
+
+                        // Tek Dokunuşla Akıllı Tahta Yansıtma Rozeti
+                        val boardActive = castToBoard && isSmartBoardConnected
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (boardActive) Color.White.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.14f),
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (boardActive) Color.White.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.22f)
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 40.dp)
+                                .clickable {
+                                    if (!isSmartBoardConnected) {
+                                        Toast.makeText(
+                                            context,
+                                            "Önce Akıllı Tahta'yı bağlayın (telefondan tek başına da çalışır).",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    } else {
+                                        SilenceBarometerService.updateCastToBoard(context, !castToBoard)
+                                    }
+                                }
+                                .testTag("barometer_smartboard_switch")
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Tv,
-                                contentDescription = "Akıllı Tahtaya Canlı Yansıt",
-                                tint = if (boardActive) BirizTurquoise else secondaryText,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Text(
-                                text = if (boardActive) "Tahta" else "Tahta",
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (boardActive) BirizTurquoise else secondaryText
-                            )
-                            if (boardActive) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(6.dp)
-                                        .clip(CircleShape)
-                                        .background(BirizSuccess)
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Tv,
+                                    contentDescription = "Akıllı Tahtaya Canlı Yansıt",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp)
                                 )
+                                if (boardActive) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF6EE7B7))
+                                    )
+                                }
                             }
                         }
-                    }
 
-                    if (isListening) {
-                        IconButton(
-                            onClick = onDismiss,
-                            modifier = Modifier
-                                .size(38.dp)
-                                .testTag("barometer_minimize_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Minimize,
+                        if (isListening) {
+                            Spacer(modifier = Modifier.width(2.dp))
+                            CommIconActionButton(
+                                icon = Icons.Default.Minimize,
                                 contentDescription = "Arka planda sürdür ve küçült",
-                                tint = BirizTurquoise,
-                                modifier = Modifier.size(19.dp)
+                                onClick = onDismiss,
+                                containerColor = Color.White.copy(alpha = 0.16f),
+                                tint = Color.White,
+                                modifier = Modifier.testTag("barometer_minimize_button")
                             )
                         }
-                    }
-                    IconButton(
-                        onClick = { stopAndClose() },
-                        modifier = Modifier
-                            .size(38.dp)
-                            .testTag("barometer_close_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
+                        Spacer(modifier = Modifier.width(2.dp))
+                        CommIconActionButton(
+                            icon = Icons.Default.Close,
                             contentDescription = "Ölçümü bitir ve kapat",
-                            tint = secondaryText,
-                            modifier = Modifier.size(19.dp)
+                            onClick = { stopAndClose() },
+                            containerColor = Color.White.copy(alpha = 0.16f),
+                            tint = Color.White,
+                            modifier = Modifier.testTag("barometer_close_button")
                         )
                     }
                 }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
 
                 // İzin Gerekli Ekranı
                 if (!hasAudioPermission) {
@@ -717,13 +724,25 @@ fun SilenceBarometerDialog(
                         }
                     }
 
-                    // 3) ANA KONTROL ŞERİDİ: Başlat/Duraklat + 3sn Kalibre + Sıfırla
+                    // 3) ANA KONTROL ŞERİDİ: Başlat/Duraklat + 3sn Kalibre + Sıfırla (48.dp dokunma alanı)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Button(
+                        CommGradientActionButton(
+                            text = when {
+                                isListening -> "Duraklat"
+                                goalReached || starAwardedThisSession -> "Yeni Tur"
+                                calmSeconds > 0 -> "Devam Et"
+                                else -> "Başlat"
+                            },
+                            icon = if (isListening) Icons.Default.MicOff else Icons.Default.Mic,
+                            gradient = if (isListening) {
+                                CommDesignTokens.crimsonGradient(isDarkTheme)
+                            } else {
+                                CommDesignTokens.primaryActionGradient(isDarkTheme)
+                            },
                             onClick = {
                                 if (isListening) {
                                     SilenceBarometerService.pauseListening(context)
@@ -736,36 +755,10 @@ fun SilenceBarometerDialog(
                                     )
                                 }
                             },
-                            shape = RoundedCornerShape(13.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isListening) BirizError else BirizTurquoise
-                            ),
                             modifier = Modifier
                                 .weight(1.22f)
-                                .height(46.dp)
                                 .testTag("barometer_toggle_listening_button")
-                        ) {
-                            Icon(
-                                imageVector = if (isListening) Icons.Default.MicOff else Icons.Default.Mic,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(17.dp)
-                            )
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text(
-                                text = when {
-                                    isListening -> "Duraklat"
-                                    goalReached || starAwardedThisSession -> "Yeni Tur"
-                                    calmSeconds > 0 -> "Devam Et"
-                                    else -> "Başlat"
-                                },
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color.White,
-                                maxLines = 1
-                            )
-                        }
+                        )
 
                         OutlinedButton(
                             onClick = {
@@ -777,12 +770,12 @@ fun SilenceBarometerDialog(
                                 )
                             },
                             enabled = !isCalibratingVoice,
-                            shape = RoundedCornerShape(13.dp),
-                            border = BorderStroke(1.dp, BirizTurquoise.copy(alpha = 0.65f)),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.2.dp, BirizTurquoise.copy(alpha = 0.65f)),
                             contentPadding = PaddingValues(horizontal = 8.dp),
                             modifier = Modifier
                                 .weight(1.05f)
-                                .height(46.dp)
+                                .height(48.dp)
                                 .testTag("barometer_voice_calibration_button")
                         ) {
                             Icon(
@@ -802,11 +795,11 @@ fun SilenceBarometerDialog(
                         }
 
                         Surface(
-                            shape = RoundedCornerShape(13.dp),
+                            shape = RoundedCornerShape(14.dp),
                             color = innerBg,
                             border = BorderStroke(1.dp, borderCol),
                             modifier = Modifier
-                                .size(46.dp)
+                                .size(48.dp)
                                 .clickable { SilenceBarometerService.resetCounter() }
                                 .testTag("barometer_reset_counter_button")
                         ) {
@@ -815,7 +808,7 @@ fun SilenceBarometerDialog(
                                     imageVector = Icons.Default.Refresh,
                                     contentDescription = "Sakin süreyi sıfırla",
                                     tint = primaryText,
-                                    modifier = Modifier.size(19.dp)
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                         }
@@ -1228,6 +1221,7 @@ fun SilenceBarometerDialog(
                     }
                 }
             }
+            }
         }
     }
 
@@ -1293,67 +1287,31 @@ private fun SilenceBarometerAwardStudentsDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(24.dp),
             color = surfaceBg,
             border = BorderStroke(1.dp, borderCol),
-            shadowElevation = 12.dp,
+            shadowElevation = 14.dp,
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 500.dp)
                 .padding(horizontal = 14.dp, vertical = 20.dp)
                 .testTag("barometer_student_picker_dialog")
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                // Başlık
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
+            Column(modifier = Modifier.fillMaxWidth()) {
+                CommGradientDialogHeader(
+                    title = "Yıldız Ödülü",
+                    subtitle = "$litSegments/5 ⭐ • +$earnedStars / +$maxRewardStars",
+                    icon = Icons.Default.Star,
+                    gradient = CommDesignTokens.amberGradient(isDarkTheme),
+                    onDismiss = onDismiss
+                )
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = BirizAmber.copy(alpha = 0.18f),
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Default.Star,
-                                contentDescription = null,
-                                tint = BirizAmber,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.width(9.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Ödül Verilecek Öğrenciler",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = if (isDarkTheme) BirizDarkTextPrimary else BirizNavyPrimary
-                        )
-                        Text(
-                            text = "Hak edilen: $litSegments/5 ⭐ (+$earnedStars / +$maxRewardStars) • İstemeyenlerin tikini kaldırın",
-                            fontSize = 11.sp,
-                            color = secondaryText
-                        )
-                    }
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Kapat",
-                            tint = secondaryText,
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
-                }
 
                 // Özet ve Hızlı Tümünü Seç / Temizle Şeridi
                 Row(
@@ -1554,37 +1512,21 @@ private fun SilenceBarometerAwardStudentsDialog(
                             color = primaryText
                         )
                     }
-                    Button(
+                    CommGradientActionButton(
+                        text = "+$earnedStars ⭐ Ver (${selectedIds.size})",
+                        icon = Icons.Default.Star,
+                        gradient = CommDesignTokens.emeraldGradient(isDarkTheme),
+                        enabled = selectedIds.isNotEmpty(),
                         onClick = {
                             val chosen = sortedStudents.filter { selectedIds.contains(it.id) }
                             onConfirm(chosen)
                         },
-                        enabled = selectedIds.isNotEmpty(),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = BirizSuccess),
-                        contentPadding = PaddingValues(horizontal = 10.dp),
                         modifier = Modifier
                             .weight(1.45f)
-                            .height(48.dp)
                             .testTag("barometer_student_picker_confirm")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Star,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(17.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "+$earnedStars ⭐ Ver (${selectedIds.size} Kişi)",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    )
                 }
+            }
             }
         }
     }

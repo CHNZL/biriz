@@ -596,59 +596,83 @@ fun TeacherDailyQuizEditorScreen(
             .fillMaxSize()
             .background(bgColor)
     ) {
-        // 1. ÜST BAŞLIK ÇUBUĞU
-        Surface(color = cardBg, shadowElevation = 2.dp) {
+        // 1. CANLI OCEAN-TEAL STÜDYO ÜST ÇUBUĞU
+        Surface(color = cardBg, shadowElevation = 4.dp) {
             Column {
-                Row(
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .background(CommDesignTokens.heroGradient(isDarkTheme))
                 ) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        IconButton(
-                            onClick = {
-                                QuizMediaHelper.cancelAudioRecording()
-                                QuizMediaHelper.stopAudioPlayback()
-                                scannerViewModel.resetState()
-                                onDismiss()
-                            },
-                            modifier = Modifier.testTag("quiz_editor_back_button")
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Geri dön", tint = textPrimary)
-                        }
-                        Column {
-                            Text(
-                                text = if (initialQuiz == null) "Günün Soruları Hazırla" else "Soruları Düzenle",
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = textPrimary
-                            )
-                            Text(
-                                text = "${questions.size} Soru • Maks. $maxStars ⭐",
-                                fontSize = 11.5.sp,
-                                color = textSecondary
-                            )
-                        }
-                    }
-
-                    Button(
-                        onClick = { validateAndSave() },
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0EA5E9)),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                         modifier = Modifier
-                            .heightIn(min = 40.dp)
-                            .testTag("quiz_editor_save_button")
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(5.dp))
-                        Text("Kaydet", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            CommIconActionButton(
+                                icon = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Geri dön",
+                                onClick = {
+                                    QuizMediaHelper.cancelAudioRecording()
+                                    QuizMediaHelper.stopAudioPlayback()
+                                    scannerViewModel.resetState()
+                                    onDismiss()
+                                },
+                                containerColor = Color.White.copy(alpha = 0.16f),
+                                tint = Color.White,
+                                modifier = Modifier.testTag("quiz_editor_back_button")
+                            )
+                            Column {
+                                Text(
+                                    text = if (initialQuiz == null) "Soru Stüdyosu" else "Paketi Düzenle",
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = Color.White
+                                )
+                                Text(
+                                    text = "${questions.size} Soru • Maks. $maxStars ⭐",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White.copy(alpha = 0.80f)
+                                )
+                            }
+                        }
+
+                        Surface(
+                            onClick = { validateAndSave() },
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color.White,
+                            shadowElevation = 2.dp,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("quiz_editor_save_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Save,
+                                    contentDescription = null,
+                                    tint = Color(0xFF0E7490),
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Text(
+                                    text = "Kaydet",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = Color(0xFF0E7490)
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -872,24 +896,24 @@ fun TeacherDailyQuizEditorScreen(
                         }
                     },
                     enabled = pagerState.currentPage > 0,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    modifier = Modifier.heightIn(min = 42.dp)
+                    modifier = Modifier.heightIn(min = 48.dp)
                 ) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Önceki", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("Önceki", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                 }
 
                 val currentLabel = when (val p = pagerState.currentPage) {
-                    0 -> "Ayarlar Kartı"
-                    in 1..questions.size -> "$p. Soru / ${questions.size}"
-                    else -> "Yeni Soru Ekle"
+                    0 -> "Ayarlar"
+                    in 1..questions.size -> "$p / ${questions.size}"
+                    else -> "+ Ekle"
                 }
                 Text(
                     text = currentLabel,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Black,
                     color = textPrimary
                 )
 
@@ -897,24 +921,24 @@ fun TeacherDailyQuizEditorScreen(
                 if (isLastPage) {
                     Button(
                         onClick = { validateAndSave() },
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        modifier = Modifier.heightIn(min = 42.dp)
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier.heightIn(min = 48.dp)
                     ) {
                         Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Yayınla", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text("Yayınla", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                     }
                 } else {
                     Button(
                         onClick = {
                             coroutineScope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
                         },
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0EA5E9)),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        modifier = Modifier.heightIn(min = 42.dp)
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0E7490)),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier.heightIn(min = 48.dp)
                     ) {
                         Text(
                             text = if (pagerState.currentPage == questions.size) "+ Ekle" else "Sonraki",
@@ -1894,55 +1918,30 @@ private fun FullScoreBonusConfigDialog(
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(24.dp),
             color = cardBg,
             border = BorderStroke(1.dp, borderCol),
-            shadowElevation = 14.dp,
+            shadowElevation = 16.dp,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
                 .testTag("full_score_bonus_config_dialog")
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                // Başlık
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+            Column(modifier = Modifier.fillMaxWidth()) {
+                CommGradientDialogHeader(
+                    title = "Tam Puan Bonusu",
+                    subtitle = "Tümünü doğru bilene ekstra yıldız",
+                    icon = Icons.Default.Star,
+                    gradient = CommDesignTokens.amberGradient(isDarkTheme),
+                    onDismiss = onDismiss
+                )
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(bonusAccent.copy(alpha = 0.16f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Star,
-                            contentDescription = "Tam Puan Bonusu",
-                            tint = bonusAccent,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Tam Puan Bonusu",
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = textPrimary
-                        )
-                        Text(
-                            text = "Tüm soruları doğru bilen öğrenciye ekstra yıldız",
-                            fontSize = 11.5.sp,
-                            color = textSecondary
-                        )
-                    }
-                }
 
                 // 1) Açık / Kapalı Durumu
                 Surface(
@@ -2106,23 +2105,16 @@ private fun FullScoreBonusConfigDialog(
                     }
                 }
 
-                // Tamam Butonu
-                Button(
+                CommGradientActionButton(
+                    text = "Tamam",
+                    icon = Icons.Default.Check,
+                    gradient = CommDesignTokens.amberGradient(isDarkTheme),
                     onClick = onDismiss,
-                    shape = RoundedCornerShape(13.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0EA5E9)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 48.dp)
                         .testTag("bonus_config_dialog_done_button")
-                ) {
-                    Text(
-                        text = "Tamam",
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Color.White
-                    )
-                }
+                )
+            }
             }
         }
     }
@@ -2830,153 +2822,180 @@ private fun ScannedQuestionsPreviewDialog(
     val textSecondary = if (isDarkTheme) Color(0xFF94A3B8) else Color(0xFF64748B)
     val letters = listOf("A", "B", "C", "D")
 
-    AlertDialog(
+    val dialogBg = if (isDarkTheme) Color(0xFF111827) else Color.White
+    val borderCol = if (isDarkTheme) Color(0xFF1F2D45) else Color(0xFFE2E8F0)
+
+    androidx.compose.ui.window.Dialog(
         onDismissRequest = onDismiss,
-        title = {
-            Column {
-                Text(
-                    text = "✨ ${state.drafts.size} Soru Algılandı!",
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 17.sp
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = dialogBg,
+            border = BorderStroke(1.dp, borderCol),
+            shadowElevation = 16.dp,
+            modifier = Modifier
+                .fillMaxWidth(0.94f)
+                .widthIn(max = 500.dp)
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                CommGradientDialogHeader(
+                    title = "${state.drafts.size} Soru Algılandı",
+                    subtitle = "Aktarılacak soruları seçin",
+                    icon = Icons.Default.AutoAwesome,
+                    gradient = CommDesignTokens.violetGradient(isDarkTheme),
+                    onDismiss = onDismiss
                 )
-                Text(
-                    text = "Kartlara aktarmak istediğiniz soruları seçin (doğru cevabı kartta siz işaretleyeceksiniz)",
-                    fontSize = 12.sp,
-                    color = textSecondary
-                )
-            }
-        },
-        text = {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 440.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                // Taranan fotoğraf küçük önizlemesi + Görsel olarak ekle anahtarı
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Image(
-                            bitmap = state.sourceBitmap.asImageBitmap(),
-                            contentDescription = "Taranan test sayfası",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(110.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "Bu fotoğrafı soru görseli olarak da ekle",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = textPrimary,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Switch(
-                                checked = attachSourceImage,
-                                onCheckedChange = { attachSourceImage = it }
-                            )
-                        }
-                    }
-                }
 
-                itemsIndexed(state.drafts, key = { _, d -> d.tempId }) { idx, draft ->
-                    val checked = draft.tempId in selectedIds
-                    val cat = StarCategory.findById(draft.suggestedCategoryId)
-                    val catColor = Color(cat.colorHex)
-
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (checked) catColor.copy(alpha = 0.08f) else Color.Transparent,
-                        border = BorderStroke(1.dp, if (checked) catColor else Color(0xFFCBD5E1)),
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable {
-                                if (checked) selectedIds.remove(draft.tempId) else selectedIds.add(draft.tempId)
-                            }
+                            .heightIn(max = 440.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Column(
-                            modifier = Modifier.padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Checkbox(
-                                    checked = checked,
-                                    onCheckedChange = { isChecked ->
-                                        if (isChecked && draft.tempId !in selectedIds) selectedIds.add(draft.tempId)
-                                        else if (!isChecked) selectedIds.remove(draft.tempId)
-                                    },
-                                    modifier = Modifier.size(28.dp)
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Image(
+                                    bitmap = state.sourceBitmap.asImageBitmap(),
+                                    contentDescription = "Taranan test sayfası",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(110.dp)
+                                        .clip(RoundedCornerShape(12.dp))
                                 )
-                                Text(
-                                    text = "${idx + 1}. Soru",
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = textPrimary
-                                )
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = catColor.copy(alpha = 0.16f)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text(
-                                        text = cat.name,
-                                        fontSize = 10.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = catColor,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        text = "Fotoğrafı soru görseli olarak ekle",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = textPrimary,
+                                        modifier = Modifier.weight(1f)
                                     )
-                                }
-                            }
-
-                            Text(
-                                text = draft.prompt,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = textPrimary,
-                                maxLines = 4,
-                                overflow = TextOverflow.Ellipsis
-                            )
-
-                            if (draft.options.isNotEmpty()) {
-                                draft.options.forEachIndexed { oIdx, optText ->
-                                    Text(
-                                        text = "${letters.getOrElse(oIdx) { "${oIdx + 1}" }}) $optText",
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Normal,
-                                        color = textSecondary
+                                    Switch(
+                                        checked = attachSourceImage,
+                                        onCheckedChange = { attachSourceImage = it }
                                     )
                                 }
                             }
                         }
+
+                        itemsIndexed(state.drafts, key = { _, d -> d.tempId }) { idx, draft ->
+                            val checked = draft.tempId in selectedIds
+                            val cat = StarCategory.findById(draft.suggestedCategoryId)
+                            val catColor = Color(cat.colorHex)
+
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (checked) catColor.copy(alpha = 0.08f) else Color.Transparent,
+                                border = BorderStroke(1.dp, if (checked) catColor else borderCol),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        if (checked) selectedIds.remove(draft.tempId) else selectedIds.add(draft.tempId)
+                                    }
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Checkbox(
+                                            checked = checked,
+                                            onCheckedChange = { isChecked ->
+                                                if (isChecked && draft.tempId !in selectedIds) selectedIds.add(draft.tempId)
+                                                else if (!isChecked) selectedIds.remove(draft.tempId)
+                                            }
+                                        )
+                                        Text(
+                                            text = "${idx + 1}. Soru",
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = textPrimary
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = catColor.copy(alpha = 0.16f)
+                                        ) {
+                                            Text(
+                                                text = cat.name,
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = catColor,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+
+                                    Text(
+                                        text = draft.prompt,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = textPrimary,
+                                        maxLines = 4,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+
+                                    if (draft.options.isNotEmpty()) {
+                                        draft.options.forEachIndexed { oIdx, optText ->
+                                            Text(
+                                                text = "${letters.getOrElse(oIdx) { "${oIdx + 1}" }}) $optText",
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Normal,
+                                                color = textSecondary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onDismiss,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, borderCol),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                        ) {
+                            Text("İptal", fontWeight = FontWeight.Bold)
+                        }
+                        CommGradientActionButton(
+                            text = "Aktar (${selectedIds.size})",
+                            icon = Icons.Default.Check,
+                            gradient = CommDesignTokens.emeraldGradient(isDarkTheme),
+                            enabled = selectedIds.isNotEmpty(),
+                            onClick = {
+                                val chosen = state.drafts.filter { it.tempId in selectedIds }
+                                if (chosen.isNotEmpty()) onImport(chosen, attachSourceImage)
+                            },
+                            modifier = Modifier
+                                .weight(1.4f)
+                                .testTag("ai_scan_import_confirm_button")
+                        )
                     }
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val chosen = state.drafts.filter { it.tempId in selectedIds }
-                    if (chosen.isNotEmpty()) onImport(chosen, attachSourceImage)
-                },
-                enabled = selectedIds.isNotEmpty(),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
-                modifier = Modifier.testTag("ai_scan_import_confirm_button")
-            ) {
-                Text("Kartlara Aktar (${selectedIds.size})", fontWeight = FontWeight.Bold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("İptal") }
         }
-    )
+    }
 }
 
 @Composable
@@ -3035,15 +3054,14 @@ private fun StarStepperControl(
         ) {
             IconButton(
                 onClick = { if (value > minValue) onValueChange(value - 1) },
-                enabled = value > minValue,
-                modifier = Modifier.size(34.dp)
+                enabled = value > minValue
             ) {
-                Icon(Icons.Default.Remove, contentDescription = "Yıldız azalt", modifier = Modifier.size(16.dp))
+                Icon(Icons.Default.Remove, contentDescription = "Yıldız azalt", modifier = Modifier.size(18.dp))
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
-                modifier = Modifier.padding(horizontal = 4.dp)
+                modifier = Modifier.padding(horizontal = 2.dp)
             ) {
                 Icon(Icons.Default.Star, contentDescription = null, tint = Color(0xFFF59E0B), modifier = Modifier.size(16.dp))
                 Text(
@@ -3055,10 +3073,9 @@ private fun StarStepperControl(
             }
             IconButton(
                 onClick = { if (value < maxValue) onValueChange(value + 1) },
-                enabled = value < maxValue,
-                modifier = Modifier.size(34.dp)
+                enabled = value < maxValue
             ) {
-                Icon(Icons.Default.Add, contentDescription = "Yıldız artır", modifier = Modifier.size(16.dp))
+                Icon(Icons.Default.Add, contentDescription = "Yıldız artır", modifier = Modifier.size(18.dp))
             }
         }
     }
@@ -3071,49 +3088,68 @@ private fun StarCategoryPickerDialog(
     onDismiss: () -> Unit,
     onSelect: (StarCategory) -> Unit
 ) {
-    AlertDialog(
+    val dialogBg = if (isDarkTheme) Color(0xFF111827) else Color.White
+    val borderCol = if (isDarkTheme) Color(0xFF1F2D45) else Color(0xFFE2E8F0)
+
+    androidx.compose.ui.window.Dialog(
         onDismissRequest = onDismiss,
-        title = { Text("Yıldız Kategorisi Seç", fontWeight = FontWeight.ExtraBold, fontSize = 17.sp) },
-        text = {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 420.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                item {
-                    Text(
-                        text = "Dersler",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isDarkTheme) Color(0xFF94A3B8) else Color(0xFF64748B)
-                    )
-                }
-                val academic = StarCategory.ALL_CATEGORIES.filter { it.isAcademic }
-                val values = StarCategory.ALL_CATEGORIES.filterNot { it.isAcademic }
-                items(academic.size) { idx ->
-                    val cat = academic[idx]
-                    CategoryDialogRow(cat, cat.id == selectedCategoryId, isDarkTheme) { onSelect(cat) }
-                }
-                item {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = "Değerler ve Örnek Davranışlar",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isDarkTheme) Color(0xFF94A3B8) else Color(0xFF64748B)
-                    )
-                }
-                items(values.size) { idx ->
-                    val cat = values[idx]
-                    CategoryDialogRow(cat, cat.id == selectedCategoryId, isDarkTheme) { onSelect(cat) }
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = dialogBg,
+            border = BorderStroke(1.dp, borderCol),
+            shadowElevation = 16.dp,
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .widthIn(max = 440.dp)
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                CommGradientDialogHeader(
+                    title = "Yıldız Kategorisi",
+                    subtitle = "Ders veya davranış seçin",
+                    icon = Icons.Default.Star,
+                    gradient = CommDesignTokens.heroGradient(isDarkTheme),
+                    onDismiss = onDismiss
+                )
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 440.dp)
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    item {
+                        Text(
+                            text = "Dersler",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isDarkTheme) Color(0xFF94A3B8) else Color(0xFF64748B)
+                        )
+                    }
+                    val academic = StarCategory.ALL_CATEGORIES.filter { it.isAcademic }
+                    val values = StarCategory.ALL_CATEGORIES.filterNot { it.isAcademic }
+                    items(academic.size) { idx ->
+                        val cat = academic[idx]
+                        CategoryDialogRow(cat, cat.id == selectedCategoryId, isDarkTheme) { onSelect(cat) }
+                    }
+                    item {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "Değerler ve Davranışlar",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isDarkTheme) Color(0xFF94A3B8) else Color(0xFF64748B)
+                        )
+                    }
+                    items(values.size) { idx ->
+                        val cat = values[idx]
+                        CategoryDialogRow(cat, cat.id == selectedCategoryId, isDarkTheme) { onSelect(cat) }
+                    }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Kapat") }
         }
-    )
+    }
 }
 
 @Composable
