@@ -393,6 +393,17 @@ data class OpticalSubjectClassSummary(
 )
 
 /**
+ * Madde güçlük düzeyine (doğru yanıtlanma yüzdesine) göre soru zorluk derecesi.
+ */
+enum class OpticalQuestionDifficulty(val label: String) {
+    VERY_HARD("Çok Zor"),
+    HARD("Zor"),
+    MEDIUM("Orta"),
+    EASY("Kolay"),
+    VERY_EASY("Çok Kolay")
+}
+
+/**
  * Soru bazlı madde analizi ve şık (çeldirici) dağılımı.
  */
 data class OpticalQuestionItemAnalysis(
@@ -407,7 +418,10 @@ data class OpticalQuestionItemAnalysis(
     val totalResponses: Int,
     val successPercent: Double,
     val choiceDistribution: Map<String, Int>
-)
+) {
+    val difficulty: OpticalQuestionDifficulty
+        get() = OpticalExamAnalyticsEngine.classifyQuestionDifficulty(successPercent)
+}
 
 /**
  * Şube / sınıf bazlı karşılaştırma özeti.
@@ -419,6 +433,16 @@ data class OpticalSectionSummary(
     val avgNet: Double,
     val maxScore100: Double,
     val minScore100: Double
+)
+
+/**
+ * Bir ders özelinde tek bir öğrencinin başarı sırası ve performans özeti.
+ */
+data class OpticalSubjectStudentRankEntry(
+    val subjectRank: Int,
+    val evaluation: OpticalStudentEvaluation,
+    val subjectScore: OpticalSubjectScore,
+    val diffFromClassAvgPercent: Double
 )
 
 /**
@@ -485,6 +509,101 @@ object OpticalExamAnalyticsEngine {
     fun formatDecimalTr(value: Double, decimals: Int = 2): String {
         val pattern = if (decimals == 1) "%.1f" else "%.2f"
         return String.format(Locale.forLanguageTag("tr-TR"), pattern, value)
+    }
+
+    /**
+     * Doğru yanıtlanma yüzdesine göre sorunun zorluk derecesini sınıflandırır.
+     * - < %25: Çok Zor
+     * - %25..<%45: Zor
+     * - %45..<%70: Orta
+     * - %70..<%85: Kolay
+     * - >= %85: Çok Kolay
+     */
+    fun classifyQuestionDifficulty(successPercent: Double): OpticalQuestionDifficulty = when {
+        successPercent < 25.0 -> OpticalQuestionDifficulty.VERY_HARD
+        successPercent < 45.0 -> OpticalQuestionDifficulty.HARD
+        successPercent < 70.0 -> OpticalQuestionDifficulty.MEDIUM
+        successPercent < 85.0 -> OpticalQuestionDifficulty.EASY
+        else -> OpticalQuestionDifficulty.VERY_EASY
+    }
+
+    /**
+     * Tüm soruları ders bazlı gruplar ve her dersin kendi içinde
+     * en az doğru cevaplanılandan (en zor) en çok doğru cevaplanılana (en kolay) sıralar.
+     */
+    fun groupItemsBySubjectHardestFirst(
+        exam: OpticalExamDefinition,
+        itemAnalyses: List<OpticalQuestionItemAnalysis>
+    ): List<Pair<OpticalSubjectConfig, List<OpticalQuestionItemAnalysis>>> {
+        val bySubjectId = itemAnalyses.groupBy { it.subjectId }
+        val comparator = compareBy<OpticalQuestionItemAnalysis> { it.correctCount }
+            .thenBy { it.successPercent }
+            .thenByDescending { it.wrongCount }
+            .thenBy { it.questionNumber }
+        return exam.subjects.mapNotNull { subj ->
+            val sorted = bySubjectId[subj.id].orEmpty().sortedWith(comparator)
+            if (sorted.isEmpty()) null else subj to sorted
+        }
+    }
+
+    /**
+     * Belirli bir ders için tüm öğrencileri başarı sırasına (yüzde, net, doğru azalan; yanlış artan; ad artan)
+     * göre sıralar ve eşit başarı/net durumunda standart rekabet sıralaması uygular.
+     */
+    fun rankStudentsForSubject(
+        report: OpticalClassEvaluationReport,
+        subjectId: String
+    ): List<OpticalSubjectStudentRankEntry> {
+        val classAvgPercent = report.subjectSummaries
+            .firstOrNull { it.subjectId == subjectId }
+            ?.successPercent ?: 0.0
+
+        val raw = report.evaluations.mapNotNull { ev ->
+            val score = ev.subjectScores.firstOrNull { it.subjectId == subjectId } ?: return@mapNotNull null
+            ev to score
+        }.sortedWith(
+            compareByDescending<Pair<OpticalStudentEvaluation, OpticalSubjectScore>> { it.second.scorePercent }
+                .thenByDescending { it.second.net }
+                .thenByDescending { it.second.correct }
+                .thenBy { it.second.wrong }
+                .thenBy { it.first.result.studentName.lowercase(Locale("tr", "TR")) }
+        )
+
+        return raw.mapIndexed { idx, (ev, score) ->
+            val rank = if (idx > 0 &&
+                raw[idx - 1].second.scorePercent == score.scorePercent &&
+                raw[idx - 1].second.net == score.net
+            ) {
+                var r = idx
+                while (r > 0 &&
+                    raw[r - 1].second.scorePercent == score.scorePercent &&
+                    raw[r - 1].second.net == score.net
+                ) {
+                    r--
+                }
+                r + 1
+            } else {
+                idx + 1
+            }
+            OpticalSubjectStudentRankEntry(
+                subjectRank = rank,
+                evaluation = ev,
+                subjectScore = score,
+                diffFromClassAvgPercent = round2(score.scorePercent - classAvgPercent)
+            )
+        }
+    }
+
+    /**
+     * Sınavdaki tüm dersler için (ders sırasını koruyarak) öğrenci başarı listelerini üretir.
+     */
+    fun buildSubjectRankings(
+        report: OpticalClassEvaluationReport
+    ): List<Pair<OpticalSubjectConfig, List<OpticalSubjectStudentRankEntry>>> {
+        return report.exam.subjects.mapNotNull { subj ->
+            val entries = rankStudentsForSubject(report, subj.id)
+            if (entries.isEmpty()) null else subj to entries
+        }
     }
 
     fun evaluateStudent(

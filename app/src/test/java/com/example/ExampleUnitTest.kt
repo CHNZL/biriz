@@ -12840,6 +12840,203 @@ class ExampleUnitTest {
     assertEquals(listOf("101 Ali Yılmaz", "Ayşe Demir"), selectedDisplay)
     assertTrue(helper.buildTargetStudentDisplayNames(sampleRoster, emptySet()).isEmpty())
   }
+
+  @Test
+  fun testOpticalQuestionDifficultyClassificationAndPerSubjectHardestFirstSorting() {
+    val engine = com.example.data.model.OpticalExamAnalyticsEngine
+    assertEquals(
+      com.example.data.model.OpticalQuestionDifficulty.VERY_HARD,
+      engine.classifyQuestionDifficulty(0.0)
+    )
+    assertEquals(
+      com.example.data.model.OpticalQuestionDifficulty.VERY_HARD,
+      engine.classifyQuestionDifficulty(24.9)
+    )
+    assertEquals(
+      com.example.data.model.OpticalQuestionDifficulty.HARD,
+      engine.classifyQuestionDifficulty(25.0)
+    )
+    assertEquals(
+      com.example.data.model.OpticalQuestionDifficulty.HARD,
+      engine.classifyQuestionDifficulty(44.9)
+    )
+    assertEquals(
+      com.example.data.model.OpticalQuestionDifficulty.MEDIUM,
+      engine.classifyQuestionDifficulty(45.0)
+    )
+    assertEquals(
+      com.example.data.model.OpticalQuestionDifficulty.MEDIUM,
+      engine.classifyQuestionDifficulty(69.9)
+    )
+    assertEquals(
+      com.example.data.model.OpticalQuestionDifficulty.EASY,
+      engine.classifyQuestionDifficulty(70.0)
+    )
+    assertEquals(
+      com.example.data.model.OpticalQuestionDifficulty.EASY,
+      engine.classifyQuestionDifficulty(84.9)
+    )
+    assertEquals(
+      com.example.data.model.OpticalQuestionDifficulty.VERY_EASY,
+      engine.classifyQuestionDifficulty(85.0)
+    )
+    assertEquals(
+      com.example.data.model.OpticalQuestionDifficulty.VERY_EASY,
+      engine.classifyQuestionDifficulty(100.0)
+    )
+    assertEquals("Çok Zor", com.example.data.model.OpticalQuestionDifficulty.VERY_HARD.label)
+    assertEquals("Çok Kolay", com.example.data.model.OpticalQuestionDifficulty.VERY_EASY.label)
+
+    val exam = com.example.data.model.OpticalExamDefinition(
+      id = "exam_diff_1",
+      classId = "cls_4a",
+      title = "Zorluk Analizi Deneme",
+      gradeBadge = "4. SINIF",
+      examDateYmd = "2026-12-25",
+      subjects = listOf(
+        com.example.data.model.OpticalSubjectConfig("turkce", "TÜRKÇE", 4),
+        com.example.data.model.OpticalSubjectConfig("mat", "MATEMATİK", 3)
+      ),
+      choiceCount = 4,
+      bookletCount = 1,
+      answerKeysByBooklet = mapOf(
+        "A" to mapOf(
+          "turkce" to listOf("A", "B", "C", "D"),
+          "mat" to listOf("B", "C", "A")
+        )
+      )
+    )
+
+    // 4 students:
+    // TÜRKÇE correct counts -> Q1: 4/4 (100% Çok Kolay), Q2: 1/4 (25% Zor), Q3: 0/4 (0% Çok Zor), Q4: 2/4 (50% Orta)
+    // MATEMATİK correct counts -> Q1: 3/4 (75% Kolay), Q2: 1/4 (25% Zor), Q3: 4/4 (100% Çok Kolay)
+    fun scan(id: String, name: String, num: String, tr: List<String>, mat: List<String>) =
+      com.example.data.model.OpticalStudentScanResult(
+        id = id,
+        examId = exam.id,
+        classId = exam.classId,
+        studentId = id,
+        studentName = name,
+        studentNumber = num,
+        gradeSectionLabel = "4/A",
+        booklet = "A",
+        answersBySubject = mapOf("turkce" to tr, "mat" to mat)
+      )
+
+    val results = listOf(
+      scan("s1", "Ali", "101", listOf("A", "B", "A", "D"), listOf("B", "C", "A")),
+      scan("s2", "Ayşe", "102", listOf("A", "C", "B", "D"), listOf("B", "A", "A")),
+      scan("s3", "Mehmet", "103", listOf("A", "D", "D", "A"), listOf("B", "D", "A")),
+      scan("s4", "Zeynep", "104", listOf("A", "A", "A", "B"), listOf("D", "B", "A"))
+    )
+
+    val report = engine.evaluateClass(exam, results)
+    val grouped = engine.groupItemsBySubjectHardestFirst(exam, report.itemAnalyses)
+
+    // Both subjects appear in exam order and include ALL 7 questions (never capped at 5)
+    assertEquals(2, grouped.size)
+    assertEquals("turkce", grouped[0].first.id)
+    assertEquals("mat", grouped[1].first.id)
+    assertEquals(7, grouped.sumOf { it.second.size })
+
+    val trItems = grouped[0].second
+    assertEquals(listOf(3, 2, 4, 1), trItems.map { it.questionNumber })
+    assertEquals(listOf(0, 1, 2, 4), trItems.map { it.correctCount })
+    assertEquals(
+      listOf(
+        com.example.data.model.OpticalQuestionDifficulty.VERY_HARD,
+        com.example.data.model.OpticalQuestionDifficulty.HARD,
+        com.example.data.model.OpticalQuestionDifficulty.MEDIUM,
+        com.example.data.model.OpticalQuestionDifficulty.VERY_EASY
+      ),
+      trItems.map { it.difficulty }
+    )
+
+    val matItems = grouped[1].second
+    assertEquals(listOf(2, 1, 3), matItems.map { it.questionNumber })
+    assertEquals(listOf(1, 3, 4), matItems.map { it.correctCount })
+    assertEquals(
+      listOf(
+        com.example.data.model.OpticalQuestionDifficulty.HARD,
+        com.example.data.model.OpticalQuestionDifficulty.EASY,
+        com.example.data.model.OpticalQuestionDifficulty.VERY_EASY
+      ),
+      matItems.map { it.difficulty }
+    )
+  }
+
+  @Test
+  fun testOpticalPerSubjectStudentRankingAndTieHandling() {
+    val engine = com.example.data.model.OpticalExamAnalyticsEngine
+    val exam = com.example.data.model.OpticalExamDefinition(
+      id = "exam_subj_rank_1",
+      classId = "cls_4a",
+      title = "Ders Bazlı Sıralama Testi",
+      gradeBadge = "4. SINIF",
+      examDateYmd = "2026-12-25",
+      subjects = listOf(
+        com.example.data.model.OpticalSubjectConfig("turkce", "TÜRKÇE", 4),
+        com.example.data.model.OpticalSubjectConfig("mat", "MATEMATİK", 4)
+      ),
+      choiceCount = 4,
+      bookletCount = 1,
+      answerKeysByBooklet = mapOf(
+        "A" to mapOf(
+          "turkce" to listOf("A", "B", "C", "D"),
+          "mat" to listOf("D", "C", "B", "A")
+        )
+      )
+    )
+
+    fun scan(id: String, name: String, num: String, tr: List<String>, mat: List<String>) =
+      com.example.data.model.OpticalStudentScanResult(
+        id = id,
+        examId = exam.id,
+        classId = exam.classId,
+        studentId = id,
+        studentName = name,
+        studentNumber = num,
+        gradeSectionLabel = "4/A",
+        booklet = "A",
+        answersBySubject = mapOf("turkce" to tr, "mat" to mat)
+      )
+
+    // Ali: Türkçe 4/4 (100%), Mat 1/4 (25%)
+    // Ayşe: Türkçe 2/4 (50%), Mat 4/4 (100%)
+    // Mehmet: Türkçe 2/4 (50% - tied with Ayşe), Mat 2/4 (50%)
+    // Zeynep: Türkçe 0/4 (0%), Mat 1/4 (25% - tied with Ali)
+    val results = listOf(
+      scan("s1", "Ali", "101", listOf("A", "B", "C", "D"), listOf("D", "A", "A", "D")),
+      scan("s2", "Ayşe", "102", listOf("A", "B", "A", "A"), listOf("D", "C", "B", "A")),
+      scan("s3", "Mehmet", "103", listOf("A", "B", "D", "B"), listOf("D", "C", "A", "D")),
+      scan("s4", "Zeynep", "104", listOf("D", "A", "A", "A"), listOf("D", "A", "A", "D"))
+    )
+
+    val report = engine.evaluateClass(exam, results)
+    val allSubjectRankings = engine.buildSubjectRankings(report)
+
+    assertEquals(2, allSubjectRankings.size)
+    assertEquals("turkce", allSubjectRankings[0].first.id)
+    assertEquals("mat", allSubjectRankings[1].first.id)
+
+    // Türkçe sıralaması: Ali (#1, 100%), Ayşe (#2, 50%), Mehmet (#2, 50%), Zeynep (#4, 0%)
+    val trRankings = allSubjectRankings[0].second
+    assertEquals(listOf("Ali", "Ayşe", "Mehmet", "Zeynep"), trRankings.map { it.evaluation.result.studentName })
+    assertEquals(listOf(1, 2, 2, 4), trRankings.map { it.subjectRank })
+    // Türkçe sınıf ortalaması = (4+2+2+0)/4 = 2.0 net = 50%
+    assertEquals(50.0, trRankings[0].diffFromClassAvgPercent, 0.01)
+    assertEquals(0.0, trRankings[1].diffFromClassAvgPercent, 0.01)
+    assertEquals(-50.0, trRankings[3].diffFromClassAvgPercent, 0.01)
+
+    // Matematik sıralaması: Ayşe (#1, 100%), Mehmet (#2, 50%), Ali (#3, 25%), Zeynep (#3, 25%)
+    val matRankings = allSubjectRankings[1].second
+    assertEquals(listOf("Ayşe", "Mehmet", "Ali", "Zeynep"), matRankings.map { it.evaluation.result.studentName })
+    assertEquals(listOf(1, 2, 3, 3), matRankings.map { it.subjectRank })
+    // Matematik sınıf ortalaması = (4+2+1+1)/4 = 2.0 net = 50%
+    assertEquals(50.0, matRankings[0].diffFromClassAvgPercent, 0.01)
+    assertEquals(0.0, matRankings[1].diffFromClassAvgPercent, 0.01)
+    assertEquals(-25.0, matRankings[2].diffFromClassAvgPercent, 0.01)
+  }
 }
 
 
