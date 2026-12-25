@@ -92,6 +92,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.data.model.Announcement
 import com.example.data.model.ClassRoom
 import com.example.data.model.OpticalExamAnalyticsEngine
 import com.example.data.model.OpticalExamDefinition
@@ -115,7 +116,8 @@ fun TeacherOpticalExamSubScreen(
     classRoom: ClassRoom,
     students: List<Student>,
     isDarkTheme: Boolean,
-    onBackToHome: () -> Unit
+    onBackToHome: () -> Unit,
+    onPublishAnnouncement: (Announcement) -> Unit = {}
 ) {
     BackHandler { onBackToHome() }
 
@@ -190,6 +192,7 @@ fun TeacherOpticalExamSubScreen(
     var studentResultPendingDelete by remember { mutableStateOf<OpticalStudentScanResult?>(null) }
     var showPasteKeyDialog by remember { mutableStateOf(false) }
     var showClearSubjectKeyConfirm by remember { mutableStateOf(false) }
+    var showShareKeyDialog by remember { mutableStateOf(false) }
 
     // Cevap anahtarı düzenleme durumu
     var keyBooklet by remember(activeExam?.id) { mutableStateOf("A") }
@@ -1234,10 +1237,11 @@ fun TeacherOpticalExamSubScreen(
                                         .clip(RoundedCornerShape(4.dp))
                                 )
 
-                                // Satır 2: 4 Aksiyon Yan Yana (Kamera • Fotoğraf • Yapıştır • Temizle)
+                                // Satır 2: 5 Aksiyon Yan Yana (Kamera • Fotoğraf • Yapıştır • Paylaş • Temizle)
+                                val hasAnyExamKeyAnswers = activeExam.bookletLetters.any { activeExam.answeredKeyCount(it) > 0 }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     // 1. Kamera
                                     Surface(
@@ -1250,17 +1254,17 @@ fun TeacherOpticalExamSubScreen(
                                         color = emerald,
                                         modifier = Modifier
                                             .weight(1f)
-                                            .heightIn(min = 52.dp)
+                                            .heightIn(min = 50.dp)
                                             .testTag("optical_key_camera_scan_button")
                                     ) {
                                         Column(
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                             verticalArrangement = Arrangement.Center,
-                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
+                                            modifier = Modifier.padding(horizontal = 2.dp, vertical = 5.dp)
                                         ) {
-                                            Icon(Icons.Default.CameraAlt, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                            Icon(Icons.Default.CameraAlt, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
                                             Spacer(modifier = Modifier.height(2.dp))
-                                            Text("Kamera", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text("Kamera", color = Color.White, fontSize = 9.5.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                                         }
                                     }
                                     // 2. Fotoğraf
@@ -1275,17 +1279,17 @@ fun TeacherOpticalExamSubScreen(
                                         border = BorderStroke(1.dp, borderColor),
                                         modifier = Modifier
                                             .weight(1f)
-                                            .heightIn(min = 52.dp)
+                                            .heightIn(min = 50.dp)
                                             .testTag("optical_key_photo_scan_button")
                                     ) {
                                         Column(
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                             verticalArrangement = Arrangement.Center,
-                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
+                                            modifier = Modifier.padding(horizontal = 2.dp, vertical = 5.dp)
                                         ) {
-                                            Icon(Icons.Default.PhotoLibrary, contentDescription = null, tint = blue, modifier = Modifier.size(18.dp))
+                                            Icon(Icons.Default.PhotoLibrary, contentDescription = null, tint = blue, modifier = Modifier.size(16.dp))
                                             Spacer(modifier = Modifier.height(2.dp))
-                                            Text("Fotoğraf", color = MaterialTheme.colorScheme.onSurface, fontSize = 10.5.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text("Fotoğraf", color = MaterialTheme.colorScheme.onSurface, fontSize = 9.5.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                                         }
                                     }
                                     // 3. Hızlı Yapıştır
@@ -1296,20 +1300,77 @@ fun TeacherOpticalExamSubScreen(
                                         border = BorderStroke(1.dp, borderColor),
                                         modifier = Modifier
                                             .weight(1f)
-                                            .heightIn(min = 52.dp)
+                                            .heightIn(min = 50.dp)
                                             .testTag("optical_key_paste_button")
                                     ) {
                                         Column(
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                             verticalArrangement = Arrangement.Center,
-                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
+                                            modifier = Modifier.padding(horizontal = 2.dp, vertical = 5.dp)
                                         ) {
-                                            Icon(Icons.Default.ContentPaste, contentDescription = null, tint = turquoise, modifier = Modifier.size(18.dp))
+                                            Icon(Icons.Default.ContentPaste, contentDescription = null, tint = turquoise, modifier = Modifier.size(16.dp))
                                             Spacer(modifier = Modifier.height(2.dp))
-                                            Text("Yapıştır", color = MaterialTheme.colorScheme.onSurface, fontSize = 10.5.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text("Yapıştır", color = MaterialTheme.colorScheme.onSurface, fontSize = 9.5.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                                         }
                                     }
-                                    // 4. Temizle / Sil
+                                    // 4. Cevap Anahtarını Paylaş (WhatsApp / PDF / Biriz Duyuru)
+                                    Surface(
+                                        onClick = {
+                                            if (hasAnyExamKeyAnswers) {
+                                                showShareKeyDialog = true
+                                            } else {
+                                                Toast.makeText(
+                                                    context,
+                                                    "Paylaşmak için önce en az 1 cevap anahtarı işaretleyin.",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(11.dp),
+                                        color = if (hasAnyExamKeyAnswers) {
+                                            (if (isDarkTheme) turquoise else navy).copy(alpha = if (isDarkTheme) 0.18f else 0.09f)
+                                        } else {
+                                            OpticalDesignTokens.subtleFill(isDarkTheme).copy(alpha = 0.65f)
+                                        },
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (hasAnyExamKeyAnswers) {
+                                                (if (isDarkTheme) turquoise else navy).copy(alpha = 0.45f)
+                                            } else borderColor.copy(alpha = 0.55f)
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 50.dp)
+                                            .testTag("optical_key_share_button")
+                                    ) {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.Center,
+                                            modifier = Modifier.padding(horizontal = 2.dp, vertical = 5.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Share,
+                                                contentDescription = "Cevap Anahtarını Paylaş",
+                                                tint = if (hasAnyExamKeyAnswers) {
+                                                    if (isDarkTheme) turquoise else navy
+                                                } else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.height(2.dp))
+                                            Text(
+                                                text = "Paylaş",
+                                                color = if (hasAnyExamKeyAnswers) {
+                                                    if (isDarkTheme) turquoise else navy
+                                                } else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                                fontSize = 9.5.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    // 5. Temizle / Sil
                                     Surface(
                                         onClick = { if (hasCurSubjectAnswers) showClearSubjectKeyConfirm = true },
                                         enabled = hasCurSubjectAnswers,
@@ -1323,26 +1384,27 @@ fun TeacherOpticalExamSubScreen(
                                         ),
                                         modifier = Modifier
                                             .weight(1f)
-                                            .heightIn(min = 52.dp)
+                                            .heightIn(min = 50.dp)
                                     ) {
                                         Column(
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                             verticalArrangement = Arrangement.Center,
-                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
+                                            modifier = Modifier.padding(horizontal = 2.dp, vertical = 5.dp)
                                         ) {
                                             Icon(
                                                 Icons.Default.Delete,
                                                 contentDescription = null,
                                                 tint = if (hasCurSubjectAnswers) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-                                                modifier = Modifier.size(18.dp)
+                                                modifier = Modifier.size(16.dp)
                                             )
                                             Spacer(modifier = Modifier.height(2.dp))
                                             Text(
                                                 text = "Temizle",
                                                 color = if (hasCurSubjectAnswers) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-                                                fontSize = 10.5.sp,
+                                                fontSize = 9.5.sp,
                                                 fontWeight = FontWeight.ExtraBold,
                                                 maxLines = 1,
+                                                softWrap = false,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
@@ -2284,6 +2346,20 @@ fun TeacherOpticalExamSubScreen(
             dismissButton = {
                 TextButton(onClick = { showClearSubjectKeyConfirm = false }) { Text("Vazgeç") }
             }
+        )
+    }
+
+    // Cevap Anahtarı Çok Kanallı Paylaşım Diyaloğu (WhatsApp / PDF / Biriz Duyuruları)
+    if (showShareKeyDialog && activeExam != null) {
+        val safeB = if (keyBooklet in activeExam.bookletLetters) keyBooklet else activeExam.bookletLetters.first()
+        OpticalAnswerKeyShareDialog(
+            classRoom = classRoom,
+            exam = activeExam,
+            students = sortedStudents,
+            activeBooklet = safeB,
+            isDarkTheme = isDarkTheme,
+            onPublishAnnouncement = onPublishAnnouncement,
+            onDismiss = { showShareKeyDialog = false }
         )
     }
 

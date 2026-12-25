@@ -957,3 +957,77 @@ object OpticalExamAnalyticsEngine {
         'R', 'S', 'Ş', 'T', 'U', 'Ü', 'V', 'Y', 'Z'
     )
 }
+
+/**
+ * Cevap anahtarını WhatsApp/mesaj, PDF ve Biriz Duyuruları için okunaklı biçimde hazırlayan yardımcı.
+ */
+object OpticalAnswerKeyShareHelper {
+
+    fun filledBooklets(exam: OpticalExamDefinition): List<String> =
+        exam.bookletLetters.filter { exam.answeredKeyCount(it) > 0 }
+
+    fun resolveTargetBooklets(
+        exam: OpticalExamDefinition,
+        activeBooklet: String,
+        includeAllFilled: Boolean
+    ): List<String> {
+        val safeActive = activeBooklet.takeIf { it in exam.bookletLetters }
+            ?: exam.bookletLetters.firstOrNull()
+            ?: "A"
+        if (!includeAllFilled) return listOf(safeActive)
+        val filled = filledBooklets(exam)
+        return filled.ifEmpty { listOf(safeActive) }
+    }
+
+    fun buildAnnouncementTitle(exam: OpticalExamDefinition): String =
+        "📋 ${exam.title} — Cevap Anahtarı"
+
+    fun buildShareText(
+        exam: OpticalExamDefinition,
+        classRoomName: String,
+        booklets: List<String>,
+        whatsappMarkdown: Boolean = true
+    ): String {
+        val targetBooklets = booklets
+            .map { it.trim().uppercase(Locale.US) }
+            .filter { it in exam.bookletLetters }
+            .distinct()
+            .ifEmpty { listOf(exam.bookletLetters.firstOrNull() ?: "A") }
+
+        fun bold(text: String): String = if (whatsappMarkdown) "*$text*" else text
+
+        val sb = StringBuilder()
+        sb.appendLine("📋 ${bold("${exam.title} — Cevap Anahtarı")}")
+        val metaParts = buildList {
+            if (classRoomName.isNotBlank()) add(classRoomName.trim())
+            if (exam.gradeBadge.isNotBlank()) add(exam.gradeBadge.trim())
+            add(OpticalExamAnalyticsEngine.formatYmdTr(exam.examDateYmd))
+            add("${exam.totalQuestions} Soru")
+        }
+        sb.appendLine("📅 ${metaParts.joinToString(" • ")}")
+
+        targetBooklets.forEach { booklet ->
+            sb.appendLine()
+            if (targetBooklets.size > 1 || exam.bookletCount > 1) {
+                sb.appendLine("📘 ${bold("$booklet KİTAPÇIĞI")}")
+            }
+            exam.subjects.forEachIndexed { sIdx, subj ->
+                if (sIdx > 0) sb.appendLine()
+                sb.appendLine(bold("${subj.name} (${subj.questionCount} Soru):"))
+                val answers = exam.answerKeyFor(booklet, subj.id)
+                val rows = (0 until subj.questionCount).chunked(5)
+                rows.forEach { chunk ->
+                    val line = chunk.joinToString("   ") { idx ->
+                        val ans = answers.getOrElse(idx) { "" }.trim().ifBlank { "-" }
+                        "${idx + 1}-$ans"
+                    }
+                    sb.appendLine(line)
+                }
+            }
+        }
+
+        sb.appendLine()
+        sb.append("Biriz Optik Sınav Merkezi")
+        return sb.toString().trimEnd()
+    }
+}

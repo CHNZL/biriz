@@ -1356,7 +1356,8 @@ fun TeacherDashboardScreen(
                             classRoom = classRoom,
                             students = students,
                             isDarkTheme = isDarkTheme,
-                            onBackToHome = { onSelectSubPage(DashboardSubPage.ANA_SAYFA) }
+                            onBackToHome = { onSelectSubPage(DashboardSubPage.ANA_SAYFA) },
+                            onPublishAnnouncement = onSaveAnnouncement
                         )
                     }
 

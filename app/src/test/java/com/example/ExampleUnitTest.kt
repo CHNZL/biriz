@@ -12774,6 +12774,63 @@ class ExampleUnitTest {
     assertEquals(3, parentReport.participantCount)
     assertEquals(62.5, parentReport.avgScore100, 0.01)
   }
+
+  @Test
+  fun testOpticalAnswerKeyShareTextAndBookletResolution() {
+    val exam = com.example.data.model.OpticalExamDefinition(
+      id = "exam_share_1",
+      classId = "cls_4a",
+      title = "1. Deneme",
+      gradeBadge = "4. SINIF",
+      examDateYmd = "2026-12-25",
+      subjects = listOf(
+        com.example.data.model.OpticalSubjectConfig("turkce", "TÜRKÇE", 6),
+        com.example.data.model.OpticalSubjectConfig("mat", "MATEMATİK", 3)
+      ),
+      choiceCount = 4,
+      bookletCount = 2,
+      answerKeysByBooklet = mapOf(
+        "A" to mapOf(
+          "turkce" to listOf("A", "B", "", "D", "C", "A"),
+          "mat" to listOf("C", "D", "A")
+        ),
+        "B" to mapOf(
+          "turkce" to listOf("D", "C", "B", "A", "B", "D")
+        )
+      )
+    )
+
+    val helper = com.example.data.model.OpticalAnswerKeyShareHelper
+    assertEquals(listOf("A", "B"), helper.filledBooklets(exam))
+    assertEquals(listOf("A", "B"), helper.resolveTargetBooklets(exam, activeBooklet = "B", includeAllFilled = true))
+    assertEquals(listOf("B"), helper.resolveTargetBooklets(exam, activeBooklet = "B", includeAllFilled = false))
+    assertEquals("📋 1. Deneme — Cevap Anahtarı", helper.buildAnnouncementTitle(exam))
+
+    val whatsappText = helper.buildShareText(
+      exam = exam,
+      classRoomName = "4/A",
+      booklets = listOf("A", "B"),
+      whatsappMarkdown = true
+    )
+    assertTrue(whatsappText.contains("*1. Deneme — Cevap Anahtarı*"))
+    assertTrue(whatsappText.contains("*A KİTAPÇIĞI*"))
+    assertTrue(whatsappText.contains("*B KİTAPÇIĞI*"))
+    assertTrue(whatsappText.contains("1-A   2-B   3--   4-D   5-C"))
+    assertTrue(whatsappText.contains("6-A"))
+    assertTrue(whatsappText.contains("1-C   2-D   3-A"))
+
+    val announcementText = helper.buildShareText(
+      exam = exam,
+      classRoomName = "4/A",
+      booklets = listOf("A"),
+      whatsappMarkdown = false
+    )
+    assertFalse(announcementText.contains("*"))
+    assertTrue(announcementText.contains("1. Deneme — Cevap Anahtarı"))
+    assertTrue(announcementText.contains("A KİTAPÇIĞI"))
+    assertFalse(announcementText.contains("B KİTAPÇIĞI"))
+    assertTrue(announcementText.contains("TÜRKÇE (6 Soru):"))
+  }
 }
 
 

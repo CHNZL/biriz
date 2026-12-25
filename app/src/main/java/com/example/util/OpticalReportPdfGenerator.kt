@@ -10,6 +10,7 @@ import android.graphics.pdf.PdfDocument
 import com.example.data.model.ClassRoom
 import com.example.data.model.OpticalClassEvaluationReport
 import com.example.data.model.OpticalExamAnalyticsEngine
+import com.example.data.model.OpticalExamDefinition
 import com.example.data.model.OpticalStudentEvaluation
 import java.util.Locale
 
@@ -130,6 +131,237 @@ object OpticalReportPdfGenerator {
         } finally {
             pdf.close()
         }
+    }
+
+    /**
+     * Seçilen kitapçık(lar) için yazdırılabilir ve paylaşılabilir A4 Cevap Anahtarı PDF'i üretir.
+     */
+    fun exportAnswerKeyPdf(
+        context: Context,
+        classRoom: ClassRoom,
+        exam: OpticalExamDefinition,
+        targetBooklets: List<String>,
+        forShareOnly: Boolean = false
+    ): OpticalSheetPdfGenerator.PdfExportResult {
+        val booklets = targetBooklets
+            .map { it.trim().uppercase(Locale.US) }
+            .filter { it in exam.bookletLetters }
+            .distinct()
+            .ifEmpty { listOf(exam.bookletLetters.firstOrNull() ?: "A") }
+
+        val pdf = PdfDocument()
+        var pageNumber = 0
+        try {
+            booklets.forEach { booklet ->
+                pageNumber++
+                var page = pdf.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, pageNumber).create())
+                var canvas = page.canvas
+                var y = drawAnswerKeyHeader(
+                    canvas = canvas,
+                    classRoom = classRoom,
+                    exam = exam,
+                    booklet = booklet,
+                    isContinuation = false
+                )
+
+                val colsPerRow = 5
+                val cellGap = 6f
+                val cellW = (CONTENT_W - cellGap * (colsPerRow - 1)) / colsPerRow
+                val cellH = 21f
+                val rowStep = cellH + 4f
+                val maxY = PAGE_H - 46f
+
+                exam.subjects.forEach { subj ->
+                    val answers = exam.answerKeyFor(booklet, subj.id)
+                    val subjRows = (0 until subj.questionCount).chunked(colsPerRow)
+
+                    // Ders başlığı + en az 1 satır sığmıyorsa yeni sayfaya geç
+                    val classLabel = "${classRoom.gradeLevel}/${classRoom.section}"
+                    if (y + 24f + rowStep > maxY) {
+                        drawFooter(canvas, "BİRİZ Optik Cevap Anahtarı • $classLabel", "Kitapçık $booklet • Sayfa $pageNumber")
+                        pdf.finishPage(page)
+                        pageNumber++
+                        page = pdf.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, pageNumber).create())
+                        canvas = page.canvas
+                        y = drawAnswerKeyHeader(
+                            canvas = canvas,
+                            classRoom = classRoom,
+                            exam = exam,
+                            booklet = booklet,
+                            isContinuation = true
+                        )
+                    }
+
+                    // Ders Başlık Şeridi
+                    val barRect = RectF(MARGIN, y, PAGE_W - MARGIN, y + 20f)
+                    canvas.drawRoundRect(barRect, 5f, 5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = SOFT_BG })
+                    canvas.drawRoundRect(barRect, 5f, 5f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = BORDER; style = Paint.Style.STROKE; strokeWidth = 0.7f
+                    })
+                    canvas.drawRoundRect(
+                        RectF(MARGIN, y, MARGIN + 4f, y + 20f),
+                        3f,
+                        3f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = CRIMSON }
+                    )
+                    val subjTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = NAVY
+                        textSize = 9.5f
+                        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                    }
+                    val filledInSubj = answers.count { it.isNotBlank() }
+                    val subjRightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = SLATE
+                        textSize = 8.2f
+                        textAlign = Paint.Align.RIGHT
+                        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                    }
+                    canvas.drawText(subj.name, MARGIN + 10f, y + 13.5f, subjTitlePaint)
+                    canvas.drawText(
+                        "$filledInSubj / ${subj.questionCount} Soru",
+                        PAGE_W - MARGIN - 8f,
+                        y + 13.2f,
+                        subjRightPaint
+                    )
+                    y += 24f
+
+                    subjRows.forEach { chunk ->
+                        if (y + cellH > maxY) {
+                            drawFooter(canvas, "BİRİZ Optik Cevap Anahtarı • $classLabel", "Kitapçık $booklet • Sayfa $pageNumber")
+                            pdf.finishPage(page)
+                            pageNumber++
+                            page = pdf.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, pageNumber).create())
+                            canvas = page.canvas
+                            y = drawAnswerKeyHeader(
+                                canvas = canvas,
+                                classRoom = classRoom,
+                                exam = exam,
+                                booklet = booklet,
+                                isContinuation = true
+                            )
+                        }
+                        chunk.forEachIndexed { colIdx, qIdx ->
+                            val x = MARGIN + colIdx * (cellW + cellGap)
+                            val rect = RectF(x, y, x + cellW, y + cellH)
+                            val ans = answers.getOrElse(qIdx) { "" }.trim()
+                            val hasAns = ans.isNotBlank()
+                            canvas.drawRoundRect(
+                                rect,
+                                5f,
+                                5f,
+                                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                    color = if (hasAns) GREEN_SOFT else Color.WHITE
+                                }
+                            )
+                            canvas.drawRoundRect(
+                                rect,
+                                5f,
+                                5f,
+                                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                    color = if (hasAns) 0xFFA7F3D0.toInt() else BORDER
+                                    style = Paint.Style.STROKE
+                                    strokeWidth = 0.7f
+                                }
+                            )
+                            val qNumPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                color = SLATE
+                                textSize = 8.5f
+                                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                            }
+                            val ansPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                color = if (hasAns) EMERALD else AMBER
+                                textSize = 10.5f
+                                textAlign = Paint.Align.RIGHT
+                                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                            }
+                            canvas.drawText(String.format(Locale.US, "%02d.", qIdx + 1), x + 8f, y + 14f, qNumPaint)
+                            canvas.drawText(if (hasAns) ans else "-", x + cellW - 10f, y + 14.5f, ansPaint)
+                        }
+                        y += rowStep
+                    }
+                    y += 8f
+                }
+
+                val classLabel = "${classRoom.gradeLevel}/${classRoom.section}"
+                drawFooter(canvas, "BİRİZ Optik Cevap Anahtarı • $classLabel", "Kitapçık $booklet • Sayfa $pageNumber")
+                pdf.finishPage(page)
+            }
+
+            val safeExam = exam.title.replace(Regex("[^A-Za-z0-9ÇĞİÖŞÜçğıöşü _-]"), "")
+                .trim().replace(Regex("\\s+"), "_").take(28).ifBlank { "Optik_Sinav" }
+            val bookletTag = booklets.joinToString("-")
+            return OpticalSheetPdfGenerator.saveOrCachePdf(
+                context = context,
+                pdf = pdf,
+                fileName = "BIRIZ_${safeExam}_Cevap_Anahtari_${bookletTag}.pdf",
+                pageCount = pageNumber.coerceAtLeast(1),
+                forShareOnly = forShareOnly
+            )
+        } finally {
+            pdf.close()
+        }
+    }
+
+    private fun drawAnswerKeyHeader(
+        canvas: Canvas,
+        classRoom: ClassRoom,
+        exam: OpticalExamDefinition,
+        booklet: String,
+        isContinuation: Boolean
+    ): Float {
+        canvas.drawColor(Color.WHITE)
+        val headerH = if (isContinuation) 56f else 84f
+        val headerRect = RectF(MARGIN, MARGIN, PAGE_W - MARGIN, MARGIN + headerH)
+        canvas.drawRoundRect(headerRect, 10f, 10f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = NAVY })
+
+        val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF38BDF8.toInt()
+            textSize = 8f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = if (isContinuation) 12.5f else 15f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFE2E8F0.toInt()
+            textSize = 8.8f
+        }
+
+        val topLabel = if (isContinuation) "CEVAP ANAHTARI (DEVAM)" else "BİRİZ OPTİK CEVAP ANAHTARI"
+        canvas.drawText(topLabel, MARGIN + 14f, MARGIN + 19f, badgePaint)
+        canvas.drawText(exam.title, MARGIN + 14f, MARGIN + (if (isContinuation) 38f else 41f), titlePaint)
+        if (!isContinuation) {
+            val answered = exam.answeredKeyCount(booklet)
+            val classDesc = listOfNotNull(
+                classRoom.schoolName.takeIf { it.isNotBlank() },
+                "${classRoom.gradeLevel}/${classRoom.section}"
+            ).joinToString(" • ")
+            val meta = "$classDesc • ${OpticalExamAnalyticsEngine.formatYmdTr(exam.examDateYmd)} • $answered/${exam.totalQuestions} İşaretli"
+            canvas.drawText(meta, MARGIN + 14f, MARGIN + 61f, subPaint)
+        }
+
+        // Sağ Kitapçık Rozeti
+        val pillW = 92f
+        val pillH = 26f
+        val pillX = PAGE_W - MARGIN - pillW - 12f
+        val pillY = MARGIN + (headerH - pillH) * 0.5f
+        canvas.drawRoundRect(
+            RectF(pillX, pillY, pillX + pillW, pillY + pillH),
+            7f,
+            7f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = EMERALD }
+        )
+        val pillTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 10f
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        canvas.drawText("$booklet KİTAPÇIĞI", pillX + pillW * 0.5f, pillY + 16.5f, pillTextPaint)
+
+        return MARGIN + headerH + 14f
     }
 
     private fun drawStudentReportCardPage(

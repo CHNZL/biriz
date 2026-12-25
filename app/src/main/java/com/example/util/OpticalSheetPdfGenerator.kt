@@ -217,6 +217,15 @@ object OpticalSheetPdfGenerator {
         context.startActivity(Intent.createChooser(intent, chooserTitle))
     }
 
+    fun openShareTextIntent(context: Context, subject: String, text: String, chooserTitle: String) {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            if (subject.isNotBlank()) putExtra(Intent.EXTRA_SUBJECT, subject)
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        context.startActivity(Intent.createChooser(intent, chooserTitle))
+    }
+
     fun openViewPdfIntent(context: Context, uri: Uri) {
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, "application/pdf")
