@@ -81,6 +81,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -895,217 +896,214 @@ fun TeacherDashboardScreen(
                         if (selectedDockId == "ILETISIM") {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-
-                            // Güvenli İletişim Hattı ve Renk Rehberi Bilgi İkonu + Baloncuk
-                            Box {
-                                Surface(
-                                    onClick = { showCommunicationInfoBubble = true },
-                                    shape = CircleShape,
-                                    color = if (showCommunicationInfoBubble) {
-                                        Color(0xFF10B981).copy(alpha = 0.22f)
-                                    } else if (isDarkTheme) {
-                                        Color(0x350369A1)
-                                    } else {
-                                        Color(0xFFECFDF5)
-                                    },
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (isDarkTheme) Color(0x7038BDF8) else Color(0xFF86EFAC)
-                                    ),
-                                    modifier = Modifier
-                                        .size(34.dp)
-                                        .testTag("btn_communication_info_bubble")
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Info,
-                                            contentDescription = "Güvenli İletişim Hattı ve Renk Rehberi",
-                                            tint = if (isDarkTheme) Color(0xFF38BDF8) else Color(0xFF059669),
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-
-                                DropdownMenu(
-                                    expanded = showCommunicationInfoBubble,
-                                    onDismissRequest = { showCommunicationInfoBubble = false },
-                                    containerColor = if (isDarkTheme) Color(0xFF0F1D36) else Color.White,
-                                    shape = RoundedCornerShape(16.dp)
-                                ) {
-                                    Column(
+                                // Güvenli İletişim Hattı ve Renk Rehberi Bilgi İkonu + Baloncuk
+                                Box {
+                                    Surface(
+                                        onClick = { showCommunicationInfoBubble = true },
+                                        shape = CircleShape,
+                                        color = if (showCommunicationInfoBubble) {
+                                            CommDesignTokens.EmeraldBright.copy(alpha = 0.24f)
+                                        } else if (isDarkTheme) {
+                                            CommDesignTokens.OceanTeal.copy(alpha = 0.28f)
+                                        } else {
+                                            CommDesignTokens.EmeraldSoftLight
+                                        },
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (isDarkTheme) CommDesignTokens.TurquoiseGlow.copy(alpha = 0.50f)
+                                            else CommDesignTokens.EmeraldBright.copy(alpha = 0.45f)
+                                        ),
                                         modifier = Modifier
-                                            .widthIn(min = 260.dp, max = 310.dp)
-                                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                            .minimumInteractiveComponentSize()
+                                            .size(34.dp)
+                                            .testTag("btn_communication_info_bubble")
                                     ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
+                                        Box(contentAlignment = Alignment.Center) {
                                             Icon(
-                                                imageVector = Icons.Default.Security,
-                                                contentDescription = null,
-                                                tint = if (isDarkTheme) Color(0xFF34D399) else Color(0xFF059669),
+                                                imageVector = Icons.Outlined.Info,
+                                                contentDescription = "Güvenli İletişim Hattı ve Renk Rehberi",
+                                                tint = if (isDarkTheme) CommDesignTokens.TurquoiseGlow else CommDesignTokens.Emerald,
                                                 modifier = Modifier.size(18.dp)
                                             )
-                                            Text(
-                                                text = "Öğretmen ↔ Veli Güvenli Özel İletişim Hattı",
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                color = if (isDarkTheme) BirizDarkTextPrimary else BirizNavyPrimary
-                                            )
                                         }
-                                        Text(
-                                            text = "Öğrenci kartına veya veli ikonuna dokunarak doğrudan mesajlaşabilirsiniz. Veli ikonuna uzun basarak ad ve e-posta bilgisini görebilirsiniz.",
-                                            fontSize = 11.sp,
-                                            lineHeight = 15.sp,
-                                            color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
-                                        )
-                                        Surface(
-                                            shape = RoundedCornerShape(10.dp),
-                                            color = if (isDarkTheme) Color(0x281E293B) else Color(0xFFF8FAFC),
-                                            border = BorderStroke(1.dp, if (isDarkTheme) BirizDarkCardBorder else BirizBorder)
+                                    }
+
+                                    DropdownMenu(
+                                        expanded = showCommunicationInfoBubble,
+                                        onDismissRequest = { showCommunicationInfoBubble = false },
+                                        containerColor = CommDesignTokens.dialogSurface(isDarkTheme),
+                                        shape = RoundedCornerShape(18.dp)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .widthIn(min = 250.dp, max = 300.dp)
+                                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            Column(
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
-                                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .size(10.dp)
-                                                            .clip(CircleShape)
-                                                            .background(Color(0xFF10B981))
-                                                    )
-                                                    Spacer(modifier = Modifier.width(7.dp))
-                                                    Text(
-                                                        text = "Yeşil: Okunmamış yeni mesaj (en eski en üstte)",
-                                                        fontSize = 10.5.sp,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        color = if (isDarkTheme) Color(0xFFA7F3D0) else Color(0xFF065F46)
-                                                    )
-                                                }
-                                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .size(10.dp)
-                                                            .clip(CircleShape)
-                                                            .background(Color(0xFFF59E0B))
-                                                    )
-                                                    Spacer(modifier = Modifier.width(7.dp))
-                                                    Text(
-                                                        text = "Sarı: Okunmuş aktif veli sohbeti",
-                                                        fontSize = 10.5.sp,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        color = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFF92400E)
-                                                    )
-                                                }
-                                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .size(10.dp)
-                                                            .clip(CircleShape)
-                                                            .background(if (isDarkTheme) Color(0xFF64748B) else Color(0xFFCBD5E1))
-                                                    )
-                                                    Spacer(modifier = Modifier.width(7.dp))
-                                                    Text(
-                                                        text = "Standart: Henüz mesaj yok veya sohbet temizlendi",
-                                                        fontSize = 10.5.sp,
-                                                        color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
-                                                    )
+                                                Icon(
+                                                    imageVector = Icons.Default.Security,
+                                                    contentDescription = null,
+                                                    tint = CommDesignTokens.EmeraldBright,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Text(
+                                                    text = "Renk Rehberi",
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = CommDesignTokens.primaryText(isDarkTheme)
+                                                )
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = CommDesignTokens.subtleSurface(isDarkTheme),
+                                                border = BorderStroke(1.dp, CommDesignTokens.cardBorder(isDarkTheme))
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(10.dp)
+                                                                .clip(CircleShape)
+                                                                .background(CommDesignTokens.EmeraldBright)
+                                                        )
+                                                        Spacer(modifier = Modifier.width(8.dp))
+                                                        Text(
+                                                            text = "Yeşil: Okunmamış mesaj (en eski üstte)",
+                                                            fontSize = 10.5.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = if (isDarkTheme) Color(0xFFA7F3D0) else Color(0xFF065F46)
+                                                        )
+                                                    }
+                                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(10.dp)
+                                                                .clip(CircleShape)
+                                                                .background(CommDesignTokens.AmberGold)
+                                                        )
+                                                        Spacer(modifier = Modifier.width(8.dp))
+                                                        Text(
+                                                            text = "Altın: Okunmuş aktif sohbet",
+                                                            fontSize = 10.5.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFF92400E)
+                                                        )
+                                                    }
+                                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(10.dp)
+                                                                .clip(CircleShape)
+                                                                .background(CommDesignTokens.SkyBright)
+                                                        )
+                                                        Spacer(modifier = Modifier.width(8.dp))
+                                                        Text(
+                                                            text = "Mavi / Pembe: Bağlı veli (henüz mesaj yok)",
+                                                            fontSize = 10.5.sp,
+                                                            color = CommDesignTokens.secondaryText(isDarkTheme)
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
                                     }
                                 }
-                            }
 
-                            // Kompakt Punto (A⁻ / A⁺) Kontrol Kapsülü
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (isDarkTheme) Color(0x350F243E) else Color(0xFFF1F5F9),
-                                border = BorderStroke(1.dp, if (isDarkTheme) BirizDarkCardBorder else BirizBorder)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 3.dp, vertical = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                // Kompakt Punto (A⁻ / A⁺) Kontrol Kapsülü
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = CommDesignTokens.cardSurface(isDarkTheme),
+                                    border = BorderStroke(1.dp, CommDesignTokens.cardBorder(isDarkTheme))
                                 ) {
-                                    Surface(
-                                        onClick = {
-                                            if (communicationFontOffset > -2) {
-                                                val next = communicationFontOffset - 2
-                                                communicationFontOffset = next
-                                                CommunicationPersistenceHelper.saveFontOffset(context, next)
-                                            }
-                                        },
-                                        enabled = communicationFontOffset > -2,
-                                        shape = RoundedCornerShape(7.dp),
-                                        color = if (communicationFontOffset > -2) {
-                                            if (isDarkTheme) Color(0x551E293B) else Color.White
-                                        } else Color.Transparent,
-                                        modifier = Modifier
-                                            .size(28.dp)
-                                            .testTag("btn_font_decrease")
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 3.dp, vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Text(
-                                                text = "A⁻",
-                                                fontSize = 11.5.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = if (communicationFontOffset > -2) {
-                                                    if (isDarkTheme) Color.White else BirizNavyPrimary
-                                                } else Color.Gray
-                                            )
+                                        Surface(
+                                            onClick = {
+                                                if (communicationFontOffset > -2) {
+                                                    val next = communicationFontOffset - 2
+                                                    communicationFontOffset = next
+                                                    CommunicationPersistenceHelper.saveFontOffset(context, next)
+                                                }
+                                            },
+                                            enabled = communicationFontOffset > -2,
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = if (communicationFontOffset > -2) {
+                                                CommDesignTokens.subtleSurface(isDarkTheme)
+                                            } else Color.Transparent,
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .size(28.dp)
+                                                .testTag("btn_font_decrease")
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text(
+                                                    text = "A⁻",
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = if (communicationFontOffset > -2) {
+                                                        CommDesignTokens.primaryText(isDarkTheme)
+                                                    } else Color.Gray
+                                                )
+                                            }
                                         }
-                                    }
 
-                                    Text(
-                                        text = when {
-                                            communicationFontOffset == 0 -> "A"
-                                            communicationFontOffset > 0 -> "+$communicationFontOffset"
-                                            else -> "$communicationFontOffset"
-                                        },
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = if (isDarkTheme) Color(0xFF38BDF8) else Color(0xFF0369A1),
-                                        modifier = Modifier
-                                            .padding(horizontal = 3.dp)
-                                            .testTag("badge_font_level")
-                                    )
+                                        Text(
+                                            text = when {
+                                                communicationFontOffset == 0 -> "A"
+                                                communicationFontOffset > 0 -> "+$communicationFontOffset"
+                                                else -> "$communicationFontOffset"
+                                            },
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Black,
+                                            color = if (isDarkTheme) CommDesignTokens.SkyBright else CommDesignTokens.OceanTeal,
+                                            modifier = Modifier
+                                                .padding(horizontal = 3.dp)
+                                                .testTag("badge_font_level")
+                                        )
 
-                                    Surface(
-                                        onClick = {
-                                            if (communicationFontOffset < 6) {
-                                                val next = communicationFontOffset + 2
-                                                communicationFontOffset = next
-                                                CommunicationPersistenceHelper.saveFontOffset(context, next)
+                                        Surface(
+                                            onClick = {
+                                                if (communicationFontOffset < 6) {
+                                                    val next = communicationFontOffset + 2
+                                                    communicationFontOffset = next
+                                                    CommunicationPersistenceHelper.saveFontOffset(context, next)
+                                                }
+                                            },
+                                            enabled = communicationFontOffset < 6,
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = if (communicationFontOffset < 6) {
+                                                CommDesignTokens.subtleSurface(isDarkTheme)
+                                            } else Color.Transparent,
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .size(28.dp)
+                                                .testTag("btn_font_increase")
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text(
+                                                    text = "A⁺",
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Black,
+                                                    color = if (communicationFontOffset < 6) {
+                                                        CommDesignTokens.primaryText(isDarkTheme)
+                                                    } else Color.Gray
+                                                )
                                             }
-                                        },
-                                        enabled = communicationFontOffset < 6,
-                                        shape = RoundedCornerShape(7.dp),
-                                        color = if (communicationFontOffset < 6) {
-                                            if (isDarkTheme) Color(0x551E293B) else Color.White
-                                        } else Color.Transparent,
-                                        modifier = Modifier
-                                            .size(28.dp)
-                                            .testTag("btn_font_increase")
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Text(
-                                                text = "A⁺",
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Black,
-                                                color = if (communicationFontOffset < 6) {
-                                                    if (isDarkTheme) Color.White else BirizNavyPrimary
-                                                } else Color.Gray
-                                            )
                                         }
                                     }
                                 }
-                            }
                             }
                         }
                     }

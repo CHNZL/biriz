@@ -94,6 +94,9 @@ import com.example.ui.theme.BirizTextMuted
 import com.example.ui.theme.BirizTextPrimary
 import com.example.ui.theme.BirizTextSecondary
 import com.example.ui.theme.BirizTurquoise
+import com.example.ui.screens.CommDesignTokens
+import com.example.ui.screens.CommGradientActionButton
+import com.example.ui.screens.CommGradientDialogHeader
 import com.example.util.BulkMessageHelper
 import com.example.util.BulkMessageRecipient
 import com.example.util.ChatEmojiCategory
@@ -119,12 +122,12 @@ fun BulkMessageDialog(
     val context = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
 
-    val primaryText = if (isDarkTheme) BirizDarkTextPrimary else BirizTextPrimary
-    val secondaryText = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
-    val mutedText = if (isDarkTheme) BirizDarkTextMuted else BirizTextMuted
-    val cardBg = if (isDarkTheme) Color(0xFF1F2C34) else Color.White
-    val surfaceBg = if (isDarkTheme) Color(0xFF182229) else Color(0xFFF8FAFC)
-    val borderColor = if (isDarkTheme) BirizDarkCardBorder else BirizBorder
+    val primaryText = CommDesignTokens.primaryText(isDarkTheme)
+    val secondaryText = CommDesignTokens.secondaryText(isDarkTheme)
+    val mutedText = CommDesignTokens.mutedText(isDarkTheme)
+    val cardBg = CommDesignTokens.dialogSurface(isDarkTheme)
+    val surfaceBg = CommDesignTokens.subtleSurface(isDarkTheme)
+    val borderColor = CommDesignTokens.cardBorder(isDarkTheme)
 
     val allRecipients = remember(students) { BulkMessageHelper.collectAllLinkedRecipients(students) }
     val primaryRecipients = remember(students) { BulkMessageHelper.collectPrimaryParentRecipients(students) }
@@ -169,70 +172,35 @@ fun BulkMessageDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(24.dp),
             color = cardBg,
             border = BorderStroke(1.dp, borderColor),
-            shadowElevation = 12.dp,
+            shadowElevation = 14.dp,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp)
                 .widthIn(max = 560.dp)
-                .heightIn(min = 420.dp, max = 680.dp)
+                .heightIn(min = 420.dp, max = 690.dp)
                 .testTag("dialog_bulk_message")
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                // Üst Başlık
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = if (isDarkTheme) Color(0x3028B8C2) else Color(0xFFE0F2FE),
-                        modifier = Modifier.size(42.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Default.Groups,
-                                contentDescription = null,
-                                tint = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Toplu Mesaj Gönder",
-                            fontSize = 16.5.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = primaryText
-                        )
-                        Text(
-                            text = "Her veliye kendi özel sohbetinden KVKK uyumlu iletilir",
-                            fontSize = 11.sp,
-                            color = secondaryText
-                        )
-                    }
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Kapat",
-                            tint = secondaryText
-                        )
-                    }
-                }
+                // Canlı Degrade Üst Başlık
+                CommGradientDialogHeader(
+                    title = "Toplu Mesaj",
+                    subtitle = "Her veliye kendi özel sohbetinden",
+                    badgeText = "${selectedRecipients.size} Veli",
+                    icon = Icons.Default.Groups,
+                    gradient = CommDesignTokens.emeraldGradient(isDarkTheme),
+                    onDismiss = onDismiss
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
 
                 // Adım Göstergesi (1. Alıcılar <-> 2. Mesaj Yaz)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
+                        .padding(horizontal = 14.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     BulkStepTabChip(
@@ -574,32 +542,17 @@ fun BulkMessageDialog(
                             onClick = onDismiss,
                             modifier = Modifier.heightIn(min = 48.dp)
                         ) {
-                            Text("Vazgeç")
+                            Text("Vazgeç", fontWeight = FontWeight.Bold, color = secondaryText)
                         }
 
-                        Button(
-                            onClick = { activeStep = 1 },
+                        CommGradientActionButton(
+                            text = "Mesaj Yaz (${selectedRecipients.size})",
+                            icon = Icons.AutoMirrored.Filled.ArrowForward,
+                            gradient = CommDesignTokens.emeraldGradient(isDarkTheme),
                             enabled = selectedRecipients.isNotEmpty(),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFF00A884),
-                                contentColor = Color.White
-                            ),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("btn_bulk_next_to_compose")
-                        ) {
-                            Text(
-                                text = "Mesaj Yaz (${selectedRecipients.size})",
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
+                            onClick = { activeStep = 1 },
+                            modifier = Modifier.testTag("btn_bulk_next_to_compose")
+                        )
                     }
                 } else {
                     // --- ADIM 2: MESAJ YAZ & GÖNDER ---
@@ -920,31 +873,19 @@ fun BulkMessageDialog(
                                 Text("Zamanla", fontWeight = FontWeight.SemiBold)
                             }
 
-                            Button(
+                            CommGradientActionButton(
+                                text = "Gönder (${selectedRecipients.size})",
+                                icon = Icons.AutoMirrored.Filled.Send,
+                                gradient = CommDesignTokens.emeraldGradient(isDarkTheme),
+                                enabled = canSendBulk,
                                 onClick = {
                                     if (canSendBulk) {
                                         onSendBulk(selectedRecipients, messageValue.text.trim(), null)
                                         onDismiss()
                                     }
                                 },
-                                enabled = canSendBulk,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0xFF00A884),
-                                    contentColor = Color.White
-                                ),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("btn_bulk_send_now")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.Send,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Gönder (${selectedRecipients.size})", fontWeight = FontWeight.Bold)
-                            }
+                                modifier = Modifier.testTag("btn_bulk_send_now")
+                            )
                         }
                     }
                 }
@@ -995,17 +936,16 @@ private fun BulkStepTabChip(
     Surface(
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(12.dp),
         color = when {
-            active -> if (isDarkTheme) Color(0xFF005C4B) else Color(0xFFECFDF5)
-            isDarkTheme -> Color(0xFF182229)
-            else -> Color(0xFFF1F5F9)
+            active -> if (isDarkTheme) CommDesignTokens.EmeraldSoftDark else CommDesignTokens.EmeraldSoftLight
+            else -> CommDesignTokens.subtleSurface(isDarkTheme)
         },
         border = BorderStroke(
-            width = if (active) 1.3.dp else 0.8.dp,
-            color = if (active) Color(0xFF00A884) else if (isDarkTheme) BirizDarkCardBorder else BirizBorder
+            width = if (active) 1.4.dp else 1.dp,
+            color = if (active) CommDesignTokens.EmeraldBright else CommDesignTokens.cardBorder(isDarkTheme)
         ),
-        modifier = modifier.heightIn(min = 44.dp)
+        modifier = modifier.heightIn(min = 48.dp)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -1014,8 +954,8 @@ private fun BulkStepTabChip(
         ) {
             Surface(
                 shape = CircleShape,
-                color = if (active) Color(0xFF00A884) else if (isDarkTheme) Color(0xFF334155) else Color(0xFFCBD5E1),
-                modifier = Modifier.size(20.dp)
+                color = if (active) CommDesignTokens.Emerald else if (isDarkTheme) Color(0xFF334155) else Color(0xFFCBD5E1),
+                modifier = Modifier.size(21.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Text(
@@ -1030,7 +970,7 @@ private fun BulkStepTabChip(
             Text(
                 text = label,
                 fontSize = 12.sp,
-                fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
                 color = if (enabled) primaryText else primaryText.copy(alpha = 0.45f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis

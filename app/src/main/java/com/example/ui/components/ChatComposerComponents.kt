@@ -71,6 +71,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.screens.CommDesignTokens
 import com.example.ui.theme.BirizBorder
 import com.example.ui.theme.BirizDarkCardBorder
 import com.example.ui.theme.BirizDarkTextMuted
@@ -308,9 +309,9 @@ fun WhatsAppChatComposer(
             val canSend = value.text.isNotBlank()
             Surface(
                 shape = CircleShape,
-                color = if (canSend) Color(0xFF00A884) else if (isDarkTheme) Color(0xFF334155) else Color(0xFF94A3B8),
+                color = Color.Transparent,
                 contentColor = Color.White,
-                shadowElevation = 2.dp,
+                shadowElevation = if (canSend) 4.dp else 1.dp,
                 modifier = Modifier
                     .size(48.dp)
                     .clip(CircleShape)
@@ -331,7 +332,23 @@ fun WhatsAppChatComposer(
                     )
                     .testTag(sendTestTag)
             ) {
-                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            brush = if (canSend) {
+                                CommDesignTokens.emeraldGradient(isDarkTheme)
+                            } else {
+                                androidx.compose.ui.graphics.Brush.linearGradient(
+                                    listOf(
+                                        if (isDarkTheme) Color(0xFF28374E) else Color(0xFF94A3B8),
+                                        if (isDarkTheme) Color(0xFF1F2D42) else Color(0xFF94A3B8)
+                                    )
+                                )
+                            }
+                        )
+                ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.Send,
                         contentDescription = if (enableScheduledSend && canSend) {
@@ -339,6 +356,7 @@ fun WhatsAppChatComposer(
                         } else {
                             "Gönder"
                         },
+                        tint = Color.White,
                         modifier = Modifier.size(20.dp)
                     )
                 }

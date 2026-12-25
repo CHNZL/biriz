@@ -11,6 +11,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -54,6 +57,8 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material.icons.filled.ZoomOut
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -72,6 +77,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -80,18 +86,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import kotlin.math.roundToInt
 import com.example.data.model.Announcement
 import com.example.data.model.ClassRoom
 import com.example.data.model.OpticalExamAnalyticsEngine
@@ -1981,49 +1994,18 @@ fun TeacherOpticalExamSubScreen(
         )
     }
 
-    // Tam Ekran Form Önizleme Diyaloğu
-    if (showFullPreview && previewBitmap != null) {
-        Dialog(
-            onDismissRequest = { showFullPreview = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
-        ) {
-            Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFF0A192F)) {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .statusBarsPadding()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text("OPTİK FORM ÖNİZLEME", color = turquoise, fontSize = 10.sp, fontWeight = FontWeight.Black)
-                            Text(activeExam?.title.orEmpty(), color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
-                        }
-                        IconButton(onClick = { showFullPreview = false }) {
-                            Icon(Icons.Default.Close, contentDescription = "Kapat", tint = Color.White)
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState())
-                            .padding(12.dp)
-                    ) {
-                        Image(
-                            bitmap = previewBitmap!!.asImageBitmap(),
-                            contentDescription = "Tam ekran optik form",
-                            contentScale = ContentScale.FillWidth,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                        )
-                    }
-                }
-            }
-        }
+    // Tam Ekran Yakınlaştırılabilir Form Önizleme Diyaloğu
+    if (showFullPreview && previewBitmap != null && activeExam != null) {
+        OpticalFullScreenZoomPreviewDialog(
+            exam = activeExam,
+            classRoom = classRoom,
+            printMode = printMode,
+            sampleStudent = sortedStudents.firstOrNull(),
+            secondSampleStudent = sortedStudents.getOrNull(1),
+            fallbackBitmap = previewBitmap!!,
+            accentColor = turquoise,
+            onDismiss = { showFullPreview = false }
+        )
     }
 
     studentResultPendingDelete?.let { target ->
@@ -2089,6 +2071,257 @@ fun TeacherOpticalExamSubScreen(
                 TextButton(onClick = { showDeleteExamConfirm = false }) { Text("Vazgeç") }
             }
         )
+    }
+}
+
+@Composable
+private fun OpticalFullScreenZoomPreviewDialog(
+    exam: OpticalExamDefinition,
+    classRoom: ClassRoom,
+    printMode: OpticalFormPrintMode,
+    sampleStudent: Student?,
+    secondSampleStudent: Student?,
+    fallbackBitmap: Bitmap,
+    accentColor: Color,
+    onDismiss: () -> Unit
+) {
+    val minScale = 1f
+    val maxScale = 5f
+    var scale by remember { mutableFloatStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+    var containerSize by remember { mutableStateOf(IntSize.Zero) }
+    var highResBitmap by remember { mutableStateOf<Bitmap?>(null) }
+
+    // Yakınlaştırmada tüm kutucuklar ve yazılar cam gibi net görünsün diye yüksek çözünürlüklü render
+    LaunchedEffect(exam.id, exam.updatedAt, printMode, sampleStudent?.id, secondSampleStudent?.id) {
+        val rendered = withContext(Dispatchers.Default) {
+            runCatching {
+                OpticalSheetPdfGenerator.renderPreviewBitmap(
+                    exam = exam,
+                    classRoom = classRoom,
+                    sampleStudent = sampleStudent,
+                    printMode = printMode,
+                    widthPx = 1800,
+                    secondSampleStudent = secondSampleStudent
+                )
+            }.getOrNull()
+        }
+        highResBitmap = rendered
+    }
+
+    val activeBitmap = highResBitmap ?: fallbackBitmap
+
+    fun clampOffset(raw: Offset, targetScale: Float): Offset {
+        if (targetScale <= 1.001f || containerSize.width <= 0 || containerSize.height <= 0) {
+            return Offset.Zero
+        }
+        val cw = containerSize.width.toFloat()
+        val ch = containerSize.height.toFloat()
+        val bmpAspect = activeBitmap.width.toFloat() / activeBitmap.height.toFloat().coerceAtLeast(1f)
+        val fittedW: Float
+        val fittedH: Float
+        if (cw / ch > bmpAspect) {
+            fittedH = ch
+            fittedW = ch * bmpAspect
+        } else {
+            fittedW = cw
+            fittedH = cw / bmpAspect
+        }
+        val maxX = ((fittedW * targetScale - cw) / 2f).coerceAtLeast(0f)
+        val maxY = ((fittedH * targetScale - ch) / 2f).coerceAtLeast(0f)
+        return Offset(
+            x = raw.x.coerceIn(-maxX, maxX),
+            y = raw.y.coerceIn(-maxY, maxY)
+        )
+    }
+
+    fun applyZoom(newScaleRaw: Float) {
+        val target = newScaleRaw.coerceIn(minScale, maxScale)
+        if (target <= 1.001f) {
+            scale = 1f
+            offset = Offset.Zero
+        } else {
+            val ratio = target / scale
+            scale = target
+            offset = clampOffset(offset * ratio, target)
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = Color(0xFF0A192F)
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    // Sade Üst Bar
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "OPTİK FORM ÖNİZLEME",
+                                color = accentColor,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Black,
+                                letterSpacing = 0.7.sp
+                            )
+                            Text(
+                                text = exam.title,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.testTag("optical_preview_close_button")
+                        ) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = "Kapat",
+                                tint = Color.White
+                            )
+                        }
+                    }
+
+                    // İki Parmakla Yakınlaştırma + Sürükleme + Çift Dokunuş Alanı
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .clipToBounds()
+                            .onSizeChanged { containerSize = it }
+                            .pointerInput(Unit) {
+                                detectTransformGestures { centroid, pan, zoom, _ ->
+                                    val oldScale = scale
+                                    val newScale = (oldScale * zoom).coerceIn(minScale, maxScale)
+                                    val actualZoom = newScale / oldScale
+                                    val center = Offset(
+                                        containerSize.width / 2f,
+                                        containerSize.height / 2f
+                                    )
+                                    val focusOffset = centroid - center
+                                    val candidate = (offset - focusOffset) * actualZoom + focusOffset + pan
+                                    scale = newScale
+                                    offset = clampOffset(candidate, newScale)
+                                }
+                            }
+                            .pointerInput(Unit) {
+                                detectTapGestures(
+                                    onDoubleTap = { tapPos ->
+                                        if (scale > 1.05f) {
+                                            scale = 1f
+                                            offset = Offset.Zero
+                                        } else {
+                                            val target = 2.6f
+                                            val center = Offset(
+                                                containerSize.width / 2f,
+                                                containerSize.height / 2f
+                                            )
+                                            val focusOffset = tapPos - center
+                                            val candidate = -focusOffset * target + focusOffset
+                                            scale = target
+                                            offset = clampOffset(candidate, target)
+                                        }
+                                    }
+                                )
+                            }
+                            .testTag("optical_preview_zoom_canvas"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Image(
+                            bitmap = activeBitmap.asImageBitmap(),
+                            contentDescription = "Tam ekran yakınlaştırılabilir optik form",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    scaleX = scale
+                                    scaleY = scale
+                                    translationX = offset.x
+                                    translationY = offset.y
+                                }
+                                .clip(RoundedCornerShape(6.dp))
+                        )
+                    }
+                }
+
+                // Yüzen Kompakt Yakınlaştırma Kontrol Çubuğu
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = Color(0xCC0F172A),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                    shadowElevation = 6.dp,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(bottom = 18.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        IconButton(
+                            onClick = { applyZoom(scale - 0.75f) },
+                            enabled = scale > minScale + 0.01f,
+                            modifier = Modifier.testTag("optical_preview_zoom_out")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ZoomOut,
+                                contentDescription = "Uzaklaştır",
+                                tint = if (scale > minScale + 0.01f) Color.White else Color.White.copy(alpha = 0.35f),
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+                        Surface(
+                            onClick = { applyZoom(1f) },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (scale > 1.02f) accentColor.copy(alpha = 0.22f) else Color.Transparent,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("optical_preview_zoom_reset")
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 12.dp)
+                            ) {
+                                Text(
+                                    text = "%${(scale * 100f).roundToInt()}",
+                                    color = if (scale > 1.02f) accentColor else Color.White,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = { applyZoom(scale + 0.75f) },
+                            enabled = scale < maxScale - 0.01f,
+                            modifier = Modifier.testTag("optical_preview_zoom_in")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ZoomIn,
+                                contentDescription = "Yakınlaştır",
+                                tint = if (scale < maxScale - 0.01f) Color.White else Color.White.copy(alpha = 0.35f),
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
