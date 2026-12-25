@@ -72,9 +72,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -1714,6 +1718,83 @@ private fun StudentOpticalReportCardDialog(
 
                     HorizontalDivider(color = OpticalDesignTokens.cardBorder(isDarkTheme))
 
+                    // Görsel Cevap Rehberi (Veli & Öğretmen İçin Tek Bakışta Anlaşılır)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Surface(
+                                color = emerald.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(1.dp, emerald.copy(alpha = 0.30f))
+                            ) {
+                                Text(
+                                    text = "✓ A",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = emerald,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                            Text("Doğru", fontSize = 10.5.sp, color = slate, fontWeight = FontWeight.SemiBold)
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Surface(
+                                color = crimson.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(1.dp, crimson.copy(alpha = 0.30f))
+                            ) {
+                                Text(
+                                    text = buildAnnotatedString {
+                                        withStyle(
+                                            SpanStyle(
+                                                color = crimson,
+                                                fontWeight = FontWeight.Black,
+                                                textDecoration = TextDecoration.LineThrough
+                                            )
+                                        ) { append("B") }
+                                        withStyle(SpanStyle(color = slate, fontWeight = FontWeight.Normal)) { append(" → ") }
+                                        withStyle(SpanStyle(color = emerald, fontWeight = FontWeight.Black)) { append("A") }
+                                    },
+                                    fontSize = 10.sp,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                            Text("Yanlış (Doğrusu A)", fontSize = 10.5.sp, color = slate, fontWeight = FontWeight.SemiBold)
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Surface(
+                                color = slate.copy(alpha = 0.12f),
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(1.dp, slate.copy(alpha = 0.28f))
+                            ) {
+                                Text(
+                                    text = buildAnnotatedString {
+                                        withStyle(SpanStyle(color = slate, fontWeight = FontWeight.Bold)) { append("Boş") }
+                                        withStyle(SpanStyle(color = slate, fontWeight = FontWeight.Normal)) { append(" → ") }
+                                        withStyle(SpanStyle(color = emerald, fontWeight = FontWeight.Black)) { append("A") }
+                                    },
+                                    fontSize = 10.sp,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                            Text("Boş", fontSize = 10.5.sp, color = slate, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1754,16 +1835,19 @@ private fun StudentOpticalReportCardDialog(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         for (i in 0 until ss.questionCount) {
                                             val expected = key.getOrElse(i) { "" }
                                             val given = ans.getOrElse(i) { "" }
                                             val ok = expected.isNotEmpty() && given == expected
                                             val blank = given.isEmpty()
+                                            val isDouble = given == OpticalExamAnalyticsEngine.DOUBLE_MARK_TOKEN
                                             val tint = when {
                                                 ok -> emerald
                                                 blank -> slate
+                                                isDouble -> amber
+                                                expected.isEmpty() -> slate
                                                 else -> crimson
                                             }
                                             Surface(
@@ -1772,15 +1856,67 @@ private fun StudentOpticalReportCardDialog(
                                                 border = BorderStroke(1.dp, tint.copy(alpha = 0.28f))
                                             ) {
                                                 Column(
-                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                                     horizontalAlignment = Alignment.CenterHorizontally
                                                 ) {
                                                     Text("${i + 1}", fontSize = 9.sp, color = slate, fontWeight = FontWeight.Bold)
                                                     Text(
-                                                        text = if (ok) given else if (blank) "-/$expected" else "$given/$expected",
-                                                        fontSize = 10.5.sp,
-                                                        fontWeight = FontWeight.Black,
-                                                        color = tint
+                                                        text = buildAnnotatedString {
+                                                            when {
+                                                                ok -> withStyle(SpanStyle(color = emerald, fontWeight = FontWeight.Black)) {
+                                                                    append("✓ $given")
+                                                                }
+                                                                blank -> {
+                                                                    withStyle(SpanStyle(color = slate, fontWeight = FontWeight.Bold)) {
+                                                                        append("Boş")
+                                                                    }
+                                                                    if (expected.isNotEmpty()) {
+                                                                        withStyle(SpanStyle(color = slate, fontWeight = FontWeight.Normal)) {
+                                                                            append(" → ")
+                                                                        }
+                                                                        withStyle(SpanStyle(color = emerald, fontWeight = FontWeight.Black)) {
+                                                                            append(expected)
+                                                                        }
+                                                                    }
+                                                                }
+                                                                isDouble -> {
+                                                                    withStyle(
+                                                                        SpanStyle(
+                                                                            color = amber,
+                                                                            fontWeight = FontWeight.Black,
+                                                                            textDecoration = TextDecoration.LineThrough
+                                                                        )
+                                                                    ) { append("Çift") }
+                                                                    if (expected.isNotEmpty()) {
+                                                                        withStyle(SpanStyle(color = slate, fontWeight = FontWeight.Normal)) {
+                                                                            append(" → ")
+                                                                        }
+                                                                        withStyle(SpanStyle(color = emerald, fontWeight = FontWeight.Black)) {
+                                                                            append(expected)
+                                                                        }
+                                                                    }
+                                                                }
+                                                                expected.isEmpty() -> withStyle(SpanStyle(color = slate, fontWeight = FontWeight.Bold)) {
+                                                                    append(given)
+                                                                }
+                                                                else -> {
+                                                                    withStyle(
+                                                                        SpanStyle(
+                                                                            color = crimson,
+                                                                            fontWeight = FontWeight.Black,
+                                                                            textDecoration = TextDecoration.LineThrough
+                                                                        )
+                                                                    ) { append(given) }
+                                                                    withStyle(SpanStyle(color = slate, fontWeight = FontWeight.Normal)) {
+                                                                        append(" → ")
+                                                                    }
+                                                                    withStyle(SpanStyle(color = emerald, fontWeight = FontWeight.Black)) {
+                                                                        append(expected)
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                        fontSize = 10.5.sp
                                                     )
                                                 }
                                             }

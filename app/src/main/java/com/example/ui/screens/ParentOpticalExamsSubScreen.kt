@@ -69,9 +69,13 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.ClassRoom
@@ -943,7 +947,7 @@ fun ParentOpticalExamsSubScreen(
                         ) {
                             Text("Soru", fontSize = 10.5.sp, fontWeight = FontWeight.ExtraBold, color = mutedText, modifier = Modifier.width(42.dp))
                             Text("Anahtar", fontSize = 10.5.sp, fontWeight = FontWeight.ExtraBold, color = mutedText, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
-                            Text("Öğrenci", fontSize = 10.5.sp, fontWeight = FontWeight.ExtraBold, color = mutedText, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+                            Text("Öğrenci", fontSize = 10.5.sp, fontWeight = FontWeight.ExtraBold, color = mutedText, textAlign = TextAlign.Center, modifier = Modifier.weight(1.15f))
                             Text("Durum", fontSize = 10.5.sp, fontWeight = FontWeight.ExtraBold, color = mutedText, textAlign = TextAlign.Center, modifier = Modifier.weight(1.1f))
                             Text("Sınıf %", fontSize = 10.5.sp, fontWeight = FontWeight.ExtraBold, color = mutedText, textAlign = TextAlign.End, modifier = Modifier.width(56.dp))
                         }
@@ -989,16 +993,70 @@ fun ParentOpticalExamsSubScreen(
                                         modifier = Modifier.weight(1f)
                                     )
                                     Text(
-                                        text = when {
-                                            qa.givenChoice.isBlank() -> "Boş"
-                                            qa.givenChoice == OpticalExamAnalyticsEngine.DOUBLE_MARK_TOKEN -> "Çift"
-                                            else -> qa.givenChoice
+                                        text = buildAnnotatedString {
+                                            when (qa.status) {
+                                                ParentAnswerStatus.CORRECT -> {
+                                                    withStyle(SpanStyle(color = emerald, fontWeight = FontWeight.Black)) {
+                                                        append("✓ ${qa.givenChoice}")
+                                                    }
+                                                }
+                                                ParentAnswerStatus.WRONG -> {
+                                                    withStyle(
+                                                        SpanStyle(
+                                                            color = rose,
+                                                            fontWeight = FontWeight.ExtraBold,
+                                                            textDecoration = TextDecoration.LineThrough
+                                                        )
+                                                    ) { append(qa.givenChoice) }
+                                                    if (qa.expectedChoice.isNotBlank()) {
+                                                        withStyle(SpanStyle(color = mutedText, fontWeight = FontWeight.Normal)) {
+                                                            append(" → ")
+                                                        }
+                                                        withStyle(SpanStyle(color = emerald, fontWeight = FontWeight.Black)) {
+                                                            append(qa.expectedChoice)
+                                                        }
+                                                    }
+                                                }
+                                                ParentAnswerStatus.DOUBLE_MARKED -> {
+                                                    withStyle(
+                                                        SpanStyle(
+                                                            color = amber,
+                                                            fontWeight = FontWeight.ExtraBold,
+                                                            textDecoration = TextDecoration.LineThrough
+                                                        )
+                                                    ) { append("Çift") }
+                                                    if (qa.expectedChoice.isNotBlank()) {
+                                                        withStyle(SpanStyle(color = mutedText, fontWeight = FontWeight.Normal)) {
+                                                            append(" → ")
+                                                        }
+                                                        withStyle(SpanStyle(color = emerald, fontWeight = FontWeight.Black)) {
+                                                            append(qa.expectedChoice)
+                                                        }
+                                                    }
+                                                }
+                                                ParentAnswerStatus.BLANK -> {
+                                                    withStyle(SpanStyle(color = mutedText, fontWeight = FontWeight.Bold)) {
+                                                        append("Boş")
+                                                    }
+                                                    if (qa.expectedChoice.isNotBlank()) {
+                                                        withStyle(SpanStyle(color = mutedText, fontWeight = FontWeight.Normal)) {
+                                                            append(" → ")
+                                                        }
+                                                        withStyle(SpanStyle(color = emerald, fontWeight = FontWeight.Black)) {
+                                                            append(qa.expectedChoice)
+                                                        }
+                                                    }
+                                                }
+                                                ParentAnswerStatus.NO_KEY -> {
+                                                    withStyle(SpanStyle(color = mutedText, fontWeight = FontWeight.Bold)) {
+                                                        append(qa.givenChoice.ifBlank { "—" })
+                                                    }
+                                                }
+                                            }
                                         },
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = statusColor,
+                                        fontSize = 12.5.sp,
                                         textAlign = TextAlign.Center,
-                                        modifier = Modifier.weight(1f)
+                                        modifier = Modifier.weight(1.15f)
                                     )
                                     Text(
                                         text = statusText,

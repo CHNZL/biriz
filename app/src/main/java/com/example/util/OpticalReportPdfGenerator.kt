@@ -648,12 +648,14 @@ object OpticalReportPdfGenerator {
         // Soru Bazlı Cevap Anahtarı & Öğrenci Cevapları Tablosu
         y += 18f
         darkBold.textSize = 11f
-        canvas.drawText("SORU BAZLI CEVAP KARŞILAŞTIRMASI (Yeşil: Doğru • Kırmızı: Yanlış • Gri: Boş)", MARGIN, y, darkBold)
-        y += 10f
+        canvas.drawText("SORU BAZLI CEVAP KARŞILAŞTIRMASI", MARGIN, y, darkBold)
+        y += 6f
+        y = drawAnswerComparisonLegend(canvas, MARGIN, y)
+        y += 8f
 
-        val chipW = 24.5f
-        val chipH = 26f
-        val chipGap = 2.2f
+        val chipW = 33.2f
+        val chipH = 28f
+        val chipGap = 2.3f
         val perLine = ((CONTENT_W + chipGap) / (chipW + chipGap)).toInt().coerceAtLeast(10)
 
         val subjTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -662,12 +664,13 @@ object OpticalReportPdfGenerator {
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
         val chipNumPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = SLATE; textSize = 6.2f; textAlign = Paint.Align.CENTER
-        }
-        val chipAnsPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = 7.6f; textAlign = Paint.Align.CENTER
+            color = SLATE
+            textSize = 6.3f
+            textAlign = Paint.Align.CENTER
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
+        val emeraldDark = 0xFF047857.toInt()
+        val amberSoft = 0xFFFFFBEB.toInt()
 
         exam.subjects.forEach { subj ->
             if (y > PAGE_H - 72f) return@forEach
@@ -688,36 +691,245 @@ object OpticalReportPdfGenerator {
                 val given = ans.getOrElse(i) { "" }
                 val isCorrect = expected.isNotEmpty() && given == expected
                 val isBlank = given.isEmpty()
+                val isDouble = given == OpticalExamAnalyticsEngine.DOUBLE_MARK_TOKEN
 
                 val bg = when {
                     isCorrect -> GREEN_SOFT
                     isBlank -> SOFT_BG
+                    isDouble -> amberSoft
+                    expected.isEmpty() -> SOFT_BG
                     else -> RED_SOFT
                 }
-                val fg = when {
+                val borderTint = when {
                     isCorrect -> EMERALD
                     isBlank -> SLATE
+                    isDouble -> AMBER
+                    expected.isEmpty() -> SLATE
                     else -> ROSE
                 }
                 canvas.drawRoundRect(r, 4f, 4f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = bg })
                 canvas.drawRoundRect(r, 4f, 4f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = fg; style = Paint.Style.STROKE; strokeWidth = 0.6f
+                    color = borderTint; style = Paint.Style.STROKE; strokeWidth = 0.65f
                 })
-                canvas.drawText("${i + 1}", r.centerX(), r.top + 8.5f, chipNumPaint)
-                chipAnsPaint.color = fg
-                val label = when {
-                    isCorrect -> given
-                    isBlank -> "-/$expected"
-                    given == OpticalExamAnalyticsEngine.DOUBLE_MARK_TOKEN -> "×/$expected"
-                    else -> "$given/$expected"
+                canvas.drawText("${i + 1}", r.centerX(), r.top + 8.8f, chipNumPaint)
+
+                val ansBaseline = r.top + 22.0f
+                when {
+                    isCorrect -> {
+                        val okPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = emeraldDark
+                            textSize = 8.2f
+                            textAlign = Paint.Align.CENTER
+                            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                        }
+                        canvas.drawText("✓ $given", r.centerX(), ansBaseline, okPaint)
+                    }
+                    isBlank -> {
+                        if (expected.isNotEmpty()) {
+                            drawStrikethroughArrowAnswer(
+                                canvas = canvas,
+                                centerX = r.centerX(),
+                                baselineY = ansBaseline,
+                                leftText = "Boş",
+                                leftColor = SLATE,
+                                leftStrikethrough = false,
+                                leftSize = 6.2f,
+                                rightText = expected,
+                                rightColor = emeraldDark,
+                                rightSize = 7.8f
+                            )
+                        } else {
+                            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                color = SLATE
+                                textSize = 6.8f
+                                textAlign = Paint.Align.CENTER
+                                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                            }
+                            canvas.drawText("Boş", r.centerX(), ansBaseline, p)
+                        }
+                    }
+                    isDouble -> {
+                        if (expected.isNotEmpty()) {
+                            drawStrikethroughArrowAnswer(
+                                canvas = canvas,
+                                centerX = r.centerX(),
+                                baselineY = ansBaseline,
+                                leftText = "Çift",
+                                leftColor = AMBER,
+                                leftStrikethrough = true,
+                                leftSize = 5.9f,
+                                rightText = expected,
+                                rightColor = emeraldDark,
+                                rightSize = 7.6f
+                            )
+                        } else {
+                            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                color = AMBER
+                                textSize = 6.6f
+                                textAlign = Paint.Align.CENTER
+                                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                            }
+                            canvas.drawText("Çift", r.centerX(), ansBaseline, p)
+                        }
+                    }
+                    expected.isEmpty() -> {
+                        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = SLATE
+                            textSize = 7.8f
+                            textAlign = Paint.Align.CENTER
+                            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                        }
+                        canvas.drawText(given, r.centerX(), ansBaseline, p)
+                    }
+                    else -> {
+                        drawStrikethroughArrowAnswer(
+                            canvas = canvas,
+                            centerX = r.centerX(),
+                            baselineY = ansBaseline,
+                            leftText = given,
+                            leftColor = ROSE,
+                            leftStrikethrough = true,
+                            leftSize = 7.8f,
+                            rightText = expected,
+                            rightColor = emeraldDark,
+                            rightSize = 8.2f
+                        )
+                    }
                 }
-                canvas.drawText(label, r.centerX(), r.top + 20.5f, chipAnsPaint)
             }
             y += chipH + 10f
         }
 
         // Alt bilgi
         drawFooter(canvas, "BİRİZ Optik Değerlendirme • ${classRoom.teacherName}", "Sayfa $pageNumber / $totalPages")
+    }
+
+    /**
+     * Yanlış / Boş / Çift işaretleme kutularında öğrencinin cevabını (gerekirse üstü çizili)
+     * ve hemen yanında ok işaretiyle koyu yeşil doğru cevabı ortalayarak çizer (Örn: B̶ → A).
+     */
+    private fun drawStrikethroughArrowAnswer(
+        canvas: Canvas,
+        centerX: Float,
+        baselineY: Float,
+        leftText: String,
+        leftColor: Int,
+        leftStrikethrough: Boolean,
+        leftSize: Float,
+        rightText: String,
+        rightColor: Int,
+        rightSize: Float
+    ) {
+        val leftPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = leftColor
+            textSize = leftSize
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            isStrikeThruText = leftStrikethrough
+        }
+        val arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = SLATE
+            textSize = (leftSize.coerceAtMost(rightSize) - 0.3f).coerceAtLeast(5.8f)
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+        }
+        val rightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = rightColor
+            textSize = rightSize
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        val arrow = "→"
+        val gap = 1.4f
+        val leftW = leftPaint.measureText(leftText)
+        val arrowW = arrowPaint.measureText(arrow)
+        val rightW = rightPaint.measureText(rightText)
+        val totalW = leftW + gap + arrowW + gap + rightW
+        var x = centerX - totalW * 0.5f
+
+        canvas.drawText(leftText, x, baselineY, leftPaint)
+        x += leftW + gap
+        canvas.drawText(arrow, x, baselineY, arrowPaint)
+        x += arrowW + gap
+        canvas.drawText(rightText, x, baselineY, rightPaint)
+    }
+
+    /**
+     * Bireysel karne soru kutularının hemen üstüne velilerin tek bakışta anlayacağı görsel rehber çizer.
+     */
+    private fun drawAnswerComparisonLegend(canvas: Canvas, startX: Float, topY: Float): Float {
+        val pillH = 16f
+        val emeraldDark = 0xFF047857.toInt()
+        val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = SLATE
+            textSize = 7.6f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+        }
+        val baseline = topY + 11.2f
+        var x = startX
+
+        // 1) Doğru örneği: [✓ A] Doğru
+        val okRect = RectF(x, topY, x + 28f, topY + pillH)
+        canvas.drawRoundRect(okRect, 3.5f, 3.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = GREEN_SOFT })
+        canvas.drawRoundRect(okRect, 3.5f, 3.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = EMERALD; style = Paint.Style.STROKE; strokeWidth = 0.6f
+        })
+        canvas.drawText(
+            "✓ A",
+            okRect.centerX(),
+            baseline,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = emeraldDark; textSize = 7.5f; textAlign = Paint.Align.CENTER
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            }
+        )
+        x = okRect.right + 5f
+        val okLabel = "Doğru"
+        canvas.drawText(okLabel, x, baseline, labelPaint)
+        x += labelPaint.measureText(okLabel) + 14f
+
+        // 2) Yanlış örneği: [B̶→A] Yanlış (Doğrusu A)
+        val wrongRect = RectF(x, topY, x + 34f, topY + pillH)
+        canvas.drawRoundRect(wrongRect, 3.5f, 3.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = RED_SOFT })
+        canvas.drawRoundRect(wrongRect, 3.5f, 3.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ROSE; style = Paint.Style.STROKE; strokeWidth = 0.6f
+        })
+        drawStrikethroughArrowAnswer(
+            canvas = canvas,
+            centerX = wrongRect.centerX(),
+            baselineY = baseline,
+            leftText = "B",
+            leftColor = ROSE,
+            leftStrikethrough = true,
+            leftSize = 7.4f,
+            rightText = "A",
+            rightColor = emeraldDark,
+            rightSize = 7.8f
+        )
+        x = wrongRect.right + 5f
+        val wrongLabel = "Yanlış (Doğrusu A)"
+        canvas.drawText(wrongLabel, x, baseline, labelPaint)
+        x += labelPaint.measureText(wrongLabel) + 14f
+
+        // 3) Boş örneği: [Boş→A] Boş (Doğrusu A)
+        val blankRect = RectF(x, topY, x + 36f, topY + pillH)
+        canvas.drawRoundRect(blankRect, 3.5f, 3.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = SOFT_BG })
+        canvas.drawRoundRect(blankRect, 3.5f, 3.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = SLATE; style = Paint.Style.STROKE; strokeWidth = 0.6f
+        })
+        drawStrikethroughArrowAnswer(
+            canvas = canvas,
+            centerX = blankRect.centerX(),
+            baselineY = baseline,
+            leftText = "Boş",
+            leftColor = SLATE,
+            leftStrikethrough = false,
+            leftSize = 6.2f,
+            rightText = "A",
+            rightColor = emeraldDark,
+            rightSize = 7.6f
+        )
+        x = blankRect.right + 5f
+        canvas.drawText("Boş (Doğrusu A)", x, baseline, labelPaint)
+
+        return topY + pillH
     }
 
     private fun drawClassOverviewPage(
