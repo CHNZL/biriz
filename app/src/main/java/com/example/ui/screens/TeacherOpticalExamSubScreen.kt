@@ -67,6 +67,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -383,90 +384,115 @@ fun TeacherOpticalExamSubScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(horizontal = 10.dp, vertical = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        // 1. Üst Sınav Seçici Şeridi (+ Yeni Sınav + Kayıtlı Sınavlar)
+        // 1. Üst Sınav Seçici Şeridi (+ Yeni Sınav + Kayıtlı Sınavlar — kompakt görsel, 48.dp dokunma hedefi)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Surface(
-                onClick = { showCreateExamDialog = true },
-                shape = RoundedCornerShape(12.dp),
-                color = rose,
-                shadowElevation = if (isDarkTheme) 0.dp else 2.dp,
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .clickable { showCreateExamDialog = true }
                     .testTag("optical_new_exam_button")
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = rose,
+                    shadowElevation = if (isDarkTheme) 0.dp else 1.5.dp,
+                    modifier = Modifier.height(28.dp)
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                    Text("Yeni Sınav", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.Add,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = "Yeni Sınav",
+                            color = Color.White,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 10.sp,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
 
             exams.forEach { ex ->
                 val sel = ex.id == activeExam?.id
                 val keyReady = ex.bookletLetters.all { ex.hasCompleteAnswerKey(it) }
-                Surface(
-                    onClick = { selectedExamId = ex.id },
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (sel) {
-                        if (isDarkTheme) turquoise else navy
-                    } else surfaceColor,
-                    border = BorderStroke(
-                        width = if (sel) 1.5.dp else 1.dp,
-                        color = if (sel) Color.Transparent else borderColor
-                    ),
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .clickable { selectedExamId = ex.id }
                         .testTag("optical_exam_chip_${ex.id}")
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (sel) {
+                            if (isDarkTheme) turquoise else navy
+                        } else surfaceColor,
+                        border = BorderStroke(
+                            width = if (sel) 1.2.dp else 1.dp,
+                            color = if (sel) Color.Transparent else borderColor
+                        ),
+                        modifier = Modifier.height(28.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    when {
-                                        keyReady -> Color(0xFF34D399)
-                                        sel -> Color(0xFFFDE68A)
-                                        else -> amber
-                                    }
-                                )
-                        )
-                        Text(
-                            text = ex.title,
-                            color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface,
-                            fontWeight = if (sel) FontWeight.ExtraBold else FontWeight.Bold,
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (ex.isPublishedToParents) {
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = if (sel) Color.White.copy(alpha = 0.22f) else Color(0xFF10B981).copy(alpha = 0.16f)
-                            ) {
-                                Text(
-                                    text = "YAYINDA",
-                                    color = if (sel) Color(0xFFA7F3D0) else Color(0xFF059669),
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.Black,
-                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                                )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(5.5.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        when {
+                                            keyReady -> Color(0xFF34D399)
+                                            sel -> Color(0xFFFDE68A)
+                                            else -> amber
+                                        }
+                                    )
+                            )
+                            Text(
+                                text = ex.title,
+                                color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface,
+                                fontWeight = if (sel) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (ex.isPublishedToParents) {
+                                Surface(
+                                    shape = RoundedCornerShape(4.dp),
+                                    color = if (sel) Color.White.copy(alpha = 0.22f) else Color(0xFF10B981).copy(alpha = 0.16f)
+                                ) {
+                                    Text(
+                                        text = "YAYINDA",
+                                        color = if (sel) Color(0xFFA7F3D0) else Color(0xFF059669),
+                                        fontSize = 7.5.sp,
+                                        fontWeight = FontWeight.Black,
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -474,83 +500,78 @@ fun TeacherOpticalExamSubScreen(
             }
         }
 
-        // 2. Aktif Sınav Durum Şeridi (Hangi sınavdayım? Anahtar tamam mı? Kaç kişi okundu?)
+        // 2. Aktif Sınav Kompakt Bilgi Şeridi (Minimum yer kaplayan özet)
         if (activeExam != null) {
             Surface(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(12.dp),
                 color = Color.Transparent,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .background(OpticalDesignTokens.heroGradient(isDarkTheme))
-                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = activeExam.title,
-                                    color = Color.White,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 13.5.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "${OpticalExamAnalyticsEngine.formatYmdTr(activeExam.examDateYmd)} • ${activeExam.layoutType.shortBadge} • ${activeExam.totalQuestions} Soru • ${activeExam.bookletCount} Kitapçık",
-                                    color = Color.White.copy(alpha = 0.78f),
-                                    fontSize = 11.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                            Text(
+                                text = activeExam.title,
+                                color = Color.White,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
                             Surface(
-                                shape = RoundedCornerShape(8.dp),
+                                shape = RoundedCornerShape(6.dp),
                                 color = Color.White.copy(alpha = 0.14f)
                             ) {
                                 Text(
                                     text = activeExam.gradeBadge,
                                     color = Color(0xFFBAE6FD),
-                                    fontSize = 10.sp,
+                                    fontSize = 8.5.sp,
                                     fontWeight = FontWeight.Black,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp)
                                 )
                             }
                         }
 
-                        // Tıklanabilir Canlı Durum Hapları
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            HeroStatusChip(
+                            Text(
+                                text = "${OpticalExamAnalyticsEngine.formatYmdTr(activeExam.examDateYmd)} • ${activeExam.layoutType.shortBadge} • ${activeExam.totalQuestions} Soru • ${activeExam.bookletCount} Kit.",
+                                color = Color.White.copy(alpha = 0.8f),
+                                fontSize = 9.5.sp,
+                                maxLines = 1
+                            )
+                            HeroStatusMiniBadge(
                                 text = if (allBookletsComplete) {
                                     "Anahtar Tam ✓"
                                 } else {
                                     "Anahtar: $primaryBookletFilled/${activeExam.totalQuestions} Eksik"
                                 },
-                                accent = if (allBookletsComplete) Color(0xFF34D399) else Color(0xFFFBBF24),
-                                onClick = { activeTab = 1 }
+                                accent = if (allBookletsComplete) Color(0xFF34D399) else Color(0xFFFBBF24)
                             )
-                            HeroStatusChip(
+                            HeroStatusMiniBadge(
                                 text = "Okunan: ${results.size}/${sortedStudents.size.coerceAtLeast(results.size)}",
-                                accent = Color(0xFF38BDF8),
-                                onClick = { activeTab = 2 }
+                                accent = Color(0xFF38BDF8)
                             )
                             if (quickReportAvg != null) {
-                                HeroStatusChip(
-                                    text = "Ort: ${OpticalExamAnalyticsEngine.formatDecimalTr(quickReportAvg, 1)} Puan",
-                                    accent = Color(0xFFA7F3D0),
-                                    onClick = { activeTab = 3 }
+                                HeroStatusMiniBadge(
+                                    text = "Ort: ${OpticalExamAnalyticsEngine.formatDecimalTr(quickReportAvg, 1)}",
+                                    accent = Color(0xFFA7F3D0)
                                 )
                             }
                         }
@@ -2378,42 +2399,33 @@ fun TeacherOpticalExamSubScreen(
 }
 
 @Composable
-private fun HeroStatusChip(
+private fun HeroStatusMiniBadge(
     text: String,
-    accent: Color,
-    onClick: () -> Unit
+    accent: Color
 ) {
-    Box(
-        modifier = Modifier
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(999.dp))
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = accent.copy(alpha = 0.18f),
+        border = BorderStroke(0.8.dp, accent.copy(alpha = 0.38f))
     ) {
-        Surface(
-            shape = RoundedCornerShape(999.dp),
-            color = accent.copy(alpha = 0.18f),
-            border = BorderStroke(1.dp, accent.copy(alpha = 0.4f))
+        Row(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.5.dp)
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(accent)
-                )
-                Text(
-                    text = text,
-                    color = Color.White,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    maxLines = 1
-                )
-            }
+            Box(
+                modifier = Modifier
+                    .size(4.5.dp)
+                    .clip(CircleShape)
+                    .background(accent)
+            )
+            Text(
+                text = text,
+                color = Color.White,
+                fontSize = 8.8.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1
+            )
         }
     }
 }

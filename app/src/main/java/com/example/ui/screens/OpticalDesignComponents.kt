@@ -2,12 +2,14 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -22,6 +24,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -242,99 +245,162 @@ fun OpticalWorkflowTabBar(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
+    Box(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = OpticalDesignTokens.cardSurface(isDark),
-        border = BorderStroke(1.dp, OpticalDesignTokens.cardBorder(isDark)),
-        shadowElevation = if (isDark) 0.dp else 1.dp
+        contentAlignment = Alignment.Center
     ) {
+        // Kompakt görsel sekme zemini (38.dp yükseklik)
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(38.dp),
+            shape = RoundedCornerShape(12.dp),
+            color = OpticalDesignTokens.subtleFill(isDark),
+            border = BorderStroke(1.dp, OpticalDesignTokens.cardBorder(isDark)),
+            shadowElevation = if (isDark) 0.dp else 1.dp
+        ) {}
+
+        // 48.dp erişilebilir dokunma alanlı sekme satırı
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                .padding(horizontal = 3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             steps.forEach { step ->
                 val selected = step.index == activeIndex
-                val bgColor = if (selected) {
-                    if (isDark) OpticalDesignTokens.Turquoise else OpticalDesignTokens.Navy
-                } else {
-                    Color.Transparent
-                }
                 val fgColor = if (selected) {
                     Color.White
                 } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.76f)
                 }
-                Surface(
-                    onClick = { onSelect(step.index) },
-                    shape = RoundedCornerShape(12.dp),
-                    color = bgColor,
+                val activeBrush = if (isDark) {
+                    Brush.horizontalGradient(listOf(Color(0xFF0D9488), OpticalDesignTokens.Turquoise))
+                } else {
+                    Brush.horizontalGradient(listOf(OpticalDesignTokens.Navy, Color(0xFF165B7A)))
+                }
+
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 54.dp)
+                        .minimumInteractiveComponentSize()
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onSelect(step.index) }
                         .testTag("optical_main_tab_${step.index}")
                 ) {
-                    Column(
+                    Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 4.dp, vertical = 6.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Box(contentAlignment = Alignment.TopEnd) {
-                            Icon(
-                                imageVector = step.icon,
-                                contentDescription = step.label,
-                                tint = fgColor,
-                                modifier = Modifier
-                                    .padding(horizontal = 6.dp)
-                                    .size(19.dp)
+                            .height(32.dp),
+                        shape = RoundedCornerShape(9.dp),
+                        color = Color.Transparent,
+                        border = if (selected) {
+                            BorderStroke(
+                                1.dp,
+                                if (isDark) Color.White.copy(alpha = 0.45f)
+                                else OpticalDesignTokens.Turquoise.copy(alpha = 0.65f)
                             )
-                            when {
-                                step.isComplete -> {
+                        } else null,
+                        shadowElevation = if (selected && !isDark) 3.dp else 0.dp
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(if (selected) Modifier.background(activeBrush) else Modifier)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .align(Alignment.Center)
+                                    .padding(horizontal = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier.size(16.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
                                     Icon(
-                                        imageVector = Icons.Default.CheckCircle,
-                                        contentDescription = null,
-                                        tint = if (selected) Color(0xFF6EE7B7) else OpticalDesignTokens.Emerald,
-                                        modifier = Modifier.size(11.dp)
+                                        imageVector = step.icon,
+                                        contentDescription = step.label,
+                                        tint = fgColor,
+                                        modifier = Modifier.size(if (selected) 14.dp else 13.dp)
                                     )
+                                    when {
+                                        step.isComplete -> {
+                                            Icon(
+                                                imageVector = Icons.Default.CheckCircle,
+                                                contentDescription = null,
+                                                tint = if (selected) Color(0xFF6EE7B7) else OpticalDesignTokens.Emerald,
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .size(7.5.dp)
+                                            )
+                                        }
+                                        step.needsAttention -> {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .size(6.dp)
+                                                    .clip(CircleShape)
+                                                    .background(
+                                                        if (selected) Color(0xFFFDE68A)
+                                                        else OpticalDesignTokens.Warning
+                                                    )
+                                            )
+                                        }
+                                    }
                                 }
-                                step.needsAttention -> {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(8.dp)
-                                            .clip(CircleShape)
-                                            .background(if (selected) Color(0xFFFDE68A) else OpticalDesignTokens.Warning)
-                                    )
-                                }
-                                !step.badgeText.isNullOrBlank() -> {
+                                Spacer(modifier = Modifier.width(2.5.dp))
+                                Text(
+                                    text = "${step.index + 1}.${step.label}",
+                                    color = fgColor,
+                                    fontWeight = if (selected) FontWeight.Black else FontWeight.Medium,
+                                    fontSize = if (selected) 10.5.sp else 9.8.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center
+                                )
+                                if (!step.badgeText.isNullOrBlank()) {
+                                    Spacer(modifier = Modifier.width(2.dp))
                                     Surface(
                                         shape = CircleShape,
-                                        color = if (selected) Color.White.copy(alpha = 0.22f) else OpticalDesignTokens.Turquoise.copy(alpha = 0.2f)
+                                        color = if (selected) {
+                                            Color.White.copy(alpha = 0.24f)
+                                        } else {
+                                            OpticalDesignTokens.Turquoise.copy(alpha = 0.2f)
+                                        }
                                     ) {
                                         Text(
                                             text = step.badgeText,
                                             color = if (selected) Color.White else MaterialTheme.colorScheme.primary,
-                                            fontSize = 8.5.sp,
+                                            fontSize = 8.sp,
                                             fontWeight = FontWeight.Black,
-                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 0.5.dp)
+                                            modifier = Modifier.padding(horizontal = 3.5.dp, vertical = 0.5.dp)
                                         )
                                     }
                                 }
                             }
+
+                            if (selected) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .padding(horizontal = 12.dp, vertical = 1.5.dp)
+                                        .fillMaxWidth()
+                                        .height(2.5.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(
+                                            if (isDark) Color.White.copy(alpha = 0.92f)
+                                            else Color(0xFF38BDF8)
+                                        )
+                                )
+                            }
                         }
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "${step.index + 1}. ${step.label}",
-                            color = fgColor,
-                            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Bold,
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center
-                        )
                     }
                 }
             }
