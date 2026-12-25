@@ -47,13 +47,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.ui.screens.CommDesignTokens
+import com.example.ui.screens.CommGradientActionButton
 import com.example.ui.theme.BirizAmber
 import com.example.ui.theme.BirizBorder
 import com.example.ui.theme.BirizDarkCardBorder
 import com.example.ui.theme.BirizDarkSurfaceGlass
 import com.example.ui.theme.BirizDarkTextPrimary
 import com.example.ui.theme.BirizDarkTextSecondary
-import com.example.ui.theme.BirizNavyDark
 import com.example.ui.theme.BirizNavyPrimary
 import com.example.ui.theme.BirizSuccess
 import com.example.ui.theme.BirizTextPrimary
@@ -124,19 +125,19 @@ fun WeeklyClassroomSummaryDialog(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(
-                            Brush.linearGradient(
-                                colors = if (isDarkTheme) {
-                                    listOf(Color(0xFF102A43), Color(0xFF0E4F5C))
-                                } else {
-                                    listOf(BirizNavyPrimary, Color(0xFF0D7387))
-                                }
-                            )
-                        )
-                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                        .background(CommDesignTokens.heroGradient(isDarkTheme))
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .size(110.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.08f))
+                    )
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Surface(
@@ -423,34 +424,15 @@ fun WeeklyClassroomSummaryDialog(
                         )
                     }
 
-                    Button(
+                    CommGradientActionButton(
+                        text = "Duyuruyu Yayınla",
+                        icon = Icons.Default.Send,
+                        gradient = CommDesignTokens.emeraldGradient(isDarkTheme),
                         onClick = { onPublishImmediately(summary.suggestedTitle, summary.suggestedBody) },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = BirizTurquoise,
-                            contentColor = Color.White
-                        ),
-                        shape = RoundedCornerShape(13.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                         modifier = Modifier
                             .weight(1.38f)
-                            .heightIn(min = 48.dp)
                             .testTag("weekly_summary_publish_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Send,
-                            contentDescription = null,
-                            tint = BirizNavyDark,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(7.dp))
-                        Text(
-                            text = "Duyuruyu Yayınla",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = BirizNavyDark,
-                            maxLines = 1
-                        )
-                    }
+                    )
                 }
             }
         }

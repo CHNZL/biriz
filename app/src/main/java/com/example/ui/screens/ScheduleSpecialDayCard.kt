@@ -162,13 +162,13 @@ fun ScheduleSpecialDaySettingsCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "✨ Özel Gün Ayarı (İsteğe Bağlı)",
+                        text = "✨ Özel Gün Saatleri",
                         fontSize = 15.5.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = if (isDarkTheme) BirizDarkTextPrimary else BirizNavyPrimary
                     )
                     Text(
-                        text = "Farklı saat uygulanan günler için (Örn: Cuma öğle arası +15 dk)",
+                        text = "Örn: Cuma öğle arası +15 dk",
                         fontSize = 11.sp,
                         color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
                     )
@@ -271,7 +271,7 @@ fun ScheduleSpecialDaySettingsCard(
                         } else null,
                         modifier = Modifier
                             .weight(1f)
-                            .height(36.dp)
+                            .height(48.dp)
                             .testTag("btn_special_day_tab_$code")
                     ) {
                         Row(
@@ -304,13 +304,7 @@ fun ScheduleSpecialDaySettingsCard(
                 }
             }
 
-            if (selectedDay == null) {
-                Text(
-                    text = "👆 Özel zamanlama yapmak istediğiniz güne dokunun.",
-                    fontSize = 11.sp,
-                    color = if (isDarkTheme) BirizDarkTextMuted else BirizTextMuted
-                )
-            }
+            // Seçili gün yokken sade görünüm (ek açıklama satırı yok)
 
             // --- SEÇİLİ GÜNÜN ÖZEL AYAR DÜZENLEYİCİSİ ---
             AnimatedVisibility(visible = selectedDay != null) {

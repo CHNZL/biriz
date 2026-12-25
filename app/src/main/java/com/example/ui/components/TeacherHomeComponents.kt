@@ -113,9 +113,9 @@ fun TeacherHomeHeroCard(
     )
 
     val heroGradient = if (isDarkTheme) {
-        listOf(Color(0xFF0A1730), Color(0xFF102447), Color(0xFF0C3B4E))
+        listOf(Color(0xFF0A192F), Color(0xFF103052), Color(0xFF0E4D64))
     } else {
-        listOf(Color(0xFF0E2344), BirizNavyPrimary, Color(0xFF0F4C5C))
+        listOf(Color(0xFF0F2647), Color(0xFF163D6B), Color(0xFF0E6B7D))
     }
 
     val linkedPercent = if (totalStudents > 0) {

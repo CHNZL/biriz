@@ -1469,54 +1469,15 @@ fun TeacherDashboardScreen(
 
         // 2. Öğrenci Silme Onay Diyaloğu
         studentToDelete?.let { student ->
-            AlertDialog(
-                onDismissRequest = { studentToDelete = null },
-                containerColor = if (isDarkTheme) BirizDarkSurfaceGlass else Color.White,
-                icon = {
-                    Icon(
-                        imageVector = Icons.Default.Warning,
-                        contentDescription = null,
-                        tint = BirizError,
-                        modifier = Modifier.size(32.dp)
-                    )
+            DeleteStudentConfirmDialog(
+                student = student,
+                isDarkTheme = isDarkTheme,
+                onDismiss = { studentToDelete = null },
+                onConfirm = {
+                    onDeleteStudent(student)
+                    studentToDelete = null
                 },
-                title = {
-                    Text(
-                        text = "Öğrenciyi Sil",
-                        fontWeight = FontWeight.Bold,
-                        color = if (isDarkTheme) BirizDarkTextPrimary else BirizNavyPrimary
-                    )
-                },
-                text = {
-                    Text(
-                        text = "${student.studentNumber} numaralı '${student.fullName}' adlı öğrenciyi sınıftan ve veritabanından kalıcı olarak silmek istediğinize emin misiniz?",
-                        fontSize = 14.sp,
-                        color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
-                    )
-                },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            onDeleteStudent(student)
-                            studentToDelete = null
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = BirizError,
-                            contentColor = Color.White
-                        ),
-                        modifier = Modifier.testTag("confirm_delete_student_button")
-                    ) {
-                        Text("Evet, Sil", fontWeight = FontWeight.Bold, color = Color.White)
-                    }
-                },
-                dismissButton = {
-                    OutlinedButton(onClick = { studentToDelete = null }) {
-                        Text(
-                            "Vazgeç",
-                            color = if (isDarkTheme) Color.White else BirizNavyPrimary
-                        )
-                    }
-                }
+                confirmTestTag = "confirm_delete_student_button"
             )
         }
 

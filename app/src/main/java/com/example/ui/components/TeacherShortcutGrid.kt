@@ -511,13 +511,13 @@ private fun ShortcutEditControlBanner(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Kısayol Düzenleme Modu",
+                        text = "Kısayolları Düzenle",
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = if (isDarkTheme) BirizDarkTextPrimary else BirizNavyPrimary
                     )
                     Text(
-                        text = "Kutuları sürükleyip bırakın veya iki kutuya dokunup yer değiştirin",
+                        text = "Sürükleyin veya dokunup değiştirin",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
                         color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
