@@ -11957,6 +11957,85 @@ class ExampleUnitTest {
   }
 
   @Test
+  fun testOpticalAutoSave95PercentConfidenceThresholdAndBlocking() {
+    val engine = com.example.util.OpticalOmrScannerEngine
+    assertEquals(95, engine.MIN_AUTO_SAVE_CONFIDENCE_PERCENT)
+
+    // IEEE-754 safe percentage rounding & threshold check
+    assertEquals(95, engine.confidencePercent(0.95f))
+    assertEquals(94, engine.confidencePercent(0.94f))
+    assertEquals(94, engine.confidencePercent(0.944f))
+    assertEquals(100, engine.confidencePercent(1.05f))
+    assertEquals(0, engine.confidencePercent(-0.1f))
+
+    assertTrue(engine.meetsAutoSaveConfidenceThreshold(0.95f))
+    assertTrue(engine.meetsAutoSaveConfidenceThreshold(0.99f))
+    assertFalse(engine.meetsAutoSaveConfidenceThreshold(0.94f))
+    assertFalse(engine.meetsAutoSaveConfidenceThreshold(0.944f))
+
+    // 1. Clearly identified student + express ON + >= 95% -> auto-save allowed
+    val allowed = engine.evaluateExpressAutoSave(
+      isAnswerKeyMode = false,
+      expressAutoSaveEnabled = true,
+      averageConfidence = 0.95f,
+      isStudentClearlyIdentified = true
+    )
+    assertTrue(allowed.shouldAutoSave)
+    assertEquals(95, allowed.confidencePercent)
+    assertEquals(com.example.util.OpticalOmrScannerEngine.AutoSaveBlockReason.NONE, allowed.blockReason)
+
+    // 2. Clearly identified student + express ON + < 95% -> auto-save BLOCKED with LOW_CONFIDENCE
+    val blockedLow = engine.evaluateExpressAutoSave(
+      isAnswerKeyMode = false,
+      expressAutoSaveEnabled = true,
+      averageConfidence = 0.944f,
+      isStudentClearlyIdentified = true
+    )
+    assertFalse(blockedLow.shouldAutoSave)
+    assertEquals(94, blockedLow.confidencePercent)
+    assertEquals(com.example.util.OpticalOmrScannerEngine.AutoSaveBlockReason.LOW_CONFIDENCE, blockedLow.blockReason)
+
+    val blocked88 = engine.evaluateExpressAutoSave(
+      isAnswerKeyMode = false,
+      expressAutoSaveEnabled = true,
+      averageConfidence = 0.88f,
+      isStudentClearlyIdentified = true
+    )
+    assertFalse(blocked88.shouldAutoSave)
+    assertEquals(88, blocked88.confidencePercent)
+    assertEquals(com.example.util.OpticalOmrScannerEngine.AutoSaveBlockReason.LOW_CONFIDENCE, blocked88.blockReason)
+
+    // 3. Unidentified student + 99% -> blocked for UNIDENTIFIED_STUDENT
+    val blockedIdentity = engine.evaluateExpressAutoSave(
+      isAnswerKeyMode = false,
+      expressAutoSaveEnabled = true,
+      averageConfidence = 0.99f,
+      isStudentClearlyIdentified = false
+    )
+    assertFalse(blockedIdentity.shouldAutoSave)
+    assertEquals(com.example.util.OpticalOmrScannerEngine.AutoSaveBlockReason.UNIDENTIFIED_STUDENT, blockedIdentity.blockReason)
+
+    // 4. Answer key mode or express OFF -> never auto-saves
+    val answerKeyDecision = engine.evaluateExpressAutoSave(
+      isAnswerKeyMode = true,
+      expressAutoSaveEnabled = true,
+      averageConfidence = 0.99f,
+      isStudentClearlyIdentified = true
+    )
+    assertFalse(answerKeyDecision.shouldAutoSave)
+    assertEquals(com.example.util.OpticalOmrScannerEngine.AutoSaveBlockReason.NONE, answerKeyDecision.blockReason)
+
+    val expressOffDecision = engine.evaluateExpressAutoSave(
+      isAnswerKeyMode = false,
+      expressAutoSaveEnabled = false,
+      averageConfidence = 0.99f,
+      isStudentClearlyIdentified = true
+    )
+    assertFalse(expressOffDecision.shouldAutoSave)
+    assertEquals(com.example.util.OpticalOmrScannerEngine.AutoSaveBlockReason.NONE, expressOffDecision.blockReason)
+  }
+
+  @Test
   fun testOpticalAnswerKeyMergePreservesLocalOnTie() {
     val emptyExam = com.example.data.model.OpticalExamDefinition(
       id = "exam_key_1",

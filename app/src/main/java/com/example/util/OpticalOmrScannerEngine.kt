@@ -82,6 +82,61 @@ object OpticalOmrScannerEngine {
         val matchedByFastPath: Boolean
     )
 
+    const val MIN_AUTO_SAVE_CONFIDENCE_PERCENT = 95
+
+    enum class AutoSaveBlockReason {
+        NONE,
+        LOW_CONFIDENCE,
+        UNIDENTIFIED_STUDENT
+    }
+
+    data class ExpressAutoSaveDecision(
+        val shouldAutoSave: Boolean,
+        val confidencePercent: Int,
+        val blockReason: AutoSaveBlockReason
+    )
+
+    fun confidencePercent(averageConfidence: Float): Int =
+        (averageConfidence.coerceIn(0f, 1f) * 100f).roundToInt()
+
+    fun meetsAutoSaveConfidenceThreshold(averageConfidence: Float): Boolean =
+        confidencePercent(averageConfidence) >= MIN_AUTO_SAVE_CONFIDENCE_PERCENT
+
+    fun evaluateExpressAutoSave(
+        isAnswerKeyMode: Boolean,
+        expressAutoSaveEnabled: Boolean,
+        averageConfidence: Float,
+        isStudentClearlyIdentified: Boolean
+    ): ExpressAutoSaveDecision {
+        val confPct = confidencePercent(averageConfidence)
+        if (isAnswerKeyMode || !expressAutoSaveEnabled) {
+            return ExpressAutoSaveDecision(
+                shouldAutoSave = false,
+                confidencePercent = confPct,
+                blockReason = AutoSaveBlockReason.NONE
+            )
+        }
+        if (!isStudentClearlyIdentified) {
+            return ExpressAutoSaveDecision(
+                shouldAutoSave = false,
+                confidencePercent = confPct,
+                blockReason = AutoSaveBlockReason.UNIDENTIFIED_STUDENT
+            )
+        }
+        if (confPct < MIN_AUTO_SAVE_CONFIDENCE_PERCENT) {
+            return ExpressAutoSaveDecision(
+                shouldAutoSave = false,
+                confidencePercent = confPct,
+                blockReason = AutoSaveBlockReason.LOW_CONFIDENCE
+            )
+        }
+        return ExpressAutoSaveDecision(
+            shouldAutoSave = true,
+            confidencePercent = confPct,
+            blockReason = AutoSaveBlockReason.NONE
+        )
+    }
+
     fun normalizeSchoolNumber(raw: String): String {
         val digits = raw.filter { it.isDigit() }
         if (digits.isEmpty()) return ""
@@ -450,8 +505,14 @@ object OpticalOmrScannerEngine {
             null
         }
 
+        val confPct = confidencePercent(avgConf)
+        val isHighAccuracy = confPct >= MIN_AUTO_SAVE_CONFIDENCE_PERCENT
         val flaggedTotal = cleanFlagged.values.sumOf { it.size }
         val msg = when {
+            !isHighAccuracy && flaggedTotal > 0 ->
+                "Okuma doğruluğu %$confPct (%$MIN_AUTO_SAVE_CONFIDENCE_PERCENT altında, $flaggedTotal şüpheli soru var) — kontrol edin."
+            !isHighAccuracy ->
+                "Okuma doğruluğu %$confPct (%$MIN_AUTO_SAVE_CONFIDENCE_PERCENT sınırının altında) — lütfen cevapları kontrol edin."
             fastMatchedStudent != null && flaggedTotal == 0 ->
                 "${fastMatchedStudent.fullName} (No: $finalNo) hızlı tanımlandı."
             flaggedTotal == 0 ->

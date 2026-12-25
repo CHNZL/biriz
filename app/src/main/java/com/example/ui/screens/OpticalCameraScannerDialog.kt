@@ -140,6 +140,12 @@ private data class ExpressSavedBannerData(
     val matchedByFastPath: Boolean
 )
 
+private enum class LowConfidencePendingAction {
+    SAVE_STUDENT_FINISH,
+    SAVE_STUDENT_NEXT,
+    SAVE_ANSWER_KEY
+}
+
 /**
  * Tam Ekran Canlı AR Köşe Takipli + Otomatik/Manuel Çekimli + Hızlı Seri Kayıtlı Optik Tarayıcı.
  *
@@ -232,6 +238,8 @@ fun OpticalCameraScannerDialog(
     var editableAnswers by remember { mutableStateOf<Map<String, List<String>>>(emptyMap()) }
     var editableFlagged by remember { mutableStateOf<Map<String, Set<Int>>>(emptyMap()) }
     var editingAlreadySavedBanner by remember { mutableStateOf(false) }
+    var autoSaveBlockedForLowConfidence by remember { mutableStateOf(false) }
+    var pendingLowConfidenceSaveAction by remember { mutableStateOf<LowConfidencePendingAction?>(null) }
     var showAnswerKeyDismissPrompt by remember { mutableStateOf(false) }
     var showStudentDropdown by remember { mutableStateOf(false) }
 
@@ -276,6 +284,8 @@ fun OpticalCameraScannerDialog(
         prevLiveCornersRef.value = null
         consecutiveStableLocks.intValue = 0
         stableLockSteps = 0
+        autoSaveBlockedForLowConfidence = false
+        pendingLowConfidenceSaveAction = null
         autoCaptureBusy.set(false)
         if (!keepExpressBanner) {
             expressSavedBanner = null
@@ -295,6 +305,7 @@ fun OpticalCameraScannerDialog(
         editableAnswers = res.answersBySubject.mapValues { it.value.toList() }
         editableFlagged = res.flaggedQuestions.mapValues { it.value.toSet() }
         editingAlreadySavedBanner = fromSavedBanner
+        pendingLowConfidenceSaveAction = null
         selectedBooklet = if (isAnswerKeyMode) {
             if (exam.bookletLetters.size > 1 && res.hasExplicitBookletMark && res.decodedBooklet in exam.bookletLetters) {
                 res.decodedBooklet
@@ -389,10 +400,16 @@ fun OpticalCameraScannerDialog(
             exam.bookletLetters.firstOrNull() ?: "A"
         }
 
-        // HIZLI SERİ KAYIT: Öğrenci net tanımlıysa (Okul No/QR eşleşti veya harici Ad+No okundu)
-        // vakit kaybetmeden ANINDA analize kaydet ve sıradaki kağıda hazır ol!
-        // Kime ait olduğu belli olmayan kağıt ASLA otomatik kaydedilmez!
-        if (!isAnswerKeyMode && expressAutoSaveEnabled && identity.isClearlyIdentified) {
+        val autoSaveDecision = OpticalOmrScannerEngine.evaluateExpressAutoSave(
+            isAnswerKeyMode = isAnswerKeyMode,
+            expressAutoSaveEnabled = expressAutoSaveEnabled,
+            averageConfidence = res.averageConfidence,
+            isStudentClearlyIdentified = identity.isClearlyIdentified
+        )
+
+        // HIZLI SERİ KAYIT: Öğrenci net tanımlıysa VE okuma doğruluğu en az %95 ise
+        // vakit kaybetmeden ANINDA analize kaydet; %95 altında ise ASLA otomatik kaydetme!
+        if (autoSaveDecision.shouldAutoSave) {
             val savedRecord = buildScanResultRecord(
                 resolvedStudentId = identity.studentId,
                 resolvedName = identity.studentName,
@@ -418,11 +435,24 @@ fun OpticalCameraScannerDialog(
             expressCooldownUntilMs = cooldownTarget
             expressCooldownRef.longValue = cooldownTarget
             resetCameraTracking(keepExpressBanner = true)
-            statusText = "✅ ${savedRecord.studentName} kaydedildi! Sıradaki kağıdı gösterin"
+            statusText = "✅ ${savedRecord.studentName} (%${autoSaveDecision.confidencePercent}) kaydedildi! Sıradaki kağıdı gösterin"
             return
         }
 
-        // Öğrenci tanınamadıysa veya Seri Kayıt kapalıysa (ya da Cevap Anahtarı moduysa)
+        // Doğruluk %95'in altında olduğu için otomatik kayıt engellendiyse kullanıcıyı uyar
+        val blockedByLowConfidence = autoSaveDecision.blockReason ==
+            OpticalOmrScannerEngine.AutoSaveBlockReason.LOW_CONFIDENCE
+        autoSaveBlockedForLowConfidence = blockedByLowConfidence
+        if (blockedByLowConfidence) {
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            Toast.makeText(
+                context,
+                "⚠️ Okuma doğruluğu %${autoSaveDecision.confidencePercent} (%${OpticalOmrScannerEngine.MIN_AUTO_SAVE_CONFIDENCE_PERCENT} altında). Otomatik kaydedilmedi — lütfen kontrol edin!",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+
+        // Öğrenci tanınamadıysa, doğruluk %95 altındaysa veya Seri Kayıt kapalıysa
         // yeşil/kırmızı renkli Kontrol & Düzenleme ekranını aç
         populateReviewFieldsFromAnalysis(res, identity)
         scanAnalysis = res
@@ -1035,8 +1065,9 @@ fun OpticalCameraScannerDialog(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                        val bannerConfPct = OpticalOmrScannerEngine.confidencePercent(banner.analysis.averageConfidence)
                                         Text(
-                                            text = "Analize Kaydedildi • ${banner.evaluation.totalCorrect}D ${banner.evaluation.totalWrong}Y ${banner.evaluation.totalBlank}B • ${OpticalExamAnalyticsEngine.formatDecimalTr(banner.evaluation.score100, 1)} Puan",
+                                            text = "Analize Kaydedildi • %$bannerConfPct Doğruluk • ${banner.evaluation.totalCorrect}D ${banner.evaluation.totalWrong}Y ${banner.evaluation.totalBlank}B • ${OpticalExamAnalyticsEngine.formatDecimalTr(banner.evaluation.score100, 1)} Puan",
                                             color = Color(0xFFA7F3D0),
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.SemiBold,
@@ -1186,7 +1217,7 @@ fun OpticalCameraScannerDialog(
                                         Toast.makeText(
                                             context,
                                             if (expressAutoSaveEnabled) {
-                                                "⚡ Hızlı Seri Kayıt AÇIK: Tanımlı kağıtlar anında analize kaydedilir."
+                                                "⚡ Hızlı Seri Kayıt AÇIK: %95+ doğrulukta tanımlı kağıtlar anında analize kaydedilir."
                                             } else {
                                                 "🔍 Kontrollü Mod: Her kağıtta önce Yeşil/Kırmızı doğrulama açılır."
                                             },
@@ -1248,10 +1279,37 @@ fun OpticalCameraScannerDialog(
                     }
                 }
                 val flaggedTotal = activeScan.flaggedQuestions.values.sumOf { it.size }
+                val scanConfidencePercent = OpticalOmrScannerEngine.confidencePercent(activeScan.averageConfidence)
+                val isBelowConfidenceThreshold = !OpticalOmrScannerEngine.meetsAutoSaveConfidenceThreshold(
+                    activeScan.averageConfidence
+                )
                 val canSaveIdentifiedStudent = isAnswerKeyMode ||
                     matchedStudentId.isNotBlank() ||
                     studentNameInput.trim().isNotBlank() ||
                     studentNumberInput.trim().isNotBlank()
+
+                fun buildCurrentRecord(): OpticalStudentScanResult = buildScanResultRecord(
+                    resolvedStudentId = matchedStudentId,
+                    resolvedName = studentNameInput,
+                    resolvedNumber = studentNumberInput,
+                    resolvedSection = sectionInput,
+                    resolvedBooklet = selectedBooklet,
+                    resolvedAnswers = editableAnswers,
+                    resolvedFlagged = editableFlagged,
+                    source = scanSource
+                )
+
+                fun executeConfirmedStudentSave(continueScanning: Boolean) {
+                    onResultSaved(buildCurrentRecord(), continueScanning)
+                    if (continueScanning) {
+                        resetCameraTracking()
+                    }
+                }
+
+                fun executeConfirmedAnswerKeySave() {
+                    onAnswerKeyScanned?.invoke(selectedBooklet, editableAnswers)
+                    onDismiss()
+                }
 
                 Surface(
                     modifier = Modifier.fillMaxSize(),
@@ -1275,9 +1333,18 @@ fun OpticalCameraScannerDialog(
                                     fontWeight = FontWeight.ExtraBold
                                 )
                                 Text(
-                                    text = "Güven: %${(activeScan.averageConfidence * 100).toInt()} • ${activeScan.message}",
+                                    text = if (isBelowConfidenceThreshold) {
+                                        "Doğruluk: %$scanConfidencePercent (Alt sınır %${OpticalOmrScannerEngine.MIN_AUTO_SAVE_CONFIDENCE_PERCENT}) • ${activeScan.message}"
+                                    } else {
+                                        "Doğruluk: %$scanConfidencePercent • ${activeScan.message}"
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (flaggedTotal == 0) Color(0xFF15803D) else Color(0xFFD97706)
+                                    fontWeight = if (isBelowConfidenceThreshold) FontWeight.Bold else FontWeight.Normal,
+                                    color = when {
+                                        isBelowConfidenceThreshold -> Color(0xFFDC2626)
+                                        flaggedTotal == 0 -> Color(0xFF15803D)
+                                        else -> Color(0xFFD97706)
+                                    }
                                 )
                             }
                             if (lastAnalyzedBitmap != null) {
@@ -1296,17 +1363,7 @@ fun OpticalCameraScannerDialog(
                             }
                             IconButton(onClick = {
                                 if (!isAnswerKeyMode && editingAlreadySavedBanner && canSaveIdentifiedStudent) {
-                                    val updated = buildScanResultRecord(
-                                        resolvedStudentId = matchedStudentId,
-                                        resolvedName = studentNameInput,
-                                        resolvedNumber = studentNumberInput,
-                                        resolvedSection = sectionInput,
-                                        resolvedBooklet = selectedBooklet,
-                                        resolvedAnswers = editableAnswers,
-                                        resolvedFlagged = editableFlagged,
-                                        source = scanSource
-                                    )
-                                    onResultSaved(updated, false)
+                                    onResultSaved(buildCurrentRecord(), false)
                                 } else {
                                     handleDialogDismissAttempt()
                                 }
@@ -1322,6 +1379,115 @@ fun OpticalCameraScannerDialog(
                                 .padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
+                            // %95 Altında Düşük Doğruluk Uyarı Kartı
+                            if (isBelowConfidenceThreshold) {
+                                Surface(
+                                    color = Color(0xFFFEE2E2),
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.5.dp, Color(0xFFDC2626)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("optical_low_confidence_warning_banner")
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.Top,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Warning,
+                                                contentDescription = null,
+                                                tint = Color(0xFFDC2626),
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                Text(
+                                                    text = "Düşük Okuma Doğruluğu (%$scanConfidencePercent — %${OpticalOmrScannerEngine.MIN_AUTO_SAVE_CONFIDENCE_PERCENT} Altında)",
+                                                    color = Color(0xFF991B1B),
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.ExtraBold
+                                                )
+                                                Text(
+                                                    text = if (autoSaveBlockedForLowConfidence) {
+                                                        "Doğruluk oranı %${OpticalOmrScannerEngine.MIN_AUTO_SAVE_CONFIDENCE_PERCENT} şartının altında olduğu için otomatik kayıt yapılmadı. Hatalı veya eksik okuma olabileceğinden aşağıdaki işaretleri kontrol edin."
+                                                    } else {
+                                                        "Doğruluk oranı %${OpticalOmrScannerEngine.MIN_AUTO_SAVE_CONFIDENCE_PERCENT} sınırının altında. Hatalı okuma olabileceği için kaydetmeden önce aşağıdaki işaretleri kontrol etmeniz önerilir."
+                                                    },
+                                                    color = Color(0xFF7F1D1D),
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    lineHeight = 16.sp
+                                                )
+                                            }
+                                        }
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            if (lastAnalyzedBitmap != null) {
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        manualAdjustBitmap = lastAnalyzedBitmap
+                                                        manualAdjustInitialCorners = activeScan.corners
+                                                    },
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    border = BorderStroke(1.dp, Color(0xFFDC2626).copy(alpha = 0.55f)),
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .heightIn(min = 48.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.CropFree,
+                                                        contentDescription = null,
+                                                        tint = Color(0xFF991B1B),
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(5.dp))
+                                                    Text(
+                                                        text = "Köşeleri Düzelt",
+                                                        color = Color(0xFF991B1B),
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 11.5.sp,
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                            }
+                                            OutlinedButton(
+                                                onClick = { resetCameraTracking() },
+                                                shape = RoundedCornerShape(10.dp),
+                                                border = BorderStroke(1.dp, Color(0xFFDC2626).copy(alpha = 0.55f)),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 48.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Refresh,
+                                                    contentDescription = null,
+                                                    tint = Color(0xFF991B1B),
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(5.dp))
+                                                Text(
+                                                    text = "Yeniden Tara",
+                                                    color = Color(0xFF991B1B),
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 11.5.sp,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
                             // Düzleştirilmiş & İşaretlenmiş Optik Kağıt Önizlemesi
                             activeScan.annotatedPreview?.let { bmp ->
                                 Surface(
@@ -1675,11 +1841,16 @@ fun OpticalCameraScannerDialog(
                                     }
                                     Button(
                                         onClick = {
-                                            onAnswerKeyScanned?.invoke(selectedBooklet, editableAnswers)
-                                            onDismiss()
+                                            if (isBelowConfidenceThreshold && !editingAlreadySavedBanner) {
+                                                pendingLowConfidenceSaveAction = LowConfidencePendingAction.SAVE_ANSWER_KEY
+                                            } else {
+                                                executeConfirmedAnswerKeySave()
+                                            }
                                         },
                                         shape = RoundedCornerShape(14.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669)),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = if (isBelowConfidenceThreshold) Color(0xFFD97706) else Color(0xFF059669)
+                                        ),
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .heightIn(min = 52.dp)
@@ -1693,19 +1864,14 @@ fun OpticalCameraScannerDialog(
                                         )
                                     }
                                 } else {
-                                    fun buildCurrentRecord(): OpticalStudentScanResult = buildScanResultRecord(
-                                        resolvedStudentId = matchedStudentId,
-                                        resolvedName = studentNameInput,
-                                        resolvedNumber = studentNumberInput,
-                                        resolvedSection = sectionInput,
-                                        resolvedBooklet = selectedBooklet,
-                                        resolvedAnswers = editableAnswers,
-                                        resolvedFlagged = editableFlagged,
-                                        source = scanSource
-                                    )
-
                                     OutlinedButton(
-                                        onClick = { onResultSaved(buildCurrentRecord(), false) },
+                                        onClick = {
+                                            if (isBelowConfidenceThreshold && !editingAlreadySavedBanner) {
+                                                pendingLowConfidenceSaveAction = LowConfidencePendingAction.SAVE_STUDENT_FINISH
+                                            } else {
+                                                executeConfirmedStudentSave(continueScanning = false)
+                                            }
+                                        },
                                         enabled = canSaveIdentifiedStudent,
                                         shape = RoundedCornerShape(14.dp),
                                         modifier = Modifier
@@ -1717,11 +1883,19 @@ fun OpticalCameraScannerDialog(
                                     }
                                     Button(
                                         onClick = {
-                                            onResultSaved(buildCurrentRecord(), true)
-                                            resetCameraTracking()
+                                            if (isBelowConfidenceThreshold && !editingAlreadySavedBanner) {
+                                                pendingLowConfidenceSaveAction = LowConfidencePendingAction.SAVE_STUDENT_NEXT
+                                            } else {
+                                                executeConfirmedStudentSave(continueScanning = true)
+                                            }
                                         },
                                         enabled = canSaveIdentifiedStudent,
                                         shape = RoundedCornerShape(14.dp),
+                                        colors = if (isBelowConfidenceThreshold) {
+                                            ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706))
+                                        } else {
+                                            ButtonDefaults.buttonColors()
+                                        },
                                         modifier = Modifier
                                             .weight(1.2f)
                                             .heightIn(min = 50.dp)
@@ -1736,6 +1910,68 @@ fun OpticalCameraScannerDialog(
                         }
                     }
                 }
+
+                // %95 Altında Kayıt Onay Uyarısı Diyaloğu
+                val pendingActionNow = pendingLowConfidenceSaveAction
+                if (pendingActionNow != null) {
+                    AlertDialog(
+                        onDismissRequest = { pendingLowConfidenceSaveAction = null },
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Default.Warning,
+                                contentDescription = null,
+                                tint = Color(0xFFD97706),
+                                modifier = Modifier.size(34.dp)
+                            )
+                        },
+                        title = {
+                            Text(
+                                text = "Hatalı Okuma Uyarısı (%$scanConfidencePercent)",
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        },
+                        text = {
+                            Text(
+                                text = "Bu optik formun okuma doğruluğu %$scanConfidencePercent olup gereken %${OpticalOmrScannerEngine.MIN_AUTO_SAVE_CONFIDENCE_PERCENT} sınırının altındadır.\n\nBu haliyle kaydederseniz bazı sorularda hatalı, eksik veya yanlış şık okuması olabilir. Kaydetmeden önce yukarıdaki görseli ve cevap tablosunu kontrol ettiğinizden emin olun.\n\nKontrol ettiyseniz yine de kaydetmek istiyor musunuz?",
+                                fontSize = 13.5.sp,
+                                lineHeight = 19.sp
+                            )
+                        },
+                        confirmButton = {
+                            Button(
+                                onClick = {
+                                    val chosen = pendingActionNow
+                                    pendingLowConfidenceSaveAction = null
+                                    when (chosen) {
+                                        LowConfidencePendingAction.SAVE_STUDENT_FINISH ->
+                                            executeConfirmedStudentSave(continueScanning = false)
+                                        LowConfidencePendingAction.SAVE_STUDENT_NEXT ->
+                                            executeConfirmedStudentSave(continueScanning = true)
+                                        LowConfidencePendingAction.SAVE_ANSWER_KEY ->
+                                            executeConfirmedAnswerKeySave()
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("optical_low_confidence_confirm_save_button")
+                            ) {
+                                Text("Kontrol Ettim, Kaydet", fontWeight = FontWeight.ExtraBold)
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(
+                                onClick = { pendingLowConfidenceSaveAction = null },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("optical_low_confidence_cancel_save_button")
+                            ) {
+                                Text("Geri Dön ve Kontrol Et", fontWeight = FontWeight.Bold)
+                            }
+                        },
+                        modifier = Modifier.testTag("optical_low_confidence_confirm_dialog")
+                    )
+                }
             }
         }
     }
@@ -1744,11 +1980,22 @@ fun OpticalCameraScannerDialog(
         val readCount = editableAnswers.values.sumOf { list ->
             list.count { it.trim().uppercase() in exam.choiceLetters }
         }
+        val activeScanConfPct = scanAnalysis?.let {
+            OpticalOmrScannerEngine.confidencePercent(it.averageConfidence)
+        } ?: 100
+        val belowThresholdOnDismiss = scanAnalysis != null &&
+            !OpticalOmrScannerEngine.meetsAutoSaveConfidenceThreshold(scanAnalysis!!.averageConfidence)
         AlertDialog(
             onDismissRequest = { showAnswerKeyDismissPrompt = false },
             title = { Text("Okunan Cevap Anahtarı Kaydedilsin mi?", fontWeight = FontWeight.ExtraBold) },
             text = {
-                Text("$selectedBooklet kitapçığı için $readCount soru optik formdan okundu. Çıkmadan önce cevap anahtarı olarak kaydetmek ister misiniz?")
+                Text(
+                    if (belowThresholdOnDismiss) {
+                        "$selectedBooklet kitapçığı için $readCount soru okundu ancak okuma doğruluğu %$activeScanConfPct (%${OpticalOmrScannerEngine.MIN_AUTO_SAVE_CONFIDENCE_PERCENT} altında). Hatalı okuma olabileceğinden kontrol etmeniz önerilir. Yine de kaydetmek ister misiniz?"
+                    } else {
+                        "$selectedBooklet kitapçığı için $readCount soru optik formdan okundu. Çıkmadan önce cevap anahtarı olarak kaydetmek ister misiniz?"
+                    }
+                )
             },
             confirmButton = {
                 Button(
@@ -1757,7 +2004,7 @@ fun OpticalCameraScannerDialog(
                         onAnswerKeyScanned?.invoke(selectedBooklet, editableAnswers)
                         onDismiss()
                     }
-                ) { Text("Evet, Kaydet") }
+                ) { Text(if (belowThresholdOnDismiss) "Yine de Kaydet" else "Evet, Kaydet") }
             },
             dismissButton = {
                 TextButton(
