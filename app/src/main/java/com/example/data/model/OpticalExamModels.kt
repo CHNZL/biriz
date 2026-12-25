@@ -982,6 +982,20 @@ object OpticalAnswerKeyShareHelper {
     fun buildAnnouncementTitle(exam: OpticalExamDefinition): String =
         "📋 ${exam.title} — Cevap Anahtarı"
 
+    fun buildTargetStudentDisplayNames(
+        allStudents: List<Student>,
+        selectedStudentIds: Set<String>
+    ): List<String> {
+        if (selectedStudentIds.isEmpty()) return emptyList()
+        return allStudents
+            .filter { it.id in selectedStudentIds }
+            .map { st ->
+                listOf(st.studentNumber.trim(), st.fullName.trim())
+                    .filter { it.isNotBlank() }
+                    .joinToString(" ")
+            }
+    }
+
     fun buildShareText(
         exam: OpticalExamDefinition,
         classRoomName: String,

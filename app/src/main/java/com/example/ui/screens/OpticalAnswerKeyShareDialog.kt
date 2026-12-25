@@ -4,15 +4,17 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -26,17 +28,24 @@ import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -67,11 +76,12 @@ import com.example.util.OpticalSheetPdfGenerator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 import java.util.UUID
 
 /**
- * Cevap anahtarını WhatsApp/mesaj, PDF (paylaş/indir) veya Biriz Duyuruları üzerinden
- * paylaşmayı sağlayan çok kanallı paylaşım penceresi.
+ * Cevap anahtarını WhatsApp/mesaj, PDF (paylaş/indir) veya Biriz Duyuruları (tüm sınıf veya
+ * kişiye/belli kişilere özel) üzerinden sade ve profesyonel bir arayüzle paylaşan pencere.
  */
 @Composable
 fun OpticalAnswerKeyShareDialog(
@@ -86,11 +96,10 @@ fun OpticalAnswerKeyShareDialog(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val surfaceColor = OpticalDesignTokens.cardSurface(isDarkTheme)
+    val subtleSurface = OpticalDesignTokens.subtleFill(isDarkTheme)
     val borderColor = OpticalDesignTokens.cardBorder(isDarkTheme)
-    val navy = OpticalDesignTokens.Navy
-    val turquoise = OpticalDesignTokens.Turquoise
-    val emerald = OpticalDesignTokens.Emerald
-    val rose = OpticalDesignTokens.Rose
+    val primaryAccent = if (isDarkTheme) OpticalDesignTokens.Turquoise else OpticalDesignTokens.Navy
+    val primaryContentColor = if (isDarkTheme) OpticalDesignTokens.NavyDeep else Color.White
 
     val filledBooklets = remember(exam) {
         OpticalAnswerKeyShareHelper.filledBooklets(exam)
@@ -105,7 +114,6 @@ fun OpticalAnswerKeyShareDialog(
             includeAllFilled = includeAllFilled
         )
     }
-
     val classLabel = remember(classRoom.gradeLevel, classRoom.section) {
         "${classRoom.gradeLevel}/${classRoom.section}"
     }
@@ -127,7 +135,22 @@ fun OpticalAnswerKeyShareDialog(
         )
     }
 
+    var showTextPreview by remember { mutableStateOf(false) }
     var isExportingPdf by remember { mutableStateOf(false) }
+
+    // Biriz Duyuru Hedef Seçimi: Tüm Sınıf veya Kişiye / Belli Kişilere Özel
+    var announcementTargetType by remember { mutableStateOf(AnnouncementTargetType.ALL_CLASS) }
+    var selectedStudentIds by remember(exam.id) { mutableStateOf(emptySet<String>()) }
+    var studentSearchQuery by remember { mutableStateOf("") }
+
+    val filteredStudents = remember(students, studentSearchQuery) {
+        val q = studentSearchQuery.trim().lowercase(Locale("tr", "TR"))
+        if (q.isEmpty()) students
+        else students.filter { st ->
+            st.fullName.lowercase(Locale("tr", "TR")).contains(q) ||
+                st.studentNumber.lowercase(Locale.US).contains(q)
+        }
+    }
 
     fun triggerPdf(shareOnly: Boolean) {
         if (isExportingPdf) return
@@ -166,10 +189,10 @@ fun OpticalAnswerKeyShareDialog(
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(20.dp),
             color = surfaceColor,
             border = BorderStroke(1.dp, borderColor),
-            tonalElevation = 4.dp,
+            tonalElevation = 2.dp,
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 460.dp)
@@ -178,11 +201,11 @@ fun OpticalAnswerKeyShareDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(16.dp)
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Başlık
+                // Sade Üst Başlık
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -190,23 +213,23 @@ fun OpticalAnswerKeyShareDialog(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background((if (isDarkTheme) turquoise else navy).copy(alpha = 0.14f)),
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(primaryAccent.copy(alpha = 0.11f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Default.Share,
                             contentDescription = null,
-                            tint = if (isDarkTheme) turquoise else navy,
-                            modifier = Modifier.size(20.dp)
+                            tint = primaryAccent,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Cevap Anahtarını Paylaş",
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.ExtraBold,
+                            fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -223,231 +246,535 @@ fun OpticalAnswerKeyShareDialog(
                     }
                 }
 
-                // Birden fazla kitapçık doluysa kapsam seçimi
-                if (filledBooklets.size > 1) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                // Kitapçık Seçimi (birden fazla kitapçık doluysa) + Önizleme Aç/Kapa
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    if (filledBooklets.size > 1) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = subtleSurface,
+                            border = BorderStroke(1.dp, borderColor),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(3.dp),
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                val singleSelected = !includeAllFilled
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .minimumInteractiveComponentSize()
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { includeAllFilled = false }
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(7.dp),
+                                        color = if (singleSelected) primaryAccent else Color.Transparent,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(30.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
+                                            Text(
+                                                text = "Sadece $activeBooklet",
+                                                color = if (singleSelected) primaryContentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                fontSize = 11.sp,
+                                                fontWeight = if (singleSelected) FontWeight.Bold else FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .minimumInteractiveComponentSize()
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { includeAllFilled = true }
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(7.dp),
+                                        color = if (!singleSelected) primaryAccent else Color.Transparent,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(30.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
+                                            Text(
+                                                text = "Tümü (${filledBooklets.joinToString("-")})",
+                                                color = if (!singleSelected) primaryContentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                fontSize = 11.sp,
+                                                fontWeight = if (!singleSelected) FontWeight.Bold else FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                    } else {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+
+                    TextButton(
+                        onClick = { showTextPreview = !showTextPreview },
+                        modifier = Modifier.heightIn(min = 48.dp)
                     ) {
-                        val singleSelected = !includeAllFilled
-                        Surface(
-                            onClick = { includeAllFilled = false },
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (singleSelected) {
-                                if (isDarkTheme) turquoise else navy
-                            } else OpticalDesignTokens.subtleFill(isDarkTheme),
-                            border = BorderStroke(1.dp, if (singleSelected) Color.Transparent else borderColor),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
-                                Text(
-                                    text = "Sadece $activeBooklet Kitapçığı",
-                                    color = if (singleSelected) Color.White else MaterialTheme.colorScheme.onSurface,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                        Surface(
-                            onClick = { includeAllFilled = true },
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (!singleSelected) {
-                                if (isDarkTheme) turquoise else navy
-                            } else OpticalDesignTokens.subtleFill(isDarkTheme),
-                            border = BorderStroke(1.dp, if (!singleSelected) Color.Transparent else borderColor),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
-                                Text(
-                                    text = "Tümü (${filledBooklets.joinToString("-")})",
-                                    color = if (!singleSelected) Color.White else MaterialTheme.colorScheme.onSurface,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
+                        Text(
+                            text = if (showTextPreview) "Önizlemeyi Gizle" else "Önizle",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = primaryAccent
+                        )
+                        Spacer(modifier = Modifier.width(2.dp))
+                        Icon(
+                            imageVector = if (showTextPreview) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = null,
+                            tint = primaryAccent,
+                            modifier = Modifier.size(16.dp)
+                        )
                     }
                 }
 
-                // Kısa Metin Önizlemesi
+                AnimatedVisibility(visible = showTextPreview) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = subtleSurface,
+                        border = BorderStroke(1.dp, borderColor),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = plainAnnouncementText,
+                            fontSize = 11.sp,
+                            lineHeight = 15.5.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 140.dp)
+                                .verticalScroll(rememberScrollState())
+                                .padding(10.dp)
+                        )
+                    }
+                }
+
+                // 1. Hızlı Dış Paylaşım (WhatsApp / Mesaj & PDF) — tek sakin liste kartı
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = OpticalDesignTokens.subtleFill(isDarkTheme),
+                    shape = RoundedCornerShape(14.dp),
+                    color = surfaceColor,
                     border = BorderStroke(1.dp, borderColor),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        text = plainAnnouncementText,
-                        fontSize = 11.sp,
-                        lineHeight = 15.sp,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 128.dp)
-                            .verticalScroll(rememberScrollState())
-                            .padding(10.dp)
-                    )
-                }
-
-                // 1. WhatsApp / Mesaj & Kopyala
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = emerald.copy(alpha = if (isDarkTheme) 0.14f else 0.07f),
-                    border = BorderStroke(1.dp, emerald.copy(alpha = 0.35f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "WhatsApp / Mesaj Uygulamaları",
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 12.5.sp,
-                            color = emerald
-                        )
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        // Satır A: WhatsApp / Mesaj & Kopyala
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Button(
-                                onClick = {
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 58.dp)
+                                .clickable {
                                     OpticalSheetPdfGenerator.openShareTextIntent(
                                         context = context,
                                         subject = OpticalAnswerKeyShareHelper.buildAnnouncementTitle(exam),
                                         text = whatsappText,
                                         chooserTitle = "WhatsApp veya Mesaj ile Paylaş"
                                     )
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = emerald),
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp),
+                                }
+                                .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)
+                                .testTag("optical_share_key_whatsapp_button"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
                                 modifier = Modifier
-                                    .weight(1.4f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("optical_share_key_whatsapp_button")
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(primaryAccent.copy(alpha = 0.09f)),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("WhatsApp / Paylaş", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp, maxLines = 1)
+                                Icon(
+                                    imageVector = Icons.Default.Share,
+                                    contentDescription = null,
+                                    tint = primaryAccent,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
-                            OutlinedButton(
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "WhatsApp / Mesaj ile Gönder",
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "Düzenli soru-cevap listesi paylaş",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(
                                 onClick = {
                                     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                     clipboard?.setPrimaryClip(ClipData.newPlainText("Cevap Anahtarı", whatsappText))
                                     Toast.makeText(context, "Cevap anahtarı panoya kopyalandı!", Toast.LENGTH_SHORT).show()
                                 },
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp),
-                                modifier = Modifier
-                                    .weight(0.9f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("optical_copy_key_text_button")
+                                modifier = Modifier.testTag("optical_copy_key_text_button")
                             ) {
-                                Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Kopyala", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp, maxLines = 1)
+                                Icon(
+                                    imageVector = Icons.Default.ContentCopy,
+                                    contentDescription = "Metni Kopyala",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
                         }
-                    }
-                }
 
-                // 2. PDF Olarak Paylaş / İndir
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = rose.copy(alpha = if (isDarkTheme) 0.14f else 0.06f),
-                    border = BorderStroke(1.dp, rose.copy(alpha = 0.32f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "PDF Belgesi (Yazdır veya Dosya Gönder)",
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 12.5.sp,
-                            color = rose
-                        )
+                        HorizontalDivider(color = borderColor.copy(alpha = 0.65f))
+
+                        // Satır B: PDF Paylaş & İndir
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 58.dp)
+                                .clickable(enabled = !isExportingPdf) { triggerPdf(shareOnly = true) }
+                                .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)
+                                .testTag("optical_share_key_pdf_button"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Button(
-                                onClick = { triggerPdf(shareOnly = true) },
-                                enabled = !isExportingPdf,
-                                colors = ButtonDefaults.buttonColors(containerColor = rose),
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp),
+                            Box(
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("optical_share_key_pdf_button")
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(primaryAccent.copy(alpha = 0.09f)),
+                                contentAlignment = Alignment.Center
                             ) {
                                 if (isExportingPdf) {
-                                    CircularProgressIndicator(strokeWidth = 2.dp, color = Color.White, modifier = Modifier.size(16.dp))
+                                    CircularProgressIndicator(
+                                        strokeWidth = 2.dp,
+                                        color = primaryAccent,
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 } else {
-                                    Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(5.dp))
-                                    Text("PDF Paylaş", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp, maxLines = 1)
+                                    Icon(
+                                        imageVector = Icons.Default.PictureAsPdf,
+                                        contentDescription = null,
+                                        tint = primaryAccent,
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 }
                             }
-                            OutlinedButton(
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "PDF Olarak Paylaş",
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "Yazdırılabilir A4 cevap anahtarı belgesi",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(
                                 onClick = { triggerPdf(shareOnly = false) },
                                 enabled = !isExportingPdf,
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("optical_download_key_pdf_button")
+                                modifier = Modifier.testTag("optical_download_key_pdf_button")
                             ) {
-                                Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text("PDF İndir", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp, maxLines = 1)
+                                Icon(
+                                    imageVector = Icons.Default.Download,
+                                    contentDescription = "PDF İndir",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
                         }
                     }
                 }
 
-                // 3. Biriz Duyurularında Yayınla
+                // 2. Biriz Duyurusu — Tüm Sınıf veya Kişiye / Belli Kişilere Özel
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = (if (isDarkTheme) turquoise else navy).copy(alpha = if (isDarkTheme) 0.16f else 0.07f),
-                    border = BorderStroke(1.dp, (if (isDarkTheme) turquoise else navy).copy(alpha = 0.35f)),
+                    color = surfaceColor,
+                    border = BorderStroke(1.dp, borderColor),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = "Biriz Sınıf Duyuruları",
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 12.5.sp,
-                                color = if (isDarkTheme) turquoise else navy
-                            )
-                            Text(
-                                text = "Tüm sınıf velilerinin duyurular akışında hemen paylaşılır.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(primaryAccent.copy(alpha = 0.09f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Campaign,
+                                    contentDescription = null,
+                                    tint = primaryAccent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Biriz Duyurularında Paylaş",
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Tüm sınıfa veya seçtiğiniz öğrencilere gönderin",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
+
+                        // Hedef Kitle Anahtarı (Tüm Sınıf | Kişiye / Gruba Özel)
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = subtleSurface,
+                            border = BorderStroke(1.dp, borderColor),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(3.dp),
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                val isAll = announcementTargetType == AnnouncementTargetType.ALL_CLASS
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .minimumInteractiveComponentSize()
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { announcementTargetType = AnnouncementTargetType.ALL_CLASS }
+                                        .testTag("optical_share_target_all_button")
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(7.dp),
+                                        color = if (isAll) primaryAccent else Color.Transparent,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(32.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
+                                            Text(
+                                                text = "Tüm Sınıf",
+                                                color = if (isAll) primaryContentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = if (isAll) FontWeight.Bold else FontWeight.Medium,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .minimumInteractiveComponentSize()
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { announcementTargetType = AnnouncementTargetType.SPECIFIC_STUDENTS }
+                                        .testTag("optical_share_target_specific_button")
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(7.dp),
+                                        color = if (!isAll) primaryAccent else Color.Transparent,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(32.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
+                                            val label = if (selectedStudentIds.isNotEmpty()) {
+                                                "Kişiye Özel (${selectedStudentIds.size})"
+                                            } else {
+                                                "Kişiye / Gruba Özel"
+                                            }
+                                            Text(
+                                                text = label,
+                                                color = if (!isAll) primaryContentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = if (!isAll) FontWeight.Bold else FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Kişiye / Belli Kişilere Özel Öğrenci Seçim Listesi
+                        AnimatedVisibility(visible = announcementTargetType == AnnouncementTargetType.SPECIFIC_STUDENTS) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    OutlinedTextField(
+                                        value = studentSearchQuery,
+                                        onValueChange = { studentSearchQuery = it },
+                                        placeholder = { Text("Öğrenci ara (ad veya no)...", fontSize = 11.5.sp) },
+                                        leadingIcon = {
+                                            Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("optical_share_student_search_input")
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            selectedStudentIds = if (selectedStudentIds.size == students.size && students.isNotEmpty()) {
+                                                emptySet()
+                                            } else {
+                                                students.map { it.id }.toSet()
+                                            }
+                                        },
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Text(
+                                            text = if (selectedStudentIds.size == students.size && students.isNotEmpty()) "Temizle" else "Tümü",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = primaryAccent
+                                        )
+                                    }
+                                }
+
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = subtleSurface,
+                                    border = BorderStroke(1.dp, borderColor),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    if (filteredStudents.isEmpty()) {
+                                        Text(
+                                            text = if (students.isEmpty()) {
+                                                "Sınıfta henüz kayıtlı öğrenci bulunmuyor."
+                                            } else {
+                                                "Aramanızla eşleşen öğrenci bulunamadı."
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(12.dp)
+                                        )
+                                    } else {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(max = 168.dp)
+                                                .verticalScroll(rememberScrollState())
+                                        ) {
+                                            filteredStudents.forEachIndexed { idx, st ->
+                                                val isChecked = st.id in selectedStudentIds
+                                                if (idx > 0) {
+                                                    HorizontalDivider(color = borderColor.copy(alpha = 0.45f))
+                                                }
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .heightIn(min = 48.dp)
+                                                        .clickable {
+                                                            selectedStudentIds = if (isChecked) {
+                                                                selectedStudentIds - st.id
+                                                            } else {
+                                                                selectedStudentIds + st.id
+                                                            }
+                                                        }
+                                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                                        .testTag("optical_share_student_row_${st.id}"),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Checkbox(
+                                                        checked = isChecked,
+                                                        onCheckedChange = null
+                                                    )
+                                                    Text(
+                                                        text = if (st.studentNumber.isNotBlank()) {
+                                                            "${st.studentNumber} • ${st.fullName}"
+                                                        } else {
+                                                            st.fullName
+                                                        },
+                                                        fontSize = 12.5.sp,
+                                                        fontWeight = if (isChecked) FontWeight.SemiBold else FontWeight.Normal,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        val canPublish = announcementTargetType == AnnouncementTargetType.ALL_CLASS ||
+                            selectedStudentIds.isNotEmpty()
+                        val publishLabel = when {
+                            announcementTargetType == AnnouncementTargetType.ALL_CLASS ->
+                                "Tüm Sınıfa Duyuru Yayınla"
+                            selectedStudentIds.isEmpty() ->
+                                "Gönderilecek Öğrenci Seçiniz"
+                            selectedStudentIds.size == 1 ->
+                                "Seçili 1 Kişiye Özel Yayınla"
+                            else ->
+                                "Seçili ${selectedStudentIds.size} Kişiye Yayınla"
+                        }
+
                         Button(
                             onClick = {
+                                val targetIds = if (announcementTargetType == AnnouncementTargetType.SPECIFIC_STUDENTS) {
+                                    selectedStudentIds.toList()
+                                } else {
+                                    emptyList()
+                                }
+                                val targetNames = if (announcementTargetType == AnnouncementTargetType.SPECIFIC_STUDENTS) {
+                                    OpticalAnswerKeyShareHelper.buildTargetStudentDisplayNames(students, selectedStudentIds)
+                                } else {
+                                    emptyList()
+                                }
                                 val allParentNames = AnnouncementIdentityHelper.formatExpectedRecipientsForAnnouncement(
-                                    targetType = AnnouncementTargetType.ALL_CLASS,
-                                    targetStudentIds = emptyList(),
+                                    targetType = announcementTargetType,
+                                    targetStudentIds = targetIds,
                                     allStudents = students
                                 )
                                 val now = System.currentTimeMillis()
@@ -456,9 +783,9 @@ fun OpticalAnswerKeyShareDialog(
                                     classId = classRoom.id,
                                     title = OpticalAnswerKeyShareHelper.buildAnnouncementTitle(exam),
                                     content = plainAnnouncementText,
-                                    targetType = AnnouncementTargetType.ALL_CLASS,
-                                    targetStudentIds = emptyList(),
-                                    targetStudentNames = emptyList(),
+                                    targetType = announcementTargetType,
+                                    targetStudentIds = targetIds,
+                                    targetStudentNames = targetNames,
                                     poll = null,
                                     createdAt = now,
                                     updatedAt = now,
@@ -467,15 +794,18 @@ fun OpticalAnswerKeyShareDialog(
                                     readReceipts = emptyMap()
                                 )
                                 onPublishAnnouncement(ann)
-                                Toast.makeText(
-                                    context,
-                                    "Cevap anahtarı Biriz Duyurularında yayınlandı!",
-                                    Toast.LENGTH_SHORT
-                                ).show()
+                                val successMsg = if (announcementTargetType == AnnouncementTargetType.ALL_CLASS) {
+                                    "Cevap anahtarı Biriz Duyurularında yayınlandı!"
+                                } else {
+                                    "Cevap anahtarı seçilen ${selectedStudentIds.size} öğrenciye özel yayınlandı!"
+                                }
+                                Toast.makeText(context, successMsg, Toast.LENGTH_SHORT).show()
                                 onDismiss()
                             },
+                            enabled = canPublish,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isDarkTheme) turquoise else navy
+                                containerColor = primaryAccent,
+                                contentColor = primaryContentColor
                             ),
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier
@@ -485,7 +815,7 @@ fun OpticalAnswerKeyShareDialog(
                         ) {
                             Icon(Icons.Default.Campaign, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Biriz Duyurularında Yayınla", fontWeight = FontWeight.ExtraBold, fontSize = 12.5.sp)
+                            Text(publishLabel, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
                         }
                     }
                 }

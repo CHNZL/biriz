@@ -12830,6 +12830,15 @@ class ExampleUnitTest {
     assertTrue(announcementText.contains("A KİTAPÇIĞI"))
     assertFalse(announcementText.contains("B KİTAPÇIĞI"))
     assertTrue(announcementText.contains("TÜRKÇE (6 Soru):"))
+
+    val sampleRoster = listOf(
+      com.example.data.model.Student(id = "s1", studentNumber = "101", fullName = "Ali Yılmaz", gender = "ERKEK"),
+      com.example.data.model.Student(id = "s2", studentNumber = "", fullName = "Ayşe Demir", gender = "KIZ"),
+      com.example.data.model.Student(id = "s3", studentNumber = "103", fullName = "Mehmet Kaya", gender = "ERKEK")
+    )
+    val selectedDisplay = helper.buildTargetStudentDisplayNames(sampleRoster, setOf("s1", "s2"))
+    assertEquals(listOf("101 Ali Yılmaz", "Ayşe Demir"), selectedDisplay)
+    assertTrue(helper.buildTargetStudentDisplayNames(sampleRoster, emptySet()).isEmpty())
   }
 }
 

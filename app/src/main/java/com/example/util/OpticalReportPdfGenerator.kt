@@ -202,7 +202,7 @@ object OpticalReportPdfGenerator {
                         RectF(MARGIN, y, MARGIN + 4f, y + 20f),
                         3f,
                         3f,
-                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = CRIMSON }
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = NAVY }
                     )
                     val subjTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         color = NAVY
@@ -245,32 +245,33 @@ object OpticalReportPdfGenerator {
                             val rect = RectF(x, y, x + cellW, y + cellH)
                             val ans = answers.getOrElse(qIdx) { "" }.trim()
                             val hasAns = ans.isNotBlank()
+                            val cellBg = if (colIdx % 2 == 0) SOFT_BG else Color.WHITE
                             canvas.drawRoundRect(
                                 rect,
-                                5f,
-                                5f,
+                                4f,
+                                4f,
                                 Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                                    color = if (hasAns) GREEN_SOFT else Color.WHITE
+                                    color = cellBg
                                 }
                             )
                             canvas.drawRoundRect(
                                 rect,
-                                5f,
-                                5f,
+                                4f,
+                                4f,
                                 Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                                    color = if (hasAns) 0xFFA7F3D0.toInt() else BORDER
+                                    color = BORDER
                                     style = Paint.Style.STROKE
-                                    strokeWidth = 0.7f
+                                    strokeWidth = 0.65f
                                 }
                             )
                             val qNumPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                                 color = SLATE
-                                textSize = 8.5f
+                                textSize = 8.4f
                                 typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
                             }
                             val ansPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                                color = if (hasAns) EMERALD else AMBER
-                                textSize = 10.5f
+                                color = if (hasAns) NAVY else SLATE
+                                textSize = 10.2f
                                 textAlign = Paint.Align.RIGHT
                                 typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
                             }
@@ -351,7 +352,7 @@ object OpticalReportPdfGenerator {
             RectF(pillX, pillY, pillX + pillW, pillY + pillH),
             7f,
             7f,
-            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = EMERALD }
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF0F766E.toInt() }
         )
         val pillTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
