@@ -390,7 +390,7 @@ fun TeacherOpticalExamSubScreen(
             .padding(horizontal = 10.dp, vertical = 2.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        // 1. Üst Sınav Seçici Şeridi (+ Yeni Sınav + Kayıtlı Sınavlar — kompakt görsel, 48.dp dokunma hedefi)
+        // 1. Minimalist Sınav Seçici Şeridi (+ İkon + Sınav Hapları)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -398,42 +398,15 @@ fun TeacherOpticalExamSubScreen(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(9.dp))
-                    .clickable { showCreateExamDialog = true }
-                    .testTag("optical_new_exam_button")
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = rose,
-                    shadowElevation = if (isDarkTheme) 0.dp else 1.5.dp,
-                    modifier = Modifier.height(28.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.Add,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Text(
-                            text = "Yeni Sınav",
-                            color = Color.White,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 10.sp,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
+            OpticalCompactIconAction(
+                icon = Icons.Default.Add,
+                contentDescription = "Yeni Sınav",
+                onClick = { showCreateExamDialog = true },
+                tint = Color.White,
+                containerColor = rose,
+                visualSizeDp = 32,
+                modifier = Modifier.testTag("optical_new_exam_button")
+            )
 
             exams.forEach { ex ->
                 val sel = ex.id == activeExam?.id
@@ -443,34 +416,34 @@ fun TeacherOpticalExamSubScreen(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(9.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .clickable { selectedExamId = ex.id }
                         .testTag("optical_exam_chip_${ex.id}")
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(10.dp),
                         color = if (sel) {
                             if (isDarkTheme) turquoise else navy
                         } else surfaceColor,
                         border = BorderStroke(
-                            width = if (sel) 1.2.dp else 1.dp,
+                            width = 1.dp,
                             color = if (sel) Color.Transparent else borderColor
                         ),
-                        modifier = Modifier.height(28.dp)
+                        modifier = Modifier.height(32.dp)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp),
+                            modifier = Modifier.padding(horizontal = 11.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(5.5.dp)
+                                    .size(6.dp)
                                     .clip(CircleShape)
                                     .background(
                                         when {
-                                            keyReady -> Color(0xFF34D399)
-                                            sel -> Color(0xFFFDE68A)
+                                            ex.isPublishedToParents -> Color(0xFF34D399)
+                                            keyReady -> if (sel) Color(0xFF6EE7B7) else emerald
                                             else -> amber
                                         }
                                     )
@@ -479,106 +452,65 @@ fun TeacherOpticalExamSubScreen(
                                 text = ex.title,
                                 color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface,
                                 fontWeight = if (sel) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                fontSize = 10.sp,
+                                fontSize = 11.5.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            if (ex.isPublishedToParents) {
-                                Surface(
-                                    shape = RoundedCornerShape(4.dp),
-                                    color = if (sel) Color.White.copy(alpha = 0.22f) else Color(0xFF10B981).copy(alpha = 0.16f)
-                                ) {
-                                    Text(
-                                        text = "YAYINDA",
-                                        color = if (sel) Color(0xFFA7F3D0) else Color(0xFF059669),
-                                        fontSize = 7.5.sp,
-                                        fontWeight = FontWeight.Black,
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                                    )
-                                }
-                            }
                         }
                     }
                 }
             }
         }
 
-        // 2. Aktif Sınav Kompakt Bilgi Şeridi (Minimum yer kaplayan özet)
+        // 2. Tek Satır Sakin Sınav Meta Şeridi (Koyu hantal kutu yerine nefes alan başlık altı)
         if (activeExam != null) {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = Color.Transparent,
-                modifier = Modifier.fillMaxWidth()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 1.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(OpticalDesignTokens.heroGradient(isDarkTheme))
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                Text(
+                    text = buildString {
+                        append("${activeExam.totalQuestions} Soru")
+                        append(" • ${results.size}/${sortedStudents.size.coerceAtLeast(results.size)} Okunan")
+                        if (quickReportAvg != null) {
+                            append(" • Ort. ${OpticalExamAnalyticsEngine.formatDecimalTr(quickReportAvg, 1)}")
+                        }
+                    },
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = activeExam.title,
-                                color = Color.White,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = Color.White.copy(alpha = 0.14f)
-                            ) {
-                                Text(
-                                    text = activeExam.gradeBadge,
-                                    color = Color(0xFFBAE6FD),
-                                    fontSize = 8.5.sp,
-                                    fontWeight = FontWeight.Black,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp)
-                                )
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Text(
-                                text = "${OpticalExamAnalyticsEngine.formatYmdTr(activeExam.examDateYmd)} • ${activeExam.layoutType.shortBadge} • ${activeExam.totalQuestions} Soru • ${activeExam.bookletCount} Kit.",
-                                color = Color.White.copy(alpha = 0.8f),
-                                fontSize = 9.5.sp,
-                                maxLines = 1
-                            )
-                            HeroStatusMiniBadge(
-                                text = if (allBookletsComplete) {
-                                    "Anahtar Tam ✓"
-                                } else {
-                                    "Anahtar: $primaryBookletFilled/${activeExam.totalQuestions} Eksik"
-                                },
-                                accent = if (allBookletsComplete) Color(0xFF34D399) else Color(0xFFFBBF24)
-                            )
-                            HeroStatusMiniBadge(
-                                text = "Okunan: ${results.size}/${sortedStudents.size.coerceAtLeast(results.size)}",
-                                accent = Color(0xFF38BDF8)
-                            )
-                            if (quickReportAvg != null) {
-                                HeroStatusMiniBadge(
-                                    text = "Ort: ${OpticalExamAnalyticsEngine.formatDecimalTr(quickReportAvg, 1)}",
-                                    accent = Color(0xFFA7F3D0)
-                                )
-                            }
-                        }
+                    if (activeExam.isPublishedToParents) {
+                        Text(
+                            text = "Yayında",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = emerald
+                        )
+                    } else if (!allBookletsComplete) {
+                        Text(
+                            text = "Anahtar $primaryBookletFilled/${activeExam.totalQuestions}",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = amber
+                        )
                     }
+                    Text(
+                        text = activeExam.gradeBadge,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
@@ -670,156 +602,81 @@ fun TeacherOpticalExamSubScreen(
             0 -> {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 96.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    contentPadding = PaddingValues(top = 8.dp, bottom = 96.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // Kart 1: Kompakt Sınav Yapılandırma Özeti & Düzenle/Sil
+                    // Kart 1: Minimalist Sınav Yapısı (İkon-Öncelikli Düzenle/Sil)
                     item(key = "exam_header_card") {
                         Surface(
                             color = surfaceColor,
                             shape = RoundedCornerShape(16.dp),
                             border = BorderStroke(1.dp, borderColor),
-                            shadowElevation = if (isDarkTheme) 0.dp else 1.5.dp,
+                            shadowElevation = if (isDarkTheme) 0.dp else 1.dp,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 12.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(30.dp)
-                                            .clip(RoundedCornerShape(9.dp))
-                                            .background(blue.copy(alpha = 0.14f)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(Icons.Default.Description, contentDescription = null, tint = blue, modifier = Modifier.size(16.dp))
-                                    }
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = "Sınav Yapılandırması",
+                                            text = activeExam.title,
                                             fontWeight = FontWeight.ExtraBold,
-                                            fontSize = 13.5.sp,
+                                            fontSize = 14.5.sp,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = "${activeExam.totalQuestions} Soru • ${activeExam.subjects.size} Ders • ${activeExam.choiceCount} Şık • ${activeExam.bookletLetters.joinToString("-")} • ${activeExam.penaltyRule.label}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontSize = 10.5.sp,
+                                            text = "${activeExam.totalQuestions} Soru • ${activeExam.choiceCount} Şık • ${activeExam.bookletLetters.joinToString("/")} • ${activeExam.layoutType.shortBadge}",
+                                            fontSize = 11.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    OpticalStatusPill(
-                                        text = activeExam.layoutType.shortBadge,
-                                        accent = if (activeExam.isHalfSheetTwoUp) emerald else blue
+                                    OpticalCompactIconAction(
+                                        icon = Icons.Default.Edit,
+                                        contentDescription = "Sınavı Düzenle",
+                                        onClick = { examToEdit = activeExam },
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        containerColor = OpticalDesignTokens.subtleFill(isDarkTheme),
+                                        modifier = Modifier.testTag("optical_edit_exam_button")
+                                    )
+                                    OpticalCompactIconAction(
+                                        icon = Icons.Default.Delete,
+                                        contentDescription = "Sınavı Sil",
+                                        onClick = { showDeleteExamConfirm = true },
+                                        tint = MaterialTheme.colorScheme.error,
+                                        containerColor = MaterialTheme.colorScheme.error.copy(alpha = if (isDarkTheme) 0.14f else 0.07f),
+                                        modifier = Modifier.testTag("optical_delete_exam_button")
                                     )
                                 }
 
-                                // Ders dağılımı hapları (tek satır)
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .padding(end = 8.dp)
                                         .horizontalScroll(rememberScrollState()),
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     activeExam.subjects.forEach { subj ->
-                                        OpticalStatusPill(
-                                            text = "${subj.name} ${subj.questionCount}",
-                                            accent = slate
-                                        )
-                                    }
-                                }
-
-                                // Kompakt Düzenle / Sınavı Sil satırı (48.dp dokunma alanı, şık ince görünüm)
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier
-                                            .weight(1.2f)
-                                            .heightIn(min = 48.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .clickable { examToEdit = activeExam }
-                                            .testTag("optical_edit_exam_button")
-                                    ) {
                                         Surface(
-                                            shape = RoundedCornerShape(10.dp),
-                                            color = OpticalDesignTokens.subtleFill(isDarkTheme),
-                                            border = BorderStroke(1.dp, borderColor),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(36.dp)
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = OpticalDesignTokens.subtleFill(isDarkTheme)
                                         ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.Center,
-                                                modifier = Modifier.padding(horizontal = 10.dp)
-                                            ) {
-                                                Icon(
-                                                    Icons.Default.Edit,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(15.dp)
-                                                )
-                                                Spacer(modifier = Modifier.width(5.dp))
-                                                Text(
-                                                    text = "Düzenle",
-                                                    fontSize = 12.sp,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    color = MaterialTheme.colorScheme.primary
-                                                )
-                                            }
-                                        }
-                                    }
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 48.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .clickable { showDeleteExamConfirm = true }
-                                            .testTag("optical_delete_exam_button")
-                                    ) {
-                                        Surface(
-                                            shape = RoundedCornerShape(10.dp),
-                                            color = MaterialTheme.colorScheme.error.copy(alpha = if (isDarkTheme) 0.14f else 0.06f),
-                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(36.dp)
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.Center,
-                                                modifier = Modifier.padding(horizontal = 10.dp)
-                                            ) {
-                                                Icon(
-                                                    Icons.Default.Delete,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.error,
-                                                    modifier = Modifier.size(15.dp)
-                                                )
-                                                Spacer(modifier = Modifier.width(5.dp))
-                                                Text(
-                                                    text = "Sınavı Sil",
-                                                    fontSize = 12.sp,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    color = MaterialTheme.colorScheme.error
-                                                )
-                                            }
+                                            Text(
+                                                text = "${subj.name} ${subj.questionCount}",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                            )
                                         }
                                     }
                                 }
@@ -827,224 +684,195 @@ fun TeacherOpticalExamSubScreen(
                         }
                     }
 
-                    // Kart 2: Kompakt Optik Form PDF Çıktısı (3 seçenek yan yana)
+                    // Kart 2: Optik Form PDF (Gereksiz açıklamasız, tek satır mod seçici + İndir + Paylaş ikonu)
                     item(key = "print_mode_card") {
                         val a4Count = activeExam.requiredA4PageCount(sortedStudents.size, printMode)
-                        val selectedModeHint = if (activeExam.isHalfSheetTwoUp) {
-                            when (printMode) {
-                                OpticalFormPrintMode.BLANK ->
-                                    "1 A4'te 2 özdeş boş yarım form (ortadan kesimli)"
-                                OpticalFormPrintMode.PREFILLED_BUBBLED ->
-                                    "$a4Count A4 • Sayfada 2 öğrenci: Yazılı + QR + Okul No kodlu"
-                                OpticalFormPrintMode.PREFILLED_TEXT_ONLY ->
-                                    "$a4Count A4 • Sayfada 2 öğrenci: İsim/No yazılı + QR, öğrenci kodlar"
-                            }
-                        } else {
-                            when (printMode) {
-                                OpticalFormPrintMode.BLANK ->
-                                    "1 A4 • Boş tam sayfa optik form"
-                                OpticalFormPrintMode.PREFILLED_BUBBLED ->
-                                    "$a4Count A4 • Ad-Soyad yazılı + QR + Okul No kodlu"
-                                OpticalFormPrintMode.PREFILLED_TEXT_ONLY ->
-                                    "$a4Count A4 • Ad-Soyad/No yazılı + QR, kodlamayı öğrenci yapar"
-                            }
-                        }
                         Surface(
                             color = surfaceColor,
                             shape = RoundedCornerShape(16.dp),
                             border = BorderStroke(1.dp, borderColor),
-                            shadowElevation = if (isDarkTheme) 0.dp else 1.5.dp,
+                            shadowElevation = if (isDarkTheme) 0.dp else 1.dp,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(30.dp)
-                                            .clip(RoundedCornerShape(9.dp))
-                                            .background(rose.copy(alpha = 0.14f)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(Icons.Default.Print, contentDescription = null, tint = rose, modifier = Modifier.size(16.dp))
-                                    }
                                     Text(
                                         text = "Optik Form PDF",
                                         fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 13.5.sp,
-                                        modifier = Modifier.weight(1f)
+                                        fontSize = 13.5.sp
                                     )
-                                    OpticalStatusPill(text = "$a4Count A4", accent = rose, filled = true)
+                                    OpticalStatusPill(text = "$a4Count A4", accent = rose, filled = false)
                                 }
 
-                                // 3 Form Çıktı Seçeneği Yan Yana
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                // Tek satır zarif 3'lü segment
+                                Surface(
+                                    shape = RoundedCornerShape(11.dp),
+                                    color = OpticalDesignTokens.subtleFill(isDarkTheme),
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    OpticalFormPrintMode.entries.forEach { mode ->
-                                        val selected = printMode == mode
-                                        val shortLabel = when (mode) {
-                                            OpticalFormPrintMode.BLANK -> "Boş\nForm"
-                                            OpticalFormPrintMode.PREFILLED_BUBBLED -> "Yazılı +\nKodlu"
-                                            OpticalFormPrintMode.PREFILLED_TEXT_ONLY -> "Sadece\nYazılı"
-                                        }
-                                        Surface(
-                                            onClick = { printMode = mode },
-                                            shape = RoundedCornerShape(11.dp),
-                                            color = if (selected) {
-                                                if (isDarkTheme) turquoise else navy
-                                            } else OpticalDesignTokens.subtleFill(isDarkTheme),
-                                            border = BorderStroke(
-                                                width = if (selected) 1.5.dp else 1.dp,
-                                                color = if (selected) {
-                                                    if (isDarkTheme) turquoise else navy
-                                                } else borderColor
-                                            ),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 48.dp)
-                                        ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(3.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        OpticalFormPrintMode.entries.forEach { mode ->
+                                            val selected = printMode == mode
+                                            val shortLabel = when (mode) {
+                                                OpticalFormPrintMode.BLANK -> "Boş"
+                                                OpticalFormPrintMode.PREFILLED_BUBBLED -> "Kodlu"
+                                                OpticalFormPrintMode.PREFILLED_TEXT_ONLY -> "Yazılı"
+                                            }
                                             Box(
                                                 contentAlignment = Alignment.Center,
-                                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 48.dp)
+                                                    .clip(RoundedCornerShape(9.dp))
+                                                    .clickable { printMode = mode }
                                             ) {
-                                                Text(
-                                                    text = shortLabel,
-                                                    textAlign = TextAlign.Center,
-                                                    lineHeight = 14.sp,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    fontSize = 11.5.sp,
-                                                    color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface
-                                                )
+                                                Surface(
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = if (selected) {
+                                                        if (isDarkTheme) turquoise else navy
+                                                    } else Color.Transparent,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(34.dp)
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Text(
+                                                            text = shortLabel,
+                                                            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                                                            fontSize = 12.sp,
+                                                            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
                                     }
                                 }
 
-                                Text(
-                                    text = selectedModeHint,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Button(
                                         onClick = { exportFormPdf(shareOnly = false) },
                                         enabled = !isExportingPdf,
                                         shape = RoundedCornerShape(12.dp),
                                         colors = ButtonDefaults.buttonColors(containerColor = if (isDarkTheme) turquoise else navy),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                                         modifier = Modifier
-                                            .weight(1.2f)
+                                            .weight(1f)
                                             .heightIn(min = 48.dp)
                                             .testTag("optical_download_pdf_button")
                                     ) {
                                         if (isExportingPdf) {
                                             CircularProgressIndicator(strokeWidth = 2.dp, color = Color.White, modifier = Modifier.size(17.dp))
                                         } else {
-                                            Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(17.dp))
-                                            Spacer(modifier = Modifier.width(5.dp))
-                                            Text("PDF İndir ($a4Count A4)", fontWeight = FontWeight.ExtraBold, fontSize = 12.5.sp)
+                                            Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("PDF İndir", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
                                         }
                                     }
-                                    OutlinedButton(
+                                    OpticalCompactIconAction(
+                                        icon = Icons.Default.Share,
+                                        contentDescription = "Paylaş veya Yazdır",
                                         onClick = { exportFormPdf(shareOnly = true) },
                                         enabled = !isExportingPdf,
-                                        shape = RoundedCornerShape(12.dp),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 48.dp)
-                                            .testTag("optical_share_pdf_button")
-                                    ) {
-                                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(17.dp))
-                                        Spacer(modifier = Modifier.width(5.dp))
-                                        Text("Paylaş / Yazdır", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
-                                    }
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        containerColor = OpticalDesignTokens.subtleFill(isDarkTheme),
+                                        borderColor = borderColor,
+                                        visualSizeDp = 42,
+                                        modifier = Modifier.testTag("optical_share_pdf_button")
+                                    )
                                 }
                             }
                         }
                     }
 
-                    // Kart 3: Canlı Optik Form Önizleme Stüdyosu
+                    // Kart 3: Sade Önizleme (Açıklamasız, sağda büyütme ikonu)
                     item(key = "live_form_preview") {
-                        OpticalStudioCard(isDark = isDarkTheme) {
-                            OpticalSectionHeader(
-                                title = "Canlı Optik Form Önizlemesi",
-                                subtitle = "Yazdırmadan önce sayfa yerleşimini tam ekran kontrol edin",
-                                icon = Icons.Default.Fullscreen,
-                                iconTint = turquoise,
-                                trailing = {
-                                    if (previewBitmap != null) {
-                                        Surface(
-                                            onClick = { showFullPreview = true },
-                                            shape = RoundedCornerShape(10.dp),
-                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
-                                            modifier = Modifier.heightIn(min = 48.dp)
-                                        ) {
-                                            Box(
-                                                contentAlignment = Alignment.Center,
-                                                modifier = Modifier.padding(horizontal = 12.dp)
-                                            ) {
-                                                Text(
-                                                    text = "Büyüt",
-                                                    color = MaterialTheme.colorScheme.primary,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    fontSize = 12.sp
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            )
-                            Surface(
-                                onClick = { if (previewBitmap != null) showFullPreview = true },
-                                shape = RoundedCornerShape(14.dp),
-                                color = OpticalDesignTokens.subtleFill(isDarkTheme),
-                                border = BorderStroke(1.dp, borderColor),
-                                modifier = Modifier.fillMaxWidth()
+                        Surface(
+                            color = surfaceColor,
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, borderColor),
+                            shadowElevation = if (isDarkTheme) 0.dp else 1.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Box(
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Önizleme",
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 13.5.sp
+                                    )
+                                    OpticalCompactIconAction(
+                                        icon = Icons.Default.Fullscreen,
+                                        contentDescription = "Tam Ekran Önizleme",
+                                        onClick = { if (previewBitmap != null) showFullPreview = true },
+                                        enabled = previewBitmap != null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        containerColor = OpticalDesignTokens.subtleFill(isDarkTheme)
+                                    )
+                                }
+                                Surface(
+                                    onClick = { if (previewBitmap != null) showFullPreview = true },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = OpticalDesignTokens.subtleFill(isDarkTheme),
+                                    border = BorderStroke(1.dp, borderColor),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(10.dp),
-                                    contentAlignment = Alignment.Center
+                                        .padding(end = 8.dp)
                                 ) {
-                                    previewBitmap?.let { bmp ->
-                                        Surface(
-                                            shape = RoundedCornerShape(8.dp),
-                                            shadowElevation = 3.dp,
-                                            border = BorderStroke(0.5.dp, Color.Black.copy(alpha = 0.12f))
-                                        ) {
-                                            Image(
-                                                bitmap = bmp.asImageBitmap(),
-                                                contentDescription = "Klasik Optik Cevap Formu Önizlemesi",
-                                                contentScale = ContentScale.FillWidth,
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .aspectRatio(bmp.width.toFloat() / bmp.height.toFloat())
-                                            )
-                                        }
-                                    } ?: Box(
-                                        modifier = Modifier.fillMaxWidth().height(200.dp),
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(8.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        CircularProgressIndicator()
+                                        previewBitmap?.let { bmp ->
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                shadowElevation = 2.dp,
+                                                border = BorderStroke(0.5.dp, Color.Black.copy(alpha = 0.12f))
+                                            ) {
+                                                Image(
+                                                    bitmap = bmp.asImageBitmap(),
+                                                    contentDescription = "Optik Cevap Formu Önizlemesi",
+                                                    contentScale = ContentScale.FillWidth,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .aspectRatio(bmp.width.toFloat() / bmp.height.toFloat())
+                                                )
+                                            }
+                                        } ?: Box(
+                                            modifier = Modifier.fillMaxWidth().height(180.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            CircularProgressIndicator()
+                                        }
                                     }
                                 }
                             }
@@ -1069,24 +897,25 @@ fun TeacherOpticalExamSubScreen(
 
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 96.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    contentPadding = PaddingValues(top = 8.dp, bottom = 96.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     item(key = "key_controls") {
+                        val hasAnyExamKeyAnswers = activeExam.bookletLetters.any { activeExam.answeredKeyCount(it) > 0 }
                         Surface(
                             color = surfaceColor,
                             shape = RoundedCornerShape(16.dp),
                             border = BorderStroke(1.dp, borderColor),
-                            shadowElevation = if (isDarkTheme) 0.dp else 1.5.dp,
+                            shadowElevation = if (isDarkTheme) 0.dp else 1.dp,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                // Satır 1: Kompakt Kitapçık Seçici (A, B, ... +) + Durum Rozeti
+                                // Tek satır: Kitapçıklar (sol) + İkon-only araç çubuğu (sağ)
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -1098,20 +927,13 @@ fun TeacherOpticalExamSubScreen(
                                             .weight(1f)
                                             .horizontalScroll(rememberScrollState())
                                     ) {
-                                        Text(
-                                            text = "Kitapçık:",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(end = 4.dp)
-                                        )
                                         activeExam.bookletLetters.forEach { b ->
                                             val sel = b == safeBooklet
-                                            val bCount = activeExam.answeredKeyCount(b)
-                                            val bDone = bCount == activeExam.totalQuestions && activeExam.totalQuestions > 0
+                                            val bDone = activeExam.answeredKeyCount(b) == activeExam.totalQuestions && activeExam.totalQuestions > 0
                                             Box(
                                                 contentAlignment = Alignment.Center,
                                                 modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
                                                     .size(48.dp)
                                                     .clip(RoundedCornerShape(10.dp))
                                                     .clickable { keyBooklet = b }
@@ -1119,13 +941,13 @@ fun TeacherOpticalExamSubScreen(
                                             ) {
                                                 Box(contentAlignment = Alignment.Center) {
                                                     Surface(
-                                                        shape = RoundedCornerShape(10.dp),
+                                                        shape = RoundedCornerShape(9.dp),
                                                         color = if (sel) {
                                                             if (isDarkTheme) turquoise else navy
                                                         } else OpticalDesignTokens.subtleFill(isDarkTheme),
                                                         border = BorderStroke(
-                                                            width = if (sel) 1.5.dp else 1.dp,
-                                                            color = if (sel) Color.Transparent else if (bDone) emerald else borderColor
+                                                            1.dp,
+                                                            if (sel) Color.Transparent else if (bDone) emerald else borderColor
                                                         ),
                                                         modifier = Modifier.size(34.dp)
                                                     ) {
@@ -1134,7 +956,7 @@ fun TeacherOpticalExamSubScreen(
                                                                 text = b,
                                                                 color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface,
                                                                 fontWeight = FontWeight.Black,
-                                                                fontSize = 14.sp
+                                                                fontSize = 13.5.sp
                                                             )
                                                         }
                                                     }
@@ -1142,7 +964,7 @@ fun TeacherOpticalExamSubScreen(
                                                         Box(
                                                             modifier = Modifier
                                                                 .align(Alignment.TopEnd)
-                                                                .size(9.dp)
+                                                                .size(8.dp)
                                                                 .clip(CircleShape)
                                                                 .background(emerald)
                                                         )
@@ -1153,265 +975,126 @@ fun TeacherOpticalExamSubScreen(
                                         if (activeExam.bookletCount < 4) {
                                             val nextCount = (activeExam.bookletCount + 1).coerceAtMost(4)
                                             val nextLetter = listOf("A", "B", "C", "D")[nextCount - 1]
-                                            Box(
-                                                contentAlignment = Alignment.Center,
-                                                modifier = Modifier
-                                                    .size(48.dp)
-                                                    .clip(RoundedCornerShape(10.dp))
-                                                    .clickable {
-                                                        keyBooklet = nextLetter
-                                                        persistExamChange(
-                                                            activeExam.copy(bookletCount = nextCount),
-                                                            "$nextLetter kitapçığı eklendi!"
-                                                        )
-                                                    }
-                                                    .testTag("optical_add_booklet_b_button")
-                                            ) {
-                                                Surface(
-                                                    shape = RoundedCornerShape(10.dp),
-                                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
-                                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
-                                                    modifier = Modifier.size(34.dp)
-                                                ) {
-                                                    Box(contentAlignment = Alignment.Center) {
-                                                        Icon(
-                                                            Icons.Default.Add,
-                                                            contentDescription = "$nextLetter Kitapçığı Ekle",
-                                                            tint = MaterialTheme.colorScheme.primary,
-                                                            modifier = Modifier.size(18.dp)
-                                                        )
-                                                    }
-                                                }
-                                            }
+                                            OpticalCompactIconAction(
+                                                icon = Icons.Default.Add,
+                                                contentDescription = "$nextLetter Kitapçığı Ekle",
+                                                onClick = {
+                                                    keyBooklet = nextLetter
+                                                    persistExamChange(
+                                                        activeExam.copy(bookletCount = nextCount),
+                                                        "$nextLetter kitapçığı eklendi!"
+                                                    )
+                                                },
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                containerColor = OpticalDesignTokens.subtleFill(isDarkTheme),
+                                                borderColor = borderColor,
+                                                visualSizeDp = 34,
+                                                modifier = Modifier.testTag("optical_add_booklet_b_button")
+                                            )
                                         }
                                         if (safeBooklet != "A" && activeExam.answeredKeyCount("A") > 0) {
-                                            Box(
-                                                contentAlignment = Alignment.Center,
-                                                modifier = Modifier
-                                                    .heightIn(min = 48.dp)
-                                                    .clip(RoundedCornerShape(10.dp))
-                                                    .clickable {
-                                                        val sourceMap = activeExam.answerKeysByBooklet["A"].orEmpty()
-                                                            .mapValues { it.value.toList() }
-                                                        val allMap = activeExam.answerKeysByBooklet.toMutableMap()
-                                                        allMap[safeBooklet] = sourceMap
-                                                        persistExamChange(
-                                                            activeExam.copy(answerKeysByBooklet = allMap),
-                                                            "A kitapçığı cevapları $safeBooklet kitapçığına kopyalandı!"
-                                                        )
-                                                    }
-                                                    .padding(horizontal = 4.dp)
-                                            ) {
-                                                Surface(
-                                                    shape = RoundedCornerShape(9.dp),
-                                                    color = blue.copy(alpha = 0.12f),
-                                                    border = BorderStroke(1.dp, blue.copy(alpha = 0.35f)),
-                                                    modifier = Modifier.height(32.dp)
-                                                ) {
-                                                    Row(
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                                        modifier = Modifier.padding(horizontal = 8.dp)
-                                                    ) {
-                                                        Icon(Icons.Default.ContentCopy, contentDescription = null, tint = blue, modifier = Modifier.size(13.dp))
-                                                        Text("A→$safeBooklet", color = blue, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
-                                                    }
-                                                }
-                                            }
+                                            OpticalCompactIconAction(
+                                                icon = Icons.Default.ContentCopy,
+                                                contentDescription = "A kitapçığını $safeBooklet kitapçığına kopyala",
+                                                onClick = {
+                                                    val sourceMap = activeExam.answerKeysByBooklet["A"].orEmpty()
+                                                        .mapValues { it.value.toList() }
+                                                    val allMap = activeExam.answerKeysByBooklet.toMutableMap()
+                                                    allMap[safeBooklet] = sourceMap
+                                                    persistExamChange(
+                                                        activeExam.copy(answerKeysByBooklet = allMap),
+                                                        "A kitapçığı $safeBooklet kitapçığına kopyalandı!"
+                                                    )
+                                                },
+                                                tint = blue,
+                                                containerColor = blue.copy(alpha = 0.12f),
+                                                visualSizeDp = 34
+                                            )
                                         }
                                     }
-                                    OpticalStatusPill(
-                                        text = if (missingTotal == 0) "Tam ✓" else "$answeredCount/${activeExam.totalQuestions}",
-                                        accent = if (missingTotal == 0) emerald else amber,
-                                        filled = true
-                                    )
+
+                                    // İkon-only hızlı aksiyonlar (Kamera • Galeri • Yapıştır • Paylaş • Temizle)
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        OpticalCompactIconAction(
+                                            icon = Icons.Default.CameraAlt,
+                                            contentDescription = "Anahtarı Kamerayla Oku",
+                                            onClick = {
+                                                scannerPhotoUri = null
+                                                scannerIsAnswerKey = true
+                                                showCameraScanner = true
+                                            },
+                                            tint = Color.White,
+                                            containerColor = emerald,
+                                            visualSizeDp = 34,
+                                            modifier = Modifier.testTag("optical_key_camera_scan_button")
+                                        )
+                                        OpticalCompactIconAction(
+                                            icon = Icons.Default.PhotoLibrary,
+                                            contentDescription = "Anahtarı Fotoğraftan Oku",
+                                            onClick = {
+                                                photoPickerForAnswerKey.launch(
+                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                )
+                                            },
+                                            tint = blue,
+                                            containerColor = OpticalDesignTokens.subtleFill(isDarkTheme),
+                                            visualSizeDp = 34,
+                                            modifier = Modifier.testTag("optical_key_photo_scan_button")
+                                        )
+                                        OpticalCompactIconAction(
+                                            icon = Icons.Default.ContentPaste,
+                                            contentDescription = "Cevap Anahtarı Yapıştır",
+                                            onClick = { showPasteKeyDialog = true },
+                                            tint = turquoise,
+                                            containerColor = OpticalDesignTokens.subtleFill(isDarkTheme),
+                                            visualSizeDp = 34,
+                                            modifier = Modifier.testTag("optical_key_paste_button")
+                                        )
+                                        OpticalCompactIconAction(
+                                            icon = Icons.Default.Share,
+                                            contentDescription = "Cevap Anahtarını Paylaş",
+                                            onClick = {
+                                                if (hasAnyExamKeyAnswers) {
+                                                    showShareKeyDialog = true
+                                                } else {
+                                                    Toast.makeText(
+                                                        context,
+                                                        "Paylaşmak için önce en az 1 cevap işaretleyin.",
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                }
+                                            },
+                                            tint = if (hasAnyExamKeyAnswers) {
+                                                if (isDarkTheme) turquoise else navy
+                                            } else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            containerColor = OpticalDesignTokens.subtleFill(isDarkTheme),
+                                            visualSizeDp = 34,
+                                            modifier = Modifier.testTag("optical_key_share_button")
+                                        )
+                                        OpticalCompactIconAction(
+                                            icon = Icons.Default.Delete,
+                                            contentDescription = "Bu Dersin Anahtarını Temizle",
+                                            onClick = { if (hasCurSubjectAnswers) showClearSubjectKeyConfirm = true },
+                                            enabled = hasCurSubjectAnswers,
+                                            tint = MaterialTheme.colorScheme.error,
+                                            containerColor = MaterialTheme.colorScheme.error.copy(alpha = if (isDarkTheme) 0.14f else 0.07f),
+                                            visualSizeDp = 34
+                                        )
+                                    }
                                 }
 
+                                // İnce ilerleme çizgisi
                                 LinearProgressIndicator(
                                     progress = { progressFraction },
                                     color = if (missingTotal == 0) emerald else amber,
                                     trackColor = OpticalDesignTokens.subtleFill(isDarkTheme),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(4.dp)
-                                        .clip(RoundedCornerShape(4.dp))
+                                        .height(3.dp)
+                                        .clip(RoundedCornerShape(999.dp))
                                 )
 
-                                // Satır 2: 5 Aksiyon Yan Yana (Kamera • Fotoğraf • Yapıştır • Paylaş • Temizle)
-                                val hasAnyExamKeyAnswers = activeExam.bookletLetters.any { activeExam.answeredKeyCount(it) > 0 }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    // 1. Kamera
-                                    Surface(
-                                        onClick = {
-                                            scannerPhotoUri = null
-                                            scannerIsAnswerKey = true
-                                            showCameraScanner = true
-                                        },
-                                        shape = RoundedCornerShape(11.dp),
-                                        color = emerald,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 50.dp)
-                                            .testTag("optical_key_camera_scan_button")
-                                    ) {
-                                        Column(
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.Center,
-                                            modifier = Modifier.padding(horizontal = 2.dp, vertical = 5.dp)
-                                        ) {
-                                            Icon(Icons.Default.CameraAlt, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                                            Spacer(modifier = Modifier.height(2.dp))
-                                            Text("Kamera", color = Color.White, fontSize = 9.5.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                                        }
-                                    }
-                                    // 2. Fotoğraf
-                                    Surface(
-                                        onClick = {
-                                            photoPickerForAnswerKey.launch(
-                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                            )
-                                        },
-                                        shape = RoundedCornerShape(11.dp),
-                                        color = OpticalDesignTokens.subtleFill(isDarkTheme),
-                                        border = BorderStroke(1.dp, borderColor),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 50.dp)
-                                            .testTag("optical_key_photo_scan_button")
-                                    ) {
-                                        Column(
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.Center,
-                                            modifier = Modifier.padding(horizontal = 2.dp, vertical = 5.dp)
-                                        ) {
-                                            Icon(Icons.Default.PhotoLibrary, contentDescription = null, tint = blue, modifier = Modifier.size(16.dp))
-                                            Spacer(modifier = Modifier.height(2.dp))
-                                            Text("Fotoğraf", color = MaterialTheme.colorScheme.onSurface, fontSize = 9.5.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                                        }
-                                    }
-                                    // 3. Hızlı Yapıştır
-                                    Surface(
-                                        onClick = { showPasteKeyDialog = true },
-                                        shape = RoundedCornerShape(11.dp),
-                                        color = OpticalDesignTokens.subtleFill(isDarkTheme),
-                                        border = BorderStroke(1.dp, borderColor),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 50.dp)
-                                            .testTag("optical_key_paste_button")
-                                    ) {
-                                        Column(
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.Center,
-                                            modifier = Modifier.padding(horizontal = 2.dp, vertical = 5.dp)
-                                        ) {
-                                            Icon(Icons.Default.ContentPaste, contentDescription = null, tint = turquoise, modifier = Modifier.size(16.dp))
-                                            Spacer(modifier = Modifier.height(2.dp))
-                                            Text("Yapıştır", color = MaterialTheme.colorScheme.onSurface, fontSize = 9.5.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                                        }
-                                    }
-                                    // 4. Cevap Anahtarını Paylaş (WhatsApp / PDF / Biriz Duyuru)
-                                    Surface(
-                                        onClick = {
-                                            if (hasAnyExamKeyAnswers) {
-                                                showShareKeyDialog = true
-                                            } else {
-                                                Toast.makeText(
-                                                    context,
-                                                    "Paylaşmak için önce en az 1 cevap anahtarı işaretleyin.",
-                                                    Toast.LENGTH_SHORT
-                                                ).show()
-                                            }
-                                        },
-                                        shape = RoundedCornerShape(11.dp),
-                                        color = if (hasAnyExamKeyAnswers) {
-                                            (if (isDarkTheme) turquoise else navy).copy(alpha = if (isDarkTheme) 0.18f else 0.09f)
-                                        } else {
-                                            OpticalDesignTokens.subtleFill(isDarkTheme).copy(alpha = 0.65f)
-                                        },
-                                        border = BorderStroke(
-                                            1.dp,
-                                            if (hasAnyExamKeyAnswers) {
-                                                (if (isDarkTheme) turquoise else navy).copy(alpha = 0.45f)
-                                            } else borderColor.copy(alpha = 0.55f)
-                                        ),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 50.dp)
-                                            .testTag("optical_key_share_button")
-                                    ) {
-                                        Column(
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.Center,
-                                            modifier = Modifier.padding(horizontal = 2.dp, vertical = 5.dp)
-                                        ) {
-                                            Icon(
-                                                Icons.Default.Share,
-                                                contentDescription = "Cevap Anahtarını Paylaş",
-                                                tint = if (hasAnyExamKeyAnswers) {
-                                                    if (isDarkTheme) turquoise else navy
-                                                } else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(modifier = Modifier.height(2.dp))
-                                            Text(
-                                                text = "Paylaş",
-                                                color = if (hasAnyExamKeyAnswers) {
-                                                    if (isDarkTheme) turquoise else navy
-                                                } else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                                                fontSize = 9.5.sp,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                    // 5. Temizle / Sil
-                                    Surface(
-                                        onClick = { if (hasCurSubjectAnswers) showClearSubjectKeyConfirm = true },
-                                        enabled = hasCurSubjectAnswers,
-                                        shape = RoundedCornerShape(11.dp),
-                                        color = if (hasCurSubjectAnswers) {
-                                            MaterialTheme.colorScheme.error.copy(alpha = if (isDarkTheme) 0.16f else 0.08f)
-                                        } else OpticalDesignTokens.subtleFill(isDarkTheme).copy(alpha = 0.55f),
-                                        border = BorderStroke(
-                                            1.dp,
-                                            if (hasCurSubjectAnswers) MaterialTheme.colorScheme.error.copy(alpha = 0.45f) else borderColor.copy(alpha = 0.5f)
-                                        ),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 50.dp)
-                                    ) {
-                                        Column(
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.Center,
-                                            modifier = Modifier.padding(horizontal = 2.dp, vertical = 5.dp)
-                                        ) {
-                                            Icon(
-                                                Icons.Default.Delete,
-                                                contentDescription = null,
-                                                tint = if (hasCurSubjectAnswers) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(modifier = Modifier.height(2.dp))
-                                            Text(
-                                                text = "Temizle",
-                                                color = if (hasCurSubjectAnswers) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-                                                fontSize = 9.5.sp,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                }
-
-                                // Satır 3: Kompakt & Yüksek Kontrastlı Ders Sekmeleri (48.dp dokunma alanı, belirgin ince hap)
+                                // Sade ders hapları
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -1421,58 +1104,53 @@ fun TeacherOpticalExamSubScreen(
                                 ) {
                                     activeExam.subjects.forEachIndexed { idx, s ->
                                         val sel = idx == safeSubjIdx
-                                        val sList = activeExam.answerKeyFor(safeBooklet, s.id)
-                                        val sFilled = sList.count { it.isNotBlank() }
+                                        val sFilled = activeExam.answerKeyFor(safeBooklet, s.id).count { it.isNotBlank() }
                                         val sDone = sFilled == s.questionCount
                                         Box(
                                             contentAlignment = Alignment.Center,
                                             modifier = Modifier
+                                                .minimumInteractiveComponentSize()
                                                 .heightIn(min = 48.dp)
                                                 .clip(RoundedCornerShape(10.dp))
                                                 .clickable { keySubjectIdx = idx }
                                         ) {
                                             Surface(
-                                                shape = RoundedCornerShape(10.dp),
+                                                shape = RoundedCornerShape(9.dp),
                                                 color = when {
                                                     sel -> if (isDarkTheme) turquoise else navy
-                                                    sDone -> emerald.copy(alpha = if (isDarkTheme) 0.18f else 0.10f)
-                                                    else -> if (isDarkTheme) Color(0xFF1F2B3D) else Color(0xFFF1F5F9)
+                                                    else -> OpticalDesignTokens.subtleFill(isDarkTheme)
                                                 },
                                                 border = BorderStroke(
-                                                    width = if (sel) 2.dp else 1.2.dp,
-                                                    color = when {
-                                                        sel -> if (isDarkTheme) Color.White.copy(alpha = 0.75f) else turquoise
-                                                        sDone -> emerald
-                                                        else -> if (isDarkTheme) Color.White.copy(alpha = 0.22f) else navy.copy(alpha = 0.28f)
+                                                    1.dp,
+                                                    when {
+                                                        sel -> Color.Transparent
+                                                        sDone -> emerald.copy(alpha = 0.45f)
+                                                        else -> borderColor
                                                     }
                                                 ),
-                                                shadowElevation = if (sel) 3.dp else 0.dp,
-                                                modifier = Modifier.height(34.dp)
+                                                modifier = Modifier.height(32.dp)
                                             ) {
                                                 Row(
                                                     verticalAlignment = Alignment.CenterVertically,
                                                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                                                     modifier = Modifier.padding(horizontal = 10.dp)
                                                 ) {
-                                                    if (sDone) {
-                                                        Icon(
-                                                            Icons.Default.CheckCircle,
-                                                            contentDescription = null,
-                                                            tint = if (sel) Color(0xFF6EE7B7) else emerald,
-                                                            modifier = Modifier.size(14.dp)
-                                                        )
-                                                    } else {
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .size(7.dp)
-                                                                .clip(CircleShape)
-                                                                .background(if (sel) Color(0xFFFDE68A) else amber)
-                                                        )
-                                                    }
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(6.dp)
+                                                            .clip(CircleShape)
+                                                            .background(
+                                                                if (sDone) {
+                                                                    if (sel) Color(0xFF6EE7B7) else emerald
+                                                                } else {
+                                                                    if (sel) Color(0xFFFDE68A) else amber
+                                                                }
+                                                            )
+                                                    )
                                                     Text(
                                                         text = if (sDone) s.name else "${s.name} $sFilled/${s.questionCount}",
                                                         color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface,
-                                                        fontWeight = if (sel) FontWeight.Black else FontWeight.ExtraBold,
+                                                        fontWeight = if (sel) FontWeight.ExtraBold else FontWeight.SemiBold,
                                                         fontSize = 11.5.sp,
                                                         maxLines = 1
                                                     )
@@ -1485,62 +1163,54 @@ fun TeacherOpticalExamSubScreen(
                         }
                     }
 
+                    // Ferah, yüksek yoğunluklu soru satırları ("1. Soru" / "Cevap: C" tekrarı yok)
                     items(curSubj.questionCount, key = { "k_${safeBooklet}_${curSubj.id}_$it" }) { qIdx ->
                         val currentAns = curKeyList.getOrElse(qIdx) { "" }
                         val hasAns = currentAns.isNotBlank()
                         Surface(
-                            color = if (hasAns) emerald.copy(alpha = if (isDarkTheme) 0.12f else 0.06f) else surfaceColor,
-                            shape = RoundedCornerShape(14.dp),
+                            color = surfaceColor,
+                            shape = RoundedCornerShape(12.dp),
                             border = BorderStroke(
-                                width = if (hasAns) 1.2.dp else 1.dp,
-                                color = if (hasAns) emerald.copy(alpha = 0.45f) else amber.copy(alpha = 0.35f)
+                                width = 1.dp,
+                                color = if (hasAns) emerald.copy(alpha = 0.30f) else borderColor
                             )
                         ) {
-                                Row(
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Box(
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                        .size(30.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background((if (hasAns) emerald else amber).copy(alpha = 0.13f)),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(32.dp)
-                                                .clip(RoundedCornerShape(9.dp))
-                                                .background((if (hasAns) emerald else amber).copy(alpha = 0.15f)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                text = String.format(Locale.US, "%02d", qIdx + 1),
-                                                fontWeight = FontWeight.Black,
-                                                fontSize = 12.5.sp,
-                                                color = if (hasAns) emerald else amber
-                                            )
-                                        }
-                                        Column(modifier = Modifier.width(52.dp)) {
-                                            Text(
-                                                text = "${qIdx + 1}. Soru",
-                                                fontWeight = FontWeight.ExtraBold,
-                                                fontSize = 12.sp
-                                            )
-                                            Text(
-                                                text = if (hasAns) "Cevap: $currentAns" else "Eksik",
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                color = if (hasAns) emerald else amber
-                                            )
-                                        }
-                                    }
+                                    Text(
+                                        text = String.format(Locale.US, "%02d", qIdx + 1),
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 12.sp,
+                                        color = if (hasAns) emerald else amber
+                                    )
+                                }
 
-                                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                        activeExam.choiceLetters.forEach { letter ->
-                                            val sel = currentAns == letter
-                                            Surface(
-                                                onClick = {
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    horizontalArrangement = Arrangement.SpaceEvenly,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    activeExam.choiceLetters.forEach { letter ->
+                                        val sel = currentAns == letter
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .size(48.dp)
+                                                .clip(CircleShape)
+                                                .clickable {
                                                     val nextList = curKeyList.toMutableList()
                                                     while (nextList.size < curSubj.questionCount) nextList.add("")
                                                     nextList[qIdx] = if (sel) "" else letter
@@ -1552,19 +1222,19 @@ fun TeacherOpticalExamSubScreen(
                                                         updated = activeExam.copy(answerKeysByBooklet = allMap),
                                                         debounceCloud = true
                                                     )
-                                                },
+                                                }
+                                        ) {
+                                            Surface(
                                                 shape = CircleShape,
                                                 color = if (sel) emerald else OpticalDesignTokens.subtleFill(isDarkTheme),
                                                 border = if (sel) null else BorderStroke(1.dp, borderColor),
-                                                modifier = Modifier
-                                                    .widthIn(min = 48.dp)
-                                                    .heightIn(min = 48.dp)
+                                                modifier = Modifier.size(38.dp)
                                             ) {
                                                 Box(contentAlignment = Alignment.Center) {
                                                     Text(
                                                         text = letter,
                                                         color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface,
-                                                        fontWeight = FontWeight.ExtraBold,
+                                                        fontWeight = if (sel) FontWeight.Black else FontWeight.SemiBold,
                                                         fontSize = 13.5.sp
                                                     )
                                                 }
@@ -1574,6 +1244,7 @@ fun TeacherOpticalExamSubScreen(
                                 }
                             }
                         }
+                    }
                 }
             }
 
@@ -1612,64 +1283,54 @@ fun TeacherOpticalExamSubScreen(
 
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 96.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    contentPadding = PaddingValues(top = 8.dp, bottom = 96.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    // Eksik Cevap Anahtarı Eylem Uyarısı
+                    // Tek satır eksik anahtar uyarısı
                     val missingBooklets = activeExam.bookletLetters.filter { !activeExam.hasCompleteAnswerKey(it) }
                     if (missingBooklets.isNotEmpty()) {
                         item(key = "scan_missing_key_banner") {
                             Surface(
-                                color = amber.copy(alpha = if (isDarkTheme) 0.16f else 0.10f),
-                                shape = RoundedCornerShape(16.dp),
-                                border = BorderStroke(1.dp, amber.copy(alpha = 0.45f)),
-                                modifier = Modifier.fillMaxWidth()
+                                onClick = { activeTab = 1 },
+                                color = amber.copy(alpha = if (isDarkTheme) 0.14f else 0.09f),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, amber.copy(alpha = 0.40f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
                             ) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(12.dp),
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Icon(Icons.Default.Warning, contentDescription = null, tint = amber, modifier = Modifier.size(22.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "${missingBooklets.joinToString(", ")} kitapçığı cevap anahtarı eksik",
-                                            fontWeight = FontWeight.ExtraBold,
-                                            fontSize = 12.5.sp
-                                        )
-                                        Text(
-                                            text = "Anlık puanları tararken görmek için önce anahtarı tamamlayın (sonradan da ekleyebilirsiniz).",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    Surface(
-                                        onClick = { activeTab = 1 },
-                                        shape = RoundedCornerShape(10.dp),
+                                    Icon(Icons.Default.Warning, contentDescription = null, tint = amber, modifier = Modifier.size(18.dp))
+                                    Text(
+                                        text = "${missingBooklets.joinToString(", ")} cevap anahtarı eksik",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = "Tamamla →",
                                         color = amber,
-                                        modifier = Modifier.heightIn(min = 48.dp)
-                                    ) {
-                                        Box(
-                                            contentAlignment = Alignment.Center,
-                                            modifier = Modifier.padding(horizontal = 12.dp)
-                                        ) {
-                                            Text("Anahtar", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
-                                        }
-                                    }
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 11.5.sp
+                                    )
                                 }
                             }
                         }
                     }
 
-                    // Kompakt Tarayıcı Komuta Kartı (Kamera • Fotoğraf • Manuel yan yana + açılır arama ikonu)
+                    // Sade Okuma Kontrol Kartı: Tara + 3 ikon aksiyonu + ince ilerleme + filtre
                     item(key = "scan_hero") {
                         Surface(
                             color = surfaceColor,
                             shape = RoundedCornerShape(16.dp),
                             border = BorderStroke(1.dp, borderColor),
-                            shadowElevation = if (isDarkTheme) 0.dp else 1.5.dp,
+                            shadowElevation = if (isDarkTheme) 0.dp else 1.dp,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
@@ -1678,12 +1339,12 @@ fun TeacherOpticalExamSubScreen(
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                // 3 Ana Okuma Tuşu Yan Yana: Kamera • Fotoğraf • Manuel
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    // 1. Kamera (Gradient)
+                                    // Birincil Aksiyon: Kamera ile Tara
                                     Surface(
                                         onClick = {
                                             scannerPhotoUri = null
@@ -1693,53 +1354,43 @@ fun TeacherOpticalExamSubScreen(
                                         shape = RoundedCornerShape(12.dp),
                                         color = Color.Transparent,
                                         modifier = Modifier
-                                            .weight(1.1f)
-                                            .heightIn(min = 56.dp)
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
                                             .testTag("optical_open_camera_button")
                                     ) {
-                                        Column(
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.Center,
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.Center,
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .clip(RoundedCornerShape(12.dp))
                                                 .background(OpticalDesignTokens.scanActionGradient(isDarkTheme))
-                                                .padding(horizontal = 6.dp, vertical = 8.dp)
+                                                .padding(horizontal = 12.dp, vertical = 12.dp)
                                         ) {
-                                            Icon(Icons.Default.CameraAlt, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
-                                            Spacer(modifier = Modifier.height(3.dp))
-                                            Text("Kamera", color = Color.White, fontWeight = FontWeight.Black, fontSize = 12.sp, maxLines = 1)
+                                            Icon(Icons.Default.CameraAlt, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Form Tara", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, maxLines = 1)
                                         }
                                     }
 
-                                    // 2. Fotoğraftan Oku
-                                    Surface(
+                                    // İkincil İkon Aksiyonlar: Galeri • Manuel Giriş • Arama
+                                    OpticalCompactIconAction(
+                                        icon = Icons.Default.PhotoLibrary,
+                                        contentDescription = "Fotoğraftan Oku",
                                         onClick = {
                                             photoPickerForScan.launch(
                                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                             )
                                         },
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = OpticalDesignTokens.subtleFill(isDarkTheme),
-                                        border = BorderStroke(1.dp, borderColor),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 56.dp)
-                                            .testTag("optical_pick_photo_button")
-                                    ) {
-                                        Column(
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.Center,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp)
-                                        ) {
-                                            Icon(Icons.Default.PhotoLibrary, contentDescription = null, tint = blue, modifier = Modifier.size(20.dp))
-                                            Spacer(modifier = Modifier.height(3.dp))
-                                            Text("Fotoğraf", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp, maxLines = 1)
-                                        }
-                                    }
-
-                                    // 3. Manuel Giriş
-                                    Surface(
+                                        tint = blue,
+                                        containerColor = OpticalDesignTokens.subtleFill(isDarkTheme),
+                                        borderColor = borderColor,
+                                        visualSizeDp = 40,
+                                        modifier = Modifier.testTag("optical_pick_photo_button")
+                                    )
+                                    OpticalCompactIconAction(
+                                        icon = Icons.Default.Edit,
+                                        contentDescription = "Manuel Form Girişi",
                                         onClick = {
                                             manualEntryTarget = OpticalStudentScanResult(
                                                 id = "${activeExam.id}_ext_${System.currentTimeMillis()}",
@@ -1754,26 +1405,34 @@ fun TeacherOpticalExamSubScreen(
                                                 scanSource = "manual"
                                             )
                                         },
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = OpticalDesignTokens.subtleFill(isDarkTheme),
-                                        border = BorderStroke(1.dp, borderColor),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 56.dp)
-                                    ) {
-                                        Column(
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.Center,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp)
-                                        ) {
-                                            Icon(Icons.Default.Edit, contentDescription = null, tint = turquoise, modifier = Modifier.size(20.dp))
-                                            Spacer(modifier = Modifier.height(3.dp))
-                                            Text("Manuel", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp, maxLines = 1)
-                                        }
-                                    }
+                                        tint = turquoise,
+                                        containerColor = OpticalDesignTokens.subtleFill(isDarkTheme),
+                                        borderColor = borderColor,
+                                        visualSizeDp = 40
+                                    )
+                                    OpticalCompactIconAction(
+                                        icon = if (showScanSearch) Icons.Default.Close else Icons.Default.Search,
+                                        contentDescription = if (showScanSearch) "Aramayı Kapat" else "Öğrenci Ara",
+                                        onClick = {
+                                            if (showScanSearch) {
+                                                scanSearchQuery = ""
+                                                showScanSearch = false
+                                            } else {
+                                                showScanSearch = true
+                                            }
+                                        },
+                                        tint = if (showScanSearch || scanSearchQuery.isNotBlank()) {
+                                            if (isDarkTheme) turquoise else navy
+                                        } else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        containerColor = if (showScanSearch || scanSearchQuery.isNotBlank()) {
+                                            (if (isDarkTheme) turquoise else navy).copy(alpha = 0.14f)
+                                        } else OpticalDesignTokens.subtleFill(isDarkTheme),
+                                        borderColor = borderColor,
+                                        visualSizeDp = 40
+                                    )
                                 }
 
-                                // Kompakt Sınıf Okuma İlerlemesi
+                                // İnce ilerleme şeridi
                                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -1781,15 +1440,15 @@ fun TeacherOpticalExamSubScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = "Okunan: $scannedClassCount / ${sortedStudents.size}",
-                                            style = MaterialTheme.typography.labelMedium,
+                                            text = "$scannedClassCount / ${sortedStudents.size}" +
+                                                if (externalResults.isNotEmpty()) " (+${externalResults.size})" else "",
+                                            fontSize = 11.5.sp,
                                             fontWeight = FontWeight.ExtraBold,
                                             color = emerald
                                         )
                                         Text(
-                                            text = "%${(scanProgress * 100).toInt()}" +
-                                                if (externalResults.isNotEmpty()) " (+${externalResults.size} harici)" else "",
-                                            style = MaterialTheme.typography.labelSmall,
+                                            text = "%${(scanProgress * 100).toInt()}",
+                                            fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -1800,86 +1459,57 @@ fun TeacherOpticalExamSubScreen(
                                         trackColor = OpticalDesignTokens.subtleFill(isDarkTheme),
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(5.dp)
-                                            .clip(RoundedCornerShape(4.dp))
+                                            .height(4.dp)
+                                            .clip(RoundedCornerShape(999.dp))
                                     )
                                 }
 
-                                // Filtre + Kompakt Arama İkonu
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                // Sade 3'lü segment filtre
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = OpticalDesignTokens.subtleFill(isDarkTheme),
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    listOf(
-                                        0 to "Tümü (${sortedStudents.size})",
-                                        1 to "Okunan ($scannedClassCount)",
-                                        2 to "Bekleyen ($pendingClassCount)"
-                                    ).forEach { (fIdx, fLbl) ->
-                                        val sel = scanFilterMode == fIdx
-                                        Box(
-                                            contentAlignment = Alignment.Center,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 48.dp)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .clickable { scanFilterMode = fIdx }
-                                        ) {
-                                            Surface(
-                                                shape = RoundedCornerShape(10.dp),
-                                                color = if (sel) {
-                                                    if (isDarkTheme) turquoise else navy
-                                                } else OpticalDesignTokens.subtleFill(isDarkTheme),
-                                                border = BorderStroke(1.dp, if (sel) Color.Transparent else borderColor),
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .height(34.dp)
-                                            ) {
-                                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
-                                                    Text(
-                                                        text = fLbl,
-                                                        color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface,
-                                                        fontWeight = FontWeight.ExtraBold,
-                                                        fontSize = 11.sp,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                    IconButton(
-                                        onClick = {
-                                            if (showScanSearch) {
-                                                scanSearchQuery = ""
-                                                showScanSearch = false
-                                            } else {
-                                                showScanSearch = true
-                                            }
-                                        }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(3.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
                                     ) {
-                                        Surface(
-                                            shape = RoundedCornerShape(10.dp),
-                                            color = if (showScanSearch || scanSearchQuery.isNotBlank()) {
-                                                (if (isDarkTheme) turquoise else navy).copy(alpha = 0.16f)
-                                            } else OpticalDesignTokens.subtleFill(isDarkTheme),
-                                            border = BorderStroke(
-                                                1.dp,
-                                                if (showScanSearch || scanSearchQuery.isNotBlank()) {
-                                                    if (isDarkTheme) turquoise else navy
-                                                } else borderColor
-                                            ),
-                                            modifier = Modifier.size(34.dp)
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Icon(
-                                                    imageVector = if (showScanSearch) Icons.Default.Close else Icons.Default.Search,
-                                                    contentDescription = if (showScanSearch) "Aramayı Kapat" else "Öğrenci Ara",
-                                                    tint = if (showScanSearch || scanSearchQuery.isNotBlank()) {
+                                        listOf(
+                                            0 to "Tümü (${sortedStudents.size})",
+                                            1 to "Okunan ($scannedClassCount)",
+                                            2 to "Bekleyen ($pendingClassCount)"
+                                        ).forEach { (fIdx, fLbl) ->
+                                            val sel = scanFilterMode == fIdx
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 48.dp)
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .clickable { scanFilterMode = fIdx }
+                                            ) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = if (sel) {
                                                         if (isDarkTheme) turquoise else navy
-                                                    } else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
+                                                    } else Color.Transparent,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(32.dp)
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
+                                                        Text(
+                                                            text = fLbl,
+                                                            color = if (sel) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            fontWeight = if (sel) FontWeight.ExtraBold else FontWeight.Medium,
+                                                            fontSize = 11.sp,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -1889,7 +1519,7 @@ fun TeacherOpticalExamSubScreen(
                                     OutlinedTextField(
                                         value = scanSearchQuery,
                                         onValueChange = { scanSearchQuery = it },
-                                        placeholder = { Text("Öğrenci adı veya okul no...", fontSize = 12.sp) },
+                                        placeholder = { Text("Ad veya okul no...", fontSize = 12.sp) },
                                         leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                         trailingIcon = if (scanSearchQuery.isNotEmpty()) {
                                             {
@@ -1926,94 +1556,82 @@ fun TeacherOpticalExamSubScreen(
                                 )
                             },
                             color = surfaceColor,
-                            shape = RoundedCornerShape(15.dp),
-                            border = BorderStroke(1.dp, if (existing != null) emerald.copy(alpha = 0.45f) else borderColor),
-                            shadowElevation = if (isDarkTheme) 0.dp else 0.8.dp
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, if (existing != null) emerald.copy(alpha = 0.35f) else borderColor),
+                            shadowElevation = if (isDarkTheme) 0.dp else 0.5.dp
                         ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 64.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .heightIn(min = 58.dp)
+                                    .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .width(4.dp)
-                                        .height(48.dp)
-                                        .clip(RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp))
-                                        .background(if (existing != null) emerald else borderColor)
-                                )
-                                Row(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .padding(horizontal = 10.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background((if (existing != null) emerald else slate).copy(alpha = 0.13f)),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(38.dp)
-                                            .clip(CircleShape)
-                                            .background((if (existing != null) emerald else slate).copy(alpha = 0.14f)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        if (existing != null) {
-                                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = emerald, modifier = Modifier.size(21.dp))
-                                        } else {
-                                            Text(
-                                                text = st.studentNumber.ifBlank { st.fullName.take(1) },
-                                                fontWeight = FontWeight.ExtraBold,
-                                                fontSize = 12.sp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    if (existing != null) {
+                                        Icon(Icons.Default.CheckCircle, contentDescription = null, tint = emerald, modifier = Modifier.size(19.dp))
+                                    } else {
                                         Text(
-                                            text = st.fullName,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            fontSize = 14.sp,
+                                            text = st.studentNumber.ifBlank { st.fullName.take(1) },
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.5.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = st.fullName,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (eval != null && existing != null) {
+                                        Text(
+                                            text = "${st.studentNumber.ifBlank { "-" }} • ${existing.booklet} • ${eval.totalCorrect}D ${eval.totalWrong}Y ${eval.totalBlank}B",
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        if (eval != null && existing != null) {
-                                            Text(
-                                                text = "No: ${st.studentNumber.ifBlank { "-" }} • Kitapçık ${existing.booklet} • ${eval.totalCorrect}D ${eval.totalWrong}Y ${eval.totalBlank}B",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = emerald,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        } else {
-                                            Text(
-                                                text = "No: ${st.studentNumber.ifBlank { "-" }} • Bekliyor — elle girmek için dokun",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
                                     }
-                                    if (eval != null && existing != null) {
-                                        OpticalStatusPill(
-                                            text = OpticalExamAnalyticsEngine.formatDecimalTr(eval.score100, 1),
-                                            accent = emerald
+                                }
+                                if (eval != null && existing != null) {
+                                    Text(
+                                        text = OpticalExamAnalyticsEngine.formatDecimalTr(eval.score100, 1),
+                                        color = emerald,
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 15.sp,
+                                        modifier = Modifier.padding(end = 2.dp)
+                                    )
+                                    IconButton(
+                                        onClick = { studentResultPendingDelete = existing },
+                                        modifier = Modifier.testTag("optical_scan_delete_student_${st.id}")
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Delete,
+                                            contentDescription = "${st.fullName} sonucunu sil",
+                                            tint = MaterialTheme.colorScheme.error.copy(alpha = 0.8f),
+                                            modifier = Modifier.size(19.dp)
                                         )
-                                        IconButton(
-                                            onClick = { studentResultPendingDelete = existing },
-                                            modifier = Modifier.testTag("optical_scan_delete_student_${st.id}")
-                                        ) {
-                                            Icon(
-                                                Icons.Default.Delete,
-                                                contentDescription = "${st.fullName} sonucunu sil",
-                                                tint = MaterialTheme.colorScheme.error,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                    } else {
-                                        OpticalStatusPill(text = "Gir", accent = slate)
                                     }
+                                } else {
+                                    Icon(
+                                        Icons.Default.Edit,
+                                        contentDescription = "Elle gir",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                        modifier = Modifier
+                                            .padding(end = 10.dp)
+                                            .size(18.dp)
+                                    )
                                 }
                             }
                         }

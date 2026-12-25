@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
@@ -50,6 +51,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -219,15 +222,9 @@ fun OpticalEvaluationTab(
                         )
                     }
                     Text(
-                        text = "Henüz Okunan Optik Form Yok",
+                        text = "Henüz okunan form yok",
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.ExtraBold,
-                        textAlign = TextAlign.Center
-                    )
-                    Text(
-                        text = "3. Oku sekmesinden ilk öğrenci formunu kamerayla taradığınız veya elle girdiğiniz anda; sınıf sıralaması, ders başarı oranları, soru madde analizi ve PDF karneler burada otomatik hazırlanır.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.Center
                     )
                     if (onGoToScan != null) {
@@ -239,11 +236,11 @@ fun OpticalEvaluationTab(
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 50.dp)
+                                .heightIn(min = 48.dp)
                         ) {
                             Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Optik Okuma Ekranına Geç", fontWeight = FontWeight.ExtraBold)
+                            Text("Form Tara", fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -294,275 +291,237 @@ fun OpticalEvaluationTab(
             }
         }
 
-        // 1. Yönetici Özeti + Görsel Başarı Dağılımı + PDF Rapor Stüdyosu
+        // 1. Sade Yönetici Özeti + Başarı Dağılımı + Tek Satır Aksiyon Çubuğu
         item(key = "eval_summary_card") {
+            val avgScoreColor = when {
+                report.avgScore100 >= 85.0 -> emerald
+                report.avgScore100 >= 70.0 -> blue
+                report.avgScore100 >= 50.0 -> amber
+                else -> crimson
+            }
+            val primaryAccent = if (isDarkTheme) OpticalDesignTokens.Turquoise else OpticalDesignTokens.Navy
             Surface(
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(18.dp),
                 color = surfaceColor,
                 border = BorderStroke(1.dp, borderColor),
-                shadowElevation = if (isDarkTheme) 0.dp else 2.dp
+                shadowElevation = if (isDarkTheme) 0.dp else 1.dp
             ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    // Üst Gradient Özet Başlığı
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(OpticalDesignTokens.heroGradient(isDarkTheme))
-                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    // Üst Metrik Satırı: Büyük Ort. Puan + 3 Temiz İstatistik
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text(
+                                text = OpticalExamAnalyticsEngine.formatDecimalTr(report.avgScore100, 1),
+                                color = avgScoreColor,
+                                fontSize = 28.sp,
+                                fontWeight = FontWeight.Black,
+                                lineHeight = 30.sp
+                            )
+                            Text(
+                                text = if (selectedSection == "TÜMÜ") "Ort. Puan" else "Şube $selectedSection • Ort.",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(
-                                    text = if (selectedSection == "TÜMÜ") "GENEL SINAV ANALİZİ" else "ŞUBE $selectedSection ANALİZİ",
-                                    color = OpticalDesignTokens.Turquoise,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Black,
-                                    letterSpacing = 0.9.sp
-                                )
-                                Text(
-                                    text = exam.title,
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.titleSmall,
+                                    text = "${report.participantCount}",
+                                    fontSize = 15.sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "${report.participantCount} öğrenci değerlendirildi • ${exam.totalQuestions} soru",
-                                    color = Color.White.copy(alpha = 0.78f),
-                                    fontSize = 11.5.sp
+                                    text = "Katılım",
+                                    fontSize = 10.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = Color.White.copy(alpha = 0.14f),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f))
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Text(
-                                        text = "ORT. PUAN",
-                                        color = Color(0xFFBAE6FD),
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = OpticalExamAnalyticsEngine.formatDecimalTr(report.avgScore100, 1),
-                                        color = Color.White,
-                                        fontSize = 20.sp,
-                                        fontWeight = FontWeight.Black
-                                    )
-                                }
+                            Box(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .height(24.dp)
+                                    .background(borderColor)
+                            )
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = OpticalExamAnalyticsEngine.formatDecimalTr(report.avgNet, 1),
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = emerald
+                                )
+                                Text(
+                                    text = "Ort. Net",
+                                    fontSize = 10.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .height(24.dp)
+                                    .background(borderColor)
+                            )
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = "${report.lowestScore100.toInt()}–${report.highestScore100.toInt()}",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Aralık",
+                                    fontSize = 10.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
                     }
 
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    // Minimal Başarı Dağılım Çubuğu
+                    OpticalScoreDistributionBar(
+                        scoreBuckets = report.scoreBuckets,
+                        totalParticipants = report.participantCount,
+                        isDark = isDarkTheme
+                    )
+
+                    HorizontalDivider(color = borderColor.copy(alpha = 0.65f))
+
+                    // Tek Satır Rapor & Veli Yayın Aksiyonları
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        // 4 KPI Kartı
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        Button(
+                            onClick = { exportClassPdf(shareOnly = false) },
+                            enabled = !isExportingPdf,
+                            shape = RoundedCornerShape(11.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = primaryAccent,
+                                contentColor = Color.White
+                            ),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("optical_export_class_pdf_button")
                         ) {
-                            OpticalMetricTile("Katılım", "${report.participantCount}", blue, isDarkTheme, Modifier.weight(1f))
-                            OpticalMetricTile("Ort. Net", OpticalExamAnalyticsEngine.formatDecimalTr(report.avgNet, 1), emerald, isDarkTheme, Modifier.weight(1f))
-                            OpticalMetricTile("En Yüksek", OpticalExamAnalyticsEngine.formatDecimalTr(report.highestScore100, 1), amber, isDarkTheme, Modifier.weight(1f))
-                            OpticalMetricTile("En Düşük", OpticalExamAnalyticsEngine.formatDecimalTr(report.lowestScore100, 1), rose, isDarkTheme, Modifier.weight(1f))
-                        }
-
-                        // Görsel Yatay Yığılmış Başarı Dağılımı
-                        OpticalScoreDistributionBar(
-                            scoreBuckets = report.scoreBuckets,
-                            totalParticipants = report.participantCount,
-                            isDark = isDarkTheme
-                        )
-
-                        // PDF Çıktı Butonları
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Button(
-                                onClick = { exportClassPdf(shareOnly = false) },
-                                enabled = !isExportingPdf,
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (isDarkTheme) OpticalDesignTokens.Turquoise else OpticalDesignTokens.Navy
-                                ),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("optical_export_class_pdf_button")
-                            ) {
-                                Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(17.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Genel Rapor PDF", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
-                            }
-                            OutlinedButton(
-                                onClick = { exportIndividualPdf(report.evaluations, shareOnly = false) },
-                                enabled = !isExportingPdf,
-                                shape = RoundedCornerShape(12.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("optical_export_all_cards_pdf_button")
-                            ) {
-                                Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(17.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Tüm Karneler PDF", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
-                            }
-                        }
-
-                        HorizontalDivider(color = borderColor.copy(alpha = 0.7f))
-
-                        // Veli Portalı Yayın Kontrolü Kartı
-                        val publishedTimeText = remember(exam.publishedAt) {
-                            if (exam.publishedAt > 0L) {
-                                SimpleDateFormat("dd.MM.yyyy HH:mm", Locale("tr", "TR")).format(Date(exam.publishedAt))
-                            } else ""
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (exam.isPublishedToParents) {
-                                emerald.copy(alpha = if (isDarkTheme) 0.16f else 0.09f)
-                            } else {
-                                blue.copy(alpha = if (isDarkTheme) 0.14f else 0.07f)
-                            },
-                            border = BorderStroke(
-                                1.2.dp,
-                                if (exam.isPublishedToParents) emerald.copy(alpha = 0.55f) else blue.copy(alpha = 0.4f)
+                            Icon(Icons.Default.PictureAsPdf, contentDescription = "Genel Rapor PDF", modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Genel PDF",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
+                        }
+                        OutlinedButton(
+                            onClick = { exportIndividualPdf(report.evaluations, shareOnly = false) },
+                            enabled = !isExportingPdf,
+                            shape = RoundedCornerShape(11.dp),
+                            border = BorderStroke(1.dp, borderColor),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("optical_export_all_cards_pdf_button")
                         ) {
-                            Column(
+                            Icon(Icons.Default.Download, contentDescription = "Tüm Karneler PDF", modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Karneler",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (exam.isPublishedToParents) {
+                            Button(
+                                onClick = { showPublishConfirmDialog = true },
+                                enabled = !isPublishing && results.isNotEmpty(),
+                                shape = RoundedCornerShape(11.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = emerald.copy(alpha = if (isDarkTheme) 0.22f else 0.14f),
+                                    contentColor = emerald
+                                ),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    .weight(0.95f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("optical_republish_parents_button")
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Icon(
-                                            imageVector = if (exam.isPublishedToParents) Icons.Default.CloudDone else Icons.Default.CloudUpload,
-                                            contentDescription = null,
-                                            tint = if (exam.isPublishedToParents) emerald else blue,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                        Column {
-                                            Text(
-                                                text = if (exam.isPublishedToParents) "Veli Portalında Yayında" else "Veli Sınavlar Bölümüne Yayınla",
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                color = if (exam.isPublishedToParents) emerald else MaterialTheme.colorScheme.onSurface
-                                            )
-                                            Text(
-                                                text = if (exam.isPublishedToParents) {
-                                                    val cnt = exam.publishedClassStats?.participantCount ?: results.size
-                                                    "Son yayın: $publishedTimeText • $cnt öğrenci (Her veli yalnızca kendi çocuğunu görür)"
-                                                } else {
-                                                    "Her veli yalnızca kendi öğrencisinin kişisel sonuç belgesini ve sınıf ortalamasını görür."
-                                                },
-                                                fontSize = 11.sp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-                                }
-
-                                if (exam.isPublishedToParents) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Button(
-                                            onClick = { showPublishConfirmDialog = true },
-                                            enabled = !isPublishing && results.isNotEmpty(),
-                                            shape = RoundedCornerShape(11.dp),
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = emerald,
-                                                contentColor = Color.White
-                                            ),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                                            modifier = Modifier
-                                                .weight(1.2f)
-                                                .heightIn(min = 48.dp)
-                                                .testTag("optical_republish_parents_button")
-                                        ) {
-                                            if (isPublishing) {
-                                                CircularProgressIndicator(
-                                                    color = Color.White,
-                                                    strokeWidth = 2.dp,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                            } else {
-                                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                                                Spacer(modifier = Modifier.width(6.dp))
-                                                Text("Sonuçları Güncelle", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
-                                            }
-                                        }
-                                        OutlinedButton(
-                                            onClick = { showUnpublishConfirmDialog = true },
-                                            enabled = !isPublishing,
-                                            shape = RoundedCornerShape(11.dp),
-                                            border = BorderStroke(1.dp, rose.copy(alpha = 0.6f)),
-                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = rose),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 48.dp)
-                                                .testTag("optical_unpublish_parents_button")
-                                        ) {
-                                            Icon(Icons.Default.VisibilityOff, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(modifier = Modifier.width(5.dp))
-                                            Text("Yayından Kaldır", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                        }
-                                    }
+                                if (isPublishing) {
+                                    CircularProgressIndicator(
+                                        color = emerald,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(15.dp)
+                                    )
                                 } else {
-                                    Button(
-                                        onClick = { showPublishConfirmDialog = true },
-                                        enabled = !isPublishing && results.isNotEmpty(),
-                                        shape = RoundedCornerShape(12.dp),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = emerald,
-                                            contentColor = Color.White
-                                        ),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 48.dp)
-                                            .testTag("optical_publish_parents_button")
-                                    ) {
-                                        if (isPublishing) {
-                                            CircularProgressIndicator(
-                                                color = Color.White,
-                                                strokeWidth = 2.dp,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        } else {
-                                            Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Text("Velilere Yayınla (${results.size} Öğrenci)", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
-                                        }
-                                    }
+                                    Icon(Icons.Default.CloudDone, contentDescription = "Sonuçları Güncelle", modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "Yayında",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            OpticalCompactIconAction(
+                                icon = Icons.Default.VisibilityOff,
+                                contentDescription = "Yayından Kaldır",
+                                onClick = { if (!isPublishing) showUnpublishConfirmDialog = true },
+                                tint = rose,
+                                containerColor = rose.copy(alpha = if (isDarkTheme) 0.16f else 0.09f),
+                                borderColor = rose.copy(alpha = 0.35f),
+                                modifier = Modifier.testTag("optical_unpublish_parents_button")
+                            )
+                        } else {
+                            Button(
+                                onClick = { showPublishConfirmDialog = true },
+                                enabled = !isPublishing && results.isNotEmpty(),
+                                shape = RoundedCornerShape(11.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = emerald,
+                                    contentColor = Color.White
+                                ),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .weight(0.95f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("optical_publish_parents_button")
+                            ) {
+                                if (isPublishing) {
+                                    CircularProgressIndicator(
+                                        color = Color.White,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                } else {
+                                    Icon(Icons.Default.CloudUpload, contentDescription = "Velilere Yayınla", modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "Yayınla",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1
+                                    )
                                 }
                             }
                         }
@@ -571,18 +530,18 @@ fun OpticalEvaluationTab(
             }
         }
 
-        // 2. 4 Analiz Görünüm Sekmesi (Segmented İkonlu Dock)
+        // 2. 4 Analiz Görünüm Sekmesi (Kompakt Yatay Segmented Bar)
         item(key = "eval_view_tabs") {
             Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = surfaceColor,
-                border = BorderStroke(1.dp, borderColor)
+                shape = RoundedCornerShape(13.dp),
+                color = OpticalDesignTokens.subtleFill(isDarkTheme),
+                border = BorderStroke(1.dp, borderColor.copy(alpha = 0.8f))
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     listOf(
                         Triple(0, "Sıralama", Icons.Default.EmojiEvents),
@@ -602,23 +561,23 @@ fun OpticalEvaluationTab(
                                 .heightIn(min = 48.dp)
                                 .testTag("optical_eval_tab_$idx")
                         ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center
+                            Row(
+                                modifier = Modifier.padding(horizontal = 4.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
                                     imageVector = icon,
                                     contentDescription = lbl,
                                     tint = if (sel) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(14.dp)
                                 )
-                                Spacer(modifier = Modifier.height(2.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
                                 Text(
                                     text = lbl,
                                     color = if (sel) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontWeight = if (sel) FontWeight.ExtraBold else FontWeight.Bold,
-                                    fontSize = 10.5.sp,
+                                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                    fontSize = 11.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -661,9 +620,9 @@ fun OpticalEvaluationTab(
                                     modifier = Modifier.padding(horizontal = 14.dp)
                                 ) {
                                     Text(
-                                        text = "Genel Sıralama",
+                                        text = "Genel",
                                         color = if (allSelected) Color.White else MaterialTheme.colorScheme.onSurface,
-                                        fontWeight = FontWeight.ExtraBold,
+                                        fontWeight = FontWeight.Bold,
                                         fontSize = 12.sp
                                     )
                                 }
@@ -688,7 +647,7 @@ fun OpticalEvaluationTab(
                                         Text(
                                             text = subj.name,
                                             color = if (isSel) Color.White else MaterialTheme.colorScheme.onSurface,
-                                            fontWeight = FontWeight.ExtraBold,
+                                            fontWeight = FontWeight.Bold,
                                             fontSize = 12.sp
                                         )
                                     }
@@ -712,10 +671,12 @@ fun OpticalEvaluationTab(
                             3 -> OpticalDesignTokens.BronzeMedal
                             else -> scoreColor
                         }
+                        var menuExpanded by remember(ev.result.id) { mutableStateOf(false) }
+
                         Surface(
                             onClick = { detailResultId = ev.result.id },
                             color = surfaceColor,
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(15.dp),
                             border = BorderStroke(1.dp, borderColor),
                             shadowElevation = if (isDarkTheme) 0.dp else 1.dp,
                             modifier = Modifier.testTag("optical_eval_student_${ev.result.id}")
@@ -723,27 +684,26 @@ fun OpticalEvaluationTab(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 68.dp),
+                                    .heightIn(min = 64.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                // Sol renkli performans şeridi
                                 Box(
                                     modifier = Modifier
-                                        .width(4.dp)
-                                        .height(52.dp)
+                                        .width(3.5.dp)
+                                        .height(44.dp)
                                         .clip(RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp))
                                         .background(scoreColor)
                                 )
                                 Row(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .padding(start = 10.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                                        .padding(start = 10.dp, end = 2.dp, top = 8.dp, bottom = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(36.dp)
+                                            .size(34.dp)
                                             .clip(CircleShape)
                                             .background(rankBg.copy(alpha = if (ev.classRank <= 3) 0.22f else 0.13f)),
                                         contentAlignment = Alignment.Center
@@ -752,76 +712,106 @@ fun OpticalEvaluationTab(
                                             text = "${ev.classRank}",
                                             color = rankBg,
                                             fontWeight = FontWeight.Black,
-                                            fontSize = 14.sp
+                                            fontSize = 13.sp
                                         )
                                     }
                                     Column(
                                         modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
                                     ) {
                                         Text(
                                             text = ev.result.studentName,
                                             style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.ExtraBold,
+                                            fontWeight = FontWeight.Bold,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = "No: ${ev.result.studentNumber.ifBlank { "-" }} • ${ev.result.gradeSectionLabel} • Kitapçık ${ev.result.booklet}",
+                                            text = buildAnnotatedString {
+                                                append("${ev.result.studentNumber.ifBlank { "-" }} • ${ev.result.gradeSectionLabel} • ${ev.result.booklet}  ")
+                                                withStyle(SpanStyle(color = emerald, fontWeight = FontWeight.Bold)) {
+                                                    append("${ev.totalCorrect}D")
+                                                }
+                                                append(" ")
+                                                withStyle(SpanStyle(color = crimson, fontWeight = FontWeight.Bold)) {
+                                                    append("${ev.totalWrong}Y")
+                                                }
+                                                if (ev.totalBlank > 0) {
+                                                    append(" ")
+                                                    withStyle(SpanStyle(color = slate, fontWeight = FontWeight.Medium)) {
+                                                        append("${ev.totalBlank}B")
+                                                    }
+                                                }
+                                            },
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            MiniStatBadge("${ev.totalCorrect}D", emerald)
-                                            MiniStatBadge("${ev.totalWrong}Y", crimson)
-                                            MiniStatBadge("${ev.totalBlank}B", slate)
-                                        }
                                     }
                                     Column(horizontalAlignment = Alignment.End) {
                                         Text(
                                             text = OpticalExamAnalyticsEngine.formatDecimalTr(ev.score100, 1),
                                             color = scoreColor,
                                             fontWeight = FontWeight.Black,
-                                            fontSize = 17.sp
+                                            fontSize = 16.5.sp
                                         )
                                         Text(
                                             text = "${OpticalExamAnalyticsEngine.formatDecimalTr(ev.totalNet, 1)} net",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            fontWeight = FontWeight.Bold
+                                            fontWeight = FontWeight.Medium
                                         )
                                     }
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box {
                                         IconButton(
-                                            onClick = { onEditResult(ev.result) },
-                                            modifier = Modifier.testTag("optical_eval_edit_${ev.result.id}")
+                                            onClick = { menuExpanded = true },
+                                            modifier = Modifier.testTag("optical_eval_menu_${ev.result.id}")
                                         ) {
                                             Icon(
-                                                Icons.Default.Edit,
-                                                contentDescription = "Kağıdı Kontrol Et ve Düzenle",
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(19.dp)
+                                                Icons.Default.MoreVert,
+                                                contentDescription = "Öğrenci Seçenekleri",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(20.dp)
                                             )
                                         }
-                                        IconButton(
-                                            onClick = { onDeleteResult(ev.result) },
-                                            modifier = Modifier.testTag("optical_eval_delete_${ev.result.id}")
+                                        DropdownMenu(
+                                            expanded = menuExpanded,
+                                            onDismissRequest = { menuExpanded = false }
                                         ) {
-                                            Icon(
-                                                Icons.Default.Delete,
-                                                contentDescription = "Öğrenci Sonucunu Sil",
-                                                tint = MaterialTheme.colorScheme.error,
-                                                modifier = Modifier.size(19.dp)
+                                            DropdownMenuItem(
+                                                text = { Text("Karneyi Gör") },
+                                                leadingIcon = {
+                                                    Icon(Icons.Default.Analytics, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                },
+                                                onClick = {
+                                                    menuExpanded = false
+                                                    detailResultId = ev.result.id
+                                                }
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("Düzenle") },
+                                                leadingIcon = {
+                                                    Icon(Icons.Default.Edit, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                                },
+                                                onClick = {
+                                                    menuExpanded = false
+                                                    onEditResult(ev.result)
+                                                },
+                                                modifier = Modifier.testTag("optical_eval_edit_${ev.result.id}")
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("Sil", color = MaterialTheme.colorScheme.error) },
+                                                leadingIcon = {
+                                                    Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                                                },
+                                                onClick = {
+                                                    menuExpanded = false
+                                                    onDeleteResult(ev.result)
+                                                },
+                                                modifier = Modifier.testTag("optical_eval_delete_${ev.result.id}")
                                             )
                                         }
-                                        Icon(
-                                            Icons.Default.ChevronRight,
-                                            contentDescription = "Karne Detayı",
-                                            tint = slate,
-                                            modifier = Modifier.size(18.dp)
-                                        )
                                     }
                                 }
                             }
@@ -840,55 +830,42 @@ fun OpticalEvaluationTab(
                     item(key = "eval_subj_ranking_header_${activeRankingSubject.id}") {
                         Surface(
                             color = surfaceColor,
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(15.dp),
                             border = BorderStroke(1.dp, borderColor),
                             shadowElevation = if (isDarkTheme) 0.dp else 1.dp
                         ) {
-                            Column(
+                            Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "${activeRankingSubject.name} — Öğrenci Başarı Sıralaması",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.ExtraBold
-                                        )
-                                        Text(
-                                            text = "${activeRankingSubject.questionCount} soru • En yüksek: ${OpticalExamAnalyticsEngine.formatDecimalTr(highestSubjNet, 1)} net",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    if (subjSummary != null) {
-                                        OpticalStatusPill(
-                                            text = "Ort. %${OpticalExamAnalyticsEngine.formatDecimalTr(subjSummary.successPercent, 1)}",
-                                            accent = if (subjSummary.successPercent >= 70.0) emerald else if (subjSummary.successPercent >= 50.0) amber else crimson,
-                                            filled = true
-                                        )
-                                    }
+                                    Text(
+                                        text = activeRankingSubject.name,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "${activeRankingSubject.questionCount} soru • Maks ${OpticalExamAnalyticsEngine.formatDecimalTr(highestSubjNet, 1)} net • Üstü $aboveOrAtAvgCount" +
+                                            if (belowAvgCount > 0) " • Destek $belowAvgCount" else "",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    if (subjSummary != null) {
-                                        MiniStatBadge(
-                                            "Ort. Net: ${OpticalExamAnalyticsEngine.formatDecimalTr(subjSummary.avgNet, 2)}",
-                                            blue
-                                        )
-                                    }
-                                    MiniStatBadge("Ort. Üstü: $aboveOrAtAvgCount", emerald)
-                                    if (belowAvgCount > 0) {
-                                        MiniStatBadge("Destek: $belowAvgCount", crimson)
-                                    }
+                                if (subjSummary != null) {
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    OpticalStatusPill(
+                                        text = "%${OpticalExamAnalyticsEngine.formatDecimalTr(subjSummary.successPercent, 1)}",
+                                        accent = if (subjSummary.successPercent >= 70.0) emerald else if (subjSummary.successPercent >= 50.0) amber else crimson,
+                                        filled = true
+                                    )
                                 }
                             }
                         }
@@ -915,18 +892,19 @@ fun OpticalEvaluationTab(
                         val diffLabel = when {
                             entry.diffFromClassAvgPercent >= 0.1 -> "+${OpticalExamAnalyticsEngine.formatDecimalTr(entry.diffFromClassAvgPercent, 1)}%"
                             entry.diffFromClassAvgPercent <= -0.1 -> "${OpticalExamAnalyticsEngine.formatDecimalTr(entry.diffFromClassAvgPercent, 1)}%"
-                            else -> "Ortalamada"
+                            else -> "0%"
                         }
                         val diffColor = when {
                             entry.diffFromClassAvgPercent >= 0.1 -> emerald
                             entry.diffFromClassAvgPercent <= -0.1 -> crimson
                             else -> slate
                         }
+                        var menuExpanded by remember(activeRankingSubject.id, ev.result.id) { mutableStateOf(false) }
 
                         Surface(
                             onClick = { detailResultId = ev.result.id },
                             color = surfaceColor,
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(15.dp),
                             border = BorderStroke(1.dp, borderColor),
                             shadowElevation = if (isDarkTheme) 0.dp else 1.dp,
                             modifier = Modifier.testTag("optical_eval_subject_student_${activeRankingSubject.id}_${ev.result.id}")
@@ -934,26 +912,26 @@ fun OpticalEvaluationTab(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 68.dp),
+                                    .heightIn(min = 64.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .width(4.dp)
-                                        .height(52.dp)
+                                        .width(3.5.dp)
+                                        .height(44.dp)
                                         .clip(RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp))
                                         .background(pctColor)
                                 )
                                 Row(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .padding(start = 10.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                                        .padding(start = 10.dp, end = 2.dp, top = 8.dp, bottom = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(36.dp)
+                                            .size(34.dp)
                                             .clip(CircleShape)
                                             .background(rankBg.copy(alpha = if (entry.subjectRank <= 3) 0.22f else 0.13f)),
                                         contentAlignment = Alignment.Center
@@ -962,33 +940,46 @@ fun OpticalEvaluationTab(
                                             text = "${entry.subjectRank}",
                                             color = rankBg,
                                             fontWeight = FontWeight.Black,
-                                            fontSize = 14.sp
+                                            fontSize = 13.sp
                                         )
                                     }
                                     Column(
                                         modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
                                     ) {
                                         Text(
                                             text = ev.result.studentName,
                                             style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.ExtraBold,
+                                            fontWeight = FontWeight.Bold,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = "No: ${ev.result.studentNumber.ifBlank { "-" }} • ${ev.result.gradeSectionLabel} • Genel #${ev.classRank}",
+                                            text = buildAnnotatedString {
+                                                append("${ev.result.studentNumber.ifBlank { "-" }} • #${ev.classRank}  ")
+                                                withStyle(SpanStyle(color = emerald, fontWeight = FontWeight.Bold)) {
+                                                    append("${ss.correct}D")
+                                                }
+                                                append(" ")
+                                                withStyle(SpanStyle(color = crimson, fontWeight = FontWeight.Bold)) {
+                                                    append("${ss.wrong}Y")
+                                                }
+                                                if (ss.blank > 0) {
+                                                    append(" ")
+                                                    withStyle(SpanStyle(color = slate, fontWeight = FontWeight.Medium)) {
+                                                        append("${ss.blank}B")
+                                                    }
+                                                }
+                                                append(" · ")
+                                                withStyle(SpanStyle(color = diffColor, fontWeight = FontWeight.Bold)) {
+                                                    append(diffLabel)
+                                                }
+                                            },
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            MiniStatBadge("${ss.correct}D", emerald)
-                                            MiniStatBadge("${ss.wrong}Y", crimson)
-                                            MiniStatBadge("${ss.blank}B", slate)
-                                            MiniStatBadge(diffLabel, diffColor)
-                                        }
                                     }
                                     Column(horizontalAlignment = Alignment.End) {
                                         Text(
@@ -998,41 +989,61 @@ fun OpticalEvaluationTab(
                                             fontSize = 16.sp
                                         )
                                         Text(
-                                            text = "${OpticalExamAnalyticsEngine.formatDecimalTr(ss.net, 1)} / ${ss.questionCount}",
+                                            text = "${OpticalExamAnalyticsEngine.formatDecimalTr(ss.net, 1)}/${ss.questionCount}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            fontWeight = FontWeight.Bold
+                                            fontWeight = FontWeight.Medium
                                         )
                                     }
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box {
                                         IconButton(
-                                            onClick = { onEditResult(ev.result) },
-                                            modifier = Modifier.testTag("optical_eval_edit_${ev.result.id}")
+                                            onClick = { menuExpanded = true },
+                                            modifier = Modifier.testTag("optical_eval_menu_${ev.result.id}")
                                         ) {
                                             Icon(
-                                                Icons.Default.Edit,
-                                                contentDescription = "Kağıdı Kontrol Et ve Düzenle",
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(19.dp)
+                                                Icons.Default.MoreVert,
+                                                contentDescription = "Öğrenci Seçenekleri",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(20.dp)
                                             )
                                         }
-                                        IconButton(
-                                            onClick = { onDeleteResult(ev.result) },
-                                            modifier = Modifier.testTag("optical_eval_delete_${ev.result.id}")
+                                        DropdownMenu(
+                                            expanded = menuExpanded,
+                                            onDismissRequest = { menuExpanded = false }
                                         ) {
-                                            Icon(
-                                                Icons.Default.Delete,
-                                                contentDescription = "Öğrenci Sonucunu Sil",
-                                                tint = MaterialTheme.colorScheme.error,
-                                                modifier = Modifier.size(19.dp)
+                                            DropdownMenuItem(
+                                                text = { Text("Karneyi Gör") },
+                                                leadingIcon = {
+                                                    Icon(Icons.Default.Analytics, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                },
+                                                onClick = {
+                                                    menuExpanded = false
+                                                    detailResultId = ev.result.id
+                                                }
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("Düzenle") },
+                                                leadingIcon = {
+                                                    Icon(Icons.Default.Edit, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                                },
+                                                onClick = {
+                                                    menuExpanded = false
+                                                    onEditResult(ev.result)
+                                                },
+                                                modifier = Modifier.testTag("optical_eval_edit_${ev.result.id}")
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("Sil", color = MaterialTheme.colorScheme.error) },
+                                                leadingIcon = {
+                                                    Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                                                },
+                                                onClick = {
+                                                    menuExpanded = false
+                                                    onDeleteResult(ev.result)
+                                                },
+                                                modifier = Modifier.testTag("optical_eval_delete_${ev.result.id}")
                                             )
                                         }
-                                        Icon(
-                                            Icons.Default.ChevronRight,
-                                            contentDescription = "Karne Detayı",
-                                            tint = slate,
-                                            modifier = Modifier.size(18.dp)
-                                        )
                                     }
                                 }
                             }
@@ -1063,7 +1074,7 @@ fun OpticalEvaluationTab(
                                     fontWeight = FontWeight.ExtraBold
                                 )
                                 Text(
-                                    text = "${ss.questionCount} soru • Sınıf başarı ortalaması",
+                                    text = "${ss.questionCount} soru",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
