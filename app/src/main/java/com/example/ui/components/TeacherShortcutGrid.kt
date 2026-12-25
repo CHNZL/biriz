@@ -3,10 +3,12 @@ package com.example.ui.components
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -18,6 +20,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +32,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -64,11 +69,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -90,6 +97,8 @@ import com.example.ui.theme.BirizNavyPrimary
 import com.example.ui.theme.BirizTextMuted
 import com.example.ui.theme.BirizTextSecondary
 import com.example.ui.theme.BirizTurquoise
+import com.example.ui.theme.birizTintedCardBrush
+import com.example.ui.theme.birizVibrantIconBrush
 
 data class TeacherShortcutItem(
     val id: String,
@@ -98,6 +107,7 @@ data class TeacherShortcutItem(
     val accentColor: Color,
     val testTag: String,
     val badgeCount: Int = 0,
+    val statusTag: String? = null,
     val onClick: () -> Unit
 )
 
@@ -803,48 +813,57 @@ private fun EditableTeacherShortcutTile(
     onLongPress: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(17.dp)
+    val shape = RoundedCornerShape(18.dp)
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed && !isDragging) 0.96f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "shortcut_tile_press"
+    )
+
     val cardBg = if (isDarkTheme) {
-        if (isDragging) Color(0xFF172B4F) else Color(0xFF101C34)
+        if (isDragging) Color(0xFF172B4F) else Color(0xFF101D38)
     } else {
         Color.White
     }
+    val cardBrush = birizTintedCardBrush(
+        accentColor = item.accentColor,
+        isDarkTheme = isDarkTheme,
+        lightMix = 0.095f,
+        darkMix = 0.24f
+    )
     val cardBorder = when {
         isDragging -> BirizTurquoise
         isSelected -> BirizTurquoise
-        isEditMode -> item.accentColor.copy(alpha = if (isDarkTheme) 0.50f else 0.42f)
-        isDarkTheme -> Color.White.copy(alpha = 0.09f)
-        else -> Color(0xFFE2E8F0)
+        isEditMode -> item.accentColor.copy(alpha = if (isDarkTheme) 0.55f else 0.48f)
+        isDarkTheme -> item.accentColor.copy(alpha = 0.36f)
+        else -> item.accentColor.copy(alpha = 0.28f)
     }
     val borderWidth = when {
         isDragging || isSelected -> 2.dp
-        isEditMode -> 1.2.dp
+        isEditMode -> 1.3.dp
         else -> 1.dp
     }
 
-    val iconContainerBrush = Brush.linearGradient(
-        if (isDarkTheme) {
-            listOf(
-                item.accentColor.copy(alpha = 0.28f),
-                item.accentColor.copy(alpha = 0.14f)
-            )
-        } else {
-            listOf(
-                item.accentColor.copy(alpha = 0.16f),
-                item.accentColor.copy(alpha = 0.08f)
-            )
-        }
+    val iconContainerBrush = birizVibrantIconBrush(
+        accentColor = item.accentColor,
+        isDarkTheme = isDarkTheme
     )
-    val iconTint = if (isDarkTheme) {
-        Color.White.copy(alpha = 0.94f)
-    } else {
-        item.accentColor
-    }
 
     val interactionModifier = if (isEditMode) {
-        Modifier.clickable(onClick = onTap)
+        Modifier.clickable(
+            interactionSource = interactionSource,
+            indication = null,
+            onClick = onTap
+        )
     } else {
         Modifier.combinedClickable(
+            interactionSource = interactionSource,
+            indication = null,
             onClick = onTap,
             onLongClick = onLongPress
         )
@@ -856,86 +875,153 @@ private fun EditableTeacherShortcutTile(
         shadowElevation = when {
             isDragging -> 12.dp
             isDarkTheme -> 0.dp
-            else -> 2.dp
+            else -> 3.dp
         },
         border = BorderStroke(borderWidth, cardBorder),
         modifier = modifier
-            .heightIn(min = if (isCompactWide) 104.dp else 96.dp)
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
+            .heightIn(min = if (isCompactWide) 106.dp else 98.dp)
             .clip(shape)
             .then(interactionModifier)
             .testTag(item.testTag)
     ) {
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 8.dp, vertical = 12.dp)
-        ) {
-            if (isEditMode) {
-                Icon(
-                    imageVector = Icons.Rounded.DragIndicator,
-                    contentDescription = "Taşımak için sürükleyin",
-                    tint = if (isSelected || isDragging) {
-                        BirizTurquoise
-                    } else {
-                        (if (isDarkTheme) BirizDarkTextMuted else BirizTextMuted).copy(alpha = 0.65f)
-                    },
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .offset(x = (-2).dp, y = (-4).dp)
-                        .size(16.dp)
-                )
-            }
-
-            if (!isEditMode && item.badgeCount > 0) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = Color(0xFFEF4444),
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .offset(x = 2.dp, y = (-4).dp)
-                ) {
-                    Text(
-                        text = if (item.badgeCount > 99) "99+" else "${item.badgeCount}",
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 5.5.dp, vertical = 1.dp)
+                .background(cardBrush)
+                .drawBehind {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                item.accentColor.copy(alpha = if (isDarkTheme) 0.16f else 0.12f),
+                                Color.Transparent
+                            ),
+                            center = Offset(size.width * 0.88f, size.height * 0.18f),
+                            radius = size.width * 0.65f
+                        ),
+                        radius = size.width * 0.65f,
+                        center = Offset(size.width * 0.88f, size.height * 0.18f)
                     )
                 }
-            }
-
-            Column(
+        ) {
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .align(Alignment.Center),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .height(2.5.dp)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(item.accentColor, lerp(item.accentColor, Color.White, 0.30f))
+                        )
+                    )
+            )
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 8.dp, vertical = 10.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(if (isCompactWide) 48.dp else 44.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(iconContainerBrush),
-                    contentAlignment = Alignment.Center
-                ) {
+                if (isEditMode) {
                     Icon(
-                        imageVector = item.icon,
-                        contentDescription = null,
-                        tint = iconTint,
-                        modifier = Modifier.size(if (isCompactWide) 24.dp else 22.dp)
+                        imageVector = Icons.Rounded.DragIndicator,
+                        contentDescription = "Taşımak için sürükleyin",
+                        tint = if (isSelected || isDragging) {
+                            BirizTurquoise
+                        } else {
+                            (if (isDarkTheme) BirizDarkTextMuted else BirizTextMuted).copy(alpha = 0.72f)
+                        },
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .offset(x = (-2).dp, y = (-3).dp)
+                            .size(16.dp)
                     )
                 }
 
-                Text(
-                    text = item.title,
-                    fontSize = if (isCompactWide) 13.sp else 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    lineHeight = if (isCompactWide) 16.sp else 14.5.sp,
-                    textAlign = TextAlign.Center,
-                    color = if (isDarkTheme) BirizDarkTextPrimary else BirizNavyPrimary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+                if (!isEditMode && item.badgeCount > 0) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color(0xFFEF4444),
+                        shadowElevation = 2.dp,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .offset(x = 2.dp, y = (-3).dp)
+                    ) {
+                        Text(
+                            text = if (item.badgeCount > 99) "99+" else "${item.badgeCount}",
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 5.5.dp, vertical = 1.dp)
+                        )
+                    }
+                } else if (!isEditMode && !item.statusTag.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = item.accentColor.copy(alpha = if (isDarkTheme) 0.28f else 0.14f),
+                        border = BorderStroke(
+                            0.7.dp,
+                            item.accentColor.copy(alpha = if (isDarkTheme) 0.50f else 0.28f)
+                        ),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .offset(x = 1.dp, y = (-2).dp)
+                    ) {
+                        Text(
+                            text = item.statusTag,
+                            fontSize = 8.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (isDarkTheme) Color.White else item.accentColor,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color.Transparent,
+                        shadowElevation = if (isDarkTheme) 0.dp else 3.dp,
+                        border = BorderStroke(
+                            1.dp,
+                            Color.White.copy(alpha = if (isDarkTheme) 0.22f else 0.55f)
+                        ),
+                        modifier = Modifier.size(if (isCompactWide) 48.dp else 44.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(iconContainerBrush),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = item.icon,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(if (isCompactWide) 24.dp else 22.dp)
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = item.title,
+                        fontSize = if (isCompactWide) 13.sp else 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        lineHeight = if (isCompactWide) 16.sp else 14.5.sp,
+                        textAlign = TextAlign.Center,
+                        color = if (isDarkTheme) BirizDarkTextPrimary else BirizNavyPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }

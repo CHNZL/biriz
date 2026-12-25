@@ -53,6 +53,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -72,6 +73,8 @@ import com.example.ui.theme.BirizSuccess
 import com.example.ui.theme.BirizTextMuted
 import com.example.ui.theme.BirizTextSecondary
 import com.example.ui.theme.BirizTurquoise
+import com.example.ui.theme.birizTimeGreeting
+import com.example.ui.theme.birizTintedCardBrush
 import com.example.util.ScheduleDayPhase
 import com.example.util.ScheduleNowNextSnapshot
 import com.example.util.ScheduleSlotPreview
@@ -256,16 +259,45 @@ fun TeacherHomeHeroCard(
                     }
                 }
 
-                // Satır 2: Okul Başlığı
-                Text(
-                    text = schoolName.ifBlank { "Sınıf Yönetim Paneli" },
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = (-0.2).sp,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                // Satır 2: Okul Başlığı + Sıcak Günün Selamlaması
+                val greeting = birizTimeGreeting(isTeacher = true)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = schoolName.ifBlank { "Sınıf Yönetim Paneli" },
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = (-0.2).sp,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color(0xFFF59E0B).copy(alpha = 0.22f),
+                        border = BorderStroke(0.9.dp, Color(0xFFFDE68A).copy(alpha = 0.45f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(text = greeting.emoji, fontSize = 11.sp)
+                            Text(
+                                text = greeting.title,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color(0xFFFEF3C7),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
 
                 // Satır 3: Bütünleşik Frosted Glass İstatistik Şeridi
                 Surface(
@@ -532,25 +564,61 @@ fun TeacherLiveScheduleCard(
         else -> if (isDarkTheme) BirizDarkTextMuted else BirizTextMuted
     }
 
-    val surfaceColor = if (isDarkTheme) Color(0xFF101C34) else Color.White
+    val surfaceColor = if (isDarkTheme) Color(0xFF101D38) else Color.White
+    val cardBrush = birizTintedCardBrush(
+        accentColor = statusColor,
+        isDarkTheme = isDarkTheme,
+        lightMix = if (isLiveNow) 0.085f else 0.045f,
+        darkMix = if (isLiveNow) 0.22f else 0.14f
+    )
     val borderColor = if (isLiveNow) {
-        statusColor.copy(alpha = if (isDarkTheme) 0.45f else 0.32f)
+        statusColor.copy(alpha = if (isDarkTheme) 0.55f else 0.40f)
     } else {
-        if (isDarkTheme) Color.White.copy(alpha = 0.10f) else Color(0xFFE2E8F0)
+        if (isDarkTheme) statusColor.copy(alpha = 0.25f) else Color(0xFFDCE5F0)
     }
-    val dividerColor = if (isDarkTheme) Color.White.copy(alpha = 0.08f) else Color(0xFFE2E8F0)
+    val dividerColor = if (isDarkTheme) Color.White.copy(alpha = 0.09f) else statusColor.copy(alpha = 0.14f)
 
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(18.dp),
         color = surfaceColor,
-        shadowElevation = if (isDarkTheme) 0.dp else 3.dp,
+        shadowElevation = if (isDarkTheme) 0.dp else 3.5.dp,
         border = BorderStroke(1.dp, borderColor),
         modifier = modifier
             .fillMaxWidth()
             .testTag("teacher_home_schedule_card")
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(cardBrush)
+                .drawBehind {
+                    if (isLiveNow) {
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    statusColor.copy(alpha = if (isDarkTheme) 0.16f else 0.11f),
+                                    Color.Transparent
+                                ),
+                                center = Offset(size.width * 0.92f, size.height * 0.16f),
+                                radius = size.width * 0.48f
+                            ),
+                            radius = size.width * 0.48f,
+                            center = Offset(size.width * 0.92f, size.height * 0.16f)
+                        )
+                    }
+                }
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.5.dp)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(statusColor, lerp(statusColor, Color.White, 0.28f))
+                        )
+                    )
+            )
             // Üst Durum Şeridi
             Row(
                 modifier = Modifier

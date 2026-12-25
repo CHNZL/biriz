@@ -20,10 +20,10 @@ val BirizTurquoiseLight = Color(0xFF48C9B0)
 val BirizTurquoiseSoft = Color(0xFFE0F7F6)
 
 // Arka Plan ve Yüzeyler
-val BirizBackground = Color(0xFFF8FAFC)
-val BirizWarmKrem = Color(0xFFFFF9E6)
+val BirizBackground = Color(0xFFF6F5F0)
+val BirizWarmKrem = Color(0xFFFFF8E4)
 val BirizSurface = Color(0xFFFFFFFF)
-val BirizSurfaceVariant = Color(0xFFF1F5F9)
+val BirizSurfaceVariant = Color(0xFFEEF3F8)
 
 // Koyu Tema Yüzeyleri (Dark Glassmorphism & Atmospheric Navy)
 val BirizDarkBackground = Color(0xFF091024)

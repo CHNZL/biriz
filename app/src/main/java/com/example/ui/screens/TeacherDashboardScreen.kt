@@ -357,16 +357,14 @@ fun TeacherDashboardScreen(
         else -> "SINIF"
     }
 
-    val backgroundBrush = if (isDarkTheme) {
-        Brush.verticalGradient(listOf(BirizDarkBgTop, BirizDarkBgBottom))
-    } else {
-        Brush.verticalGradient(listOf(Color(0xFFF8FAFC), Color(0xFFF1F5F9)))
-    }
-
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(backgroundBrush)
+            .background(
+                Brush.verticalGradient(
+                    com.example.ui.theme.birizAtmosphericCanvasColors(isDarkTheme)
+                )
+            )
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
 

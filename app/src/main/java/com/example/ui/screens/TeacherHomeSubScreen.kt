@@ -49,6 +49,7 @@ import com.example.data.model.SeatingPlanState
 import com.example.data.model.StarCategory
 import com.example.data.model.StarRewardRecord
 import com.example.data.model.Student
+import com.example.data.repository.OpticalExamPersistenceHelper
 import com.example.data.repository.StarRewardPersistenceHelper
 import com.example.ui.components.ClassroomDutyRotationDialog
 import com.example.ui.components.CustomizableTeacherShortcutGrid
@@ -56,7 +57,11 @@ import com.example.ui.components.SilenceBarometerDialog
 import com.example.ui.components.TeacherHomeHeroCard
 import com.example.ui.components.TeacherLiveScheduleCard
 import com.example.ui.components.TeacherShortcutItem
+import com.example.ui.theme.birizAtmosphericBackground
 import com.example.ui.viewmodel.DashboardSubPage
+import com.example.util.DailyQuizAnalyticsHelper
+import com.example.util.DailyQuizPersistenceHelper
+import com.example.util.LibraryPersistenceHelper
 import com.example.util.ScheduleHelper
 import com.example.util.SilenceBarometerService
 import com.example.util.SmartBoardHelper
@@ -147,8 +152,36 @@ fun TeacherHomeSubScreen(
         )
     }
 
-    // Tüm Kısayol Kataloğu (Yalnızca Simge + Başlık — Uzun basarak serbestçe sıralanabilir / gizlenebilir)
-    val shortcutCatalogById = remember(onSelectSubPage, unreadParentMessagesCount) {
+    // Yerel önbellekten sıfır-okumalı mikro durum etiketleri (0 Firestore okuması)
+    val localBookCount = remember(context, classId) {
+        LibraryPersistenceHelper.loadBooks(context, classId).size
+    }
+    val localExamCount = remember(context, classId) {
+        OpticalExamPersistenceHelper.loadExamsLocal(context, classId).size
+    }
+    val hasActiveQuizToday = remember(context, classId) {
+        val todayKey = DailyQuizAnalyticsHelper.todayDateKey()
+        DailyQuizAnalyticsHelper.findActiveTodayQuizzes(
+            DailyQuizPersistenceHelper.loadQuizzes(context, classId),
+            todayKey
+        ).isNotEmpty()
+    }
+    val seatedCount = seatingPlanState.assignments.size
+    val groupCount = groupMakerState.groups.size
+    val announcementsCount = announcements.size
+
+    // Tüm Kısayol Kataloğu (Yalnızca Simge + Başlık + Sıfır-Okumalı Canlı Mikro Rozet — Uzun basarak özelleştirilebilir)
+    val shortcutCatalogById = remember(
+        onSelectSubPage,
+        unreadParentMessagesCount,
+        seatedCount,
+        groupCount,
+        localBookCount,
+        localExamCount,
+        hasActiveQuizToday,
+        announcementsCount,
+        linkedStudentsCount
+    ) {
         listOf(
             TeacherShortcutItem(
                 id = "seating_plan",
@@ -156,6 +189,7 @@ fun TeacherHomeSubScreen(
                 icon = Icons.Rounded.EventSeat,
                 accentColor = Color(0xFF0D9488),
                 testTag = "teacher_bento_seating_plan",
+                statusTag = if (seatedCount > 0) "$seatedCount Yer" else null,
                 onClick = { onSelectSubPage(DashboardSubPage.OTURMA_PLANI) }
             ),
             TeacherShortcutItem(
@@ -164,6 +198,7 @@ fun TeacherHomeSubScreen(
                 icon = Icons.Rounded.Diversity3,
                 accentColor = Color(0xFFEA580C),
                 testTag = "teacher_bento_groups",
+                statusTag = if (groupCount > 0) "$groupCount Grup" else null,
                 onClick = { onSelectSubPage(DashboardSubPage.GRUP_OLUSTURMA) }
             ),
             TeacherShortcutItem(
@@ -196,6 +231,7 @@ fun TeacherHomeSubScreen(
                 icon = Icons.Rounded.MenuBook,
                 accentColor = Color(0xFF4F46E5),
                 testTag = "teacher_bento_library",
+                statusTag = if (localBookCount > 0) "$localBookCount Kitap" else null,
                 onClick = { onSelectSubPage(DashboardSubPage.KITAPLIK_LISTE) }
             ),
             TeacherShortcutItem(
@@ -204,6 +240,7 @@ fun TeacherHomeSubScreen(
                 icon = Icons.Rounded.Quiz,
                 accentColor = Color(0xFF2563EB),
                 testTag = "teacher_home_daily_quiz_card",
+                statusTag = if (hasActiveQuizToday) "Bugün Aktif" else null,
                 onClick = { onSelectSubPage(DashboardSubPage.GUNUN_SORULARI) }
             ),
             TeacherShortcutItem(
@@ -212,6 +249,7 @@ fun TeacherHomeSubScreen(
                 icon = Icons.Rounded.DocumentScanner,
                 accentColor = Color(0xFF0891B2),
                 testTag = "teacher_home_optical_exam_card",
+                statusTag = if (localExamCount > 0) "$localExamCount Sınav" else null,
                 onClick = { onSelectSubPage(DashboardSubPage.ASISTAN_OPTIK) }
             ),
             TeacherShortcutItem(
@@ -236,6 +274,7 @@ fun TeacherHomeSubScreen(
                 icon = Icons.Rounded.Campaign,
                 accentColor = Color(0xFF0284C7),
                 testTag = "teacher_home_announcements_card",
+                statusTag = if (announcementsCount > 0) "$announcementsCount Duyuru" else null,
                 onClick = { onSelectSubPage(DashboardSubPage.ILETISIM_DUYURULAR) }
             ),
             TeacherShortcutItem(
@@ -245,6 +284,7 @@ fun TeacherHomeSubScreen(
                 accentColor = Color(0xFFDB2777),
                 testTag = "teacher_home_communication_card",
                 badgeCount = unreadParentMessagesCount,
+                statusTag = if (unreadParentMessagesCount == 0 && linkedStudentsCount > 0) "$linkedStudentsCount Veli" else null,
                 onClick = { onSelectSubPage(DashboardSubPage.ILETISIM_MESAJLAR) }
             )
         ).associateBy { it.id }
@@ -261,12 +301,10 @@ fun TeacherHomeSubScreen(
             .mapNotNull { shortcutCatalogById[it] }
     }
 
-    val canvasBackground = if (isDarkTheme) Color(0xFF070D1A) else Color(0xFFF3F6FA)
-
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(canvasBackground)
+            .birizAtmosphericBackground(isDarkTheme)
     ) {
         val isCompactPhone = maxWidth < 520.dp
         val shortcutColumns = when {

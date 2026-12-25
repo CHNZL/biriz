@@ -157,6 +157,7 @@ import com.example.ui.components.MessageInfoDialog
 import com.example.ui.components.MessageLongPressActionDialog
 import com.example.ui.components.NotificationCenterDialog
 import com.example.ui.components.ReactionDetailsDialog
+import com.example.ui.theme.birizAtmosphericBackground
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -1012,7 +1013,7 @@ fun ParentPortalSubScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (isDarkTheme) Color(0xFF070E1B) else Color(0xFFF8FAFC))
+            .birizAtmosphericBackground(isDarkTheme)
             .testTag("screen_parent_portal")
     ) {
         Column(modifier = Modifier.fillMaxSize()) {

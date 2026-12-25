@@ -1,8 +1,13 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -50,8 +55,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -88,6 +96,10 @@ import com.example.ui.theme.BirizNavyPrimary
 import com.example.ui.theme.BirizTextMuted
 import com.example.ui.theme.BirizTextSecondary
 import com.example.ui.theme.BirizTurquoise
+import com.example.ui.theme.birizAtmosphericBackground
+import com.example.ui.theme.birizTimeGreeting
+import com.example.ui.theme.birizTintedCardBrush
+import com.example.ui.theme.birizVibrantIconBrush
 import com.example.util.CommunicationBadgeHelper
 import com.example.util.DailyQuizAnalyticsHelper
 import com.example.util.ScheduleHelper
@@ -142,7 +154,6 @@ fun ParentDashboardHomeView(
     onOpenSendBirthdayPeerGift: (BirthdayGiftEntry, Student) -> Unit = { _, _ -> },
     onNavigateToCommunication: (Boolean) -> Unit = { onNavigate(ParentPortalTab.COMMUNICATION) }
 ) {
-    val canvasBackground = if (isDarkTheme) Color(0xFF070E1B) else Color(0xFFEAF0F6)
     val isGirl = student.gender.equals("Kız", ignoreCase = true)
 
     val currentlyReadingBook = remember(classBooks, student.id) {
@@ -219,7 +230,7 @@ fun ParentDashboardHomeView(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(canvasBackground),
+            .birizAtmosphericBackground(isDarkTheme),
         contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 7.dp, bottom = 14.dp),
         verticalArrangement = Arrangement.spacedBy(7.dp)
     ) {
@@ -257,18 +268,18 @@ fun ParentDashboardHomeView(
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .size(116.dp)
+                            .size(124.dp)
                             .offset(x = 32.dp, y = (-34).dp)
                             .clip(CircleShape)
-                            .background(BirizTurquoise.copy(alpha = 0.14f))
+                            .background(BirizTurquoise.copy(alpha = 0.18f))
                     )
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
-                            .size(84.dp)
+                            .size(92.dp)
                             .offset(x = (-26).dp, y = 26.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFF38BDF8).copy(alpha = 0.10f))
+                            .background(BirizAmber.copy(alpha = 0.13f))
                     )
 
                     Column(
@@ -327,6 +338,21 @@ fun ParentDashboardHomeView(
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.ExtraBold,
                                             color = Color(0xFF5EEAD4),
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp)
+                                        )
+                                    }
+                                    val parentGreeting = birizTimeGreeting(isTeacher = false)
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = Color(0xFFF59E0B).copy(alpha = 0.22f),
+                                        border = BorderStroke(0.8.dp, Color(0xFFFDE68A).copy(alpha = 0.42f))
+                                    ) {
+                                        Text(
+                                            text = "${parentGreeting.emoji} ${parentGreeting.title}",
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Color(0xFFFEF3C7),
+                                            maxLines = 1,
                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp)
                                         )
                                     }
@@ -661,21 +687,14 @@ fun ParentDashboardHomeView(
                     )
                 }
                 if (milestoneSummary.earnedBadges.isNotEmpty() || milestoneSummary.nextReadingGoal != null || milestoneSummary.nextStreakGoal != null) {
-                val badgeCardBg = if (isDarkTheme) Color(0xFF12213D) else Color.White
-                val badgeBorder = if (isDarkTheme) Color(0x45F59E0B) else Color(0xFFFDE68A)
-                Surface(
-                    shape = RoundedCornerShape(15.dp),
-                    color = badgeCardBg,
-                    shadowElevation = if (isDarkTheme) 0.dp else 2.dp,
-                    border = BorderStroke(1.dp, badgeBorder),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("parent_milestone_badges_card")
+                ParentDistinctCard(
+                    accentColor = Color(0xFFD97706),
+                    isDark = isDarkTheme,
+                    testTag = "parent_milestone_badges_card",
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
                 ) {
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
@@ -770,8 +789,8 @@ fun ParentDashboardHomeView(
                         }
                     }
                 }
+                }
             }
-        }
         }
 
         // =========================================================================
@@ -1721,30 +1740,36 @@ private fun ParentDistinctCard(
     contentPadding: PaddingValues = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val shape = RoundedCornerShape(14.dp)
-    val cardBrush = if (isDark) {
-        Brush.linearGradient(
-            listOf(
-                Color(0xFF132240),
-                lerp(Color(0xFF132240), accentColor, 0.16f)
-            )
-        )
-    } else {
-        Brush.linearGradient(
-            listOf(
-                Color.White,
-                lerp(Color.White, accentColor, 0.08f)
-            )
-        )
-    }
+    val shape = RoundedCornerShape(16.dp)
+    val cardBrush = birizTintedCardBrush(
+        accentColor = accentColor,
+        isDarkTheme = isDark,
+        lightMix = 0.09f,
+        darkMix = 0.22f
+    )
     val borderColor = if (isDark) {
         accentColor.copy(alpha = 0.50f)
     } else {
         accentColor.copy(alpha = 0.34f)
     }
 
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (onClick != null && isPressed) 0.98f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "parent_card_press"
+    )
+
     val cardModifier = modifier
         .fillMaxWidth()
+        .graphicsLayer {
+            scaleX = pressScale
+            scaleY = pressScale
+        }
         .clip(shape)
         .let { m -> if (testTag != null) m.testTag(testTag) else m }
 
@@ -1753,12 +1778,30 @@ private fun ParentDistinctCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(cardBrush)
+                .drawBehind {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                accentColor.copy(alpha = if (isDark) 0.14f else 0.10f),
+                                Color.Transparent
+                            ),
+                            center = Offset(size.width * 0.92f, size.height * 0.14f),
+                            radius = size.width * 0.48f
+                        ),
+                        radius = size.width * 0.48f,
+                        center = Offset(size.width * 0.92f, size.height * 0.14f)
+                    )
+                }
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(2.5.dp)
-                    .background(accentColor.copy(alpha = if (isDark) 0.90f else 0.85f))
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(accentColor, lerp(accentColor, Color.White, 0.28f))
+                        )
+                    )
             )
             Column(
                 modifier = Modifier
@@ -1772,9 +1815,10 @@ private fun ParentDistinctCard(
     if (onClick != null) {
         Surface(
             onClick = onClick,
+            interactionSource = interactionSource,
             shape = shape,
-            color = if (isDark) Color(0xFF132240) else Color.White,
-            shadowElevation = if (isDark) 0.dp else 2.5.dp,
+            color = if (isDark) Color(0xFF101D38) else Color.White,
+            shadowElevation = if (isDark) 0.dp else 3.dp,
             border = BorderStroke(1.dp, borderColor),
             modifier = cardModifier,
             content = cardContent
@@ -1782,8 +1826,8 @@ private fun ParentDistinctCard(
     } else {
         Surface(
             shape = shape,
-            color = if (isDark) Color(0xFF132240) else Color.White,
-            shadowElevation = if (isDark) 0.dp else 2.5.dp,
+            color = if (isDark) Color(0xFF101D38) else Color.White,
+            shadowElevation = if (isDark) 0.dp else 3.dp,
             border = BorderStroke(1.dp, borderColor),
             modifier = cardModifier,
             content = cardContent
@@ -1804,35 +1848,46 @@ private fun ParentBentoFeatureTile(
     modifier: Modifier = Modifier,
     testTag: String
 ) {
-    val shape = RoundedCornerShape(14.dp)
-    val tileBrush = if (isDark) {
-        Brush.linearGradient(
-            listOf(
-                Color(0xFF132240),
-                lerp(Color(0xFF132240), accentColor, 0.18f)
-            )
-        )
-    } else {
-        Brush.linearGradient(
-            listOf(
-                Color.White,
-                lerp(Color.White, accentColor, 0.09f)
-            )
-        )
-    }
+    val shape = RoundedCornerShape(16.dp)
+    val tileBrush = birizTintedCardBrush(
+        accentColor = accentColor,
+        isDarkTheme = isDark,
+        lightMix = 0.10f,
+        darkMix = 0.24f
+    )
+    val iconBadgeBrush = birizVibrantIconBrush(
+        accentColor = accentColor,
+        isDarkTheme = isDark
+    )
     val borderColor = if (isDark) {
         accentColor.copy(alpha = 0.52f)
     } else {
         accentColor.copy(alpha = 0.34f)
     }
 
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.965f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "parent_bento_press"
+    )
+
     Surface(
         onClick = onClick,
+        interactionSource = interactionSource,
         shape = shape,
-        color = if (isDark) Color(0xFF132240) else Color.White,
-        shadowElevation = if (isDark) 0.dp else 2.5.dp,
+        color = if (isDark) Color(0xFF101D38) else Color.White,
+        shadowElevation = if (isDark) 0.dp else 3.dp,
         border = BorderStroke(1.dp, borderColor),
         modifier = modifier
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
             .clip(shape)
             .testTag(testTag)
     ) {
@@ -1840,18 +1895,36 @@ private fun ParentBentoFeatureTile(
             modifier = Modifier
                 .fillMaxSize()
                 .background(tileBrush)
+                .drawBehind {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                accentColor.copy(alpha = if (isDark) 0.16f else 0.12f),
+                                Color.Transparent
+                            ),
+                            center = Offset(size.width * 0.88f, size.height * 0.16f),
+                            radius = size.width * 0.62f
+                        ),
+                        radius = size.width * 0.62f,
+                        center = Offset(size.width * 0.88f, size.height * 0.16f)
+                    )
+                }
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(2.5.dp)
-                    .background(accentColor.copy(alpha = if (isDark) 0.90f else 0.85f))
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(accentColor, lerp(accentColor, Color.White, 0.30f))
+                        )
+                    )
             )
 
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 9.dp, vertical = 7.dp),
+                    .padding(horizontal = 9.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Row(
@@ -1860,19 +1933,26 @@ private fun ParentBentoFeatureTile(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = accentColor.copy(alpha = if (isDark) 0.28f else 0.14f),
-                        border = BorderStroke(0.9.dp, accentColor.copy(alpha = 0.45f)),
-                        modifier = Modifier.size(26.dp)
+                        shape = RoundedCornerShape(9.dp),
+                        color = Color.Transparent,
+                        shadowElevation = if (isDark) 0.dp else 2.dp,
+                        border = BorderStroke(0.9.dp, Color.White.copy(alpha = 0.50f)),
+                        modifier = Modifier.size(28.dp)
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(text = emoji, fontSize = 13.5.sp)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(iconBadgeBrush),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(text = emoji, fontSize = 14.sp)
                         }
                     }
 
                     Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = accentColor.copy(alpha = if (isDark) 0.28f else 0.14f)
+                        shape = RoundedCornerShape(999.dp),
+                        color = accentColor.copy(alpha = if (isDark) 0.28f else 0.14f),
+                        border = BorderStroke(0.7.dp, accentColor.copy(alpha = 0.32f))
                     ) {
                         Text(
                             text = badgeText,
@@ -1880,7 +1960,7 @@ private fun ParentBentoFeatureTile(
                             fontWeight = FontWeight.ExtraBold,
                             color = if (isDark) Color.White else accentColor,
                             maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 5.5.dp, vertical = 1.5.dp)
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
                 }
