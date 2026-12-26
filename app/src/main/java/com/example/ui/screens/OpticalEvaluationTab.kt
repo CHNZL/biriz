@@ -93,6 +93,7 @@ import com.example.data.model.OpticalExamDefinition
 import com.example.data.model.OpticalQuestionDifficulty
 import com.example.data.model.OpticalStudentEvaluation
 import com.example.data.model.OpticalStudentScanResult
+import com.example.data.model.Student
 import com.example.data.repository.OpticalExamPersistenceHelper
 import com.example.util.OpticalReportPdfGenerator
 import com.example.util.OpticalSheetPdfGenerator
@@ -108,6 +109,7 @@ fun OpticalEvaluationTab(
     classRoom: ClassRoom,
     exam: OpticalExamDefinition,
     results: List<OpticalStudentScanResult>,
+    students: List<Student> = emptyList(),
     onEditResult: (OpticalStudentScanResult) -> Unit,
     onDeleteResult: (OpticalStudentScanResult) -> Unit,
     onExamUpdated: (OpticalExamDefinition) -> Unit = {},
@@ -137,6 +139,7 @@ fun OpticalEvaluationTab(
     var isPublishing by remember { mutableStateOf(false) }
     var showPublishConfirmDialog by remember { mutableStateOf(false) }
     var showUnpublishConfirmDialog by remember { mutableStateOf(false) }
+    var inAppPreviewCandidateKey by remember { mutableStateOf<String?>(null) }
 
     val availableSections = remember(results) {
         val secs = results.map { it.gradeSectionLabel.trim().ifBlank { "Sınıf" } }.distinct().sorted()
@@ -451,14 +454,20 @@ fun OpticalEvaluationTab(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                        val publishedDelta = results.size - (exam.publishedClassStats?.participantCount ?: results.size)
                         if (exam.isPublishedToParents) {
+                            val hasNewStudents = publishedDelta > 0
                             Button(
                                 onClick = { showPublishConfirmDialog = true },
                                 enabled = !isPublishing && results.isNotEmpty(),
                                 shape = RoundedCornerShape(11.dp),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = emerald.copy(alpha = if (isDarkTheme) 0.22f else 0.14f),
-                                    contentColor = emerald
+                                    containerColor = if (hasNewStudents) {
+                                        amber.copy(alpha = if (isDarkTheme) 0.24f else 0.16f)
+                                    } else {
+                                        emerald.copy(alpha = if (isDarkTheme) 0.22f else 0.14f)
+                                    },
+                                    contentColor = if (hasNewStudents) amber else emerald
                                 ),
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                                 modifier = Modifier
@@ -468,7 +477,7 @@ fun OpticalEvaluationTab(
                             ) {
                                 if (isPublishing) {
                                     CircularProgressIndicator(
-                                        color = emerald,
+                                        color = if (hasNewStudents) amber else emerald,
                                         strokeWidth = 2.dp,
                                         modifier = Modifier.size(15.dp)
                                     )
@@ -476,16 +485,59 @@ fun OpticalEvaluationTab(
                                     Icon(Icons.Default.CloudDone, contentDescription = "Sonuçları Güncelle", modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
-                                        text = "Yayında",
-                                        fontSize = 11.5.sp,
+                                        text = if (hasNewStudents) "Güncelle +$publishedDelta" else "Yayında",
+                                        fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
-                                        maxLines = 1
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
                             OpticalCompactIconAction(
                                 icon = Icons.Default.VisibilityOff,
                                 contentDescription = "Yayından Kaldır",
+                                onClick = { if (!isPublishing) showUnpublishConfirmDialog = true },
+                                tint = rose,
+                                containerColor = rose.copy(alpha = if (isDarkTheme) 0.16f else 0.09f),
+                                borderColor = rose.copy(alpha = 0.35f),
+                                modifier = Modifier.testTag("optical_unpublish_parents_button")
+                            )
+                        } else if (exam.isTestPreviewActive) {
+                            Button(
+                                onClick = { showPublishConfirmDialog = true },
+                                enabled = !isPublishing && results.isNotEmpty(),
+                                shape = RoundedCornerShape(11.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = amber.copy(alpha = if (isDarkTheme) 0.24f else 0.16f),
+                                    contentColor = amber
+                                ),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .weight(0.95f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("optical_test_preview_parents_button")
+                            ) {
+                                if (isPublishing) {
+                                    CircularProgressIndicator(
+                                        color = amber,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                } else {
+                                    Icon(Icons.Default.CloudUpload, contentDescription = "Önizle ve Yayınla", modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "Test (${exam.previewStudentIds.size})",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            OpticalCompactIconAction(
+                                icon = Icons.Default.VisibilityOff,
+                                contentDescription = "Test Yayınını Kapat",
                                 onClick = { if (!isPublishing) showUnpublishConfirmDialog = true },
                                 tint = rose,
                                 containerColor = rose.copy(alpha = if (isDarkTheme) 0.16f else 0.09f),
@@ -514,7 +566,7 @@ fun OpticalEvaluationTab(
                                         modifier = Modifier.size(15.dp)
                                     )
                                 } else {
-                                    Icon(Icons.Default.CloudUpload, contentDescription = "Velilere Yayınla", modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Default.CloudUpload, contentDescription = "Önizle ve Yayınla", modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
                                         text = "Yayınla",
@@ -1508,22 +1560,47 @@ fun OpticalEvaluationTab(
 
     if (showPublishConfirmDialog) {
         val isUpdate = exam.isPublishedToParents
-        OpticalGradientConfirmDialog(
-            title = if (isUpdate) "Sonuçları Güncelle" else "Velilere Yayınla",
-            subtitle = "${exam.title} • ${results.size} Öğrenci",
-            message = if (isUpdate) {
-                "Güncel sonuçlar ve sınıf ortalamaları yeniden hesaplanarak velilere yansıtılacak."
-            } else {
-                "KVKK uyumlu olarak her veli yalnızca kendi öğrencisinin karnesini ve anonim sınıf ortalamasını görür."
-            },
-            icon = Icons.Default.CloudUpload,
-            gradient = CommDesignTokens.emeraldGradient(isDarkTheme),
-            confirmText = if (isUpdate) "Güncelle" else "Yayınla",
+        OpticalPreviewAndPublishDialog(
+            exam = exam,
+            results = results,
+            students = students,
             isDarkTheme = isDarkTheme,
-            confirmEnabled = !isPublishing,
-            cancelEnabled = !isPublishing,
+            isPublishing = isPublishing,
             onDismiss = { if (!isPublishing) showPublishConfirmDialog = false },
-            onConfirm = {
+            onOpenInAppPreview = { candidate ->
+                showPublishConfirmDialog = false
+                inAppPreviewCandidateKey = candidate.key
+            },
+            onPublishSelectedTestStudents = { selectedIds, resolvedResults ->
+                showPublishConfirmDialog = false
+                isPublishing = true
+                scope.launch {
+                    val res = OpticalExamPersistenceHelper.publishExamToParents(
+                        context = context,
+                        classId = classRoom.id,
+                        exam = exam,
+                        results = resolvedResults,
+                        notifyParents = false,
+                        previewStudentIds = selectedIds
+                    )
+                    isPublishing = false
+                    res.onSuccess { updated ->
+                        onExamUpdated(updated)
+                        Toast.makeText(
+                            context,
+                            "Sessiz test yayını açıldı! Yalnızca seçili ${selectedIds.size} öğrenci velisi Veli > Sınavlar sekmesinde görebilir.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }.onFailure { err ->
+                        Toast.makeText(
+                            context,
+                            "Test yayını başlatılamadı: ${err.message ?: "Bağlantı hatası"}",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            },
+            onPublishFullClass = { notifyParents ->
                 showPublishConfirmDialog = false
                 isPublishing = true
                 scope.launch {
@@ -1532,14 +1609,19 @@ fun OpticalEvaluationTab(
                         classId = classRoom.id,
                         exam = exam,
                         results = results,
-                        notifyParents = !isUpdate
+                        notifyParents = notifyParents,
+                        previewStudentIds = emptyList()
                     )
                     isPublishing = false
                     res.onSuccess { updated ->
                         onExamUpdated(updated)
                         Toast.makeText(
                             context,
-                            if (isUpdate) "Veli sınav sonuçları güncellendi!" else "Sınav velilere yayınlandı!",
+                            if (isUpdate) {
+                                "Veli sınav sonuçları güncellendi (${results.size} öğrenci)!"
+                            } else {
+                                "Sınav tüm sınıf velilerine yayınlandı (${results.size} öğrenci)!"
+                            },
                             Toast.LENGTH_LONG
                         ).show()
                     }.onFailure { err ->
@@ -1550,18 +1632,42 @@ fun OpticalEvaluationTab(
                         ).show()
                     }
                 }
+            },
+            onUnpublish = {
+                showPublishConfirmDialog = false
+                showUnpublishConfirmDialog = true
             }
         )
     }
 
+    inAppPreviewCandidateKey?.let { initialKey ->
+        val candidates = remember(exam, results, students) {
+            buildPublishCandidates(exam, results, students)
+        }
+        OpticalParentPreviewDialog(
+            classRoom = classRoom,
+            exam = exam,
+            results = results,
+            candidates = candidates,
+            initialCandidateKey = initialKey,
+            isDarkTheme = isDarkTheme,
+            onDismiss = { inAppPreviewCandidateKey = null }
+        )
+    }
+
     if (showUnpublishConfirmDialog) {
+        val isTestMode = exam.isTestPreviewActive
         OpticalGradientConfirmDialog(
-            title = "Yayından Kaldır",
+            title = if (isTestMode) "Test Yayınını Kapat" else "Yayından Kaldır",
             subtitle = exam.title,
-            message = "Sınav veli portalından gizlenecek; okunan kağıtlar ve öğretmen analiziniz korunur.",
+            message = if (isTestMode) {
+                "Seçili test öğrencilerinin veli önizleme erişimi kapatılacak; okunan kağıtlar ve öğretmen analiziniz korunur."
+            } else {
+                "Sınav veli portalından gizlenecek; okunan kağıtlar ve öğretmen analiziniz korunur."
+            },
             icon = Icons.Default.VisibilityOff,
             gradient = CommDesignTokens.crimsonGradient(isDarkTheme),
-            confirmText = "Yayından Kaldır",
+            confirmText = if (isTestMode) "Testi Kapat" else "Yayından Kaldır",
             isDarkTheme = isDarkTheme,
             confirmEnabled = !isPublishing,
             cancelEnabled = !isPublishing,
@@ -1578,7 +1684,11 @@ fun OpticalEvaluationTab(
                     isPublishing = false
                     res.onSuccess { updated ->
                         onExamUpdated(updated)
-                        Toast.makeText(context, "Sınav veli görünümünden kaldırıldı.", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(
+                            context,
+                            if (isTestMode) "Test önizleme yayını kapatıldı." else "Sınav veli görünümünden kaldırıldı.",
+                            Toast.LENGTH_SHORT
+                        ).show()
                     }.onFailure { err ->
                         Toast.makeText(
                             context,

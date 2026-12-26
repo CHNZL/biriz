@@ -241,11 +241,21 @@ data class OpticalExamDefinition(
     val layoutType: OpticalSheetLayoutType = OpticalSheetLayoutType.FULL_A4,
     val answerKeysByBooklet: Map<String, Map<String, List<String>>> = emptyMap(),
     val isPublishedToParents: Boolean = false,
+    val previewStudentIds: List<String> = emptyList(),
     val publishedAt: Long = 0L,
     val publishedClassStats: PublishedOpticalExamStats? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 ) {
+    val isTestPreviewActive: Boolean
+        get() = !isPublishedToParents && previewStudentIds.isNotEmpty()
+
+    fun isVisibleToStudent(studentId: String): Boolean {
+        if (isPublishedToParents) return true
+        val cleanId = studentId.trim()
+        return cleanId.isNotEmpty() && cleanId in previewStudentIds
+    }
+
     val isHalfSheetTwoUp: Boolean
         get() = layoutType == OpticalSheetLayoutType.HALF_A5_TWO_UP
 

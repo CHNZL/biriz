@@ -1141,4 +1141,23 @@ class ExampleRobolectricTest {
         assertEquals(cloudPeer.id, merged.first().id)
         assertFalse(helper.loadPendingOutbox(context, classId).any { it.id == cloudPeer.id })
     }
+
+    @Test
+    fun `test optical exam previewStudentIds JSON round-trip and visibility filtering`() {
+        val previewExam = com.example.data.model.OpticalExamDefinition(
+            id = "opt_preview_json",
+            classId = "cls_json",
+            title = "JSON Önizleme Sınavı",
+            isPublishedToParents = false,
+            previewStudentIds = listOf("st_test_1", "st_test_2")
+        )
+        val json = com.example.data.repository.OpticalExamPersistenceHelper.serializeExamToJsonStringForTest(previewExam)
+        val parsed = com.example.data.repository.OpticalExamPersistenceHelper.deserializeExamFromJsonStringForTest(json, "cls_json")
+        assertNotNull(parsed)
+        assertFalse(parsed!!.isPublishedToParents)
+        assertTrue(parsed.isTestPreviewActive)
+        assertEquals(listOf("st_test_1", "st_test_2"), parsed.previewStudentIds)
+        assertTrue(parsed.isVisibleToStudent("st_test_1"))
+        assertFalse(parsed.isVisibleToStudent("st_other"))
+    }
 }

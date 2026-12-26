@@ -13195,6 +13195,87 @@ class ExampleUnitTest {
     assertEquals(0.0, matRankings[1].diffFromClassAvgPercent, 0.01)
     assertEquals(-25.0, matRankings[2].diffFromClassAvgPercent, 0.01)
   }
+
+  @Test
+  fun testOpticalExamTestPreviewStudentVisibilityAndIncrementalStatsUpdate() {
+    val draft = com.example.data.model.OpticalExamDefinition(
+      id = "exam_prev_1",
+      classId = "cls1",
+      title = "Deneme Sınavı 1",
+      subjects = listOf(com.example.data.model.OpticalSubjectConfig("mat", "Matematik", 4)),
+      choiceCount = 4,
+      bookletCount = 1,
+      answerKeysByBooklet = mapOf("A" to mapOf("mat" to listOf("A", "B", "C", "D"))),
+      isPublishedToParents = false,
+      previewStudentIds = emptyList()
+    )
+
+    // 1. Draft mode: hidden from everyone
+    assertFalse(draft.isTestPreviewActive)
+    assertFalse(draft.isVisibleToStudent("st_1"))
+    assertFalse(draft.isVisibleToStudent("st_2"))
+    assertFalse(draft.isVisibleToStudent(""))
+
+    // 2. Test preview for selected student only: visible ONLY to st_1, hidden from others
+    val testPreview = draft.copy(
+      isPublishedToParents = false,
+      previewStudentIds = listOf("st_1")
+    )
+    assertTrue(testPreview.isTestPreviewActive)
+    assertTrue(testPreview.isVisibleToStudent("st_1"))
+    assertFalse(testPreview.isVisibleToStudent("st_2"))
+
+    // 3. Roster candidate matcher maps leading-zero school number to canonical student ID & flags missing papers
+    val roster = listOf(
+      com.example.data.model.Student(id = "st_1", studentNumber = "12", fullName = "Ali Yılmaz", gender = "ERKEK"),
+      com.example.data.model.Student(id = "st_2", studentNumber = "15", fullName = "Ayşe Demir", gender = "KIZ")
+    )
+    val scan1 = com.example.data.model.OpticalStudentScanResult(
+      id = "r1",
+      examId = draft.id,
+      classId = draft.classId,
+      studentId = "",
+      studentName = "Ali Yılmaz",
+      studentNumber = "012",
+      booklet = "A",
+      answersBySubject = mapOf("mat" to listOf("A", "B", "C", "D"))
+    )
+    val candidates = com.example.ui.screens.buildPublishCandidates(draft, listOf(scan1), roster)
+    assertEquals(2, candidates.size)
+    val aliCandidate = candidates.first { it.canonicalStudentId == "st_1" }
+    val ayseCandidate = candidates.first { it.canonicalStudentId == "st_2" }
+    assertNotNull(aliCandidate.scanResult)
+    assertEquals(100.0, aliCandidate.score100 ?: 0.0, 0.01)
+    assertEquals(null, ayseCandidate.scanResult)
+
+    // 4. Incremental class publish: initial 1 student -> later add missing 2nd student & recompute stats
+    val firstStats = com.example.data.model.OpticalExamAnalyticsEngine.buildPublishedClassStats(draft, listOf(scan1))
+    assertEquals(1, firstStats.participantCount)
+    assertEquals(100.0, firstStats.avgScore100, 0.01)
+
+    val scan2 = scan1.copy(
+      id = "r2",
+      studentId = "st_2",
+      studentName = "Ayşe Demir",
+      studentNumber = "15",
+      answersBySubject = mapOf("mat" to listOf("A", "B", "A", "A"))
+    )
+    val updatedStats = com.example.data.model.OpticalExamAnalyticsEngine.buildPublishedClassStats(
+      draft,
+      listOf(scan1, scan2)
+    )
+    assertEquals(2, updatedStats.participantCount)
+    assertEquals(75.0, updatedStats.avgScore100, 0.01)
+
+    val fullPublished = testPreview.copy(
+      isPublishedToParents = true,
+      previewStudentIds = emptyList(),
+      publishedClassStats = updatedStats
+    )
+    assertFalse(fullPublished.isTestPreviewActive)
+    assertTrue(fullPublished.isVisibleToStudent("st_1"))
+    assertTrue(fullPublished.isVisibleToStudent("st_2"))
+  }
 }
 
 

@@ -647,18 +647,22 @@ object OpticalExamPersistenceHelper {
         classId: String,
         exam: OpticalExamDefinition,
         results: List<OpticalStudentScanResult>,
-        notifyParents: Boolean = true
+        notifyParents: Boolean = true,
+        previewStudentIds: List<String> = emptyList()
     ): Result<OpticalExamDefinition> = withContext(Dispatchers.IO) {
         if (classId.isBlank() || classId == "default") {
             return@withContext Result.failure(IllegalArgumentException("Geçersiz sınıf kimliği"))
         }
         val appCtx = context.applicationContext ?: context
         val now = System.currentTimeMillis()
+        val cleanPreviewIds = previewStudentIds.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        val isTestPreview = cleanPreviewIds.isNotEmpty()
         val stats = OpticalExamAnalyticsEngine.buildPublishedClassStats(exam, results)
         val publishedExam = exam.copy(
             classId = classId,
-            isPublishedToParents = true,
-            publishedAt = now,
+            isPublishedToParents = !isTestPreview,
+            previewStudentIds = if (isTestPreview) cleanPreviewIds else emptyList(),
+            publishedAt = if (!isTestPreview && exam.isPublishedToParents && exam.publishedAt > 0L) exam.publishedAt else now,
             publishedClassStats = stats,
             updatedAt = maxOf(now, exam.updatedAt + 1L)
         )
@@ -671,11 +675,17 @@ object OpticalExamPersistenceHelper {
             return@withContext Result.failure(IllegalStateException("Veritabanı kotası geçici beklemede. Birazdan tekrar deneyin."))
         }
 
+        val resultsToSync = if (isTestPreview) {
+            results.filter { it.studentId.trim() in cleanPreviewIds }
+        } else {
+            results
+        }
+
         try {
             withContext(NonCancellable) {
-                // 1) Tüm öğrenci taramalarını toplu (batch) olarak buluta senkronize et
-                if (results.isNotEmpty()) {
-                    results.distinctBy { it.id }.chunked(400).forEach { chunk ->
+                // 1) İlgili öğrenci taramalarını toplu (batch) olarak buluta senkronize et
+                if (resultsToSync.isNotEmpty()) {
+                    resultsToSync.distinctBy { it.id }.chunked(400).forEach { chunk ->
                         val batch = db.batch()
                         chunk.forEach { res ->
                             val ref = db.collection("classrooms").document(classId)
@@ -693,7 +703,7 @@ object OpticalExamPersistenceHelper {
             }
             ClassActivityPulseHelper.markActivity(appCtx, classId, ActivityPulseDomain.OPTICAL_EXAMS)
 
-            if (notifyParents) {
+            if (notifyParents && !isTestPreview) {
                 CloudflarePushRelayHelper.notifyPush(
                     classId = classId,
                     targetRole = "PARENT",
@@ -729,6 +739,7 @@ object OpticalExamPersistenceHelper {
         val unpublished = exam.copy(
             classId = classId,
             isPublishedToParents = false,
+            previewStudentIds = emptyList(),
             updatedAt = maxOf(now, exam.updatedAt + 1L)
         )
         val stampedLocal = saveExamLocalOnly(appCtx, classId, unpublished)
@@ -777,7 +788,7 @@ object OpticalExamPersistenceHelper {
                     val arr = JSONArray(examsRaw)
                     for (i in 0 until arr.length()) {
                         arr.optJSONObject(i)?.let {
-                            parseExamFromJson(it, classId)?.takeIf { ex -> ex.isPublishedToParents }?.let(exams::add)
+                            parseExamFromJson(it, classId)?.takeIf { ex -> ex.isVisibleToStudent(studentId) }?.let(exams::add)
                         }
                     }
                 }
@@ -910,7 +921,7 @@ object OpticalExamPersistenceHelper {
                 .await()
             val publishedExams = examsSnap.documents
                 .mapNotNull { parseExamFromSnapshot(it, classId) }
-                .filter { it.isPublishedToParents }
+                .filter { it.isVisibleToStudent(studentId) }
                 .sortedByDescending { if (it.publishedAt > 0L) it.publishedAt else it.updatedAt }
 
             // 2) Yalnızca bu öğrencinin kendi tarama sonuçlarını çek (KVKK + kota koruması)
@@ -1147,6 +1158,11 @@ object OpticalExamPersistenceHelper {
             put("penaltyRule", e.penaltyRule.name)
             put("layoutType", e.layoutType.name)
             put("isPublishedToParents", e.isPublishedToParents)
+            if (e.previewStudentIds.isNotEmpty()) {
+                val pArr = JSONArray()
+                e.previewStudentIds.forEach { pArr.put(it) }
+                put("previewStudentIds", pArr)
+            }
             put("publishedAt", e.publishedAt)
             e.publishedClassStats?.let { put("publishedClassStatsJson", publishedStatsToJsonString(it)) }
             put("createdAt", e.createdAt)
@@ -1215,6 +1231,14 @@ object OpticalExamPersistenceHelper {
         val layoutType = runCatching {
             OpticalSheetLayoutType.valueOf(obj.optString("layoutType", OpticalSheetLayoutType.FULL_A4.name))
         }.getOrDefault(OpticalSheetLayoutType.FULL_A4)
+        val previewIds = mutableListOf<String>()
+        val previewArr = obj.optJSONArray("previewStudentIds")
+        if (previewArr != null) {
+            for (i in 0 until previewArr.length()) {
+                val sid = previewArr.optString(i, "").trim()
+                if (sid.isNotBlank()) previewIds.add(sid)
+            }
+        }
         return OpticalExamDefinition(
             id = id,
             classId = obj.optString("classId", fallbackClassId).ifBlank { fallbackClassId },
@@ -1229,12 +1253,18 @@ object OpticalExamPersistenceHelper {
             layoutType = layoutType,
             answerKeysByBooklet = keysMap,
             isPublishedToParents = obj.optBoolean("isPublishedToParents", false),
+            previewStudentIds = previewIds.distinct(),
             publishedAt = obj.optLong("publishedAt", 0L),
             publishedClassStats = parsePublishedStatsFromJson(obj.optString("publishedClassStatsJson", "")),
             createdAt = obj.optLong("createdAt", 0L),
             updatedAt = obj.optLong("updatedAt", 0L)
         )
     }
+
+    internal fun serializeExamToJsonStringForTest(e: OpticalExamDefinition): String = examToJson(e).toString()
+
+    internal fun deserializeExamFromJsonStringForTest(json: String, fallbackClassId: String = "cls"): OpticalExamDefinition? =
+        runCatching { parseExamFromJson(JSONObject(json), fallbackClassId) }.getOrNull()
 
     private fun examToFirestoreMap(e: OpticalExamDefinition): Map<String, Any> {
         val map = mutableMapOf<String, Any>(
@@ -1253,6 +1283,7 @@ object OpticalExamPersistenceHelper {
             },
             "answerKeysByBooklet" to e.answerKeysByBooklet,
             "isPublishedToParents" to e.isPublishedToParents,
+            "previewStudentIds" to e.previewStudentIds,
             "publishedAt" to e.publishedAt,
             "createdAt" to e.createdAt,
             "updatedAt" to e.updatedAt
@@ -1296,6 +1327,11 @@ object OpticalExamPersistenceHelper {
             OpticalSheetLayoutType.valueOf(snap.getString("layoutType") ?: OpticalSheetLayoutType.FULL_A4.name)
         }.getOrDefault(OpticalSheetLayoutType.FULL_A4)
 
+        val previewIds = (snap.get("previewStudentIds") as? List<*>)
+            ?.mapNotNull { it?.toString()?.trim()?.takeIf(String::isNotBlank) }
+            ?.distinct()
+            .orEmpty()
+
         return OpticalExamDefinition(
             id = id,
             classId = snap.getString("classId")?.ifBlank { fallbackClassId } ?: fallbackClassId,
@@ -1310,6 +1346,7 @@ object OpticalExamPersistenceHelper {
             layoutType = layoutType,
             answerKeysByBooklet = keysMap,
             isPublishedToParents = snap.getBoolean("isPublishedToParents") ?: false,
+            previewStudentIds = previewIds,
             publishedAt = snap.getLong("publishedAt") ?: 0L,
             publishedClassStats = parsePublishedStatsFromJson(snap.getString("publishedClassStatsJson")),
             createdAt = snap.getLong("createdAt") ?: 0L,

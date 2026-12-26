@@ -456,6 +456,7 @@ fun TeacherOpticalExamSubScreen(
                                     .background(
                                         when {
                                             ex.isPublishedToParents -> Color(0xFF34D399)
+                                            ex.isTestPreviewActive -> Color(0xFFFBBF24)
                                             keyReady -> if (sel) Color(0xFF6EE7B7) else emerald
                                             else -> amber
                                         }
@@ -509,6 +510,13 @@ fun TeacherOpticalExamSubScreen(
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = emerald
+                        )
+                    } else if (activeExam.isTestPreviewActive) {
+                        Text(
+                            text = "Test (${activeExam.previewStudentIds.size})",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = amber
                         )
                     } else if (!allBookletsComplete) {
                         Text(
@@ -1726,6 +1734,7 @@ fun TeacherOpticalExamSubScreen(
                     classRoom = classRoom,
                     exam = activeExam,
                     results = results,
+                    students = sortedStudents,
                     onEditResult = { manualEntryTarget = it },
                     onDeleteResult = { target -> studentResultPendingDelete = target },
                     onExamUpdated = { updatedExam ->

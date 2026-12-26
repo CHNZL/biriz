@@ -323,8 +323,8 @@ object AppUserGuideContent {
                     description = "Her kitapçık türü (A/B/C/D) için cevap anahtarını elle, toplu yapıştırarak veya optik okutarak tanımlayın. Dört köşe işaretçisi, perspektif düzeltme ve QR öğrenci kimliğiyle kağıtlar hızla okunur; yakınlaştırma destekli optik form önizlemesinde çift/belirsiz işaretlemeler anında kontrol edilir."
                 ),
                 GuideFeatureItem(
-                    heading = "Veli Sınavlarım & Kişisel Optik Form / PDF Karne Paylaşımı",
-                    description = "Öğretmen sınav sonuçlarını paylaştığında veliler kendi panellerindeki 'Sınavlarım' sekmesinden öğrencinin puanını, ders bazlı doğru/yanlış analizini ve işaretlediği optik formun yakınlaştırılabilir önizlemesini görür; kişisel sınav karnesini PDF olarak indirebilir."
+                    heading = "Önizle & Yayınla, Test Öğrencisi Seçimi ve Veli Sınavlarım",
+                    description = "Öğretmen 'Yayınla' tuşuna bastığında önce seçtiği tek öğrencinin veli ekranını uygulama içi canlı önizlemeyle açabilir veya yalnızca seçtiği öğrenci hesabına sessiz test yayını göndererek gerçek veli hesabından doğrulayabilir; hazır olduğunda tek tıkla tüm sınıfa yayınlar. Sınava sonradan katılan veya kağıdı eksik kalan öğrenciler okutulduğunda 'Tüm Sınıfa Güncelle' ile yeni öğrencilerin karneleri velilerine iletilir ve sınıftaki katılımcı sayısı tüm velilerde güncellenir."
                 ),
                 GuideFeatureItem(
                     heading = "Zümre Toplantısı, Veli Toplantısı, Sosyal Kulüp, Okul Gezisi & Hazır Dilekçe",
@@ -332,7 +332,8 @@ object AppUserGuideContent {
                 )
             ),
             tips = listOf(
-                "Optik kağıdı iyi aydınlatılmış, düz bir zeminde ve dört köşedeki siyah hizalama kareleri kadraj içinde kalacak şekilde okutmak en yüksek doğruluğu sağlar."
+                "Optik kağıdı iyi aydınlatılmış, düz bir zeminde ve dört köşedeki siyah hizalama kareleri kadraj içinde kalacak şekilde okutmak en yüksek doğruluğu sağlar.",
+                "Sınavı tüm sınıfa açmadan önce test öğrencisi seçerek yaptığınız sessiz test yayını bildirim göndermez ve seçmedikçe diğer velilere görünmez."
             )
         ),
         GuideSection(

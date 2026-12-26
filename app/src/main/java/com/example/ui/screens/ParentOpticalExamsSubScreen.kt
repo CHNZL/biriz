@@ -619,6 +619,21 @@ fun ParentOpticalExamsSubScreen(
                                     )
                                 }
                             }
+                            if (exam.isTestPreviewActive) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = Color(0xFFF59E0B).copy(alpha = 0.22f),
+                                    border = BorderStroke(1.dp, Color(0xFFFCD34D).copy(alpha = 0.55f))
+                                ) {
+                                    Text(
+                                        text = "TEST ÖNİZLEME • Bu sınav yalnızca seçili test hesabında görünür (sınıfa henüz yayınlanmadı)",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFFEF3C7),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
 
                             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Text(
