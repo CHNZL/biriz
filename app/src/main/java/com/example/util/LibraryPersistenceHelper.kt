@@ -11,9 +11,12 @@ import com.example.data.model.StudentReadingSummary
 import com.example.data.repository.StarRewardPersistenceHelper
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.SetOptions
+import com.google.firebase.firestore.Source
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -41,6 +44,7 @@ object LibraryPersistenceHelper {
     private const val KEY_READING_SUMMARY_VERIFIED_AT_PREFIX = "lib_reading_summary_verified_at_"
     private const val KEY_READING_FULL_SYNC_AT_PREFIX = "lib_reading_full_sync_at_"
     private const val KEY_READING_DELTA_WATERMARK_PREFIX = "lib_reading_delta_wm_"
+    private const val KEY_RECORDS_TEACHER_FULL_PREFIX = "lib_records_teacher_full_"
     private const val META_COLLECTION = "meta"
     private const val META_LIBRARY_CATALOG_DOC = "library_catalog"
     private const val META_READING_SUMMARY_DOC = "reading_summary"
@@ -64,6 +68,90 @@ object LibraryPersistenceHelper {
     private val studentReadingSummaryDebounceJobs = ConcurrentHashMap<String, Job>()
     private val pendingStudentReadingSummaryTargets = ConcurrentHashMap<String, MutableSet<String>>()
     private val lastSyncedStudentReadingSummarySignature = ConcurrentHashMap<String, String>()
+    private val liveCloudBooksSyncedClasses = ConcurrentHashMap<String, Boolean>()
+    private val liveCloudReadingSyncedClasses = ConcurrentHashMap<String, Boolean>()
+
+    fun isLiveCloudBooksSynced(classId: String): Boolean {
+        return classId.isNotBlank() && liveCloudBooksSyncedClasses[classId] == true
+    }
+
+    fun isLiveCloudReadingSynced(classId: String): Boolean {
+        return classId.isNotBlank() && liveCloudReadingSyncedClasses[classId] == true
+    }
+
+    fun hasAuthoritativeFullReadingCache(
+        isParentRole: Boolean,
+        isLiveCloudSynced: Boolean,
+        isTeacherFullScope: Boolean = true
+    ): Boolean = !isParentRole && isLiveCloudSynced && isTeacherFullScope
+
+    fun shouldPruneOrphanBookRecords(
+        classId: String,
+        isParentRole: Boolean,
+        isLiveCloudBooksSynced: Boolean,
+        hasPendingBookSync: Boolean = false
+    ): Boolean {
+        if (classId.isBlank() || classId == "default") return false
+        if (isParentRole || hasPendingBookSync) return false
+        return isLiveCloudBooksSynced
+    }
+
+    fun shouldPruneOrphanReadingStars(
+        classId: String,
+        isParentRole: Boolean,
+        isLiveCloudReadingSynced: Boolean,
+        isTeacherFullReadingScope: Boolean,
+        hasPendingRecordSync: Boolean = false
+    ): Boolean {
+        if (classId.isBlank() || classId == "default") return false
+        if (isParentRole || !isTeacherFullReadingScope || hasPendingRecordSync) return false
+        return isLiveCloudReadingSynced
+    }
+
+    fun isTeacherFullReadingScope(context: Context, classId: String): Boolean {
+        if (classId.isBlank() || classId == "default") return true
+        return try {
+            synchronized(prefsLock) {
+                (context.applicationContext ?: context)
+                    .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .getBoolean("$KEY_RECORDS_TEACHER_FULL_PREFIX$classId", true)
+            }
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    private fun setTeacherFullReadingScope(context: Context, classId: String, isTeacherFull: Boolean) {
+        if (classId.isBlank() || classId == "default") return
+        synchronized(prefsLock) {
+            (context.applicationContext ?: context)
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean("$KEY_RECORDS_TEACHER_FULL_PREFIX$classId", isTeacherFull)
+                .apply()
+        }
+    }
+
+    fun invalidateTeacherReadingFullSyncState(context: Context, classId: String) {
+        if (classId.isBlank() || classId == "default") return
+        liveCloudReadingSyncedClasses[classId] = false
+        synchronized(prefsLock) {
+            (context.applicationContext ?: context)
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean("$KEY_RECORDS_TEACHER_FULL_PREFIX$classId", false)
+                .remove("$KEY_READING_FULL_SYNC_AT_PREFIX$classId")
+                .apply()
+        }
+    }
+
+    private fun safeCurrentTeacherUid(): String {
+        return try {
+            Firebase.auth.currentUser?.uid ?: ""
+        } catch (_: Throwable) {
+            ""
+        }
+    }
 
     private fun isLocalParentRole(context: Context): Boolean {
         return try {
@@ -1219,28 +1307,81 @@ object LibraryPersistenceHelper {
 
     /**
      * Okuma geçmişini yerelde güncelleyip Firestore'a YALNIZCA yeni/değişen kayıt(ları) yazar.
+     * Tam yetkili öğretmen önbelleği henüz senkronlanmadıysa özet belgeleri kısmi listeyle
+     * üzerine yazmaz; yazım/silme sonrası yalnızca etkilenen öğrencileri sunucu SSOT'tan onarır.
      */
     private fun saveReadingRecordsDelta(
         context: Context,
         classId: String,
         allRecords: List<ReadingRecord>,
         changedRecords: List<ReadingRecord>,
-        affectedStudentIds: Set<String>? = null
+        affectedStudentIds: Set<String>? = null,
+        deletedRecordIds: Set<String> = emptySet(),
+        summaryDeltaCount: Int = 0,
+        summaryDeltaPages: Int = 0
     ) {
+        val appCtx = context.applicationContext ?: context
         val sorted = allRecords.distinctBy { it.id }.sortedByDescending { it.endDate }
-        saveRecordsToLocalPrefsOnly(context, classId, sorted)
+        saveRecordsToLocalPrefsOnly(appCtx, classId, sorted)
         try {
-            SmartBoardHelper.notifyDataChanged(context, classId)
+            SmartBoardHelper.notifyDataChanged(appCtx, classId)
         } catch (_: Exception) {}
 
-        if (changedRecords.isNotEmpty()) {
-            addPendingSyncIds(context, KEY_PENDING_RECORD_SYNC_PREFIX, classId, changedRecords.map { it.id })
-            uploadRecordsToFirestore(context, classId, changedRecords)
-        }
-        scheduleReadingSummarySync(context, classId, sorted)
+        val isParentRole = isLocalParentRole(appCtx)
+        val hasFullAuthoritative = hasAuthoritativeFullReadingCache(
+            isParentRole = isParentRole,
+            isLiveCloudSynced = isLiveCloudReadingSynced(classId),
+            isTeacherFullScope = isTeacherFullReadingScope(appCtx, classId)
+        )
         val studentTargets = affectedStudentIds?.takeIf { it.isNotEmpty() }
             ?: changedRecords.mapNotNull { it.studentId.trim().takeIf(String::isNotBlank) }.toSet().takeIf { it.isNotEmpty() }
-        scheduleStudentReadingSummariesSync(context, classId, sorted, studentTargets)
+
+        if (changedRecords.isNotEmpty()) {
+            addPendingSyncIds(appCtx, KEY_PENDING_RECORD_SYNC_PREFIX, classId, changedRecords.map { it.id })
+        }
+
+        if (hasFullAuthoritative) {
+            if (changedRecords.isNotEmpty()) {
+                uploadRecordsToFirestore(appCtx, classId, changedRecords)
+            }
+            if (deletedRecordIds.isNotEmpty()) {
+                deleteRecordDocsFromFirestore(appCtx, classId, deletedRecordIds)
+            }
+            scheduleReadingSummarySync(appCtx, classId, sorted)
+            scheduleStudentReadingSummariesSync(appCtx, classId, sorted, studentTargets)
+        } else {
+            // Kısmi/soğuk önbellekte mevcut genel toplamı koru (sadece varsa delta kadar güncelle)
+            if (summaryDeltaCount != 0) {
+                val cachedCount = synchronized(prefsLock) {
+                    appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                        .getInt("$KEY_READING_SUMMARY_COUNT_PREFIX$classId", -1)
+                }
+                if (cachedCount >= 0) {
+                    saveReadingSummaryCountLocal(appCtx, classId, (cachedCount + summaryDeltaCount).coerceAtLeast(0))
+                }
+            }
+            if (classId.isNotBlank() && classId != "default" && (changedRecords.isNotEmpty() || deletedRecordIds.isNotEmpty())) {
+                syncScope.launch {
+                    var uploadOk = true
+                    var deleteOk = true
+                    if (changedRecords.isNotEmpty()) {
+                        uploadOk = uploadRecordsToFirestoreSuspend(appCtx, classId, changedRecords)
+                    }
+                    if (deletedRecordIds.isNotEmpty()) {
+                        deleteOk = deleteRecordDocsFromFirestoreSuspend(appCtx, classId, deletedRecordIds)
+                    }
+                    if (!isParentRole && uploadOk && deleteOk) {
+                        reconcileReadingSummariesAfterMutation(
+                            appCtx = appCtx,
+                            classId = classId,
+                            affectedStudentIds = studentTargets.orEmpty(),
+                            summaryDeltaCount = summaryDeltaCount,
+                            summaryDeltaPages = summaryDeltaPages
+                        )
+                    }
+                }
+            }
+        }
     }
 
     /**
@@ -1359,14 +1500,21 @@ object LibraryPersistenceHelper {
         }
         val relatedRecordIds = relatedRecords.map { it.id }.toSet()
         val deletedRecordStudentIds = relatedRecords.mapNotNull { it.studentId.trim().takeIf(String::isNotBlank) }.toSet()
+        val deletedPages = relatedRecords.sumOf { it.pageCount.coerceAtLeast(0) }
         records.removeAll { it.id in relatedRecordIds }
-        saveReadingRecordsDelta(context, classRoomId, records, emptyList(), affectedStudentIds = deletedRecordStudentIds)
+        saveReadingRecordsDelta(
+            context = context,
+            classId = classRoomId,
+            allRecords = records,
+            changedRecords = emptyList(),
+            affectedStudentIds = deletedRecordStudentIds,
+            deletedRecordIds = relatedRecordIds,
+            summaryDeltaCount = -relatedRecords.size,
+            summaryDeltaPages = -deletedPages
+        )
 
         if (classRoomId.isNotBlank() && classRoomId != "default") {
             deleteBookDocsFromFirestore(context, classRoomId, setOf(bookId))
-            if (relatedRecordIds.isNotEmpty()) {
-                deleteRecordDocsFromFirestore(context, classRoomId, relatedRecordIds)
-            }
         }
 
         // 3. Yıldızlar Sınıfı kayıtlarından (StarRewardRecord) bu kitaba ait okuma yıldızlarını sil
@@ -1460,8 +1608,11 @@ object LibraryPersistenceHelper {
         prefs.edit()
             .putString("$KEY_BOOKS_PREFIX$classRoomId", "[]")
             .putString("$KEY_RECORDS_PREFIX$classRoomId", "[]")
+            .putBoolean("$KEY_RECORDS_TEACHER_FULL_PREFIX$classRoomId", true)
             .remove("$KEY_USER_ADDED_IDS_PREFIX$classRoomId")
             .apply()
+        liveCloudBooksSyncedClasses[classRoomId] = true
+        liveCloudReadingSyncedClasses[classRoomId] = true
 
         // 2. İlgili Kitap Kurdu yıldızlarını yerelden ve Firestore'dan temizle
         if (readingStarIds.isNotEmpty()) {
@@ -1508,6 +1659,8 @@ object LibraryPersistenceHelper {
         // 1. Yerel okuma kayıtlarını sıfırla
         WebDataMigrationHelper.onExplicitReadingRecordsClear(context, classRoomId)
         saveRecordsToLocalPrefsOnly(context, classRoomId, emptyList())
+        setTeacherFullReadingScope(context, classRoomId, true)
+        liveCloudReadingSyncedClasses[classRoomId] = true
 
         // 2. Kitap Kurdu yıldızlarını yerelden ve Firestore'dan temizle
         if (readingStarIds.isNotEmpty()) {
@@ -1572,11 +1725,26 @@ object LibraryPersistenceHelper {
             return LibraryCleanupReport(0, 0, 0, 0, 0)
         }
 
+        val appCtx = context.applicationContext ?: context
         val validStudentIds = validStudents.map { it.id }.toSet()
-        val knownUserIds = getUserAddedBookIds(context, classId)
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val libraryKnownSynced = prefs.contains("$KEY_BOOKS_PREFIX$classId")
-        val recordsKnownSynced = prefs.contains("$KEY_RECORDS_PREFIX$classId")
+        val knownUserIds = getUserAddedBookIds(appCtx, classId)
+        val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val isParentRole = isLocalParentRole(appCtx)
+        val hasPendingBookSync = getPendingSyncIds(appCtx, KEY_PENDING_BOOK_SYNC_PREFIX, classId).isNotEmpty()
+        val hasPendingRecordSync = getPendingSyncIds(appCtx, KEY_PENDING_RECORD_SYNC_PREFIX, classId).isNotEmpty()
+        val libraryAuthoritativeSynced = shouldPruneOrphanBookRecords(
+            classId = classId,
+            isParentRole = isParentRole,
+            isLiveCloudBooksSynced = isLiveCloudBooksSynced(classId),
+            hasPendingBookSync = hasPendingBookSync
+        )
+        val recordsAuthoritativeSynced = shouldPruneOrphanReadingStars(
+            classId = classId,
+            isParentRole = isParentRole,
+            isLiveCloudReadingSynced = isLiveCloudReadingSynced(classId),
+            isTeacherFullReadingScope = isTeacherFullReadingScope(appCtx, classId),
+            hasPendingRecordSync = hasPendingRecordSync
+        )
 
         // 1. Ham kitapları incele
         val rawBooksJson = prefs.getString("$KEY_BOOKS_PREFIX$classId", null)
@@ -1656,7 +1824,9 @@ object LibraryPersistenceHelper {
             val isCorruptRecord = rec.id.isBlank() || rec.bookName.isBlank() || rec.studentId.isBlank()
             val isSampleBook = upperBookName in LEGACY_SAMPLE_BOOK_NAMES_UPPER && upperBookName !in validBookNamesUpper
             val isStudentInvalid = validStudentIds.isNotEmpty() && rec.studentId !in validStudentIds
-            val isBookOrphaned = (finalBooks.isNotEmpty() || libraryKnownSynced) && rec.bookId !in validBookIds && upperBookName !in validBookNamesUpper
+            val isBookOrphaned = libraryAuthoritativeSynced &&
+                rec.bookId !in validBookIds &&
+                upperBookName !in validBookNamesUpper
 
             if (isCorruptRecord || isSampleBook || isStudentInvalid || isBookOrphaned) {
                 removedRecords.add(rec)
@@ -1691,8 +1861,8 @@ object LibraryPersistenceHelper {
                 }
             }
 
-            // Okuma geçmişi senkronize ise ve hala karşılığı olmayan cat_kitap_kurdu yıldızları varsa temizle
-            if (recordsKnownSynced) {
+            // Okuma geçmişi sunucu SSOT ile tam olarak senkronlandıysa ve hala karşılığı olmayan cat_kitap_kurdu yıldızları varsa temizle
+            if (recordsAuthoritativeSynced) {
                 starRecords.filter { sr ->
                     !starIdsToRemove.contains(sr.id) && sr.categoryId == "cat_kitap_kurdu"
                 }.forEach { sr ->
@@ -1735,9 +1905,18 @@ object LibraryPersistenceHelper {
             val cleanupStudentIds = (removedRecords + changedRecords)
                 .mapNotNull { it.studentId.trim().takeIf(String::isNotBlank) }
                 .toSet()
-            saveReadingRecordsDelta(context, classId, keptRecords, changedRecords, affectedStudentIds = cleanupStudentIds)
-        }
-        if (recordIdsToDeleteFromCloud.isNotEmpty()) {
+            val removedPages = removedRecords.sumOf { it.pageCount.coerceAtLeast(0) }
+            saveReadingRecordsDelta(
+                context = context,
+                classId = classId,
+                allRecords = keptRecords,
+                changedRecords = changedRecords,
+                affectedStudentIds = cleanupStudentIds,
+                deletedRecordIds = recordIdsToDeleteFromCloud,
+                summaryDeltaCount = -removedRecords.size,
+                summaryDeltaPages = -removedPages
+            )
+        } else if (recordIdsToDeleteFromCloud.isNotEmpty()) {
             deleteRecordDocsFromFirestore(context, classId, recordIdsToDeleteFromCloud)
         }
 
@@ -1758,11 +1937,17 @@ object LibraryPersistenceHelper {
         val record = records.firstOrNull { it.id == recordId }
         records.removeAll { it.id == recordId }
         val affectedIds = record?.studentId?.trim()?.takeIf { it.isNotBlank() }?.let { setOf(it) }
-        saveReadingRecordsDelta(context, classRoomId, records, emptyList(), affectedStudentIds = affectedIds)
-
-        if (classRoomId.isNotBlank() && classRoomId != "default") {
-            deleteRecordDocsFromFirestore(context, classRoomId, setOf(recordId))
-        }
+        val deletedPages = record?.pageCount?.coerceAtLeast(0) ?: 0
+        saveReadingRecordsDelta(
+            context = context,
+            classId = classRoomId,
+            allRecords = records,
+            changedRecords = emptyList(),
+            affectedStudentIds = affectedIds,
+            deletedRecordIds = setOf(recordId),
+            summaryDeltaCount = if (record != null) -1 else 0,
+            summaryDeltaPages = -deletedPages
+        )
 
         var revokedStars = 0
         if (record != null && record.earnedStars > 0) {
@@ -1919,6 +2104,24 @@ object LibraryPersistenceHelper {
         bookName: String = ""
     ): Boolean = countPreviousReadsForBook(records, studentId, bookId, bookName) > 0
 
+    fun hasStudentPreviouslyReadBookIncludingSummary(
+        context: Context,
+        classId: String,
+        records: List<ReadingRecord>,
+        studentId: String,
+        bookId: String? = null,
+        bookName: String = ""
+    ): Boolean {
+        val summary = loadStudentReadingSummary(context, classId, studentId)
+        return countPreviousReadsForBookWithSummary(
+            summary = summary,
+            records = records,
+            studentId = studentId,
+            bookId = bookId,
+            bookName = bookName
+        ) > 0
+    }
+
     /**
      * Kitap İade Alma & İlk Okumada Otomatik Motivasyon Yıldızı Verme.
      * Öğrenci bu kitabı daha önce en az 1 kez okuduysa iade ve okuma kaydı eklenir,
@@ -1944,7 +2147,9 @@ object LibraryPersistenceHelper {
             val realStartDate = if (startDate > 0) startDate else (matchingAssignment?.assignmentDate ?: book.assignmentDate ?: (returnDate - 86400000L * 3))
             val realStudentName = studentName ?: matchingAssignment?.studentName ?: book.currentStudentName ?: "Öğrenci"
 
-            val alreadyReadBefore = hasStudentPreviouslyReadBook(
+            val alreadyReadBefore = hasStudentPreviouslyReadBookIncludingSummary(
+                context = context,
+                classId = classRoomId,
                 records = currentRecords,
                 studentId = studentId,
                 bookId = book.id,
@@ -1980,11 +2185,18 @@ object LibraryPersistenceHelper {
                 startDate = realStartDate,
                 endDate = returnDate,
                 earnedStars = starsEarned,
-                teacherUid = Firebase.auth.currentUser?.uid ?: "",
+                teacherUid = safeCurrentTeacherUid(),
                 createdAt = System.currentTimeMillis()
             )
             currentRecords.add(0, readingRecord)
-            saveReadingRecordsDelta(context, classRoomId, currentRecords, listOf(readingRecord))
+            saveReadingRecordsDelta(
+                context = context,
+                classId = classRoomId,
+                allRecords = currentRecords,
+                changedRecords = listOf(readingRecord),
+                summaryDeltaCount = 1,
+                summaryDeltaPages = readingRecord.pageCount.coerceAtLeast(0)
+            )
 
             val remainingAssignments = book.activeAssignments.filter { it.studentId != studentId }
             val updatedBook = normalizeBookState(
@@ -2062,7 +2274,8 @@ object LibraryPersistenceHelper {
         selectedStudentIds: Set<String>,
         studentsById: Map<String, Student> = emptyMap(),
         returnDate: Long = System.currentTimeMillis(),
-        existingRecords: List<ReadingRecord> = emptyList()
+        existingRecords: List<ReadingRecord> = emptyList(),
+        studentSummariesById: Map<String, StudentReadingSummary> = emptyMap()
     ): BatchReturnPlan {
         val effectiveAssignments: List<ActiveAssignment> = when {
             book.activeAssignments.isNotEmpty() -> book.activeAssignments
@@ -2089,12 +2302,13 @@ object LibraryPersistenceHelper {
                 } else {
                     book.assignmentDate ?: (returnDate - 86400000L * 3)
                 }
-                val alreadyReadBefore = hasStudentPreviouslyReadBook(
+                val alreadyReadBefore = countPreviousReadsForBookWithSummary(
+                    summary = studentSummariesById[assignment.studentId],
                     records = existingRecords,
                     studentId = assignment.studentId,
                     bookId = book.id,
                     bookName = book.name
-                )
+                ) > 0
                 BatchReturnEntry(
                     studentId = assignment.studentId,
                     studentName = assignment.studentName.ifBlank { student?.fullName ?: "Öğrenci" },
@@ -2143,18 +2357,22 @@ object LibraryPersistenceHelper {
         val book = currentBooks[bookIndex]
         val currentRecords = loadReadingRecords(context, classRoomId).toMutableList()
         val studentsById = students.associateBy { it.id }
+        val summariesById = selectedStudentIds
+            .mapNotNull { sid -> loadStudentReadingSummary(context, classRoomId, sid)?.let { sid to it } }
+            .toMap()
         val plan = buildBatchReturnPlan(
             book = book,
             selectedStudentIds = selectedStudentIds,
             studentsById = studentsById,
             returnDate = returnDate,
-            existingRecords = currentRecords
+            existingRecords = currentRecords,
+            studentSummariesById = summariesById
         )
         if (plan.entriesToReturn.isEmpty()) {
             return BatchReturnResult(0, plan.starsPerStudent, 0, plan.remainingAssignments.size, emptyList())
         }
 
-        val teacherUid = Firebase.auth.currentUser?.uid ?: ""
+        val teacherUid = safeCurrentTeacherUid()
         val nowMs = System.currentTimeMillis()
 
         val newlyAddedRecords = mutableListOf<ReadingRecord>()
@@ -2194,7 +2412,14 @@ object LibraryPersistenceHelper {
             newlyAddedRecords.add(readingRecord)
         }
 
-        saveReadingRecordsDelta(context, classRoomId, currentRecords, newlyAddedRecords)
+        saveReadingRecordsDelta(
+            context = context,
+            classId = classRoomId,
+            allRecords = currentRecords,
+            changedRecords = newlyAddedRecords,
+            summaryDeltaCount = newlyAddedRecords.size,
+            summaryDeltaPages = newlyAddedRecords.sumOf { it.pageCount.coerceAtLeast(0) }
+        )
 
         val updatedBook = normalizeBookState(
             book.copy(
@@ -2271,7 +2496,9 @@ object LibraryPersistenceHelper {
 
         val addedRecords = mutableListOf<ReadingRecord>()
         students.forEach { s ->
-            val alreadyReadBefore = hasStudentPreviouslyReadBook(
+            val alreadyReadBefore = hasStudentPreviouslyReadBookIncludingSummary(
+                context = context,
+                classId = classId,
                 records = currentRecords,
                 studentId = s.id,
                 bookId = book.id,
@@ -2307,13 +2534,20 @@ object LibraryPersistenceHelper {
                 startDate = readDate - 86400000L * 7,
                 endDate = readDate,
                 earnedStars = earnedStarsForStudent,
-                teacherUid = Firebase.auth.currentUser?.uid ?: "",
+                teacherUid = safeCurrentTeacherUid(),
                 createdAt = System.currentTimeMillis()
             )
             currentRecords.add(0, rec)
             addedRecords.add(rec)
         }
-        saveReadingRecordsDelta(context, classId, currentRecords, addedRecords)
+        saveReadingRecordsDelta(
+            context = context,
+            classId = classId,
+            allRecords = currentRecords,
+            changedRecords = addedRecords,
+            summaryDeltaCount = addedRecords.size,
+            summaryDeltaPages = addedRecords.sumOf { it.pageCount.coerceAtLeast(0) }
+        )
         return currentRecords
     }
 
@@ -2477,20 +2711,36 @@ object LibraryPersistenceHelper {
 
     private fun deleteRecordDocsFromFirestore(context: Context, classId: String, recordIds: Set<String>) {
         if (classId.isBlank() || classId == "default" || recordIds.isEmpty()) return
-        val db = getFirestore(context) ?: return
+        val appCtx = context.applicationContext ?: context
         syncScope.launch {
-            try {
-                val col = db.collection("classrooms").document(classId).collection("reading_records")
-                recordIds.chunked(400).forEach { chunk ->
-                    val batch = db.batch()
-                    chunk.forEach { id ->
-                        if (id.isNotBlank()) batch.delete(col.document(id))
-                    }
-                    batch.commit()
+            deleteRecordDocsFromFirestoreSuspend(appCtx, classId, recordIds)
+        }
+    }
+
+    private suspend fun deleteRecordDocsFromFirestoreSuspend(
+        context: Context,
+        classId: String,
+        recordIds: Set<String>
+    ): Boolean {
+        if (classId.isBlank() || classId == "default" || recordIds.isEmpty()) return false
+        val appCtx = context.applicationContext ?: context
+        val db = getFirestore(appCtx) ?: return false
+        return try {
+            val col = db.collection("classrooms").document(classId).collection("reading_records")
+            recordIds.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { id ->
+                    if (id.isNotBlank()) batch.delete(col.document(id))
                 }
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed deleting reading records from Firestore", e)
+                batch.commit().await()
             }
+            true
+        } catch (e: Exception) {
+            if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "reading_delete:$classId", classId, "reading_records")
+            }
+            Log.e(TAG, "Failed deleting reading records from Firestore", e)
+            false
         }
     }
 
@@ -2585,54 +2835,153 @@ object LibraryPersistenceHelper {
     fun uploadRecordsToFirestore(context: Context, classId: String, records: List<ReadingRecord>) {
         if (classId.isBlank() || classId == "default" || records.isEmpty()) return
         val appCtx = context.applicationContext ?: context
-        val db = getFirestore(appCtx) ?: return
         syncScope.launch {
-            try {
-                val col = db.collection("classrooms").document(classId).collection("reading_records")
-                records.chunked(400).forEach { chunk ->
-                    val batch = db.batch()
-                    val chunkIds = mutableListOf<String>()
-                    chunk.forEach { r ->
-                        chunkIds.add(r.id)
-                        val doc = col.document(r.id)
-                        batch.set(
-                            doc,
-                            mapOf(
-                                "id" to r.id,
-                                "bookId" to r.bookId,
-                                "bookName" to r.bookName,
-                                "pageCount" to r.pageCount,
-                                "studentId" to r.studentId,
-                                "studentName" to r.studentName,
-                                "studentNumber" to r.studentNumber,
-                                "startDate" to r.startDate,
-                                "endDate" to r.endDate,
-                                "earnedStars" to r.earnedStars,
-                                "teacherUid" to r.teacherUid,
-                                "createdAt" to r.createdAt,
-                                "json" to serializeReadingRecord(r).toString(),
-                                "updatedAt" to System.currentTimeMillis()
-                            ),
-                            SetOptions.merge()
-                        )
-                    }
-                    batch.commit()
-                        .addOnSuccessListener {
-                            removePendingSyncIds(appCtx, KEY_PENDING_RECORD_SYNC_PREFIX, classId, chunkIds)
-                        }
-                        .addOnFailureListener { e ->
-                            if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
-                                FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "reading_upload:$classId", classId, "reading_records")
-                            }
-                            Log.w(TAG, "Reading record batch commit failed ($classId): ${e.message}")
-                        }
+            uploadRecordsToFirestoreSuspend(appCtx, classId, records)
+        }
+    }
+
+    private suspend fun uploadRecordsToFirestoreSuspend(
+        context: Context,
+        classId: String,
+        records: List<ReadingRecord>
+    ): Boolean {
+        if (classId.isBlank() || classId == "default" || records.isEmpty()) return false
+        val appCtx = context.applicationContext ?: context
+        val db = getFirestore(appCtx) ?: return false
+        return try {
+            val col = db.collection("classrooms").document(classId).collection("reading_records")
+            records.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                val chunkIds = mutableListOf<String>()
+                chunk.forEach { r ->
+                    chunkIds.add(r.id)
+                    val doc = col.document(r.id)
+                    batch.set(
+                        doc,
+                        mapOf(
+                            "id" to r.id,
+                            "bookId" to r.bookId,
+                            "bookName" to r.bookName,
+                            "pageCount" to r.pageCount,
+                            "studentId" to r.studentId,
+                            "studentName" to r.studentName,
+                            "studentNumber" to r.studentNumber,
+                            "startDate" to r.startDate,
+                            "endDate" to r.endDate,
+                            "earnedStars" to r.earnedStars,
+                            "teacherUid" to r.teacherUid,
+                            "createdAt" to r.createdAt,
+                            "json" to serializeReadingRecord(r).toString(),
+                            "updatedAt" to System.currentTimeMillis()
+                        ),
+                        SetOptions.merge()
+                    )
                 }
-                ClassActivityPulseHelper.markActivity(appCtx, classId, ActivityPulseDomain.READING)
+                batch.commit().await()
+                removePendingSyncIds(appCtx, KEY_PENDING_RECORD_SYNC_PREFIX, classId, chunkIds)
+            }
+            ClassActivityPulseHelper.markActivity(appCtx, classId, ActivityPulseDomain.READING)
+            true
+        } catch (e: Exception) {
+            if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "reading_upload:$classId", classId, "reading_records")
+            }
+            Log.e(TAG, "Failed uploading reading records to Firestore", e)
+            false
+        }
+    }
+
+    private fun parseReadingRecordFromDoc(doc: DocumentSnapshot): ReadingRecord? {
+        return try {
+            val jsonStr = safeDocString(doc, "json", "")
+            if (jsonStr.isNotBlank()) {
+                val obj = JSONObject(jsonStr)
+                val docStudentNum = safeDocString(doc, "studentNumber", "")
+                val docTeacherUid = safeDocString(doc, "teacherUid", "")
+                deserializeReadingRecord(obj, fallbackId = doc.id).let { base ->
+                    base.copy(
+                        studentNumber = docStudentNum.ifBlank { base.studentNumber },
+                        teacherUid = docTeacherUid.ifBlank { base.teacherUid }
+                    )
+                }
+            } else {
+                ReadingRecord(
+                    id = doc.id,
+                    bookId = safeDocString(doc, "bookId", ""),
+                    bookName = safeDocString(doc, "bookName", ""),
+                    pageCount = safeDocLong(doc, "pageCount", 0L).toInt(),
+                    studentId = safeDocString(doc, "studentId", ""),
+                    studentName = safeDocString(doc, "studentName", ""),
+                    studentNumber = safeDocString(doc, "studentNumber", ""),
+                    startDate = safeDocLong(doc, "startDate", System.currentTimeMillis()),
+                    endDate = safeDocLong(doc, "endDate", System.currentTimeMillis()),
+                    earnedStars = safeDocLong(doc, "earnedStars", 1L).toInt()
+                )
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private suspend fun reconcileReadingSummariesAfterMutation(
+        appCtx: Context,
+        classId: String,
+        affectedStudentIds: Set<String>,
+        summaryDeltaCount: Int,
+        summaryDeltaPages: Int
+    ) {
+        if (classId.isBlank() || classId == "default") return
+        val db = getFirestore(appCtx) ?: return
+        val recordsColl = db.collection("classrooms").document(classId).collection("reading_records")
+        val studentSummariesColl = db.collection("classrooms").document(classId)
+            .collection(STUDENT_READING_SUMMARIES_COLLECTION)
+        val nowMs = System.currentTimeMillis()
+
+        for (rawSid in affectedStudentIds) {
+            val sid = rawSid.trim()
+            if (sid.isBlank()) continue
+            try {
+                val snap = recordsColl.whereEqualTo("studentId", sid)
+                    .get(Source.SERVER)
+                    .await()
+                val serverRecords = snap.documents
+                    .mapNotNull { parseReadingRecordFromDoc(it) }
+                    .filter { it.bookName.isNotBlank() && it.studentId.trim() == sid }
+                    .distinctBy { it.id }
+                val summary = buildStudentReadingSummary(
+                    studentId = sid,
+                    recordsForStudent = serverRecords,
+                    nowMs = nowMs,
+                    initializedByTeacher = true
+                )
+                saveStudentReadingSummaryLocal(appCtx, classId, summary)
+                studentSummariesColl.document(sid)
+                    .set(buildStudentReadingSummaryFirestoreMap(classId, summary))
+                    .await()
+                lastSyncedStudentReadingSummarySignature["$classId:$sid"] =
+                    computeStudentReadingSummarySignature(summary)
             } catch (e: Exception) {
                 if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
-                    FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "reading_upload:$classId", classId, "reading_records")
+                    FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "reading_reconcile:$classId", classId, "reading_records")
+                    break
                 }
-                Log.e(TAG, "Failed uploading reading records to Firestore", e)
+                Log.w(TAG, "Öğrenci okuma özeti sunucu onarımı tamamlanamadı ($classId/$sid): ${e.message}")
+            }
+        }
+
+        if (summaryDeltaCount != 0 || summaryDeltaPages != 0) {
+            try {
+                val metaDocRef = db.collection("classrooms").document(classId)
+                    .collection(META_COLLECTION).document(META_READING_SUMMARY_DOC)
+                metaDocRef.update(
+                    mapOf(
+                        "totalCount" to FieldValue.increment(summaryDeltaCount.toLong()),
+                        "totalPages" to FieldValue.increment(summaryDeltaPages.toLong()),
+                        "updatedAt" to System.currentTimeMillis()
+                    )
+                ).await()
+            } catch (_: Exception) {
+                // Eski sınıf özet belgesi henüz oluşturulmadıysa sessizce yoksayılır.
             }
         }
     }
@@ -2704,6 +3053,7 @@ object LibraryPersistenceHelper {
             }
             if (pendingRecords.isNotEmpty()) {
                 val col = db.collection("classrooms").document(classId).collection("reading_records")
+                val flushedRecords = mutableListOf<ReadingRecord>()
                 for (chunk in pendingRecords.chunked(400)) {
                     try {
                         val batch = db.batch()
@@ -2731,6 +3081,7 @@ object LibraryPersistenceHelper {
                         }
                         batch.commit().await()
                         removePendingSyncIds(appCtx, KEY_PENDING_RECORD_SYNC_PREFIX, classId, chunk.map { it.id })
+                        flushedRecords.addAll(chunk)
                         ClassActivityPulseHelper.markActivity(appCtx, classId, ActivityPulseDomain.READING)
                     } catch (e: Exception) {
                         if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
@@ -2738,6 +3089,22 @@ object LibraryPersistenceHelper {
                         }
                         allOk = false
                         break
+                    }
+                }
+                if (flushedRecords.isNotEmpty() && !isLocalParentRole(appCtx)) {
+                    val flushedStudentIds = flushedRecords.mapNotNull { it.studentId.trim().takeIf(String::isNotBlank) }.toSet()
+                    if (hasAuthoritativeFullReadingCache(false, isLiveCloudReadingSynced(classId), isTeacherFullReadingScope(appCtx, classId))) {
+                        val latestAll = loadReadingRecords(appCtx, classId)
+                        scheduleReadingSummarySync(appCtx, classId, latestAll)
+                        scheduleStudentReadingSummariesSync(appCtx, classId, latestAll, flushedStudentIds)
+                    } else {
+                        reconcileReadingSummariesAfterMutation(
+                            appCtx = appCtx,
+                            classId = classId,
+                            affectedStudentIds = flushedStudentIds,
+                            summaryDeltaCount = flushedRecords.size,
+                            summaryDeltaPages = flushedRecords.sumOf { it.pageCount.coerceAtLeast(0) }
+                        )
                     }
                 }
             }
@@ -2889,6 +3256,7 @@ object LibraryPersistenceHelper {
                                     saveBooksToLocalPrefsOnly(appCtx, classId, effectiveBooks)
                                 }
                                 if (!isFromCache && !isLocalParentRole) {
+                                    liveCloudBooksSyncedClasses[classId] = true
                                     scheduleBooksCatalogSummarySync(appCtx, classId, effectiveBooks)
                                 }
                                 dispatch(effectiveBooks)
@@ -2968,6 +3336,9 @@ object LibraryPersistenceHelper {
                                 }
                                 if (!isFromCache || effectiveBooks.isNotEmpty()) {
                                     saveBooksToLocalPrefsOnly(appCtx, classId, effectiveBooks)
+                                }
+                                if (!isFromCache && !isLocalParentRole(appCtx)) {
+                                    liveCloudBooksSyncedClasses[classId] = true
                                 }
                                 dispatch(effectiveBooks)
                             } else if (!isFromCache) {
@@ -3067,11 +3438,16 @@ object LibraryPersistenceHelper {
             createUpstream = { dispatch ->
                 try {
                     val cachedAtStart = loadReadingRecords(appCtx, classId)
-                    val deltaSinceMs = computeDeltaReadingSinceMs(
-                        cachedRecords = cachedAtStart,
-                        lastFullSyncAtMs = getReadingFullSyncAt(appCtx, classId),
-                        savedWatermarkMs = getReadingDeltaWatermark(appCtx, classId)
-                    )
+                    val isTeacherScopeAtStart = !isLocalParentRole(appCtx) && isTeacherFullReadingScope(appCtx, classId)
+                    val deltaSinceMs = if (isTeacherScopeAtStart) {
+                        computeDeltaReadingSinceMs(
+                            cachedRecords = cachedAtStart,
+                            lastFullSyncAtMs = getReadingFullSyncAt(appCtx, classId),
+                            savedWatermarkMs = getReadingDeltaWatermark(appCtx, classId)
+                        )
+                    } else {
+                        null
+                    }
                     val isDeltaMode = deltaSinceMs != null
                     if (isDeltaMode && cachedAtStart.isNotEmpty()) {
                         dispatch(cachedAtStart)
@@ -3190,9 +3566,13 @@ object LibraryPersistenceHelper {
                                     if (!isFromCache && maxEnd > 0L) {
                                         saveReadingDeltaWatermark(appCtx, classId, maxEnd)
                                     }
-                                    if (!isFromCache && !isLocalParentRole && cleanSorted.isNotEmpty()) {
-                                        scheduleReadingSummarySync(appCtx, classId, effectiveRecords)
-                                        scheduleStudentReadingSummariesSync(appCtx, classId, effectiveRecords)
+                                    if (!isFromCache && !isLocalParentRole) {
+                                        liveCloudReadingSyncedClasses[classId] = true
+                                        setTeacherFullReadingScope(appCtx, classId, true)
+                                        if (cleanSorted.isNotEmpty()) {
+                                            scheduleReadingSummarySync(appCtx, classId, effectiveRecords)
+                                            scheduleStudentReadingSummariesSync(appCtx, classId, effectiveRecords)
+                                        }
                                     }
                                     dispatch(effectiveRecords)
                                     return@addSnapshotListener
@@ -3243,6 +3623,8 @@ object LibraryPersistenceHelper {
                                     }
                                 }
                                 if (!isFromCache && !isLocalParentRole) {
+                                    liveCloudReadingSyncedClasses[classId] = true
+                                    setTeacherFullReadingScope(appCtx, classId, true)
                                     scheduleReadingSummarySync(appCtx, classId, effectiveRecords)
                                     scheduleStudentReadingSummariesSync(appCtx, classId, effectiveRecords)
                                 }
@@ -3403,6 +3785,7 @@ object LibraryPersistenceHelper {
                                 val mergedLocal = (
                                     loadReadingRecords(appCtx, classId).filterNot { it.studentId in scopedSet } + list
                                     ).distinctBy { it.id }.sortedByDescending { it.endDate }
+                                invalidateTeacherReadingFullSyncState(appCtx, classId)
                                 saveRecordsToLocalPrefsOnly(appCtx, classId, mergedLocal)
                                 dispatch(list)
                             } catch (e: Exception) {
@@ -3599,6 +3982,7 @@ object LibraryPersistenceHelper {
             val mergedLocal = (
                 loadReadingRecords(appCtx, cleanClassId).filterNot { it.studentId.trim() == cleanStudentId } + list
                 ).distinctBy { it.id }.sortedByDescending { it.endDate }
+            invalidateTeacherReadingFullSyncState(appCtx, cleanClassId)
             saveRecordsToLocalPrefsOnly(appCtx, cleanClassId, mergedLocal)
             Result.success(list)
         } catch (e: Exception) {

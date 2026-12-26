@@ -651,8 +651,18 @@ object CommunicationPersistenceHelper {
                                 list.sortByDescending { it.createdAt }
                                 val localReceipts = loadLocalAnnouncementReadReceipts(appCtx, classId)
                                 val mergedList = mergeAnnouncementReadReceipts(list, localReceipts)
-                                if (!snapshot.metadata.isFromCache || mergedList.isNotEmpty()) {
-                                    saveAnnouncementsLocalOnly(appCtx, classId, mergedList)
+                                val isFromCache = snapshot.metadata.isFromCache
+                                if (!isFromCache || mergedList.isNotEmpty()) {
+                                    val cachedLocal = loadAnnouncements(appCtx, classId, emptyList())
+                                    val mergedForLocal = mergeAnnouncementsWindowPreservingOlder(
+                                        liveWindow = mergedList,
+                                        cachedLocal = cachedLocal,
+                                        deletedIds = deletedIds,
+                                        queryLimit = safeLimit.toInt(),
+                                        rawCloudDocCount = snapshot.documents.size,
+                                        isFromCache = isFromCache
+                                    )
+                                    saveAnnouncementsLocalOnly(appCtx, classId, mergedForLocal)
                                 }
                                 dispatch(mergedList)
                             } catch (e: Exception) {
@@ -666,6 +676,46 @@ object CommunicationPersistenceHelper {
             },
             onUpdate = onUpdate
         )
+    }
+
+    /**
+     * Canlı 5 duyuruluk sunucu penceresi geldiğinde:
+     * - Sunucu `< queryLimit` ham belge döndürdüyse tüm sınıf duyuruları gelmiş demektir; silinenler temizlenir.
+     * - Sunucu `>= queryLimit` belge döndürdüyse (daha eski duyurular varsa), pencere tabanının
+     *   (`windowFloorCreatedAt`) altında kalan ve daha önce "Daha eski duyuruları yükle" ile
+     *   önbelleğe alınmış duyurular silinmez; yalnızca canlı pencere içindeki silmeler uygulanır.
+     */
+    fun mergeAnnouncementsWindowPreservingOlder(
+        liveWindow: List<Announcement>,
+        cachedLocal: List<Announcement>,
+        deletedIds: Set<String> = emptySet(),
+        queryLimit: Int = LIVE_ANNOUNCEMENTS_WINDOW_LIMIT.toInt(),
+        rawCloudDocCount: Int = liveWindow.size,
+        isFromCache: Boolean = false
+    ): List<Announcement> {
+        val byId = LinkedHashMap<String, Announcement>()
+        liveWindow.forEach { ann ->
+            if (ann.id.isNotBlank() && ann.id !in deletedIds) {
+                byId[ann.id] = ann
+            }
+        }
+        val mayHaveMoreOlder = isFromCache || (queryLimit > 0 && rawCloudDocCount >= queryLimit)
+        if (!mayHaveMoreOlder) {
+            return byId.values.sortedByDescending { it.createdAt }
+        }
+        val windowFloorCreatedAt = liveWindow.minOfOrNull { it.createdAt }
+        cachedLocal.forEach { ann ->
+            if (ann.id.isBlank() || ann.id in deletedIds || byId.containsKey(ann.id)) {
+                return@forEach
+            }
+            val isOlderThanLiveWindow = isFromCache ||
+                windowFloorCreatedAt == null ||
+                ann.createdAt < windowFloorCreatedAt
+            if (isOlderThanLiveWindow) {
+                byId[ann.id] = ann
+            }
+        }
+        return byId.values.sortedByDescending { it.createdAt }
     }
 
     /**

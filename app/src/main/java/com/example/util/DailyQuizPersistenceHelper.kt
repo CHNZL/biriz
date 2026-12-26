@@ -93,12 +93,19 @@ object DailyQuizPersistenceHelper {
     private const val KEY_QUIZZES_PREFIX = "dq_quizzes_"
     private const val KEY_QUIZZES_FULL_SYNC_AT_PREFIX = "dq_quizzes_full_sync_at_"
     private const val KEY_QUIZZES_LAST_SYNC_MS_PREFIX = "dq_quizzes_last_sync_ms_"
+    private const val KEY_QUIZZES_FULL_BACKFILL_V2_PREFIX = "dq_quizzes_full_backfill_v2_"
+    private const val KEY_DELETED_QUIZ_IDS_PREFIX = "dq_deleted_quiz_ids_"
     private const val KEY_SUBMISSIONS_PREFIX = "dq_submissions_"
     private const val KEY_SUB_FULL_SYNC_DONE_PREFIX = "dq_sub_full_sync_done_"
+    private const val KEY_SUB_FULL_BACKFILL_V2_PREFIX = "dq_sub_full_backfill_v2_"
     private const val KEY_SUB_STUDENT_FULL_SYNC_DONE_PREFIX = "dq_sub_student_full_sync_done_"
+    private const val KEY_SUB_STUDENT_FULL_BACKFILL_V2_PREFIX = "dq_sub_student_full_backfill_v2_"
     private const val KEY_SCOPED_SUB_DELTA_INDEX_MISSING_UNTIL = "dq_scoped_sub_delta_index_missing_until"
     private const val KEY_QUIZ_DEVICE_ID = "dq_device_id"
     private const val KEY_DRAFT_PREFIX = "dq_draft_"
+    private const val MAX_DELETED_QUIZ_TOMBSTONES = 250
+    private const val FULL_BACKFILL_PAGE_SIZE = 200
+    private const val FULL_BACKFILL_MAX_PAGES = 25
 
     private const val COLL_QUIZZES = "daily_quizzes"
     private const val COLL_SUBMISSIONS = "daily_quiz_submissions"
@@ -235,40 +242,137 @@ object DailyQuizPersistenceHelper {
         }
     }
 
-    private fun hasCompletedInitialSubmissionSync(context: Context, classId: String): Boolean {
+    fun hasCompletedQuizFullBackfillV2(context: Context, classId: String): Boolean {
         if (classId.isBlank()) return false
         return synchronized(prefsLock) {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getBoolean("$KEY_SUB_FULL_SYNC_DONE_PREFIX$classId", false)
+                .getBoolean("$KEY_QUIZZES_FULL_BACKFILL_V2_PREFIX$classId", false)
         }
     }
 
-    private fun markInitialSubmissionSyncDone(context: Context, classId: String) {
+    private fun markQuizFullBackfillV2Done(context: Context, classId: String) {
         if (classId.isBlank()) return
         synchronized(prefsLock) {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
+                .putBoolean("$KEY_QUIZZES_FULL_BACKFILL_V2_PREFIX$classId", true)
+                .apply()
+        }
+    }
+
+    fun hasCompletedSubmissionFullBackfillV2(context: Context, classId: String): Boolean {
+        if (classId.isBlank()) return false
+        return synchronized(prefsLock) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean("$KEY_SUB_FULL_BACKFILL_V2_PREFIX$classId", false)
+        }
+    }
+
+    private fun markSubmissionFullBackfillV2Done(context: Context, classId: String) {
+        if (classId.isBlank()) return
+        synchronized(prefsLock) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean("$KEY_SUB_FULL_BACKFILL_V2_PREFIX$classId", true)
                 .putBoolean("$KEY_SUB_FULL_SYNC_DONE_PREFIX$classId", true)
                 .apply()
         }
     }
 
-    private fun hasCompletedInitialStudentSubmissionSync(context: Context, cacheKey: String): Boolean {
+    fun hasCompletedStudentSubmissionFullBackfillV2(context: Context, cacheKey: String): Boolean {
         if (cacheKey.isBlank()) return false
         return synchronized(prefsLock) {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getBoolean("$KEY_SUB_STUDENT_FULL_SYNC_DONE_PREFIX$cacheKey", false)
+                .getBoolean("$KEY_SUB_STUDENT_FULL_BACKFILL_V2_PREFIX$cacheKey", false)
         }
     }
 
-    private fun markInitialStudentSubmissionSyncDone(context: Context, cacheKey: String) {
+    private fun markStudentSubmissionFullBackfillV2Done(context: Context, cacheKey: String) {
         if (cacheKey.isBlank()) return
         synchronized(prefsLock) {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
+                .putBoolean("$KEY_SUB_STUDENT_FULL_BACKFILL_V2_PREFIX$cacheKey", true)
                 .putBoolean("$KEY_SUB_STUDENT_FULL_SYNC_DONE_PREFIX$cacheKey", true)
                 .apply()
         }
+    }
+
+    fun loadDeletedQuizIds(context: Context, classId: String): Set<String> {
+        if (classId.isBlank()) return emptySet()
+        return synchronized(prefsLock) {
+            val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString("$KEY_DELETED_QUIZ_IDS_PREFIX$classId", null)
+                ?: return@synchronized emptySet()
+            try {
+                val arr = JSONArray(raw)
+                val out = LinkedHashSet<String>()
+                for (i in 0 until arr.length()) {
+                    val id = arr.optString(i, "").trim()
+                    if (id.isNotBlank()) out.add(id)
+                }
+                out
+            } catch (_: Exception) {
+                emptySet()
+            }
+        }
+    }
+
+    private fun recordDeletedQuizId(context: Context, classId: String, quizId: String) {
+        if (classId.isBlank() || quizId.isBlank()) return
+        synchronized(prefsLock) {
+            val existing = loadDeletedQuizIds(context, classId).toMutableList()
+            existing.removeAll { it == quizId }
+            existing.add(quizId)
+            val trimmed = if (existing.size > MAX_DELETED_QUIZ_TOMBSTONES) {
+                existing.takeLast(MAX_DELETED_QUIZ_TOMBSTONES)
+            } else {
+                existing
+            }
+            val arr = JSONArray()
+            trimmed.forEach { arr.put(it) }
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString("$KEY_DELETED_QUIZ_IDS_PREFIX$classId", arr.toString())
+                .apply()
+        }
+    }
+
+    private fun clearDeletedQuizId(context: Context, classId: String, quizId: String) {
+        if (classId.isBlank() || quizId.isBlank()) return
+        synchronized(prefsLock) {
+            val existing = loadDeletedQuizIds(context, classId)
+            if (quizId !in existing) return
+            val arr = JSONArray()
+            existing.filterNot { it == quizId }.forEach { arr.put(it) }
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString("$KEY_DELETED_QUIZ_IDS_PREFIX$classId", arr.toString())
+                .apply()
+        }
+    }
+
+    /**
+     * Canlı 8'li soru penceresinden gelen güncel veriyi yerel geçmişteki daha eski
+     * Günün Soruları paketlerini silmeden birleştirir (açıkça silinenler hariç).
+     */
+    fun mergeQuizzesPreservingHistory(
+        recentCloud: List<DailyQuiz>,
+        cachedLocal: List<DailyQuiz>,
+        deletedQuizIds: Set<String> = emptySet()
+    ): List<DailyQuiz> {
+        val byId = LinkedHashMap<String, DailyQuiz>()
+        cachedLocal.forEach { quiz ->
+            if (quiz.id.isNotBlank() && quiz.id !in deletedQuizIds) {
+                byId[quiz.id] = quiz
+            }
+        }
+        recentCloud.forEach { quiz ->
+            if (quiz.id.isNotBlank() && quiz.id !in deletedQuizIds) {
+                byId[quiz.id] = quiz
+            }
+        }
+        return sortQuizzesCanonical(byId.values.toList())
     }
 
     private fun isScopedSubDeltaIndexMissingCached(context: Context): Boolean {
@@ -388,6 +492,7 @@ object DailyQuizPersistenceHelper {
             }
         }
 
+        clearDeletedQuizId(context, classId, cleanQuiz.id)
         val current = loadQuizzes(context, classId).toMutableList()
         val idx = current.indexOfFirst { it.id == cleanQuiz.id }
         val isNewlyCreated = idx < 0
@@ -484,6 +589,7 @@ object DailyQuizPersistenceHelper {
 
     fun deleteQuiz(context: Context, classId: String, quizId: String): List<DailyQuiz> {
         if (classId.isBlank() || quizId.isBlank()) return loadQuizzes(context, classId)
+        recordDeletedQuizId(context, classId, quizId)
         val filtered = loadQuizzes(context, classId).filterNot { it.id == quizId }
         saveQuizzesLocalOnly(context, classId, filtered)
 
@@ -580,8 +686,10 @@ object DailyQuizPersistenceHelper {
 
     /**
      * Sunucudan (önce hızlı HTTPS REST v1, gerekirse Firestore SDK Source.SERVER) güncel
-     * Günün Soruları listesini çeker. Gereksiz kota tüketimini önlemek için 20 sn soğuma süresi
-     * ve kota devre kesicisi uygular ([force] = true yalnızca kullanıcı manuel yenilediğinde kullanılır).
+     * Günün Soruları listesini çeker.
+     * - Tam geçmiş henüz geri yüklenmediyse (`!hasCompletedQuizFullBackfillV2`) veya `force = true` ise
+     *   sayfalanmış tam koleksiyonu çeker ve geçmiş paketleri asla kesmez.
+     * - Normal pencere yenilemelerinde ise canlı pencereyi yerel geçmişle birleştirerek korur.
      */
     suspend fun refreshQuizzesFromCloud(
         context: Context,
@@ -600,9 +708,112 @@ object DailyQuizPersistenceHelper {
         if (!force && (now - lastAt) < MIN_CLOUD_REFRESH_COOLDOWN_MS) {
             return@withContext Result.success(loadQuizzes(appCtx, classId))
         }
+        val needsFullBackfill = force || !hasCompletedQuizFullBackfillV2(appCtx, classId)
+        val deletedIds = loadDeletedQuizIds(appCtx, classId)
+        val cachedLocal = loadQuizzes(appCtx, classId)
         val token = getQuickBearerToken()
 
-        // 1) Hızlı HTTPS REST v1 (:runQuery, createdAt DESC sıralı, tek sayfa kota korumalı)
+        if (needsFullBackfill) {
+            // 1A) Tam Geçmiş Kurtarma: HTTPS REST v1 `documents.list` ile tüm sayfaları indeks gerektirmeden çek
+            when (
+                val restRes = FirestoreAuthRestHelper.listSubcollectionDocumentsPaginated(
+                    context = appCtx,
+                    pathSegments = listOf("classrooms", classId, COLL_QUIZZES),
+                    pageSize = FULL_BACKFILL_PAGE_SIZE,
+                    maxPages = FULL_BACKFILL_MAX_PAGES,
+                    bearerToken = token
+                )
+            ) {
+                is FirestoreAuthRestHelper.RestFetchResult.Found -> {
+                    val parsed = sortQuizzesCanonical(
+                        restRes.data.documents.mapNotNull { parseQuizRestDocument(it, classId) }
+                            .filterNot { it.id in deletedIds }
+                    )
+                    val resultList = if (restRes.data.isComplete) {
+                        saveQuizzesLocalOnly(appCtx, classId, parsed)
+                        markQuizFullBackfillV2Done(appCtx, classId)
+                        parsed
+                    } else {
+                        mergeQuizzesPreservingHistory(parsed, cachedLocal, deletedIds).also {
+                            saveQuizzesLocalOnly(appCtx, classId, it)
+                        }
+                    }
+                    val syncedNow = System.currentTimeMillis()
+                    lastQuizCloudRefreshAtMs[classId] = syncedNow
+                    markQuizSyncMetadata(appCtx, classId, fullSync = true, nowMs = syncedNow)
+                    return@withContext Result.success(resultList)
+                }
+                is FirestoreAuthRestHelper.RestFetchResult.NotFound -> {
+                    val preserved = mergeQuizzesPreservingHistory(emptyList(), cachedLocal, deletedIds)
+                    return@withContext Result.success(preserved)
+                }
+                is FirestoreAuthRestHelper.RestFetchResult.Error -> {
+                    Log.w(TAG, "REST paginated quiz backfill error (${restRes.httpCode}): ${restRes.detail}")
+                    if (FirestoreQuotaGuard.isQuotaRestError(restRes.httpCode, restRes.detail)) {
+                        FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "DailyQuiz.refreshQuizzesBackfillREST")
+                        return@withContext Result.failure(IllegalStateException(FirestoreQuotaGuard.QUOTA_USER_MESSAGE))
+                    }
+                }
+            }
+
+            if (FirestoreQuotaGuard.isForegroundCoolingDown()) {
+                return@withContext Result.failure(IllegalStateException(FirestoreQuotaGuard.QUOTA_USER_MESSAGE))
+            }
+
+            // 1B) Yedek Tam Geçmiş: Firestore SDK `startAfter` imleç sayfalama (Source.SERVER)
+            try {
+                val db = getFirestore(appCtx) ?: return@withContext Result.failure(IllegalStateException("Firestore hazır değil"))
+                val colRef = db.collection("classrooms").document(classId).collection(COLL_QUIZZES)
+                val collected = mutableListOf<DailyQuiz>()
+                var lastDoc: DocumentSnapshot? = null
+                var reachedEnd = false
+
+                for (page in 0 until FULL_BACKFILL_MAX_PAGES) {
+                    val query = colRef
+                        .orderBy("createdAt", Query.Direction.DESCENDING)
+                        .limit(FULL_BACKFILL_PAGE_SIZE.toLong())
+                        .let { q -> if (lastDoc != null) q.startAfter(lastDoc!!) else q }
+                    val snap = withTimeoutOrNull(8000L) {
+                        query.get(Source.SERVER).await()
+                    } ?: break
+
+                    val pageItems = snap.documents.mapNotNull { parseQuizDocument(it, classId) }
+                    collected.addAll(pageItems)
+                    if (snap.documents.size < FULL_BACKFILL_PAGE_SIZE) {
+                        reachedEnd = true
+                        break
+                    }
+                    lastDoc = snap.documents.lastOrNull() ?: break
+                }
+
+                if (collected.isNotEmpty() || reachedEnd) {
+                    val cleanCloud = sortQuizzesCanonical(collected.filterNot { it.id in deletedIds })
+                    val finalQuizzes = if (reachedEnd) {
+                        saveQuizzesLocalOnly(appCtx, classId, cleanCloud)
+                        markQuizFullBackfillV2Done(appCtx, classId)
+                        cleanCloud
+                    } else {
+                        mergeQuizzesPreservingHistory(cleanCloud, cachedLocal, deletedIds).also {
+                            saveQuizzesLocalOnly(appCtx, classId, it)
+                        }
+                    }
+                    val syncedNow = System.currentTimeMillis()
+                    lastQuizCloudRefreshAtMs[classId] = syncedNow
+                    markQuizSyncMetadata(appCtx, classId, fullSync = true, nowMs = syncedNow)
+                    return@withContext Result.success(finalQuizzes)
+                }
+            } catch (e: Exception) {
+                if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                    FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "DailyQuiz.refreshQuizzesBackfillSDK")
+                    return@withContext Result.failure(IllegalStateException(FirestoreQuotaGuard.QUOTA_USER_MESSAGE))
+                }
+                Log.w(TAG, "SDK paginated quiz backfill error: ${e.message}")
+            }
+
+            return@withContext Result.failure(IllegalStateException("Sunucuya ulaşılamadı"))
+        }
+
+        // 2) Normal Kota Dostu Pencere Yenileme: Yerel geçmişi silmeden son pencereyi birleştir
         when (
             val restRes = FirestoreAuthRestHelper.fetchSubcollectionDocuments(
                 context = appCtx,
@@ -616,18 +827,15 @@ object DailyQuizPersistenceHelper {
         ) {
             is FirestoreAuthRestHelper.RestFetchResult.Found -> {
                 val parsed = sortQuizzesCanonical(restRes.data.mapNotNull { parseQuizRestDocument(it, classId) })
-                saveQuizzesLocalOnly(appCtx, classId, parsed)
+                val merged = mergeQuizzesPreservingHistory(parsed, cachedLocal, deletedIds)
+                saveQuizzesLocalOnly(appCtx, classId, merged)
                 val syncedNow = System.currentTimeMillis()
                 lastQuizCloudRefreshAtMs[classId] = syncedNow
                 markQuizSyncMetadata(appCtx, classId, fullSync = true, nowMs = syncedNow)
-                return@withContext Result.success(parsed)
+                return@withContext Result.success(merged)
             }
             is FirestoreAuthRestHelper.RestFetchResult.NotFound -> {
-                saveQuizzesLocalOnly(appCtx, classId, emptyList())
-                val syncedNow = System.currentTimeMillis()
-                lastQuizCloudRefreshAtMs[classId] = syncedNow
-                markQuizSyncMetadata(appCtx, classId, fullSync = true, nowMs = syncedNow)
-                return@withContext Result.success(emptyList())
+                return@withContext Result.success(mergeQuizzesPreservingHistory(emptyList(), cachedLocal, deletedIds))
             }
             is FirestoreAuthRestHelper.RestFetchResult.Error -> {
                 Log.w(TAG, "REST quiz fetch error (${restRes.httpCode}): ${restRes.detail}")
@@ -642,7 +850,7 @@ object DailyQuizPersistenceHelper {
             return@withContext Result.failure(IllegalStateException(FirestoreQuotaGuard.QUOTA_USER_MESSAGE))
         }
 
-        // 2) Yedek: Firestore SDK Source.SERVER (sınırlı son pencere)
+        // 3) Yedek: Firestore SDK Source.SERVER (sınırlı son pencere — yerel geçmiş korunarak)
         try {
             val db = getFirestore(appCtx) ?: return@withContext Result.failure(IllegalStateException("Firestore hazır değil"))
             val snap = withTimeoutOrNull(6000L) {
@@ -655,11 +863,12 @@ object DailyQuizPersistenceHelper {
             }
             if (snap != null) {
                 val list = sortQuizzesCanonical(snap.documents.mapNotNull { parseQuizDocument(it, classId) })
-                saveQuizzesLocalOnly(appCtx, classId, list)
+                val merged = mergeQuizzesPreservingHistory(list, cachedLocal, deletedIds)
+                saveQuizzesLocalOnly(appCtx, classId, merged)
                 val syncedNow = System.currentTimeMillis()
                 lastQuizCloudRefreshAtMs[classId] = syncedNow
                 markQuizSyncMetadata(appCtx, classId, fullSync = true, nowMs = syncedNow)
-                return@withContext Result.success(list)
+                return@withContext Result.success(merged)
             }
         } catch (e: Exception) {
             if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
@@ -675,10 +884,6 @@ object DailyQuizPersistenceHelper {
     /**
      * Veli Ana Sayfa ve Günün Soruları sekmesi için kalıcı snapshot listener yerine
      * `meta/activity_pulse` + artımlı (delta) + TTL önbellekli yüksek verimli soru senkronizasyonu.
-     * - Öğretmen yeni soru yayınlamadıysa 12 büyük (5 KB = 2 RU) soru belgesi yerine yalnızca
-     *   0-1 okuma tüketir (%90+ okuma tasarrufu).
-     * - Öğretmen soru eklediğinde, tarihini değiştirdiğinde veya sildiğinde `dailyQuizzesAt`
-     *   damgası güncellendiğinden veli değişiklikleri anında alır.
      */
     suspend fun fetchQuizzesIfStale(
         context: Context,
@@ -691,13 +896,17 @@ object DailyQuizPersistenceHelper {
         }
         val appCtx = context.applicationContext ?: context
         val cached = loadQuizzes(appCtx, classId)
+        val backfillDone = hasCompletedQuizFullBackfillV2(appCtx, classId)
         val now = System.currentTimeMillis()
         val lastAt = lastQuizCloudRefreshAtMs[classId] ?: 0L
-        if (!force && lastAt > 0L && (now - lastAt) < ttlMs && cached.isNotEmpty()) {
+        if (!force && backfillDone && lastAt > 0L && (now - lastAt) < ttlMs && cached.isNotEmpty()) {
             return@withContext Result.success(cached)
         }
         if (FirestoreQuotaGuard.isForegroundCoolingDown()) {
             return@withContext Result.success(cached)
+        }
+        if (!backfillDone) {
+            return@withContext refreshQuizzesFromCloud(appCtx, classId, force = true)
         }
 
         val lastFullSyncAt = loadQuizFullSyncAtMs(appCtx, classId)
@@ -743,8 +952,9 @@ object DailyQuizPersistenceHelper {
                         }
                         if (deltaSnap != null) {
                             val fresh = deltaSnap.documents.mapNotNull { parseQuizDocument(it, classId) }
+                            val deletedIds = loadDeletedQuizIds(appCtx, classId)
                             val merged = if (fresh.isNotEmpty()) {
-                                sortQuizzesCanonical(fresh + cached).also {
+                                mergeQuizzesPreservingHistory(fresh, cached, deletedIds).also {
                                     saveQuizzesLocalOnly(appCtx, classId, it)
                                 }
                             } else {
@@ -765,10 +975,10 @@ object DailyQuizPersistenceHelper {
                         Log.w(TAG, "Delta quiz fetch fallback: ${e.message}")
                     }
                 }
-                return@withContext refreshQuizzesFromCloud(appCtx, classId, force = true)
+                return@withContext refreshQuizzesFromCloud(appCtx, classId, force = false)
             }
             is QuizFetchStrategy.FullWindow -> {
-                return@withContext refreshQuizzesFromCloud(appCtx, classId, force = true)
+                return@withContext refreshQuizzesFromCloud(appCtx, classId, force = force)
             }
         }
     }
@@ -789,16 +999,23 @@ object DailyQuizPersistenceHelper {
             key = "daily_quizzes:$classId",
             keepAliveMs = FirestoreListenerHub.DEFAULT_SCREEN_KEEP_ALIVE_MS,
             createUpstream = { emit ->
+                val cachedAtStart = loadQuizzes(appCtx, classId)
+                if (cachedAtStart.isNotEmpty()) {
+                    emit(cachedAtStart)
+                }
+
                 val receivedServerSnapshot = AtomicBoolean(false)
+                val backfillTriggered = AtomicBoolean(false)
                 val fallbackJob = syncScope.launch {
                     delay(GRPC_FALLBACK_WAIT_MS)
                     if (!receivedServerSnapshot.get() &&
                         FirestoreListenerHub.isInForeground() &&
                         !FirestoreQuotaGuard.isForegroundCoolingDown()
                     ) {
-                        refreshQuizzesFromCloud(appCtx, classId, force = false).onSuccess { fetched ->
-                            withContext(Dispatchers.Main) { emit(fetched) }
-                        }
+                        refreshQuizzesFromCloud(appCtx, classId, force = !hasCompletedQuizFullBackfillV2(appCtx, classId))
+                            .onSuccess { fetched ->
+                                withContext(Dispatchers.Main) { emit(fetched) }
+                            }
                     }
                 }
 
@@ -833,6 +1050,21 @@ object DailyQuizPersistenceHelper {
                             val syncedNow = System.currentTimeMillis()
                             lastQuizCloudRefreshAtMs[classId] = syncedNow
                             markQuizSyncMetadata(appCtx, classId, fullSync = true, nowMs = syncedNow)
+
+                            if (!hasCompletedQuizFullBackfillV2(appCtx, classId)) {
+                                if (snapshot.documents.size < LIVE_QUIZZES_WINDOW_LIMIT.toInt()) {
+                                    markQuizFullBackfillV2Done(appCtx, classId)
+                                } else if (backfillTriggered.compareAndSet(false, true) &&
+                                    FirestoreListenerHub.isInForeground() &&
+                                    !FirestoreQuotaGuard.isForegroundCoolingDown()
+                                ) {
+                                    syncScope.launch {
+                                        refreshQuizzesFromCloud(appCtx, classId, force = true).onSuccess { allQuizzes ->
+                                            withContext(Dispatchers.Main) { emit(allQuizzes) }
+                                        }
+                                    }
+                                }
+                            }
                         }
                         // KRİTİK KORUMA: Firestore SDK çevrimdışı/bağlanırken ilk anda boş bir önbellek
                         // anlık görüntüsü (isFromCache && isEmpty) yayarsa yerel önbelleği ve ekranı SİLME!
@@ -843,9 +1075,17 @@ object DailyQuizPersistenceHelper {
                             }
                         }
                         try {
-                            val list = sortQuizzesCanonical(snapshot.documents.mapNotNull { parseQuizDocument(it, classId) })
-                            saveQuizzesLocalOnly(appCtx, classId, list)
-                            emit(list)
+                            val windowList = sortQuizzesCanonical(snapshot.documents.mapNotNull { parseQuizDocument(it, classId) })
+                            val deletedIds = loadDeletedQuizIds(appCtx, classId)
+                            val merged = mergeQuizzesPreservingHistory(
+                                recentCloud = windowList,
+                                cachedLocal = loadQuizzes(appCtx, classId),
+                                deletedQuizIds = deletedIds
+                            )
+                            if (!snapshot.metadata.isFromCache || windowList.isNotEmpty()) {
+                                saveQuizzesLocalOnly(appCtx, classId, merged)
+                            }
+                            emit(merged)
                         } catch (e: Exception) {
                             Log.e(TAG, "Quiz snapshot okunamadı: ${e.message}")
                         }
@@ -862,9 +1102,6 @@ object DailyQuizPersistenceHelper {
 
     /**
      * Veli Ana Sayfa özeti ("Bugün X yeni soru var") için hafif canlı soru dinleyicisi.
-     * - Tam soru kanalı (`daily_quizzes:$classId`) zaten sıcaksa ek okuma yapmadan onu paylaşır.
-     * - Aksi halde 30 yerine yalnızca en yeni [LIVE_HOME_QUIZZES_WINDOW_LIMIT] (5) soruyu dinler
-     *   ve yerel önbellekteki eski soruları silmeden birleştirir.
      */
     fun observeRecentFirestoreQuizzesForHome(
         context: Context,
@@ -904,7 +1141,11 @@ object DailyQuizPersistenceHelper {
                         }
                         try {
                             val recent = sortQuizzesCanonical(snapshot.documents.mapNotNull { parseQuizDocument(it, classId) })
-                            val merged = sortQuizzesCanonical(recent + loadQuizzes(appCtx, classId))
+                            val merged = mergeQuizzesPreservingHistory(
+                                recentCloud = recent,
+                                cachedLocal = loadQuizzes(appCtx, classId),
+                                deletedQuizIds = loadDeletedQuizIds(appCtx, classId)
+                            )
                             if (!snapshot.metadata.isFromCache || recent.isNotEmpty()) {
                                 saveQuizzesLocalOnly(appCtx, classId, merged)
                             }
@@ -1843,13 +2084,14 @@ object DailyQuizPersistenceHelper {
         }
 
         val cachedLocal = loadSubmissions(appCtx, classId)
-        val incrementalWatermark = if (!force && hasCompletedInitialSubmissionSync(appCtx, classId)) {
+        val needsFullBackfill = force || !hasCompletedSubmissionFullBackfillV2(appCtx, classId)
+        val incrementalWatermark = if (!needsFullBackfill) {
             computeIncrementalSubmissionWatermarkMs(cachedLocal)
         } else {
             null
         }
 
-        // İlk tam eşitleme zaten yapılmışsa zorunlu yenileme dışında yalnızca yeni gelen delta çözümleri çek
+        // Tam geçmiş kurtarma yapılmışsa yalnızca yeni gelen delta çözümleri çek
         if (incrementalWatermark != null) {
             try {
                 val db = getFirestore(appCtx)
@@ -1884,33 +2126,31 @@ object DailyQuizPersistenceHelper {
 
         val token = getQuickBearerToken()
 
+        // 1) Tam geçmiş geri yükleme: HTTPS REST v1 `documents.list` sayfalı okuma (45'lik sınır yok!)
         when (
-            val restRes = FirestoreAuthRestHelper.fetchSubcollectionDocuments(
+            val restRes = FirestoreAuthRestHelper.listSubcollectionDocumentsPaginated(
                 context = appCtx,
                 pathSegments = listOf("classrooms", classId, COLL_SUBMISSIONS),
-                pageSize = LIVE_SUBMISSIONS_WINDOW_LIMIT.toInt(),
-                maxPages = 1,
-                bearerToken = token,
-                orderByField = "completedAt",
-                descending = true
+                pageSize = FULL_BACKFILL_PAGE_SIZE,
+                maxPages = FULL_BACKFILL_MAX_PAGES,
+                bearerToken = token
             )
         ) {
             is FirestoreAuthRestHelper.RestFetchResult.Found -> {
-                val parsed = restRes.data.mapNotNull { parseSubmissionRestDocument(it, classId) }
+                val parsed = restRes.data.documents.mapNotNull { parseSubmissionRestDocument(it, classId) }
                 val merged = mergeSubmissionsPreservingHistory(parsed, loadSubmissions(appCtx, classId))
                 saveSubmissionsLocalOnly(appCtx, classId, merged)
-                markInitialSubmissionSyncDone(appCtx, classId)
+                if (restRes.data.isComplete) {
+                    markSubmissionFullBackfillV2Done(appCtx, classId)
+                }
                 lastSubCloudRefreshAtMs[classId] = System.currentTimeMillis()
                 return@withContext Result.success(merged)
             }
             is FirestoreAuthRestHelper.RestFetchResult.NotFound -> {
-                saveSubmissionsLocalOnly(appCtx, classId, emptyList())
-                markInitialSubmissionSyncDone(appCtx, classId)
-                lastSubCloudRefreshAtMs[classId] = System.currentTimeMillis()
-                return@withContext Result.success(emptyList())
+                return@withContext Result.success(cachedLocal)
             }
             is FirestoreAuthRestHelper.RestFetchResult.Error -> {
-                Log.w(TAG, "REST submissions fetch error (${restRes.httpCode}): ${restRes.detail}")
+                Log.w(TAG, "REST paginated submissions fetch error (${restRes.httpCode}): ${restRes.detail}")
                 if (FirestoreQuotaGuard.isQuotaRestError(restRes.httpCode, restRes.detail)) {
                     FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "DailyQuiz.refreshSubmissionsREST")
                     return@withContext Result.failure(IllegalStateException(FirestoreQuotaGuard.QUOTA_USER_MESSAGE))
@@ -1922,21 +2162,37 @@ object DailyQuizPersistenceHelper {
             return@withContext Result.failure(IllegalStateException(FirestoreQuotaGuard.QUOTA_USER_MESSAGE))
         }
 
+        // 2) Yedek Tam Geçmiş: Firestore SDK imleç sayfalama (Source.SERVER)
         try {
             val db = getFirestore(appCtx) ?: return@withContext Result.failure(IllegalStateException("Firestore hazır değil"))
-            val snap = withTimeoutOrNull(6000L) {
-                db.collection("classrooms").document(classId)
-                    .collection(COLL_SUBMISSIONS)
+            val colRef = db.collection("classrooms").document(classId).collection(COLL_SUBMISSIONS)
+            val collected = mutableListOf<DailyQuizSubmission>()
+            var lastDoc: DocumentSnapshot? = null
+            var reachedEnd = false
+
+            for (page in 0 until FULL_BACKFILL_MAX_PAGES) {
+                val query = colRef
                     .orderBy("completedAt", Query.Direction.DESCENDING)
-                    .limit(LIVE_SUBMISSIONS_WINDOW_LIMIT)
-                    .get(Source.SERVER)
-                    .await()
+                    .limit(FULL_BACKFILL_PAGE_SIZE.toLong())
+                    .let { q -> if (lastDoc != null) q.startAfter(lastDoc!!) else q }
+                val snap = withTimeoutOrNull(8000L) {
+                    query.get(Source.SERVER).await()
+                } ?: break
+
+                collected.addAll(snap.documents.mapNotNull { parseSubmissionDocument(it, classId) })
+                if (snap.documents.size < FULL_BACKFILL_PAGE_SIZE) {
+                    reachedEnd = true
+                    break
+                }
+                lastDoc = snap.documents.lastOrNull() ?: break
             }
-            if (snap != null) {
-                val list = snap.documents.mapNotNull { parseSubmissionDocument(it, classId) }
-                val merged = mergeSubmissionsPreservingHistory(list, loadSubmissions(appCtx, classId))
+
+            if (collected.isNotEmpty() || reachedEnd) {
+                val merged = mergeSubmissionsPreservingHistory(collected, loadSubmissions(appCtx, classId))
                 saveSubmissionsLocalOnly(appCtx, classId, merged)
-                markInitialSubmissionSyncDone(appCtx, classId)
+                if (reachedEnd) {
+                    markSubmissionFullBackfillV2Done(appCtx, classId)
+                }
                 lastSubCloudRefreshAtMs[classId] = System.currentTimeMillis()
                 return@withContext Result.success(merged)
             }
@@ -1945,16 +2201,14 @@ object DailyQuizPersistenceHelper {
                 FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "DailyQuiz.refreshSubmissionsSDK")
                 return@withContext Result.failure(IllegalStateException(FirestoreQuotaGuard.QUOTA_USER_MESSAGE))
             }
-            Log.w(TAG, "SDK server submissions fetch error: ${e.message}")
+            Log.w(TAG, "SDK paginated server submissions fetch error: ${e.message}")
         }
 
         Result.failure(IllegalStateException("Çözümler sunucudan alınamadı"))
     }
 
     /**
-     * Canlı çözüm penceresi ([LIVE_SUBMISSIONS_WINDOW_LIMIT] = 90) dışına düşen daha eski
-     * bir görev raporunun çözümlerini yalnızca öğretmen o raporu açtığında tek seferlik çeker
-     * ve yerel önbellekle birleştirir.
+     * Yerel geçmişi silmeden son bulut çözümlerini birleştirir.
      */
     fun mergeSubmissionsPreservingHistory(
         recentCloud: List<DailyQuizSubmission>,
@@ -1990,7 +2244,7 @@ object DailyQuizPersistenceHelper {
                 db.collection("classrooms").document(classId)
                     .collection(COLL_SUBMISSIONS)
                     .whereEqualTo("quizId", quizId)
-                    .limit(60L)
+                    .limit(250L)
                     .get(Source.SERVER)
                     .await()
             }
@@ -2028,30 +2282,34 @@ object DailyQuizPersistenceHelper {
             keepAliveMs = FirestoreListenerHub.DEFAULT_SCREEN_KEEP_ALIVE_MS,
             createUpstream = { emit ->
                 val cachedAtStart = loadSubmissions(appCtx, classId)
-                val deltaWatermark = if (hasCompletedInitialSubmissionSync(appCtx, classId)) {
+                val backfillDone = hasCompletedSubmissionFullBackfillV2(appCtx, classId)
+                val deltaWatermark = if (backfillDone) {
                     computeIncrementalSubmissionWatermarkMs(cachedAtStart)
                 } else {
                     null
                 }
-                if (cachedAtStart.isNotEmpty() && deltaWatermark != null) {
+                if (cachedAtStart.isNotEmpty()) {
                     emit(cachedAtStart)
                 }
 
                 val receivedServerSnapshot = AtomicBoolean(false)
+                val backfillTriggered = AtomicBoolean(false)
                 val fallbackJob = syncScope.launch {
                     delay(GRPC_FALLBACK_WAIT_MS)
                     if (!receivedServerSnapshot.get() &&
                         FirestoreListenerHub.isInForeground() &&
                         !FirestoreQuotaGuard.isForegroundCoolingDown()
                     ) {
-                        refreshSubmissionsFromCloud(appCtx, classId, force = false).onSuccess { fetched ->
+                        refreshSubmissionsFromCloud(
+                            context = appCtx,
+                            classId = classId,
+                            force = !hasCompletedSubmissionFullBackfillV2(appCtx, classId)
+                        ).onSuccess { fetched ->
                             withContext(Dispatchers.Main) { emit(fetched) }
                         }
                     }
                 }
 
-                // İlk tam senkronizasyon tamamlandıysa her açılışta 90 belgeyi baştan taramak yerine
-                // yalnızca son bilinen çözüm zamanından sonra gelen yeni (delta) teslimleri canlı dinle!
                 val baseQuery = db.collection("classrooms").document(classId)
                     .collection(COLL_SUBMISSIONS)
                 val effectiveQuery = if (deltaWatermark != null) {
@@ -2091,8 +2349,19 @@ object DailyQuizPersistenceHelper {
                             receivedServerSnapshot.set(true)
                             fallbackJob.cancel()
                             lastSubCloudRefreshAtMs[classId] = System.currentTimeMillis()
-                            if (deltaWatermark == null) {
-                                markInitialSubmissionSyncDone(appCtx, classId)
+                            if (!hasCompletedSubmissionFullBackfillV2(appCtx, classId)) {
+                                if (deltaWatermark == null && snapshot.documents.size < LIVE_SUBMISSIONS_WINDOW_LIMIT.toInt()) {
+                                    markSubmissionFullBackfillV2Done(appCtx, classId)
+                                } else if (backfillTriggered.compareAndSet(false, true) &&
+                                    FirestoreListenerHub.isInForeground() &&
+                                    !FirestoreQuotaGuard.isForegroundCoolingDown()
+                                ) {
+                                    syncScope.launch {
+                                        refreshSubmissionsFromCloud(appCtx, classId, force = true).onSuccess { fullSubs ->
+                                            withContext(Dispatchers.Main) { emit(fullSubs) }
+                                        }
+                                    }
+                                }
                             }
                         }
                         if (snapshot.metadata.isFromCache && snapshot.documents.isEmpty()) {
@@ -2124,10 +2393,7 @@ object DailyQuizPersistenceHelper {
 
     /**
      * Öğretmen Ana Sayfa kartı ("Bugün X/Y Çözdü") için YALNIZCA bugünün aktif görev ID'lerini
-     * dinleyen hedefe odaklı canlı çözüm dinleyicisi:
-     * - Bugün aktif görev yoksa hiç Firestore dinleyicisi açmaz (0 okuma!).
-     * - Tam rapor kanalı (`daily_quiz_submissions:$classId`) zaten sıcaksa ek okuma yapmadan paylaşır.
-     * - Aksi halde 60-90 geçmiş teslimi taramak yerine yalnızca bugünün 1-2 görevindeki teslimleri okur.
+     * dinleyen hedefe odaklı canlı çözüm dinleyicisi.
      */
     fun observeSubmissionsForActiveQuizIds(
         context: Context,
@@ -2189,8 +2455,7 @@ object DailyQuizPersistenceHelper {
 
     /**
      * Veli Günün Soruları sekmesi için kalıcı snapshot listener açmak yerine
-     * TTL önbellekli (varsayılan 5 dk) tek seferlik öğrenci bazlı çözüm çekimi.
-     * Veli soruyu aynı cihazda çözdüğünde yerel önbellek zaten anında güncellenir.
+     * TTL önbellekli tek seferlik öğrenci bazlı çözüm çekimi.
      */
     suspend fun fetchSubmissionsForStudentsIfStale(
         context: Context,
@@ -2205,9 +2470,10 @@ object DailyQuizPersistenceHelper {
         val cleanIds = studentIds.map { it.trim() }.filter { it.isNotBlank() }.distinct().sorted()
         val scopedSet = cleanIds.toSet()
         val cacheKey = "$classId:${cleanIds.joinToString(",")}"
+        val backfillDone = hasCompletedStudentSubmissionFullBackfillV2(context, cacheKey)
         val now = System.currentTimeMillis()
         val lastAt = lastSubCloudRefreshAtMs[cacheKey] ?: 0L
-        if (!force && lastAt > 0L && (now - lastAt) < ttlMs) {
+        if (!force && backfillDone && lastAt > 0L && (now - lastAt) < ttlMs) {
             val cached = loadSubmissions(context, classId)
             return Result.success(if (scopedSet.isNotEmpty()) cached.filter { it.studentId in scopedSet } else cached)
         }
@@ -2215,14 +2481,13 @@ object DailyQuizPersistenceHelper {
             context = context,
             classId = classId,
             studentIds = cleanIds,
-            force = true
+            force = true,
+            forceFullHistory = !backfillDone
         )
     }
 
     /**
      * Öğretmen Ana Sayfa özet kartı ("Bugün X/Y Çözdü") için hafif canlı çözüm dinleyicisi.
-     * - Tam rapor kanalı (`daily_quiz_submissions:$classId`) zaten sıcaksa ek okuma yapmadan onu paylaşır.
-     * - Aksi halde 400 belge yerine yalnızca son [LIVE_HOME_SUBMISSIONS_WINDOW_LIMIT] (60) çözümü dinler.
      */
     fun observeRecentFirestoreSubmissionsForHome(
         context: Context,
@@ -2265,14 +2530,11 @@ object DailyQuizPersistenceHelper {
                             val recent = snapshot.documents.mapNotNull { parseSubmissionDocument(it, classId) }
                                 .distinctBy { it.id }
                                 .sortedByDescending { it.completedAt }
-                            // Yerel geçmişi silmeden son çözümleri birleştir (rapor ekranında eski veriler korunur)
-                            val merged = (recent + loadSubmissions(appCtx, classId))
-                                .distinctBy { it.id }
-                                .sortedByDescending { it.completedAt }
+                            val merged = mergeSubmissionsPreservingHistory(recent, loadSubmissions(appCtx, classId))
                             if (!snapshot.metadata.isFromCache || recent.isNotEmpty()) {
                                 saveSubmissionsLocalOnly(appCtx, classId, merged)
                             }
-                            emit(recent)
+                            emit(merged)
                         } catch (e: Exception) {
                             Log.e(TAG, "Ana sayfa quiz çözümleri okunamadı: ${e.message}")
                         }
@@ -2288,20 +2550,21 @@ object DailyQuizPersistenceHelper {
 
     /**
      * Veli rolü için yalnızca kendi bağlı öğrencilerinin Günün Soruları çözümlerini sunucudan çeker.
-     * Tüm sınıfın yüzlerce çözümünü okumak yerine sadece ilgili öğrencinin belgelerini okur.
+     * Tam geçmiş ilk seferinde 45 sınırına takılmadan eksiksiz çekilir ve sonraki açılışlarda delta kullanılır.
      */
     suspend fun refreshSubmissionsForStudentsFromCloud(
         context: Context,
         classId: String,
         studentIds: Collection<String>,
-        force: Boolean = false
+        force: Boolean = false,
+        forceFullHistory: Boolean = false
     ): Result<List<DailyQuizSubmission>> = withContext(Dispatchers.IO) {
         if (classId.isBlank() || classId == "default") {
             return@withContext Result.success(loadSubmissions(context, classId))
         }
         val cleanIds = studentIds.map { it.trim() }.filter { it.isNotBlank() }.distinct().sorted()
         if (cleanIds.isEmpty() || cleanIds.size > 10) {
-            return@withContext refreshSubmissionsFromCloud(context, classId, force = force)
+            return@withContext refreshSubmissionsFromCloud(context, classId, force = force || forceFullHistory)
         }
         val appCtx = context.applicationContext ?: context
         if (FirestoreQuotaGuard.isForegroundCoolingDown()) {
@@ -2310,15 +2573,16 @@ object DailyQuizPersistenceHelper {
         val cacheKey = "$classId:${cleanIds.joinToString(",")}"
         val now = System.currentTimeMillis()
         val lastAt = lastSubCloudRefreshAtMs[cacheKey] ?: 0L
-        if (!force && (now - lastAt) < MIN_CLOUD_REFRESH_COOLDOWN_MS) {
+        if (!force && !forceFullHistory && (now - lastAt) < MIN_CLOUD_REFRESH_COOLDOWN_MS) {
             val scopedSet = cleanIds.toSet()
             return@withContext Result.success(loadSubmissions(appCtx, classId).filter { it.studentId in scopedSet })
         }
 
         val scopedSet = cleanIds.toSet()
         val cachedForStudents = loadSubmissions(appCtx, classId).filter { it.studentId in scopedSet }
+        val needsFullBackfill = forceFullHistory || !hasCompletedStudentSubmissionFullBackfillV2(appCtx, cacheKey)
         val deltaWatermark = if (
-            hasCompletedInitialStudentSubmissionSync(appCtx, cacheKey) &&
+            !needsFullBackfill &&
             !isScopedSubDeltaIndexMissingCached(appCtx)
         ) {
             computeIncrementalSubmissionWatermarkMs(cachedForStudents)
@@ -2368,24 +2632,33 @@ object DailyQuizPersistenceHelper {
                     }
                 }
 
-                val snap = withTimeoutOrNull(6000L) {
-                    studentFilteredQuery
+                val collected = mutableListOf<DailyQuizSubmission>()
+                var lastDoc: DocumentSnapshot? = null
+                var reachedEnd = false
+                for (page in 0 until 10) {
+                    val pageQuery = studentFilteredQuery
                         .orderBy("completedAt", Query.Direction.DESCENDING)
-                        .limit(LIVE_SUBMISSIONS_WINDOW_LIMIT)
-                        .get(Source.SERVER)
-                        .await()
+                        .limit(FULL_BACKFILL_PAGE_SIZE.toLong())
+                        .let { q -> if (lastDoc != null) q.startAfter(lastDoc!!) else q }
+                    val snap = withTimeoutOrNull(7000L) {
+                        pageQuery.get(Source.SERVER).await()
+                    } ?: break
+                    collected.addAll(snap.documents.mapNotNull { parseSubmissionDocument(it, classId) })
+                    if (snap.documents.size < FULL_BACKFILL_PAGE_SIZE) {
+                        reachedEnd = true
+                        break
+                    }
+                    lastDoc = snap.documents.lastOrNull() ?: break
                 }
-                if (snap != null) {
-                    val list = snap.documents.mapNotNull { parseSubmissionDocument(it, classId) }
-                        .distinctBy { it.id }
-                        .sortedByDescending { it.completedAt }
-                    val mergedLocal = (
-                        loadSubmissions(appCtx, classId).filterNot { it.studentId in scopedSet } + list
-                        ).distinctBy { it.id }.sortedByDescending { it.completedAt }
+
+                if (collected.isNotEmpty() || reachedEnd) {
+                    val mergedLocal = mergeSubmissionsPreservingHistory(collected, loadSubmissions(appCtx, classId))
                     saveSubmissionsLocalOnly(appCtx, classId, mergedLocal)
-                    markInitialStudentSubmissionSyncDone(appCtx, cacheKey)
+                    if (reachedEnd) {
+                        markStudentSubmissionFullBackfillV2Done(appCtx, cacheKey)
+                    }
                     lastSubCloudRefreshAtMs[cacheKey] = System.currentTimeMillis()
-                    return@withContext Result.success(list)
+                    return@withContext Result.success(mergedLocal.filter { it.studentId in scopedSet })
                 }
             }
         } catch (e: CancellationException) {
@@ -2405,7 +2678,7 @@ object DailyQuizPersistenceHelper {
                 pathSegments = listOf("classrooms", classId, COLL_SUBMISSIONS),
                 fieldPath = "studentId",
                 values = cleanIds,
-                limit = LIVE_SUBMISSIONS_WINDOW_LIMIT.toInt(),
+                limit = 300,
                 bearerToken = getQuickBearerToken()
             )
         ) {
@@ -2413,18 +2686,16 @@ object DailyQuizPersistenceHelper {
                 val list = restRes.data.mapNotNull { parseSubmissionRestDocument(it, classId) }
                     .distinctBy { it.id }
                     .sortedByDescending { it.completedAt }
-                val mergedLocal = (
-                    loadSubmissions(appCtx, classId).filterNot { it.studentId in scopedSet } + list
-                    ).distinctBy { it.id }.sortedByDescending { it.completedAt }
+                val mergedLocal = mergeSubmissionsPreservingHistory(list, loadSubmissions(appCtx, classId))
                 saveSubmissionsLocalOnly(appCtx, classId, mergedLocal)
-                markInitialStudentSubmissionSyncDone(appCtx, cacheKey)
+                if (list.size < 300) {
+                    markStudentSubmissionFullBackfillV2Done(appCtx, cacheKey)
+                }
                 lastSubCloudRefreshAtMs[cacheKey] = System.currentTimeMillis()
-                return@withContext Result.success(list)
+                return@withContext Result.success(mergedLocal.filter { it.studentId in scopedSet })
             }
             is FirestoreAuthRestHelper.RestFetchResult.NotFound -> {
-                markInitialStudentSubmissionSyncDone(appCtx, cacheKey)
-                lastSubCloudRefreshAtMs[cacheKey] = System.currentTimeMillis()
-                return@withContext Result.success(emptyList())
+                return@withContext Result.success(cachedForStudents)
             }
             is FirestoreAuthRestHelper.RestFetchResult.Error -> {
                 if (FirestoreQuotaGuard.isQuotaRestError(restRes.httpCode, restRes.detail)) {
@@ -2460,31 +2731,39 @@ object DailyQuizPersistenceHelper {
             key = scopedKey,
             keepAliveMs = FirestoreListenerHub.DEFAULT_SCREEN_KEEP_ALIVE_MS,
             createUpstream = { emit ->
-                val receivedServerSnapshot = AtomicBoolean(false)
-                val fallbackJob = syncScope.launch {
-                    delay(GRPC_FALLBACK_WAIT_MS)
-                    if (!receivedServerSnapshot.get() &&
-                        FirestoreListenerHub.isInForeground() &&
-                        !FirestoreQuotaGuard.isForegroundCoolingDown()
-                    ) {
-                        refreshSubmissionsForStudentsFromCloud(appCtx, classId, cleanIds, force = false).onSuccess { fetched ->
-                            withContext(Dispatchers.Main) { emit(fetched) }
-                        }
-                    }
-                }
-
                 val cacheKey = "$classId:${cleanIds.joinToString(",")}"
                 val cachedScoped = loadSubmissions(appCtx, classId).filter { it.studentId in scopedSet }
+                val backfillDone = hasCompletedStudentSubmissionFullBackfillV2(appCtx, cacheKey)
                 val deltaWatermark = if (
-                    hasCompletedInitialStudentSubmissionSync(appCtx, cacheKey) &&
+                    backfillDone &&
                     !isScopedSubDeltaIndexMissingCached(appCtx)
                 ) {
                     computeIncrementalSubmissionWatermarkMs(cachedScoped)
                 } else {
                     null
                 }
-                if (cachedScoped.isNotEmpty() && deltaWatermark != null) {
+                if (cachedScoped.isNotEmpty()) {
                     emit(cachedScoped)
+                }
+
+                val receivedServerSnapshot = AtomicBoolean(false)
+                val backfillTriggered = AtomicBoolean(false)
+                val fallbackJob = syncScope.launch {
+                    delay(GRPC_FALLBACK_WAIT_MS)
+                    if (!receivedServerSnapshot.get() &&
+                        FirestoreListenerHub.isInForeground() &&
+                        !FirestoreQuotaGuard.isForegroundCoolingDown()
+                    ) {
+                        refreshSubmissionsForStudentsFromCloud(
+                            context = appCtx,
+                            classId = classId,
+                            studentIds = cleanIds,
+                            force = !hasCompletedStudentSubmissionFullBackfillV2(appCtx, cacheKey),
+                            forceFullHistory = !hasCompletedStudentSubmissionFullBackfillV2(appCtx, cacheKey)
+                        ).onSuccess { fetched ->
+                            withContext(Dispatchers.Main) { emit(fetched) }
+                        }
+                    }
                 }
 
                 val subColl = db.collection("classrooms").document(classId).collection(COLL_SUBMISSIONS)
@@ -2523,8 +2802,25 @@ object DailyQuizPersistenceHelper {
                             receivedServerSnapshot.set(true)
                             fallbackJob.cancel()
                             lastSubCloudRefreshAtMs[cacheKey] = System.currentTimeMillis()
-                            if (deltaWatermark == null) {
-                                markInitialStudentSubmissionSyncDone(appCtx, cacheKey)
+                            if (!hasCompletedStudentSubmissionFullBackfillV2(appCtx, cacheKey)) {
+                                if (deltaWatermark == null && snapshot.documents.size < LIVE_SUBMISSIONS_WINDOW_LIMIT.toInt()) {
+                                    markStudentSubmissionFullBackfillV2Done(appCtx, cacheKey)
+                                } else if (backfillTriggered.compareAndSet(false, true) &&
+                                    FirestoreListenerHub.isInForeground() &&
+                                    !FirestoreQuotaGuard.isForegroundCoolingDown()
+                                ) {
+                                    syncScope.launch {
+                                        refreshSubmissionsForStudentsFromCloud(
+                                            context = appCtx,
+                                            classId = classId,
+                                            studentIds = cleanIds,
+                                            force = true,
+                                            forceFullHistory = true
+                                        ).onSuccess { fullScoped ->
+                                            withContext(Dispatchers.Main) { emit(fullScoped) }
+                                        }
+                                    }
+                                }
                             }
                         }
                         if (snapshot.metadata.isFromCache && snapshot.documents.isEmpty()) {

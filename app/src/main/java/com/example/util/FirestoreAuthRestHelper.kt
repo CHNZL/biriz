@@ -809,6 +809,89 @@ object FirestoreAuthRestHelper {
         }
     }
 
+    data class PaginatedRestDocuments(
+        val documents: List<JSONObject>,
+        val isComplete: Boolean
+    )
+
+    /**
+     * Firestore REST v1 `documents.list` uç noktası ile `nextPageToken` kullanarak alt koleksiyondaki
+     * tüm belgeleri sayfa sayfa (indeks gerektirmeden) çeker. Tek seferlik geçmiş kurtarma içindir.
+     */
+    suspend fun listSubcollectionDocumentsPaginated(
+        context: Context,
+        pathSegments: List<String>,
+        pageSize: Int = 300,
+        maxPages: Int = 20,
+        bearerToken: String? = null
+    ): RestFetchResult<PaginatedRestDocuments> = withContext(Dispatchers.IO) {
+        if (pathSegments.isEmpty()) {
+            return@withContext RestFetchResult.Found(PaginatedRestDocuments(emptyList(), isComplete = true))
+        }
+        if (FirestoreQuotaGuard.isForegroundCoolingDown()) {
+            return@withContext RestFetchResult.Error(429, "quota_cooldown")
+        }
+        val cfg = resolveConfig(context) ?: return@withContext RestFetchResult.Error(0, "config_missing")
+        val safePageSize = pageSize.coerceIn(1, 300)
+        val safeMaxPages = maxPages.coerceIn(1, 50)
+        val baseUrl = buildDocumentUrl(cfg, pathSegments)
+        val collected = mutableListOf<JSONObject>()
+        var pageToken = ""
+        var reachedEnd = false
+
+        try {
+            for (page in 0 until safeMaxPages) {
+                val url = buildString {
+                    append(baseUrl)
+                    append("&pageSize=").append(safePageSize)
+                    if (pageToken.isNotBlank()) {
+                        append("&pageToken=").append(Uri.encode(pageToken))
+                    }
+                }
+                val (code, body) = executeGet(url, bearerToken)
+                if (code == 404) {
+                    return@withContext if (collected.isNotEmpty()) {
+                        RestFetchResult.Found(PaginatedRestDocuments(collected, isComplete = false))
+                    } else {
+                        RestFetchResult.NotFound
+                    }
+                }
+                if (code !in 200..299) {
+                    Log.w(TAG, "listSubcollectionDocumentsPaginated(${pathSegments.joinToString("/")}) page=$page HTTP $code")
+                    if (FirestoreQuotaGuard.isQuotaRestError(code, body)) {
+                        FirestoreQuotaGuard.recordQuotaExceeded(context, "REST-list-${pathSegments.lastOrNull()}-$code")
+                    }
+                    return@withContext if (collected.isNotEmpty()) {
+                        RestFetchResult.Found(PaginatedRestDocuments(collected, isComplete = false))
+                    } else {
+                        RestFetchResult.Error(code, body.take(180))
+                    }
+                }
+                val root = if (body.isBlank()) JSONObject() else JSONObject(body)
+                val docsArr = root.optJSONArray("documents")
+                if (docsArr != null) {
+                    for (i in 0 until docsArr.length()) {
+                        docsArr.optJSONObject(i)?.let { collected.add(it) }
+                    }
+                }
+                val nextToken = root.optString("nextPageToken", "").trim()
+                if (nextToken.isBlank()) {
+                    reachedEnd = true
+                    break
+                }
+                pageToken = nextToken
+            }
+            RestFetchResult.Found(PaginatedRestDocuments(collected, isComplete = reachedEnd))
+        } catch (e: Exception) {
+            Log.w(TAG, "listSubcollectionDocumentsPaginated network error: ${e.message}")
+            if (collected.isNotEmpty()) {
+                RestFetchResult.Found(PaginatedRestDocuments(collected, isComplete = false))
+            } else {
+                RestFetchResult.Error(0, e.message ?: "network_error")
+            }
+        }
+    }
+
     suspend fun fetchDocumentRawJson(
         context: Context,
         pathSegments: List<String>,

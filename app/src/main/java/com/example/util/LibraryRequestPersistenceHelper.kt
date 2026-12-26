@@ -21,6 +21,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -73,9 +74,12 @@ object LibraryRequestPersistenceHelper {
     private const val PREFS_NAME = "biriz_library_requests_prefs"
     private const val KEY_REQUESTS_PREFIX = "lib_requests_"
     private const val KEY_PENDING_SYNC_PREFIX = "lib_requests_pending_sync_"
+    private const val KEY_FULL_HISTORY_BACKFILL_V1_PREFIX = "lib_req_full_history_v1_"
     private const val COLLECTION_NAME = "library_requests"
     const val DOMAIN_LIBRARY_REQUESTS = "library_requests"
     const val FIRESTORE_REQUESTS_LIMIT = 25L
+    private const val FULL_HISTORY_PAGE_SIZE = 200
+    private const val FULL_HISTORY_MAX_PAGES = 25
 
     private val syncScope = CoroutineScope(Dispatchers.IO)
     private val prefsLock = Any()
@@ -88,6 +92,36 @@ object LibraryRequestPersistenceHelper {
             FirestoreProvider.get(context)
         } catch (_: Exception) {
             null
+        }
+    }
+
+    private suspend fun getQuickBearerToken(): String? {
+        return try {
+            withTimeoutOrNull(1800L) {
+                Firebase.auth.currentUser?.getIdToken(false)?.await()?.token
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun hasCompletedFullHistorySync(context: Context, classId: String): Boolean {
+        if (classId.isBlank()) return false
+        val appCtx = context.applicationContext ?: context
+        return synchronized(prefsLock) {
+            appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean("$KEY_FULL_HISTORY_BACKFILL_V1_PREFIX$classId", false)
+        }
+    }
+
+    private fun markFullHistorySyncDone(context: Context, classId: String) {
+        if (classId.isBlank()) return
+        val appCtx = context.applicationContext ?: context
+        synchronized(prefsLock) {
+            appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean("$KEY_FULL_HISTORY_BACKFILL_V1_PREFIX$classId", true)
+                .apply()
         }
     }
 
@@ -424,7 +458,8 @@ object LibraryRequestPersistenceHelper {
         cloudRequests: List<LibraryBookRequest>,
         queryLimit: Int,
         isFromCache: Boolean,
-        includesDedicatedPendingQuery: Boolean = false
+        includesDedicatedPendingQuery: Boolean = false,
+        forceAuthoritativeFullReplace: Boolean = false
     ): Pair<List<LibraryBookRequest>, Set<String>> {
         val outboxById = outboxRequests.associateBy { it.id }
         val cloudById = cloudRequests.associateBy { it.id }
@@ -461,7 +496,8 @@ object LibraryRequestPersistenceHelper {
             }
         }
 
-        val mayBeTruncated = isFromCache || (queryLimit > 0 && cloudRequests.size >= queryLimit)
+        val mayBeTruncated = !forceAuthoritativeFullReplace &&
+            (isFromCache || (queryLimit > 0 && cloudRequests.size >= queryLimit))
         if (mayBeTruncated) {
             localRequests.forEach { localReq ->
                 if (localReq.id !in merged && localReq.id !in cloudById) {
@@ -521,7 +557,9 @@ object LibraryRequestPersistenceHelper {
 
         val nowMs = System.currentTimeMillis()
         val existingRecords = LibraryPersistenceHelper.loadReadingRecords(context, classId)
-        val alreadyReadBefore = LibraryPersistenceHelper.hasStudentPreviouslyReadBook(
+        val alreadyReadBefore = LibraryPersistenceHelper.hasStudentPreviouslyReadBookIncludingSummary(
+            context = context,
+            classId = classId,
             records = existingRecords,
             studentId = student.id,
             bookId = validation.matchedExistingBook?.id,
@@ -609,7 +647,9 @@ object LibraryRequestPersistenceHelper {
         val nowMs = System.currentTimeMillis()
         val resolvedStartMs = if (startDateMs > 0L) startDateMs else endDateMs
         val existingRecords = LibraryPersistenceHelper.loadReadingRecords(context, classId)
-        val alreadyReadBefore = LibraryPersistenceHelper.hasStudentPreviouslyReadBook(
+        val alreadyReadBefore = LibraryPersistenceHelper.hasStudentPreviouslyReadBookIncludingSummary(
+            context = context,
+            classId = classId,
             records = existingRecords,
             studentId = student.id,
             bookId = book.id,
@@ -741,7 +781,9 @@ object LibraryRequestPersistenceHelper {
                 }
 
                 val existingRecords = LibraryPersistenceHelper.loadReadingRecords(context, classId)
-                val alreadyReadBefore = LibraryPersistenceHelper.hasStudentPreviouslyReadBook(
+                val alreadyReadBefore = LibraryPersistenceHelper.hasStudentPreviouslyReadBookIncludingSummary(
+                    context = context,
+                    classId = classId,
                     records = existingRecords,
                     studentId = request.studentId,
                     bookId = resolvedBookId,
@@ -1048,7 +1090,17 @@ object LibraryRequestPersistenceHelper {
                                 classId,
                                 DOMAIN_LIBRARY_REQUESTS
                             )
-                            if (remainingOutbox.isNotEmpty() || (stillNeedsRecovery && recentCount >= FIRESTORE_REQUESTS_LIMIT.toInt())) {
+                            if (!hasCompletedFullHistorySync(appCtx, classId) &&
+                                recentCount < FIRESTORE_REQUESTS_LIMIT.toInt()
+                            ) {
+                                // Tüm sınıf talepleri 25'lik canlı pencereye sığdı; ekstra okuma yapmadan işaretle
+                                markFullHistorySyncDone(appCtx, classId)
+                            }
+                            val needsFullHistoryBackfill = !hasCompletedFullHistorySync(appCtx, classId)
+                            if (remainingOutbox.isNotEmpty() ||
+                                needsFullHistoryBackfill ||
+                                (stillNeedsRecovery && recentCount >= FIRESTORE_REQUESTS_LIMIT.toInt())
+                            ) {
                                 syncScope.launch {
                                     syncPendingAndRecoverIfNeeded(appCtx, classId, force = false)
                                 }
@@ -1235,8 +1287,9 @@ object LibraryRequestPersistenceHelper {
         return mutex.withLock {
             val outboxBefore = loadOutboxRequests(appCtx, classId)
             val needsRecoveryBefore = FirestoreQuotaGuard.hasDomainNeedsRecovery(appCtx, classId, DOMAIN_LIBRARY_REQUESTS)
+            val needsFullHistory = !hasCompletedFullHistorySync(appCtx, classId)
             val listenerDead = FirestoreListenerHub.hasErroredUpstream("library_requests:$classId")
-            val shouldRun = force || outboxBefore.isNotEmpty() || needsRecoveryBefore || listenerDead
+            val shouldRun = force || needsFullHistory || outboxBefore.isNotEmpty() || needsRecoveryBefore || listenerDead
             if (!shouldRun) {
                 return@withLock LibrarySyncStatus(
                     attempted = false,
@@ -1336,13 +1389,15 @@ object LibraryRequestPersistenceHelper {
                 )
             }
 
-            // 3. Sunucudan (Source.SERVER) hem tüm PENDING talepleri hem son 150 kaydı çek
+            // 3. Sunucudan (Source.SERVER) hem tüm PENDING talepleri hem tam geçmiş / son pencereyi çek
+            val fetchAllHistory = force || !hasCompletedFullHistorySync(appCtx, classId)
             val fetchedResult = fetchPendingAndRecentRequestsForSync(
                 db = db,
                 context = appCtx,
                 classId = classId,
                 maxRecent = FIRESTORE_REQUESTS_LIMIT,
-                source = Source.SERVER
+                source = Source.SERVER,
+                fetchAllHistory = fetchAllHistory
             )
             if (!fetchedResult.succeeded) {
                 return@withLock LibrarySyncStatus(
@@ -1395,7 +1450,8 @@ object LibraryRequestPersistenceHelper {
         context: Context,
         classId: String,
         maxRecent: Long = FIRESTORE_REQUESTS_LIMIT,
-        source: Source = Source.DEFAULT
+        source: Source = Source.DEFAULT,
+        fetchAllHistory: Boolean = false
     ): PendingAndRecentFetchResult {
         if (classId.isBlank() || classId == "default") {
             return PendingAndRecentFetchResult(succeeded = true)
@@ -1405,6 +1461,151 @@ object LibraryRequestPersistenceHelper {
             .filter { it.status == LibraryRequestStatus.PENDING }
             .map { it.id }
             .toSet()
+
+        if (fetchAllHistory) {
+            if (source != Source.CACHE) {
+                when (
+                    val restRes = FirestoreAuthRestHelper.listSubcollectionDocumentsPaginated(
+                        context = appCtx,
+                        pathSegments = listOf("classrooms", classId, COLLECTION_NAME),
+                        pageSize = FULL_HISTORY_PAGE_SIZE,
+                        maxPages = FULL_HISTORY_MAX_PAGES,
+                        bearerToken = getQuickBearerToken()
+                    )
+                ) {
+                    is FirestoreAuthRestHelper.RestFetchResult.Found -> {
+                        val cloudAll = restRes.data.documents.mapNotNull { parseRestDocument(it, classId) }
+                            .distinctBy { it.id }
+                            .sortedByDescending { it.createdAt }
+                        val localList = loadRequests(appCtx, classId)
+                        val outboxList = loadOutboxRequests(appCtx, classId)
+                        val (merged, confirmedIds) = mergeCloudRequestsWithLocalState(
+                            localRequests = localList,
+                            outboxRequests = outboxList,
+                            cloudRequests = cloudAll,
+                            queryLimit = Int.MAX_VALUE,
+                            isFromCache = false,
+                            includesDedicatedPendingQuery = restRes.data.isComplete,
+                            forceAuthoritativeFullReplace = restRes.data.isComplete
+                        )
+                        if (confirmedIds.isNotEmpty()) {
+                            removeFromOutbox(appCtx, classId, confirmedIds)
+                        }
+                        saveRequestsLocalOnly(appCtx, classId, merged)
+                        notifyLocalListeners(classId, merged)
+                        if (restRes.data.isComplete) {
+                            markFullHistorySyncDone(appCtx, classId)
+                        }
+                        if (loadOutboxRequests(appCtx, classId).isEmpty()) {
+                            FirestoreQuotaGuard.clearDomainRecovery(appCtx, classId, DOMAIN_LIBRARY_REQUESTS)
+                        }
+                        val newPendingCount = merged.count {
+                            it.status == LibraryRequestStatus.PENDING && it.id !in previousPendingIds
+                        }
+                        return PendingAndRecentFetchResult(
+                            succeeded = true,
+                            mergedRequests = merged,
+                            newPendingDiscoveredCount = newPendingCount
+                        )
+                    }
+                    is FirestoreAuthRestHelper.RestFetchResult.Error -> {
+                        if (FirestoreQuotaGuard.isQuotaRestError(restRes.httpCode, restRes.detail)) {
+                            FirestoreQuotaGuard.recordQuotaExceeded(
+                                context = appCtx,
+                                source = "library_requests_backfill_rest:$classId",
+                                classId = classId,
+                                domain = DOMAIN_LIBRARY_REQUESTS
+                            )
+                            return PendingAndRecentFetchResult(succeeded = false, quotaExceeded = true)
+                        }
+                        Log.w(TAG, "REST full history library request fetch fallback (${restRes.httpCode}): ${restRes.detail}")
+                    }
+                    is FirestoreAuthRestHelper.RestFetchResult.NotFound -> {
+                        // Koleksiyon henüz yoksa SDK akışına devam et
+                    }
+                }
+            }
+
+            return try {
+                val col = db.collection("classrooms").document(classId).collection(COLLECTION_NAME)
+                val pendingSnap = withTimeoutOrNull(8000L) {
+                    col.whereEqualTo("status", LibraryRequestStatus.PENDING.name)
+                        .get(source)
+                        .await()
+                }
+                val historyDocs = mutableListOf<DocumentSnapshot>()
+                var lastDoc: DocumentSnapshot? = null
+                var reachedEnd = false
+                for (page in 0 until FULL_HISTORY_MAX_PAGES) {
+                    val pageQuery = col.orderBy("createdAt", Query.Direction.DESCENDING)
+                        .limit(FULL_HISTORY_PAGE_SIZE.toLong())
+                        .let { q -> if (lastDoc != null) q.startAfter(lastDoc!!) else q }
+                    val snap = withTimeoutOrNull(8000L) {
+                        pageQuery.get(source).await()
+                    } ?: break
+                    historyDocs.addAll(snap.documents)
+                    if (snap.documents.size < FULL_HISTORY_PAGE_SIZE) {
+                        reachedEnd = true
+                        break
+                    }
+                    lastDoc = snap.documents.lastOrNull() ?: break
+                }
+
+                if (historyDocs.isEmpty() && !reachedEnd && pendingSnap == null) {
+                    throw IllegalStateException("Tam kitaplık talep geçmişi zaman aşımına uğradı")
+                }
+
+                val combinedCloud = ((pendingSnap?.documents ?: emptyList()) + historyDocs)
+                    .mapNotNull { parseDocument(it, classId) }
+                    .distinctBy { it.id }
+                    .sortedByDescending { it.createdAt }
+
+                val localList = loadRequests(appCtx, classId)
+                val outboxList = loadOutboxRequests(appCtx, classId)
+                val (merged, confirmedIds) = mergeCloudRequestsWithLocalState(
+                    localRequests = localList,
+                    outboxRequests = outboxList,
+                    cloudRequests = combinedCloud,
+                    queryLimit = if (reachedEnd) Int.MAX_VALUE else FULL_HISTORY_PAGE_SIZE,
+                    isFromCache = source == Source.CACHE,
+                    includesDedicatedPendingQuery = pendingSnap != null,
+                    forceAuthoritativeFullReplace = reachedEnd && source != Source.CACHE
+                )
+                if (confirmedIds.isNotEmpty()) {
+                    removeFromOutbox(appCtx, classId, confirmedIds)
+                }
+                saveRequestsLocalOnly(appCtx, classId, merged)
+                notifyLocalListeners(classId, merged)
+                if (reachedEnd && source != Source.CACHE) {
+                    markFullHistorySyncDone(appCtx, classId)
+                }
+                if (loadOutboxRequests(appCtx, classId).isEmpty()) {
+                    FirestoreQuotaGuard.clearDomainRecovery(appCtx, classId, DOMAIN_LIBRARY_REQUESTS)
+                }
+                val newPendingCount = merged.count {
+                    it.status == LibraryRequestStatus.PENDING && it.id !in previousPendingIds
+                }
+                PendingAndRecentFetchResult(
+                    succeeded = true,
+                    mergedRequests = merged,
+                    newPendingDiscoveredCount = newPendingCount
+                )
+            } catch (e: Exception) {
+                val isQuota = FirestoreQuotaGuard.isQuotaExceededError(e)
+                if (isQuota) {
+                    FirestoreQuotaGuard.recordQuotaExceeded(
+                        context = appCtx,
+                        source = "library_requests_backfill:$classId",
+                        classId = classId,
+                        domain = DOMAIN_LIBRARY_REQUESTS
+                    )
+                } else {
+                    FirestoreQuotaGuard.markDomainNeedsRecovery(appCtx, classId, DOMAIN_LIBRARY_REQUESTS)
+                }
+                Log.w(TAG, "Error recovering full library requests for $classId: ${e.message}")
+                PendingAndRecentFetchResult(succeeded = false, quotaExceeded = isQuota)
+            }
+        }
 
         return try {
             val col = db.collection("classrooms").document(classId).collection(COLLECTION_NAME)
@@ -1596,6 +1797,46 @@ object LibraryRequestPersistenceHelper {
             createdAt = safeDocLong(doc, "createdAt", System.currentTimeMillis()),
             reviewedAt = reviewedAtRaw.takeIf { it > 0L },
             reviewedByTeacherUid = safeDocString(doc, "reviewedByTeacherUid")
+        )
+    }
+
+    private fun parseRestDocument(docObj: JSONObject, classId: String): LibraryBookRequest? {
+        val fields = docObj.optJSONObject("fields") ?: return null
+        val docId = FirestoreAuthRestHelper.extractDocumentId(docObj.optString("name"))
+        val id = FirestoreAuthRestHelper.readStringField(fields, "id")?.takeIf { it.isNotBlank() } ?: docId
+        val studentId = FirestoreAuthRestHelper.readStringField(fields, "studentId")?.trim().orEmpty()
+        val bookName = FirestoreAuthRestHelper.readStringField(fields, "bookName")?.trim().orEmpty()
+        if (id.isBlank() || studentId.isBlank() || bookName.isBlank()) return null
+
+        val typeStr = FirestoreAuthRestHelper.readStringField(fields, "requestType") ?: LibraryRequestType.START_BOOK.name
+        val statusStr = FirestoreAuthRestHelper.readStringField(fields, "status") ?: LibraryRequestStatus.PENDING.name
+        val reqType = LibraryRequestType.entries.firstOrNull { it.name == typeStr } ?: LibraryRequestType.START_BOOK
+        val reqStatus = LibraryRequestStatus.entries.firstOrNull { it.name == statusStr } ?: LibraryRequestStatus.PENDING
+        val existingBookId = FirestoreAuthRestHelper.readStringField(fields, "existingBookId")?.takeIf { it.isNotBlank() }
+        val endDateRaw = FirestoreAuthRestHelper.readLongField(fields, "endDate") ?: 0L
+        val reviewedAtRaw = FirestoreAuthRestHelper.readLongField(fields, "reviewedAt") ?: 0L
+
+        return LibraryBookRequest(
+            id = id,
+            classId = FirestoreAuthRestHelper.readStringField(fields, "classId")?.takeIf { it.isNotBlank() } ?: classId,
+            studentId = studentId,
+            studentName = FirestoreAuthRestHelper.readStringField(fields, "studentName").orEmpty(),
+            studentNumber = FirestoreAuthRestHelper.readStringField(fields, "studentNumber").orEmpty(),
+            parentEmail = FirestoreAuthRestHelper.readStringField(fields, "parentEmail").orEmpty(),
+            parentName = FirestoreAuthRestHelper.readStringField(fields, "parentName").orEmpty(),
+            requestType = reqType,
+            status = reqStatus,
+            existingBookId = existingBookId,
+            bookName = bookName,
+            author = FirestoreAuthRestHelper.readStringField(fields, "author").orEmpty(),
+            pageCount = (FirestoreAuthRestHelper.readLongField(fields, "pageCount") ?: 0L).toInt().coerceAtLeast(0),
+            startDate = FirestoreAuthRestHelper.readLongField(fields, "startDate") ?: 0L,
+            endDate = endDateRaw.takeIf { it > 0L },
+            earnedStarsPreview = (FirestoreAuthRestHelper.readLongField(fields, "earnedStarsPreview") ?: 0L).toInt().coerceAtLeast(0),
+            rejectionReason = FirestoreAuthRestHelper.readStringField(fields, "rejectionReason").orEmpty(),
+            createdAt = FirestoreAuthRestHelper.readLongField(fields, "createdAt") ?: System.currentTimeMillis(),
+            reviewedAt = reviewedAtRaw.takeIf { it > 0L },
+            reviewedByTeacherUid = FirestoreAuthRestHelper.readStringField(fields, "reviewedByTeacherUid").orEmpty()
         )
     }
 

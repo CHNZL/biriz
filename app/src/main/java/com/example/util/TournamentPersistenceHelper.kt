@@ -494,13 +494,15 @@ object TournamentPersistenceHelper {
 
         if (forceUpdate) {
             // Önceki ödül kayıtlarını temizle (derece güncellenirken mükerrer yıldız olmaması için)
-            val existing = StarRewardPersistenceHelper.loadStarRecords(context, classRoomId).toMutableList()
+            val existing = StarRewardPersistenceHelper.loadStarRecords(context, classRoomId)
             val prefix = "Turnuva Ödülü: [${tournament.name}]"
             val participationPrefix = "Turnuva Katılım Ödülü: [${tournament.name}]"
-            val countBefore = existing.size
-            existing.removeAll { it.note.startsWith(prefix) || it.note.startsWith(participationPrefix) }
-            if (existing.size != countBefore) {
-                StarRewardPersistenceHelper.saveStarRecords(context, classRoomId, existing)
+            val oldIds = existing
+                .filter { it.note.startsWith(prefix) || it.note.startsWith(participationPrefix) }
+                .map { it.id }
+                .toSet()
+            if (oldIds.isNotEmpty()) {
+                StarRewardPersistenceHelper.deleteRecordsByIds(context, classRoomId, oldIds, trackManualDeletion = false)
             }
         }
 
@@ -635,8 +637,14 @@ object TournamentPersistenceHelper {
 
     /**
      * Bozuk/hatalı turnuvaları, sahipsiz maç önbelleklerini ve silinmiş turnuvalara ait yetim yıldızları temizler.
+     * ÖNEMLİ: `pruneOrphanTournamentStars` yalnızca sunucudan kısaltılmamış (< 25) tam turnuva
+     * anlık görüntüsü alındığında true olmalıdır; aksi halde 25+ numaralı eski turnuvaların yıldızları silinmez.
      */
-    fun cleanupStaleAndOrphanedTournamentData(context: Context, classId: String): Int {
+    fun cleanupStaleAndOrphanedTournamentData(
+        context: Context,
+        classId: String,
+        pruneOrphanTournamentStars: Boolean = false
+    ): Int {
         if (classId.isBlank() || classId == "default") return 0
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         var cleanedCount = 0
@@ -671,8 +679,8 @@ object TournamentPersistenceHelper {
             cleanedCount += orphanMatchKeys.size
         }
 
-        // Artık var olmayan turnuvalara ait sahipsiz turnuva yıldızlarını temizle
-        if (hasSyncedTournaments) {
+        // Artık var olmayan turnuvalara ait sahipsiz turnuva yıldızlarını yalnızca tam sunucu listesi doğrulandığında temizle
+        if (pruneOrphanTournamentStars && hasSyncedTournaments) {
             val validNames = validTournaments.map { it.name }.toSet()
             cleanedCount += StarRewardPersistenceHelper.cleanupStaleAndOrphanedStarRecords(
                 context = context,
@@ -986,8 +994,15 @@ object TournamentPersistenceHelper {
                         }
                     }
                     val sorted = list.distinctBy { it.id }.sortedByDescending { it.createdAt }
-                    saveTournamentsToLocalPrefsOnly(appCtx, classId, sorted)
-                    onLoaded(sorted)
+                    val merged = if (snapshot.documents.size >= 15) {
+                        (sorted + loadTournaments(appCtx, classId))
+                            .distinctBy { it.id }
+                            .sortedByDescending { it.createdAt }
+                    } else {
+                        sorted
+                    }
+                    saveTournamentsToLocalPrefsOnly(appCtx, classId, merged)
+                    onLoaded(merged)
                 } catch (e: Exception) {
                     Log.e(TAG, "Failed parsing one-shot tournaments", e)
                 }
@@ -1060,14 +1075,26 @@ object TournamentPersistenceHelper {
                                         return@addSnapshotListener
                                     }
                                 }
+                                val merged = if (snapshot.documents.size >= 25 || isFromCache) {
+                                    (sorted + loadTournaments(appCtx, classId))
+                                        .distinctBy { it.id }
+                                        .sortedByDescending { it.createdAt }
+                                } else {
+                                    sorted
+                                }
                                 // Firestore SSOT: Sunucu onaylıysa yerel önbelleği güncelle ve yalnızca öğretmen tarafında temizlik çalıştır
                                 if (!isFromCache || sorted.isNotEmpty()) {
-                                    saveTournamentsToLocalPrefsOnly(appCtx, classId, sorted)
+                                    saveTournamentsToLocalPrefsOnly(appCtx, classId, merged)
                                 }
                                 if (!isFromCache && !isLocalParentRole) {
-                                    cleanupStaleAndOrphanedTournamentData(appCtx, classId)
+                                    val isCompleteServerSnapshot = snapshot.documents.size < 25
+                                    cleanupStaleAndOrphanedTournamentData(
+                                        context = appCtx,
+                                        classId = classId,
+                                        pruneOrphanTournamentStars = isCompleteServerSnapshot
+                                    )
                                 }
-                                dispatch(sorted)
+                                dispatch(merged)
                             } catch (e: Exception) {
                                 Log.e(TAG, "Error in observeFirestoreTournaments", e)
                             }

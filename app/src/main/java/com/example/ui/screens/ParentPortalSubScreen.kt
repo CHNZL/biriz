@@ -525,7 +525,8 @@ fun ParentPortalSubScreen(
                     context = context,
                     classId = targetClassId,
                     studentIds = linkedStudentIds,
-                    force = force
+                    force = force,
+                    forceFullHistory = force
                 ).onSuccess { classDailyQuizSubmissions = it }
             } finally {
                 isDailyQuizSyncing = false
