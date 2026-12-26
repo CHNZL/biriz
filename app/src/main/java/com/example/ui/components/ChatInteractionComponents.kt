@@ -51,12 +51,12 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.SelectAll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DatePicker
@@ -115,6 +115,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.model.ChatMessage
 import com.example.data.model.MessageStatus
+import com.example.ui.screens.CommDesignTokens
+import com.example.ui.screens.CommGradientActionButton
+import com.example.ui.screens.CommGradientDialogHeader
 import com.example.ui.theme.BirizAmber
 import com.example.ui.theme.BirizBorder
 import com.example.ui.theme.BirizDarkCardBorder
@@ -863,134 +866,140 @@ fun MessageInfoDialog(
     val secondaryText = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
     val now = System.currentTimeMillis()
     val isPendingScheduled = message.isPendingScheduled(now)
+    val accentGradient = CommDesignTokens.emeraldGradient(isDarkTheme)
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        containerColor = cardBg,
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Default.Info,
-                    contentDescription = null,
-                    tint = Color(0xFF00A884),
-                    modifier = Modifier.size(22.dp)
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .widthIn(max = 460.dp)
+                .padding(vertical = 20.dp),
+            shape = RoundedCornerShape(24.dp),
+            color = CommDesignTokens.dialogSurface(isDarkTheme),
+            shadowElevation = 18.dp,
+            border = BorderStroke(1.dp, CommDesignTokens.cardBorder(isDarkTheme))
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                CommGradientDialogHeader(
+                    title = "Mesaj Bilgisi",
+                    subtitle = if (viewerIsMe) "Gönderilen İleti Durumu" else "Alınan İleti Durumu",
+                    icon = Icons.Default.Info,
+                    gradient = accentGradient,
+                    onDismiss = onDismiss
                 )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "Mesaj Bilgisi",
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = primaryText
-                )
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("dialog_message_info"),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                // Mesaj Balonu Özeti
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (viewerIsMe) {
-                        if (isDarkTheme) Color(0xFF005C4B) else Color(0xFFD9FDD3)
-                    } else {
-                        if (isDarkTheme) Color(0xFF111B21) else Color(0xFFF1F5F9)
-                    },
-                    modifier = Modifier.fillMaxWidth()
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(18.dp)
+                        .testTag("dialog_message_info"),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text(
-                        text = message.text.ifBlank { "🚫 Bu mesaj silindi" },
-                        fontSize = 13.sp,
-                        color = if (isDarkTheme) Color.White else Color(0xFF111B21),
-                        maxLines = 4,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(12.dp)
-                    )
-                }
-
-                // Durum Zaman Çizelgesi Kartı
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (isDarkTheme) Color(0xFF111B21) else Color(0xFFF8FAFC),
-                    border = BorderStroke(1.dp, if (isDarkTheme) BirizDarkCardBorder else BirizBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        if (isPendingScheduled && message.scheduledFor != null) {
-                            MessageInfoStatusRow(
-                                icon = Icons.Default.Schedule,
-                                iconTint = Color(0xFF0284C7),
-                                title = "Zamanlanmış İletim",
-                                detail = ChatFeatureHelper.formatDetailedDateTime(message.scheduledFor, now),
-                                primaryText = primaryText,
-                                secondaryText = secondaryText
-                            )
+                    // Mesaj Balonu Özeti
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (viewerIsMe) {
+                            if (isDarkTheme) Color(0xFF005C4B) else Color(0xFFD9FDD3)
                         } else {
-                            // Okundu Satırı
-                            val readDetail = when {
-                                message.status == MessageStatus.READ && message.readAt != null ->
-                                    ChatFeatureHelper.formatDetailedDateTime(message.readAt, now)
-                                message.status == MessageStatus.READ ->
-                                    "Okundu (detaylı saat sunucu senkronu bekliyor)"
-                                else -> "Henüz okunmadı"
+                            if (isDarkTheme) Color(0xFF111B21) else Color(0xFFF1F5F9)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = message.text.ifBlank { "🚫 Bu mesaj silindi" },
+                            fontSize = 13.sp,
+                            color = if (isDarkTheme) Color.White else Color(0xFF111B21),
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+
+                    // Durum Zaman Çizelgesi Kartı
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isDarkTheme) Color(0xFF111B21) else Color(0xFFF8FAFC),
+                        border = BorderStroke(1.dp, CommDesignTokens.cardBorder(isDarkTheme)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            if (isPendingScheduled && message.scheduledFor != null) {
+                                MessageInfoStatusRow(
+                                    icon = Icons.Default.Schedule,
+                                    iconTint = Color(0xFF0284C7),
+                                    title = "Zamanlanmış İletim",
+                                    detail = ChatFeatureHelper.formatDetailedDateTime(message.scheduledFor, now),
+                                    primaryText = primaryText,
+                                    secondaryText = secondaryText
+                                )
+                            } else {
+                                // Okundu Satırı
+                                val readDetail = when {
+                                    message.status == MessageStatus.READ && message.readAt != null ->
+                                        ChatFeatureHelper.formatDetailedDateTime(message.readAt, now)
+                                    message.status == MessageStatus.READ ->
+                                        "Okundu (detaylı saat sunucu senkronu bekliyor)"
+                                    else -> "Henüz okunmadı"
+                                }
+                                MessageInfoStatusRow(
+                                    icon = Icons.Default.DoneAll,
+                                    iconTint = if (message.status == MessageStatus.READ) Color(0xFF53BDEB) else secondaryText.copy(alpha = 0.5f),
+                                    title = if (viewerIsMe) "Okundu" else "Okuma Zamanınız",
+                                    detail = readDetail,
+                                    primaryText = primaryText,
+                                    secondaryText = secondaryText
+                                )
+
+                                HorizontalDivider(color = if (isDarkTheme) BirizDarkCardBorder else BirizBorder)
+
+                                // İletildi Satırı
+                                val deliveredDetail = when {
+                                    message.status == MessageStatus.SENT -> "Sunucuya iletiliyor..."
+                                    message.deliveredAt != null -> ChatFeatureHelper.formatDetailedDateTime(message.deliveredAt, now)
+                                    else -> ChatFeatureHelper.formatDetailedDateTime(message.timestamp, now)
+                                }
+                                MessageInfoStatusRow(
+                                    icon = Icons.Default.DoneAll,
+                                    iconTint = if (message.status != MessageStatus.SENT) Color(0xFF64748B) else secondaryText.copy(alpha = 0.5f),
+                                    title = "İletildi",
+                                    detail = deliveredDetail,
+                                    primaryText = primaryText,
+                                    secondaryText = secondaryText
+                                )
+
+                                HorizontalDivider(color = if (isDarkTheme) BirizDarkCardBorder else BirizBorder)
+
+                                // Gönderildi Satırı
+                                MessageInfoStatusRow(
+                                    icon = Icons.Default.Check,
+                                    iconTint = secondaryText,
+                                    title = if (viewerIsMe) "Gönderildi" else "Gönderilme Zamanı",
+                                    detail = ChatFeatureHelper.formatDetailedDateTime(message.timestamp, now),
+                                    primaryText = primaryText,
+                                    secondaryText = secondaryText
+                                )
                             }
-                            MessageInfoStatusRow(
-                                icon = Icons.Default.DoneAll,
-                                iconTint = if (message.status == MessageStatus.READ) Color(0xFF53BDEB) else secondaryText.copy(alpha = 0.5f),
-                                title = if (viewerIsMe) "Okundu" else "Okuma Zamanınız",
-                                detail = readDetail,
-                                primaryText = primaryText,
-                                secondaryText = secondaryText
-                            )
-
-                            HorizontalDivider(color = if (isDarkTheme) BirizDarkCardBorder else BirizBorder)
-
-                            // İletildi Satırı
-                            val deliveredDetail = when {
-                                message.status == MessageStatus.SENT -> "Sunucuya iletiliyor..."
-                                message.deliveredAt != null -> ChatFeatureHelper.formatDetailedDateTime(message.deliveredAt, now)
-                                else -> ChatFeatureHelper.formatDetailedDateTime(message.timestamp, now)
-                            }
-                            MessageInfoStatusRow(
-                                icon = Icons.Default.DoneAll,
-                                iconTint = if (message.status != MessageStatus.SENT) Color(0xFF64748B) else secondaryText.copy(alpha = 0.5f),
-                                title = "İletildi",
-                                detail = deliveredDetail,
-                                primaryText = primaryText,
-                                secondaryText = secondaryText
-                            )
-
-                            HorizontalDivider(color = if (isDarkTheme) BirizDarkCardBorder else BirizBorder)
-
-                            // Gönderildi Satırı
-                            MessageInfoStatusRow(
-                                icon = Icons.Default.Check,
-                                iconTint = secondaryText,
-                                title = if (viewerIsMe) "Gönderildi" else "Gönderilme Zamanı",
-                                detail = ChatFeatureHelper.formatDetailedDateTime(message.timestamp, now),
-                                primaryText = primaryText,
-                                secondaryText = secondaryText
-                            )
                         }
                     }
+
+                    CommGradientActionButton(
+                        text = "Kapat",
+                        icon = Icons.Default.Check,
+                        gradient = accentGradient,
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                    )
                 }
             }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.heightIn(min = 48.dp)
-            ) {
-                Text("Kapat", fontWeight = FontWeight.Bold)
-            }
         }
-    )
+    }
 }
 
 @Composable
@@ -1044,98 +1053,127 @@ fun ReactionDetailsDialog(
 ) {
     val activeMap = message.activeReactions()
     val myCurrent = activeMap[currentParticipantKey]
-    val cardBg = if (isDarkTheme) Color(0xFF1F2C34) else Color.White
     val primaryText = if (isDarkTheme) BirizDarkTextPrimary else BirizTextPrimary
     val secondaryText = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
+    val headerGradient = CommDesignTokens.heroGradient(isDarkTheme)
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        containerColor = cardBg,
-        title = {
-            Text(
-                text = "Mesaj Tepkileri (${activeMap.size})",
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-                color = primaryText
-            )
-        },
-        text = {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .widthIn(max = 440.dp)
+                .padding(vertical = 20.dp),
+            shape = RoundedCornerShape(24.dp),
+            color = CommDesignTokens.dialogSurface(isDarkTheme),
+            shadowElevation = 18.dp,
+            border = BorderStroke(1.dp, CommDesignTokens.cardBorder(isDarkTheme))
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                CommGradientDialogHeader(
+                    title = "Mesaj Tepkileri (${activeMap.size})",
+                    subtitle = "Hızlı tepki seçin veya kendi tepkinizi kaldırın",
+                    icon = Icons.Default.EmojiEmotions,
+                    gradient = headerGradient,
+                    onDismiss = onDismiss
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    ChatFeatureHelper.QUICK_REACTIONS.forEach { emoji ->
-                        val selected = myCurrent == emoji
-                        Surface(
-                            onClick = {
-                                onSelectEmoji(emoji)
-                                onDismiss()
-                            },
-                            shape = CircleShape,
-                            color = if (selected) {
-                                if (isDarkTheme) Color(0xFF005C4B) else Color(0xFFD1FAE5)
-                            } else Color.Transparent,
-                            modifier = Modifier.size(44.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        ChatFeatureHelper.QUICK_REACTIONS.forEach { emoji ->
+                            val selected = myCurrent == emoji
+                            Surface(
+                                onClick = {
+                                    onSelectEmoji(emoji)
+                                    onDismiss()
+                                },
+                                shape = CircleShape,
+                                color = if (selected) {
+                                    if (isDarkTheme) Color(0xFF005C4B) else Color(0xFFD1FAE5)
+                                } else Color.Transparent,
+                                border = if (selected) {
+                                    BorderStroke(1.dp, Color(0xFF10B981))
+                                } else null,
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(text = emoji, fontSize = 21.sp)
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = CommDesignTokens.cardBorder(isDarkTheme))
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 260.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        activeMap.forEach { (key, emoji) ->
+                            val label = ChatFeatureHelper.reactionParticipantDisplayLabel(
+                                participantKey = key,
+                                message = message,
+                                teacherDisplayName = teacherDisplayName
+                            )
+                            val isMine = key == currentParticipantKey
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable(enabled = isMine) {
+                                        onSelectEmoji(emoji)
+                                        onDismiss()
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = label,
+                                        fontSize = 13.sp,
+                                        fontWeight = if (isMine) FontWeight.Bold else FontWeight.Medium,
+                                        color = primaryText
+                                    )
+                                    if (isMine) {
+                                        Text(
+                                            text = "Kaldırmak için dokunun",
+                                            fontSize = 11.sp,
+                                            color = secondaryText
+                                        )
+                                    }
+                                }
                                 Text(text = emoji, fontSize = 20.sp)
                             }
                         }
                     }
-                }
 
-                HorizontalDivider(color = if (isDarkTheme) BirizDarkCardBorder else BirizBorder)
-
-                activeMap.forEach { (key, emoji) ->
-                    val label = ChatFeatureHelper.reactionParticipantDisplayLabel(
-                        participantKey = key,
-                        message = message,
-                        teacherDisplayName = teacherDisplayName
-                    )
-                    val isMine = key == currentParticipantKey
-                    Row(
+                    CommGradientActionButton(
+                        text = "Kapat",
+                        icon = Icons.Default.Close,
+                        gradient = headerGradient,
+                        onClick = onDismiss,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 44.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(enabled = isMine) {
-                                onSelectEmoji(emoji)
-                                onDismiss()
-                            }
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = label,
-                                fontSize = 13.sp,
-                                fontWeight = if (isMine) FontWeight.Bold else FontWeight.Medium,
-                                color = primaryText
-                            )
-                            if (isMine) {
-                                Text(
-                                    text = "Kaldırmak için dokunun",
-                                    fontSize = 10.5.sp,
-                                    color = secondaryText
-                                )
-                            }
-                        }
-                        Text(text = emoji, fontSize = 20.sp)
-                    }
+                            .heightIn(min = 48.dp)
+                    )
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Kapat", fontWeight = FontWeight.Bold)
-            }
         }
-    )
+    }
 }
 
 /**
@@ -1938,41 +1976,74 @@ fun ScheduleDeliveryDialog(
     }
 
     messagePendingDelete?.let { deleteTarget ->
-        AlertDialog(
+        val crimsonGradient = CommDesignTokens.crimsonGradient(isDarkTheme)
+        Dialog(
             onDismissRequest = { messagePendingDelete = null },
-            title = {
-                Text("Planlı Mesajı Sil", fontWeight = FontWeight.Bold)
-            },
-            text = {
-                Text(
-                    "\"${deleteTarget.text.take(80)}${if (deleteTarget.text.length > 80) "…" else ""}\" mesajının planlanmış gönderimi iptal edilip silinsin mi?",
-                    fontSize = 13.sp
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        if (editingMessage?.id == deleteTarget.id) {
-                            cancelEditing()
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth(0.90f)
+                    .widthIn(max = 420.dp)
+                    .padding(vertical = 20.dp),
+                shape = RoundedCornerShape(24.dp),
+                color = CommDesignTokens.dialogSurface(isDarkTheme),
+                shadowElevation = 18.dp,
+                border = BorderStroke(1.dp, CommDesignTokens.cardBorder(isDarkTheme))
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    CommGradientDialogHeader(
+                        title = "Planlı Mesajı Sil",
+                        subtitle = "Zamanlanmış İleti İptali",
+                        icon = Icons.Default.Delete,
+                        gradient = crimsonGradient,
+                        onDismiss = { messagePendingDelete = null }
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Text(
+                            text = "\"${deleteTarget.text.take(80)}${if (deleteTarget.text.length > 80) "…" else ""}\" mesajının planlanmış gönderimi iptal edilip silinsin mi?",
+                            fontSize = 13.5.sp,
+                            lineHeight = 20.sp,
+                            color = primaryText
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { messagePendingDelete = null },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Text("Vazgeç", fontWeight = FontWeight.SemiBold)
+                            }
+                            CommGradientActionButton(
+                                text = "Sil",
+                                icon = Icons.Default.Delete,
+                                gradient = crimsonGradient,
+                                onClick = {
+                                    if (editingMessage?.id == deleteTarget.id) {
+                                        cancelEditing()
+                                    }
+                                    onDeleteScheduledMessage(deleteTarget.id)
+                                    messagePendingDelete = null
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                            )
                         }
-                        onDeleteScheduledMessage(deleteTarget.id)
-                        messagePendingDelete = null
-                    },
-                    colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFEF4444)),
-                    modifier = Modifier.heightIn(min = 48.dp)
-                ) {
-                    Text("Sil", fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { messagePendingDelete = null },
-                    modifier = Modifier.heightIn(min = 48.dp)
-                ) {
-                    Text("Vazgeç")
+                    }
                 }
             }
-        )
+        }
     }
 }
 

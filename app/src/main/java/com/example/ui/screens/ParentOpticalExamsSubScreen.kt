@@ -10,9 +10,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -59,6 +61,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -138,11 +141,11 @@ fun ParentOpticalExamsSubScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    val canvasBg = if (isDarkTheme) Color(0xFF070E1B) else Color(0xFFEAF0F6)
-    val cardBg = if (isDarkTheme) BirizDarkSurface else Color.White
-    val cardBorder = if (isDarkTheme) BirizDarkCardBorder else BirizBorder
-    val primaryText = if (isDarkTheme) Color(0xFFF8FAFC) else BirizNavyPrimary
-    val mutedText = if (isDarkTheme) BirizDarkTextMuted else BirizTextMuted
+    val canvasBg = CommDesignTokens.chatCanvasBackground(isDarkTheme)
+    val cardBg = CommDesignTokens.cardSurface(isDarkTheme)
+    val cardBorder = CommDesignTokens.cardBorder(isDarkTheme)
+    val primaryText = CommDesignTokens.primaryText(isDarkTheme)
+    val mutedText = CommDesignTokens.secondaryText(isDarkTheme)
 
     val emerald = Color(0xFF10B981)
     val amber = Color(0xFFF59E0B)
@@ -238,66 +241,94 @@ fun ParentOpticalExamsSubScreen(
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 1. ÜST BAŞLIK & YENİLEME ÇUBUĞU
+        // 1. ÜST OCEAN-TEAL STUDIO BAŞLIK KARTI
         item(key = "parent_exams_header") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = Color.Transparent,
+                shadowElevation = if (isDarkTheme) 0.dp else 5.dp,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = BirizTurquoise.copy(alpha = 0.16f),
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Default.FactCheck,
-                                contentDescription = null,
-                                tint = BirizTurquoise,
-                                modifier = Modifier.size(22.dp)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(CommDesignTokens.heroGradient(isDarkTheme))
+                        .drawBehind {
+                            drawCircle(
+                                color = Color.White.copy(alpha = 0.08f),
+                                radius = size.height * 0.9f,
+                                center = Offset(size.width * 0.92f, size.height * 0.1f)
                             )
                         }
-                    }
-                    Column {
-                        Text(
-                            text = "Sınav Sonuç Belgeleri",
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = primaryText
-                        )
-                        Text(
-                            text = "${student.fullName} • Kişisel Değerlendirme",
-                            fontSize = 11.5.sp,
-                            color = mutedText,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                IconButton(
-                    onClick = onRefresh,
-                    enabled = !isSyncing,
-                    modifier = Modifier.testTag("btn_refresh_parent_exams")
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
                 ) {
-                    if (isSyncing) {
-                        CircularProgressIndicator(
-                            strokeWidth = 2.dp,
-                            color = BirizTurquoise,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = "Sınavları Yenile",
-                            tint = primaryText
-                        )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = Color.White.copy(alpha = 0.18f),
+                                modifier = Modifier.size(42.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.FactCheck,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                            Column {
+                                Text(
+                                    text = "Sınavlar",
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = Color.White
+                                )
+                                Text(
+                                    text = "${student.fullName} • ${publishedExams.size} Sınav",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White.copy(alpha = 0.82f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        Surface(
+                            onClick = { if (!isSyncing) onRefresh() },
+                            shape = CircleShape,
+                            color = Color.White.copy(alpha = 0.18f),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("btn_refresh_parent_exams")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                if (isSyncing) {
+                                    CircularProgressIndicator(
+                                        strokeWidth = 2.dp,
+                                        color = Color.White,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.Refresh,
+                                        contentDescription = "Sınavları Yenile",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -307,7 +338,7 @@ fun ParentOpticalExamsSubScreen(
         if (publishedExams.isEmpty()) {
             item(key = "parent_exams_empty") {
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(22.dp),
                     color = cardBg,
                     border = BorderStroke(1.dp, cardBorder),
                     shadowElevation = if (isDarkTheme) 0.dp else 2.dp,
@@ -320,43 +351,36 @@ fun ParentOpticalExamsSubScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = BirizTurquoise.copy(alpha = 0.14f),
-                            modifier = Modifier.size(64.dp)
+                        Box(
+                            modifier = Modifier
+                                .size(60.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(CommDesignTokens.heroGradient(isDarkTheme)),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Default.Analytics,
-                                    contentDescription = null,
-                                    tint = BirizTurquoise,
-                                    modifier = Modifier.size(34.dp)
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Default.Analytics,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(30.dp)
+                            )
                         }
                         Text(
-                            text = "Henüz Yayınlanmış Sınav Yok",
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.ExtraBold,
+                            text = "Yayınlanmış sınav yok",
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.Black,
                             color = primaryText,
                             textAlign = TextAlign.Center
-                        )
-                        Text(
-                            text = "Öğretmeniniz optik deneme veya kazanım sınavını okuyup \"Velilere Yayınla\" dediğinde; çocuğunuzun kişisel sınav sonuç belgesi, ders bazlı başarı grafiği ve sınıf karşılaştırması burada otomatik olarak yer alacaktır.",
-                            fontSize = 13.sp,
-                            color = mutedText,
-                            textAlign = TextAlign.Center,
-                            lineHeight = 19.sp
                         )
                         OutlinedButton(
                             onClick = onRefresh,
                             enabled = !isSyncing,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.heightIn(min = 48.dp)
                         ) {
                             Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Şimdi Kontrol Et", fontWeight = FontWeight.Bold)
+                            Text("Yenile", fontWeight = FontWeight.ExtraBold)
                         }
                     }
                 }
@@ -537,19 +561,18 @@ fun ParentOpticalExamsSubScreen(
                     .testTag("parent_exam_scorecard_hero")
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    // Üst Resmi Belge Şeridi
+                    // Üst Resmi Belge Şeridi (Ocean-Teal Studio)
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(
-                                Brush.linearGradient(
-                                    if (isDarkTheme) {
-                                        listOf(Color(0xFF0C1A32), Color(0xFF163254), Color(0xFF0F2942))
-                                    } else {
-                                        listOf(BirizNavyDark, BirizNavyPrimary, Color(0xFF1D4E78))
-                                    }
+                            .background(CommDesignTokens.heroGradient(isDarkTheme))
+                            .drawBehind {
+                                drawCircle(
+                                    color = Color.White.copy(alpha = 0.08f),
+                                    radius = size.height * 0.72f,
+                                    center = Offset(size.width * 0.92f, size.height * 0.14f)
                                 )
-                            )
+                            }
                             .padding(16.dp)
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -706,37 +729,29 @@ fun ParentOpticalExamsSubScreen(
                                 .padding(horizontal = 14.dp, vertical = 12.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Button(
-                                onClick = { exportPersonalPdf(shareOnly = false) },
+                            CommGradientActionButton(
+                                text = "Sonuç Belgesi PDF",
+                                icon = Icons.Default.PictureAsPdf,
+                                gradient = CommDesignTokens.heroGradient(isDarkTheme),
                                 enabled = !isExportingPdf,
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary,
-                                    contentColor = Color.White
-                                ),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                onClick = { exportPersonalPdf(shareOnly = false) },
                                 modifier = Modifier
-                                    .weight(1.2f)
-                                    .heightIn(min = 48.dp)
+                                    .weight(1.25f)
                                     .testTag("btn_parent_exam_pdf_download")
-                            ) {
-                                Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Sonuç Belgesi PDF", fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold)
-                            }
+                            )
                             OutlinedButton(
                                 onClick = { exportPersonalPdf(shareOnly = true) },
                                 enabled = !isExportingPdf,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                                 modifier = Modifier
-                                    .weight(0.9f)
+                                    .weight(0.85f)
                                     .heightIn(min = 48.dp)
                                     .testTag("btn_parent_exam_pdf_share")
                             ) {
                                 Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(17.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Paylaş", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                Text("Paylaş", fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold)
                             }
                         }
                     }
@@ -816,104 +831,77 @@ fun ParentOpticalExamsSubScreen(
             val classQuestionPercents = stats?.questionSuccessPercents?.get(activeSubjId).orEmpty()
 
             Surface(
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(20.dp),
                 color = cardBg,
                 border = BorderStroke(1.dp, cardBorder),
+                shadowElevation = if (isDarkTheme) 0.dp else 1.5.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .height(IntrinsicSize.Min)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                    Box(
+                        modifier = Modifier
+                            .width(4.dp)
+                            .fillMaxHeight()
+                            .background(CommDesignTokens.OceanTeal)
+                    )
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
                             Text(
-                                text = "Soru Bazlı Optik Cevap Karnesi",
+                                text = "Optik Cevap Karnesi",
                                 fontSize = 14.5.sp,
-                                fontWeight = FontWeight.ExtraBold,
+                                fontWeight = FontWeight.Black,
                                 color = primaryText
                             )
-                            Text(
-                                text = "Doğru cevap anahtarı, öğrencinizin cevabı ve sınıf doğru oranı",
-                                fontSize = 11.sp,
-                                color = mutedText
-                            )
-                        }
-                    }
-
-                    // Ders Seçim Çipleri
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        exam.subjects.forEach { subj ->
-                            val sel = subj.id == activeSubjId
-                            FilterChip(
-                                selected = sel,
-                                onClick = { selectedAnswerSubjectId = subj.id },
-                                label = {
-                                    Text(
-                                        text = subj.name,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = if (sel) FontWeight.ExtraBold else FontWeight.Medium
-                                    )
-                                },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = BirizTurquoise.copy(alpha = 0.2f),
-                                    selectedLabelColor = primaryText
-                                ),
-                                modifier = Modifier.heightIn(min = 48.dp)
-                            )
-                        }
-                    }
-
-                    // Sadece Yanlış & Boşlar Filtresi
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        FilterChip(
-                            selected = onlyWrongOrBlank,
-                            onClick = { onlyWrongOrBlank = !onlyWrongOrBlank },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Default.FilterList,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            },
-                            label = {
+                            if (activeSubject != null) {
+                                val wrongBlankCnt = allAnswersForSubject.count { it.status != ParentAnswerStatus.CORRECT }
                                 Text(
-                                    text = "Sadece Yanlış & Boşlar",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold
+                                    text = "$wrongBlankCnt eksik / ${activeSubject.questionCount}",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = mutedText
                                 )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = rose.copy(alpha = 0.16f),
-                                selectedLabelColor = rose
-                            ),
-                            modifier = Modifier.heightIn(min = 48.dp)
-                        )
-                        if (activeSubject != null) {
-                            val wrongBlankCnt = allAnswersForSubject.count { it.status != ParentAnswerStatus.CORRECT }
-                            Text(
-                                text = "$wrongBlankCnt eksik / ${activeSubject.questionCount} soru",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = mutedText
-                            )
+                            }
                         }
-                    }
+
+                        // Ders Seçim Çipleri (CommFilterPill)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            exam.subjects.forEach { subj ->
+                                CommFilterPill(
+                                    label = subj.name,
+                                    selected = subj.id == activeSubjId,
+                                    isDark = isDarkTheme,
+                                    accentColor = if (isDarkTheme) CommDesignTokens.Turquoise else CommDesignTokens.OceanNavy,
+                                    onClick = { selectedAnswerSubjectId = subj.id }
+                                )
+                            }
+                        }
+
+                        // Sadece Yanlış & Boşlar Filtresi (CommFilterPill)
+                        CommFilterPill(
+                            label = "Sadece Yanlış & Boşlar",
+                            selected = onlyWrongOrBlank,
+                            isDark = isDarkTheme,
+                            accentColor = rose,
+                            onClick = { onlyWrongOrBlank = !onlyWrongOrBlank }
+                        )
 
                     if (displayedAnswers.isEmpty()) {
                         Surface(
@@ -1079,6 +1067,7 @@ fun ParentOpticalExamsSubScreen(
                         }
                     }
                 }
+                }
             }
         }
 
@@ -1131,7 +1120,7 @@ private fun ParentExamClassComparisonCard(
     }
 
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(20.dp),
         color = cardBg,
         border = BorderStroke(1.dp, cardBorder),
         shadowElevation = if (isDarkTheme) 0.dp else 1.5.dp,
@@ -1139,36 +1128,40 @@ private fun ParentExamClassComparisonCard(
             .fillMaxWidth()
             .testTag("parent_exam_class_comparison_card")
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .height(IntrinsicSize.Min)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .fillMaxHeight()
+                    .background(CommDesignTokens.AmberGold)
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Default.EmojiEvents,
-                    contentDescription = null,
-                    tint = BirizAmber,
-                    modifier = Modifier.size(20.dp)
-                )
-                Column {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.EmojiEvents,
+                        contentDescription = null,
+                        tint = CommDesignTokens.AmberGold,
+                        modifier = Modifier.size(20.dp)
+                    )
                     Text(
-                        text = "Sınıf Karşılaştırması & Derece",
+                        text = "Sınıf Karşılaştırması (${stats.participantCount})",
                         fontSize = 14.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
+                        fontWeight = FontWeight.Black,
                         color = primaryText
                     )
-                    Text(
-                        text = "Sınava giren ${stats.participantCount} öğrenciye göre konum analizi",
-                        fontSize = 11.sp,
-                        color = mutedText
-                    )
                 }
-            }
 
             // 3 Ana Karşılaştırma Kutusu
             Row(
@@ -1313,6 +1306,7 @@ private fun ParentExamClassComparisonCard(
                 }
             }
         }
+        }
     }
 }
 
@@ -1384,7 +1378,7 @@ private fun ParentExamSubjectBreakdownCard(
     }
 
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(20.dp),
         color = cardBg,
         border = BorderStroke(1.dp, cardBorder),
         shadowElevation = if (isDarkTheme) 0.dp else 1.5.dp,
@@ -1392,25 +1386,29 @@ private fun ParentExamSubjectBreakdownCard(
             .fillMaxWidth()
             .testTag("parent_exam_subjects_card")
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .height(IntrinsicSize.Min)
         ) {
-            Column {
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .fillMaxHeight()
+                    .background(CommDesignTokens.Emerald)
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 Text(
-                    text = "Ders Bazlı Başarı Karnesi",
+                    text = "Ders Bazlı Başarı",
                     fontSize = 14.5.sp,
-                    fontWeight = FontWeight.ExtraBold,
+                    fontWeight = FontWeight.Black,
                     color = primaryText
                 )
-                Text(
-                    text = "Her derste öğrencinizin neti ve sınıf ortalaması karşılaştırması",
-                    fontSize = 11.sp,
-                    color = mutedText
-                )
-            }
 
             // Akıllı Koçluk Özeti (En Güçlü Ders & Öncelikli Çalışma Alanı)
             if (strongest != null && studentEval.subjectScores.size >= 2) {
@@ -1574,6 +1572,7 @@ private fun ParentExamSubjectBreakdownCard(
                 }
             }
         }
+        }
     }
 }
 
@@ -1595,7 +1594,7 @@ private fun ParentExamTrendCard(
     val deltaColor = if (delta >= 0.0) emerald else rose
 
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(20.dp),
         color = cardBg,
         border = BorderStroke(1.dp, cardBorder),
         shadowElevation = if (isDarkTheme) 0.dp else 1.5.dp,
@@ -1603,41 +1602,49 @@ private fun ParentExamTrendCard(
             .fillMaxWidth()
             .testTag("parent_exam_trend_card")
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .height(IntrinsicSize.Min)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .fillMaxHeight()
+                    .background(CommDesignTokens.Sky)
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Icon(Icons.Default.TrendingUp, contentDescription = null, tint = BirizTurquoise, modifier = Modifier.size(20.dp))
-                    Column {
-                        Text("Sınav Gelişim Trendi", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = primaryText)
-                        Text("Son ${points.size} sınavda puan & sınıf ortalaması", fontSize = 11.sp, color = mutedText)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Default.TrendingUp, contentDescription = null, tint = CommDesignTokens.OceanTeal, modifier = Modifier.size(20.dp))
+                        Text("Gelişim Trendi (${points.size} Sınav)", fontSize = 14.sp, fontWeight = FontWeight.Black, color = primaryText)
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = deltaColor.copy(alpha = 0.14f)
+                    ) {
+                        val sign = if (delta >= 0.0) "+" else ""
+                        Text(
+                            text = "$sign${OpticalExamAnalyticsEngine.formatDecimalTr(delta, 1)}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Black,
+                            color = deltaColor,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
                     }
                 }
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = deltaColor.copy(alpha = 0.14f)
-                ) {
-                    val sign = if (delta >= 0.0) "+" else ""
-                    Text(
-                        text = "$sign${OpticalExamAnalyticsEngine.formatDecimalTr(delta, 1)} Puan",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = deltaColor,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
-            }
 
             // Çizgi Grafiği (Canvas)
             val gridLineColor = if (isDarkTheme) Color.White.copy(alpha = 0.08f) else Color(0xFFE2E8F0)
@@ -1716,6 +1723,7 @@ private fun ParentExamTrendCard(
                     Text("Sınıf Ortalaması", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = mutedText)
                 }
             }
+        }
         }
     }
 }

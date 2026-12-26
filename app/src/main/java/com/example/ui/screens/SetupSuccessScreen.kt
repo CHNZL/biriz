@@ -8,12 +8,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -81,6 +85,7 @@ fun SetupSuccessScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(backgroundBrush)
+            .windowInsetsPadding(WindowInsets.safeDrawing)
     ) {
         // Sağ üst köşe tema değiştirici (Sabit, dokunma engellenemez)
         Box(
@@ -263,33 +268,16 @@ fun SetupSuccessScreen(
             Spacer(modifier = Modifier.height(24.dp))
 
             // Aksiyon Butonları
-            val primaryBtnContentColor = if (isDarkTheme) BirizNavyDark else Color.White
-            Button(
+            CommGradientActionButton(
+                text = "Öğretmen Paneline Geç",
+                icon = Icons.AutoMirrored.Filled.ArrowForward,
+                gradient = CommDesignTokens.heroGradient(isDarkTheme),
                 onClick = onNavigateToDashboard,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
-                    .testTag("go_to_dashboard_button"),
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary,
-                    contentColor = primaryBtnContentColor
-                )
-            ) {
-                Text(
-                    text = "Öğretmen Paneline Geç",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp,
-                    color = primaryBtnContentColor
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                    contentDescription = null,
-                    tint = primaryBtnContentColor,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
+                    .heightIn(min = 52.dp)
+                    .testTag("go_to_dashboard_button")
+            )
 
             Spacer(modifier = Modifier.height(10.dp))
 

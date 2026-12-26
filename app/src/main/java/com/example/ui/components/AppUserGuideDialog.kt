@@ -128,7 +128,10 @@ fun AppUserGuideIconButton(
                     )
                 )
             ),
-            modifier = modifier.testTag(testTagName)
+            modifier = modifier
+                .minimumInteractiveComponentSize()
+                .heightIn(min = 48.dp)
+                .testTag(testTagName)
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
@@ -588,9 +591,11 @@ fun AppUserGuideDialog(
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Surface(
                                         onClick = { AppUserGuidePdfHelper.openPdfUri(context, res.uri) },
-                                        shape = RoundedCornerShape(8.dp),
+                                        shape = RoundedCornerShape(10.dp),
                                         color = BirizSuccess,
-                                        modifier = Modifier.testTag("guide_open_downloaded_pdf_button")
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("guide_open_downloaded_pdf_button")
                                     ) {
                                         Row(
                                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
@@ -636,9 +641,9 @@ fun AppUserGuideDialog(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         // Ana Buton: PDF İndir
-                        Button(
+                        Surface(
                             onClick = {
-                                if (isExportingPdf) return@Button
+                                if (isExportingPdf) return@Surface
                                 isExportingPdf = true
                                 exportError = null
                                 scope.launch {
@@ -664,41 +669,50 @@ fun AppUserGuideDialog(
                                 }
                             },
                             enabled = !isExportingPdf,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFFDC2626),
-                                contentColor = Color.White
-                            ),
                             shape = RoundedCornerShape(14.dp),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                            color = Color.Transparent,
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
                                 .testTag("guide_download_pdf_button")
                         ) {
-                            if (isExportingPdf) {
-                                CircularProgressIndicator(
-                                    color = Color.White,
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "PDF Hazırlanıyor...",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Default.PictureAsPdf,
-                                    contentDescription = "PDF İndir",
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(7.dp))
-                                Text(
-                                    text = "PDF İndir",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .background(CommDesignTokens.crimsonGradient(isDarkTheme))
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (isExportingPdf) {
+                                    CircularProgressIndicator(
+                                        color = Color.White,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "PDF Hazırlanıyor...",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color.White
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.PictureAsPdf,
+                                        contentDescription = "PDF İndir",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(7.dp))
+                                    Text(
+                                        text = "PDF İndir",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color.White
+                                    )
+                                }
                             }
                         }
 

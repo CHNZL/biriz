@@ -90,6 +90,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.launch
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -1483,110 +1485,144 @@ fun TeacherDashboardScreen(
 
         // 3. Öğretmen Rolü ve Sınıfı Silme Diyaloğu
         if (showDeleteRoleDialog) {
-            AlertDialog(
+            Dialog(
                 onDismissRequest = { showDeleteRoleDialog = false },
-                containerColor = if (isDarkTheme) BirizDarkSurfaceGlass else Color.White,
-                icon = {
-                    Icon(
-                        imageVector = Icons.Default.PersonRemove,
-                        contentDescription = null,
-                        tint = BirizAmber,
-                        modifier = Modifier.size(36.dp)
-                    )
-                },
-                title = {
-                    Text(
-                        text = "Öğretmen Rolünü ve Sınıfı Sil",
-                        fontWeight = FontWeight.Bold,
-                        color = if (isDarkTheme) BirizDarkTextPrimary else BirizNavyPrimary
-                    )
-                },
-                text = {
-                    Text(
-                        text = "Öğretmen rolünüz, '${classRoom.schoolName}' ${classRoom.gradeLevel}/${classRoom.section} sınıfınız ve sınıfa eklediğiniz TÜM ÖĞRENCİLER (${students.size} öğrenci) veritabanından kalıcı olarak silinecektir.\n\nBoşalan ${classRoom.gradeLevel}/${classRoom.section} şubesi diğer öğretmenler için tekrar seçilebilir hale gelecektir. Rolünüz 'Üye' statüsüne dönecektir.",
-                        fontSize = 13.sp,
-                        color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary,
-                        lineHeight = 18.sp
-                    )
-                },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            showDeleteRoleDialog = false
-                            onDeleteTeacherRoleAndClass()
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = BirizAmber,
-                            contentColor = Color.White
-                        ),
-                        modifier = Modifier.testTag("confirm_delete_role_button")
-                    ) {
-                        Text("Rolü ve Sınıfı Sil", fontWeight = FontWeight.Bold, color = Color.White)
-                    }
-                },
-                dismissButton = {
-                    OutlinedButton(onClick = { showDeleteRoleDialog = false }) {
-                        Text(
-                            "Vazgeç",
-                            color = if (isDarkTheme) Color.White else BirizNavyPrimary
+                properties = DialogProperties(usePlatformDefaultWidth = false)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = CommDesignTokens.dialogSurface(isDarkTheme),
+                    border = BorderStroke(1.dp, CommDesignTokens.cardBorder(isDarkTheme)),
+                    shadowElevation = 18.dp,
+                    modifier = Modifier
+                        .fillMaxWidth(0.92f)
+                        .widthIn(max = 440.dp)
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        CommGradientDialogHeader(
+                            title = "Rolü ve Sınıfı Sil",
+                            subtitle = "${classRoom.gradeLevel}/${classRoom.section} • ${students.size} öğrenci",
+                            icon = Icons.Default.PersonRemove,
+                            gradient = CommDesignTokens.amberGradient(isDarkTheme),
+                            onDismiss = { showDeleteRoleDialog = false }
                         )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(
+                                text = "Öğretmen rolünüz, '${classRoom.schoolName}' ${classRoom.gradeLevel}/${classRoom.section} sınıfınız ve tüm öğrenciler kalıcı olarak silinecektir.",
+                                fontSize = 13.5.sp,
+                                color = CommDesignTokens.secondaryText(isDarkTheme),
+                                lineHeight = 19.sp
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { showDeleteRoleDialog = false },
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .weight(0.9f)
+                                        .heightIn(min = 48.dp)
+                                ) {
+                                    Text(
+                                        "Vazgeç",
+                                        fontWeight = FontWeight.Bold,
+                                        color = CommDesignTokens.primaryText(isDarkTheme)
+                                    )
+                                }
+                                CommGradientActionButton(
+                                    text = "Rolü Sil",
+                                    icon = Icons.Default.PersonRemove,
+                                    gradient = CommDesignTokens.amberGradient(isDarkTheme),
+                                    onClick = {
+                                        showDeleteRoleDialog = false
+                                        onDeleteTeacherRoleAndClass()
+                                    },
+                                    modifier = Modifier
+                                        .weight(1.1f)
+                                        .testTag("confirm_delete_role_button")
+                                )
+                            }
+                        }
                     }
                 }
-            )
+            }
         }
 
         // 4. Hesabı Tamamen Silme Diyaloğu
         if (showDeleteAccountDialog) {
-            AlertDialog(
+            Dialog(
                 onDismissRequest = { showDeleteAccountDialog = false },
-                containerColor = if (isDarkTheme) BirizDarkSurfaceGlass else Color.White,
-                icon = {
-                    Icon(
-                        imageVector = Icons.Default.DeleteForever,
-                        contentDescription = null,
-                        tint = BirizError,
-                        modifier = Modifier.size(40.dp)
-                    )
-                },
-                title = {
-                    Text(
-                        text = "Hesabımı Tamamen Sil",
-                        fontWeight = FontWeight.Bold,
-                        color = BirizError
-                    )
-                },
-                text = {
-                    Text(
-                        text = "DİKKAT: Hesabınız, kimlik bilgileriniz, sınıfınız, öğrenci listeleriniz ve tüm KVKK onay kayıtlarınız kalıcı olarak veritabanından silinecektir!\n\nBu işlem kesinlikle geri alınamaz. Devam etmek istiyor musunuz?",
-                        fontSize = 13.sp,
-                        color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary,
-                        lineHeight = 18.sp
-                    )
-                },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            showDeleteAccountDialog = false
-                            onDeleteEntireAccount()
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = BirizError,
-                            contentColor = Color.White
-                        ),
-                        modifier = Modifier.testTag("confirm_delete_account_button")
-                    ) {
-                        Text("Hesabımı Kalıcı Olarak Sil", fontWeight = FontWeight.Bold, color = Color.White)
-                    }
-                },
-                dismissButton = {
-                    OutlinedButton(onClick = { showDeleteAccountDialog = false }) {
-                        Text(
-                            "Vazgeç",
-                            color = if (isDarkTheme) Color.White else BirizNavyPrimary
+                properties = DialogProperties(usePlatformDefaultWidth = false)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = CommDesignTokens.dialogSurface(isDarkTheme),
+                    border = BorderStroke(1.dp, CommDesignTokens.cardBorder(isDarkTheme)),
+                    shadowElevation = 18.dp,
+                    modifier = Modifier
+                        .fillMaxWidth(0.92f)
+                        .widthIn(max = 440.dp)
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        CommGradientDialogHeader(
+                            title = "Hesabı Tamamen Sil",
+                            subtitle = "Geri alınamayan işlem",
+                            icon = Icons.Default.DeleteForever,
+                            gradient = CommDesignTokens.crimsonGradient(isDarkTheme),
+                            onDismiss = { showDeleteAccountDialog = false }
                         )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(
+                                text = "Hesabınız, sınıfınız, öğrenci listeleriniz ve tüm kayıtlarınız kalıcı olarak silinecektir.",
+                                fontSize = 13.5.sp,
+                                color = CommDesignTokens.secondaryText(isDarkTheme),
+                                lineHeight = 19.sp
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { showDeleteAccountDialog = false },
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .weight(0.9f)
+                                        .heightIn(min = 48.dp)
+                                ) {
+                                    Text(
+                                        "Vazgeç",
+                                        fontWeight = FontWeight.Bold,
+                                        color = CommDesignTokens.primaryText(isDarkTheme)
+                                    )
+                                }
+                                CommGradientActionButton(
+                                    text = "Kalıcı Sil",
+                                    icon = Icons.Default.DeleteForever,
+                                    gradient = CommDesignTokens.crimsonGradient(isDarkTheme),
+                                    onClick = {
+                                        showDeleteAccountDialog = false
+                                        onDeleteEntireAccount()
+                                    },
+                                    modifier = Modifier
+                                        .weight(1.1f)
+                                        .testTag("confirm_delete_account_button")
+                                )
+                            }
+                        }
                     }
                 }
-            )
+            }
         }
 
         // 5. Kullanıcı Profil & Hesap Ayarları Açılır Menüsü

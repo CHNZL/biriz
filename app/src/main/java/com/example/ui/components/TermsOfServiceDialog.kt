@@ -27,6 +27,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -40,6 +41,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.ui.screens.CommDesignTokens
+import com.example.ui.screens.CommGradientActionButton
+import com.example.ui.screens.CommGradientDialogHeader
 import com.example.ui.theme.BirizNavyDark
 import com.example.ui.theme.BirizNavyPrimary
 import com.example.ui.theme.BirizTextMuted
@@ -61,72 +65,30 @@ fun TermsOfServiceDialog(
         onDismissRequest = onDismissRequest,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Card(
+        Surface(
             modifier = Modifier
                 .fillMaxWidth(0.94f)
+                .widthIn(max = 520.dp)
                 .padding(vertical = 20.dp)
                 .testTag("terms_of_service_dialog"),
             shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = if (isDarkTheme) Color(0xFF13203E) else Color.White
-            ),
-            elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
-            border = BorderStroke(
-                1.dp,
-                if (isDarkTheme) Color(0xFF334E68) else Color(0xFFE2E8F0)
-            )
+            color = CommDesignTokens.dialogSurface(isDarkTheme),
+            shadowElevation = 18.dp,
+            border = BorderStroke(1.dp, CommDesignTokens.cardBorder(isDarkTheme))
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(20.dp)
-            ) {
-                // Başlık Satırı
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
+            Column(modifier = Modifier.fillMaxWidth()) {
+                CommGradientDialogHeader(
+                    title = "BİRİZ Kullanım Şartları",
+                    subtitle = "Hizmet Kullanım Sözleşmesi",
+                    icon = Icons.Default.Description,
+                    gradient = CommDesignTokens.royalGradient(isDarkTheme),
+                    onDismiss = onDismissRequest
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(18.dp)
                 ) {
-                    Surface(
-                        color = if (isDarkTheme) Color(0x3528B8C2) else BirizTurquoiseSoft,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.size(44.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Default.Description,
-                                contentDescription = null,
-                                tint = BirizTurquoise,
-                                modifier = Modifier.size(24.dp)
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "BİRİZ Kullanım Şartları",
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 16.5.sp,
-                            color = if (isDarkTheme) Color.White else BirizNavyPrimary
-                        )
-                        Text(
-                            text = "Öğretmen ve Veli Hizmet Kullanım Sözleşmesi",
-                            fontSize = 11.5.sp,
-                            color = if (isDarkTheme) Color(0xFF94A3B8) else BirizTextMuted
-                        )
-                    }
-                    IconButton(
-                        onClick = onDismissRequest,
-                        modifier = Modifier.testTag("terms_close_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Kapat",
-                            tint = if (isDarkTheme) Color(0xFF94A3B8) else BirizTextSecondary
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
 
                 // Zorunlu Onay Bilgi Bandı
                 Surface(
@@ -219,28 +181,25 @@ fun TermsOfServiceDialog(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 if (isReadOnly || onAcceptAndClose == null) {
-                    Button(
+                    CommGradientActionButton(
+                        text = "Anladım ve Kapat",
+                        icon = Icons.Default.CheckCircle,
+                        gradient = CommDesignTokens.royalGradient(isDarkTheme),
                         onClick = onDismissRequest,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("terms_accept_button"),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary,
-                            contentColor = if (isDarkTheme) BirizNavyDark else Color.White
-                        ),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Text(
-                            "Anladım ve Kapat",
-                            fontWeight = FontWeight.Bold,
-                            color = if (isDarkTheme) BirizNavyDark else Color.White
-                        )
-                    }
+                            .testTag("terms_accept_button")
+                    )
                 } else {
-                    Row(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
                         OutlinedButton(
                             onClick = onDismissRequest,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp),
                             shape = RoundedCornerShape(14.dp),
                             border = BorderStroke(
                                 1.dp,
@@ -249,36 +208,22 @@ fun TermsOfServiceDialog(
                         ) {
                             Text(
                                 "Vazgeç",
+                                fontWeight = FontWeight.Bold,
                                 color = if (isDarkTheme) Color.White else BirizNavyPrimary
                             )
                         }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Button(
+                        CommGradientActionButton(
+                            text = "Okudum & Onayla",
+                            icon = Icons.Default.CheckCircle,
+                            gradient = CommDesignTokens.royalGradient(isDarkTheme),
                             onClick = onAcceptAndClose,
                             modifier = Modifier
-                                .weight(1.5f)
-                                .testTag("terms_accept_button"),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary,
-                                contentColor = if (isDarkTheme) BirizNavyDark else Color.White
-                            ),
-                            shape = RoundedCornerShape(14.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.CheckCircle,
-                                contentDescription = null,
-                                tint = if (isDarkTheme) BirizNavyDark else BirizTurquoise,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                "Okudum & Onayla",
-                                fontWeight = FontWeight.Bold,
-                                color = if (isDarkTheme) BirizNavyDark else Color.White
-                            )
-                        }
+                                .weight(1.4f)
+                                .testTag("terms_accept_button")
+                        )
                     }
                 }
+            }
             }
         }
     }

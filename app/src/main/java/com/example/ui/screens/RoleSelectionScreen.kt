@@ -8,12 +8,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,7 +33,6 @@ import androidx.compose.material.icons.filled.FamilyRestroom
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -55,6 +59,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.data.model.UserRole
 import com.example.ui.components.AppUserGuideDialog
 import com.example.ui.components.AppUserGuideIconButton
@@ -96,47 +102,73 @@ fun RoleSelectionScreen(
     var showUserGuideDialog by remember { mutableStateOf(false) }
 
     if (showDeleteAccountDialog) {
-        AlertDialog(
+        Dialog(
             onDismissRequest = { showDeleteAccountDialog = false },
-            containerColor = if (isDarkTheme) Color(0xFF0F172A) else Color.White,
-            title = {
-                Text(
-                    text = "Hesabımı Kalıcı Olarak Sil",
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 18.sp,
-                    color = Color(0xFFDC2626)
-                )
-            },
-            text = {
-                Text(
-                    text = "BİRİZ hesabınız, Firebase Authentication kaydınız ve Firestore 'users' koleksiyonundaki tüm profil bilgileriniz kalıcı olarak silinecektir. Bu işlem geri alınamaz. Devam etmek istiyor musunuz?",
-                    fontSize = 13.5.sp,
-                    lineHeight = 20.sp,
-                    color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showDeleteAccountDialog = false
-                        onDeleteEntireAccount()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
-                    modifier = Modifier.testTag("confirm_role_screen_delete_account_button")
-                ) {
-                    Text("Evet, Kalıcı Olarak Sil", color = Color.White, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDeleteAccountDialog = false }) {
-                    Text(
-                        "Vazgeç",
-                        color = if (isDarkTheme) BirizDarkTextPrimary else BirizNavyPrimary,
-                        fontWeight = FontWeight.SemiBold
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = CommDesignTokens.dialogSurface(isDarkTheme),
+                border = BorderStroke(1.dp, CommDesignTokens.cardBorder(isDarkTheme)),
+                shadowElevation = 18.dp,
+                modifier = Modifier
+                    .fillMaxWidth(0.92f)
+                    .widthIn(max = 440.dp)
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    CommGradientDialogHeader(
+                        title = "Hesabı Kalıcı Sil",
+                        subtitle = "Geri alınamayan işlem",
+                        icon = Icons.Default.DeleteForever,
+                        gradient = CommDesignTokens.crimsonGradient(isDarkTheme),
+                        onDismiss = { showDeleteAccountDialog = false }
                     )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = "BİRİZ hesabınız ve bulut profil verileriniz kalıcı olarak silinecektir. Bu işlem geri alınamaz.",
+                            fontSize = 13.5.sp,
+                            lineHeight = 20.sp,
+                            color = CommDesignTokens.secondaryText(isDarkTheme)
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { showDeleteAccountDialog = false },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(0.9f)
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Text(
+                                    "Vazgeç",
+                                    color = CommDesignTokens.primaryText(isDarkTheme),
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            CommGradientActionButton(
+                                text = "Kalıcı Sil",
+                                icon = Icons.Default.DeleteForever,
+                                gradient = CommDesignTokens.crimsonGradient(isDarkTheme),
+                                onClick = {
+                                    showDeleteAccountDialog = false
+                                    onDeleteEntireAccount()
+                                },
+                                modifier = Modifier
+                                    .weight(1.1f)
+                                    .testTag("confirm_role_screen_delete_account_button")
+                            )
+                        }
+                    }
                 }
             }
-        )
+        }
     }
 
     if (isKvkkDialogVisible) {
@@ -195,17 +227,18 @@ fun RoleSelectionScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(backgroundBrush)
+            .windowInsetsPadding(WindowInsets.safeDrawing)
     ) {
         // Üst Bar & Logo Header
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            color = if (isDarkTheme) Color(0xD00D1B2A) else BirizNavyPrimary,
-            shadowElevation = 6.dp
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(CommDesignTokens.heroGradient(isDarkTheme))
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -241,19 +274,16 @@ fun RoleSelectionScreen(
                         onToggle = onToggleTheme
                     )
                     Spacer(modifier = Modifier.width(4.dp))
-                    IconButton(
+                    CommIconActionButton(
+                        icon = Icons.AutoMirrored.Filled.Logout,
+                        contentDescription = "Çıkış Yap / Hesap Değiştir",
                         onClick = onLogout,
-                        modifier = Modifier
-                            .size(38.dp)
-                            .testTag("role_screen_logout_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Logout,
-                            contentDescription = "Çıkış Yap / Hesap Değiştir",
-                            tint = Color.White.copy(alpha = 0.9f),
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
+                        tint = Color.White,
+                        containerColor = Color.White.copy(alpha = 0.16f),
+                        visualSize = 36.dp,
+                        iconSize = 19.dp,
+                        modifier = Modifier.testTag("role_screen_logout_button")
+                    )
                 }
             }
         }
@@ -429,19 +459,20 @@ fun RoleSelectionScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (isDarkTheme) Color(0x3013294B) else Color(0xFFF1F5F9),
+                        onClick = { onOpenKvkkDialog() },
+                        shape = RoundedCornerShape(12.dp),
+                        color = CommDesignTokens.subtleSurface(isDarkTheme),
                         border = BorderStroke(
                             1.dp,
                             if (isDarkTheme) BirizTurquoise.copy(alpha = 0.4f) else Color(0xFFCBD5E1)
                         ),
                         modifier = Modifier
                             .weight(1f)
-                            .clickable { onOpenKvkkDialog() }
+                            .heightIn(min = 48.dp)
                             .testTag("open_kvkk_details_button")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center
                         ) {
@@ -449,12 +480,12 @@ fun RoleSelectionScreen(
                                 imageVector = Icons.Default.Shield,
                                 contentDescription = null,
                                 tint = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary,
-                                modifier = Modifier.size(14.dp)
+                                modifier = Modifier.size(15.dp)
                             )
                             Spacer(modifier = Modifier.width(5.dp))
                             Text(
-                                text = "KVKK Metni →",
-                                fontSize = 11.5.sp,
+                                text = "KVKK Metni",
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
                             )
@@ -462,19 +493,20 @@ fun RoleSelectionScreen(
                     }
 
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (isDarkTheme) Color(0x3013294B) else Color(0xFFF1F5F9),
+                        onClick = { showTermsDialog = true },
+                        shape = RoundedCornerShape(12.dp),
+                        color = CommDesignTokens.subtleSurface(isDarkTheme),
                         border = BorderStroke(
                             1.dp,
                             if (isDarkTheme) BirizTurquoise.copy(alpha = 0.4f) else Color(0xFFCBD5E1)
                         ),
                         modifier = Modifier
                             .weight(1f)
-                            .clickable { showTermsDialog = true }
+                            .heightIn(min = 48.dp)
                             .testTag("open_terms_details_button")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center
                         ) {
@@ -482,12 +514,12 @@ fun RoleSelectionScreen(
                                 imageVector = Icons.Default.Description,
                                 contentDescription = null,
                                 tint = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary,
-                                modifier = Modifier.size(14.dp)
+                                modifier = Modifier.size(15.dp)
                             )
                             Spacer(modifier = Modifier.width(5.dp))
                             Text(
-                                text = "Kullanım Şartları →",
-                                fontSize = 11.5.sp,
+                                text = "Kullanım Şartları",
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
                             )

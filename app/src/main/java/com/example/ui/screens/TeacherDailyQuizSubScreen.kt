@@ -1162,113 +1162,136 @@ private fun TeacherDailyReportSection(
     }
 
     if (showReminderConfirmDialog && reminderPlan.targetStudentIds.isNotEmpty()) {
-        AlertDialog(
+        val royalGradient = CommDesignTokens.royalGradient(isDarkTheme)
+        Dialog(
             onDismissRequest = { showReminderConfirmDialog = false },
-            icon = {
-                Icon(
-                    imageVector = Icons.Default.NotificationsActive,
-                    contentDescription = null,
-                    tint = Color(0xFF0EA5E9)
-                )
-            },
-            title = {
-                Text(
-                    text = "Çözmeyenlere Hatırlatma Gönder",
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 16.sp
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = buildString {
-                            append("Henüz çözmeyen ${report.unsolvedStudents.size} öğrencinin velisine nazik bildirim gönderilecektir.")
-                            if (reminderPlan.unlinkedCount > 0) {
-                                append(" (${reminderPlan.linkedCount} bağlı veli, ${reminderPlan.unlinkedCount} öğrencide veli henüz bağlı değil.)")
-                            }
-                        },
-                        fontSize = 13.sp,
-                        lineHeight = 18.sp
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth(0.92f)
+                    .widthIn(max = 460.dp)
+                    .padding(vertical = 20.dp),
+                shape = RoundedCornerShape(24.dp),
+                color = CommDesignTokens.dialogSurface(isDarkTheme),
+                shadowElevation = 18.dp,
+                border = BorderStroke(1.dp, CommDesignTokens.cardBorder(isDarkTheme))
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    CommGradientDialogHeader(
+                        title = "Çözmeyenlere Hatırlatma Gönder",
+                        subtitle = "${report.unsolvedStudents.size} Öğrenci Velisine Bildirim",
+                        icon = Icons.Default.NotificationsActive,
+                        gradient = royalGradient,
+                        onDismiss = { showReminderConfirmDialog = false }
                     )
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = subtleSurfaceBg,
-                        border = BorderStroke(1.dp, borderCol)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        Text(
+                            text = buildString {
+                                append("Henüz çözmeyen ${report.unsolvedStudents.size} öğrencinin velisine nazik bildirim gönderilecektir.")
+                                if (reminderPlan.unlinkedCount > 0) {
+                                    append(" (${reminderPlan.linkedCount} bağlı veli, ${reminderPlan.unlinkedCount} öğrencide veli henüz bağlı değil.)")
+                                }
+                            },
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp,
+                            color = textPrimary
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = subtleSurfaceBg,
+                            border = BorderStroke(1.dp, borderCol)
                         ) {
-                            Text(
-                                text = reminderPlan.title,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = textPrimary
-                            )
-                            Text(
-                                text = reminderPlan.body,
-                                fontSize = 12.sp,
-                                color = textSecondary,
-                                lineHeight = 16.sp
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = reminderPlan.title,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = textPrimary
+                                )
+                                Text(
+                                    text = reminderPlan.body,
+                                    fontSize = 12.sp,
+                                    color = textSecondary,
+                                    lineHeight = 17.sp
+                                )
+                            }
+                        }
+                        Text(
+                            text = "⚡ Mevcut anlık bildirim hattını kullanır, veritabanı kotası harcamaz.",
+                            fontSize = 11.5.sp,
+                            color = Color(0xFF10B981),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { showReminderConfirmDialog = false },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Text("Vazgeç", fontWeight = FontWeight.SemiBold)
+                            }
+                            CommGradientActionButton(
+                                text = "Gönder (${report.unsolvedStudents.size})",
+                                icon = Icons.Default.NotificationsActive,
+                                gradient = royalGradient,
+                                onClick = {
+                                    val sendNow = System.currentTimeMillis()
+                                    val freshPlan = DailyQuizAnalyticsHelper.buildUnsolvedReminderPlan(
+                                        quiz = activeQuiz,
+                                        unsolvedStudents = report.unsolvedStudents,
+                                        nowMs = sendNow
+                                    )
+                                    CloudflarePushRelayHelper.notifyPush(
+                                        classId = classId,
+                                        targetRole = "parent",
+                                        targetStudentIds = freshPlan.targetStudentIds,
+                                        title = freshPlan.title,
+                                        body = freshPlan.body,
+                                        type = NotificationType.ANNOUNCEMENT,
+                                        notifId = freshPlan.notifId,
+                                        targetSubPage = "DAILY_QUIZ",
+                                        targetId = activeQuiz.id
+                                    )
+                                    reminderPrefs.edit().putLong(reminderPrefKey, sendNow).apply()
+                                    lastReminderSentMs = sendNow
+                                    showReminderConfirmDialog = false
+                                    val targetLabel = if (freshPlan.linkedCount > 0) {
+                                        "${freshPlan.linkedCount} bağlı veliye"
+                                    } else {
+                                        "${freshPlan.targetStudentIds.size} öğrenci velisine"
+                                    }
+                                    Toast.makeText(
+                                        context,
+                                        "🔔 $targetLabel nazik hatırlatma gönderildi.",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                },
+                                modifier = Modifier
+                                    .weight(1.3f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("confirm_daily_quiz_remind_button")
                             )
                         }
                     }
-                    Text(
-                        text = "⚡ Mevcut anlık bildirim hattını kullanır, veritabanı kotası harcamaz.",
-                        fontSize = 11.5.sp,
-                        color = Color(0xFF10B981),
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val sendNow = System.currentTimeMillis()
-                        val freshPlan = DailyQuizAnalyticsHelper.buildUnsolvedReminderPlan(
-                            quiz = activeQuiz,
-                            unsolvedStudents = report.unsolvedStudents,
-                            nowMs = sendNow
-                        )
-                        CloudflarePushRelayHelper.notifyPush(
-                            classId = classId,
-                            targetRole = "parent",
-                            targetStudentIds = freshPlan.targetStudentIds,
-                            title = freshPlan.title,
-                            body = freshPlan.body,
-                            type = NotificationType.ANNOUNCEMENT,
-                            notifId = freshPlan.notifId,
-                            targetSubPage = "DAILY_QUIZ",
-                            targetId = activeQuiz.id
-                        )
-                        reminderPrefs.edit().putLong(reminderPrefKey, sendNow).apply()
-                        lastReminderSentMs = sendNow
-                        showReminderConfirmDialog = false
-                        val targetLabel = if (freshPlan.linkedCount > 0) {
-                            "${freshPlan.linkedCount} bağlı veliye"
-                        } else {
-                            "${freshPlan.targetStudentIds.size} öğrenci velisine"
-                        }
-                        Toast.makeText(
-                            context,
-                            "🔔 $targetLabel nazik hatırlatma gönderildi.",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0EA5E9)),
-                    modifier = Modifier.testTag("confirm_daily_quiz_remind_button")
-                ) {
-                    Text("Gönder (${report.unsolvedStudents.size})", fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showReminderConfirmDialog = false }) {
-                    Text("Vazgeç")
                 }
             }
-        )
+        }
     }
 
     LazyColumn(

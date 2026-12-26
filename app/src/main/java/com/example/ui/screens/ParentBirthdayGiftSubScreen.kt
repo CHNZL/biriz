@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -158,15 +159,15 @@ fun ParentBirthdayGiftHomeBanner(
                     verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     Text(
-                        text = "İyi ki Doğdun, $firstName! 🎉",
+                        text = "İyi ki Doğdun, $firstName!",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Black,
                         color = Color.White
                     )
                     Text(
-                        text = "Öğretmeninden sana özel sürpriz doğum günü hediyen var!",
+                        text = "Sürpriz doğum günü hediyen hazır",
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.94f),
+                        color = Color.White.copy(alpha = 0.92f),
                         lineHeight = 17.sp
                     )
                 }
@@ -447,6 +448,7 @@ fun ParentBirthdayGiftSubScreen(
                         contentPadding = PaddingValues(vertical = 16.dp, horizontal = 24.dp),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 52.dp)
                             .testTag("birthday_open_gift_button")
                     ) {
                         if (isOpening) {
@@ -505,7 +507,7 @@ fun ParentBirthdayGiftSubScreen(
                                 )
                             }
                             Text(
-                                text = "Bu $awardedStars ⭐ tamamen senin oldu ve yıldız hanene eklendi! Hediyeni istediğin zaman Yıldızlar → 🎁 Hediyelerim bölümünde görebilirsin.",
+                                text = "+$awardedStars ⭐ yıldız hanene eklendi.",
                                 color = Color.White.copy(alpha = 0.92f),
                                 style = MaterialTheme.typography.bodySmall,
                                 textAlign = TextAlign.Center,
@@ -519,11 +521,13 @@ fun ParentBirthdayGiftSubScreen(
                                     contentColor = Color(0xFF7E22CE)
                                 ),
                                 shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.testTag("birthday_done_back_button")
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("birthday_done_back_button")
                             ) {
                                 Icon(Icons.Default.Cake, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Teşekkürler, Ana Sayfaya Dön", fontWeight = FontWeight.ExtraBold)
+                                Text("Ana Sayfaya Dön", fontWeight = FontWeight.ExtraBold)
                             }
                         }
                     }

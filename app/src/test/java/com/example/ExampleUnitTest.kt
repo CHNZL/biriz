@@ -10582,7 +10582,7 @@ class ExampleUnitTest {
     assertEquals(6, sentRows[1].stars)
 
     // 4) User Guide reflects Gift Events & Birthday updates
-    assertEquals("19 Aralık 2026", com.example.util.AppUserGuideContent.LAST_UPDATED_DATE)
+    assertEquals("25 Aralık 2026", com.example.util.AppUserGuideContent.LAST_UPDATED_DATE)
     assertTrue(com.example.util.AppUserGuideContent.sections.any { it.id == "gift_events" })
     assertEquals(
       (1..com.example.util.AppUserGuideContent.sections.size).toList(),

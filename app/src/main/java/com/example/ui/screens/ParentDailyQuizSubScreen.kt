@@ -55,6 +55,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -299,60 +302,75 @@ fun ParentDailyQuizSubScreen(
         val (noticeQuiz, noticeSub) = activeAlreadySolvedNotice
         val solverText = noticeSub.submittedByParentName.trim()
             .takeIf { it.isNotBlank() }
-            ?.let { " ($it hesabından)" }
+            ?.let { " ($it)" }
             .orEmpty()
-        AlertDialog(
+        Dialog(
             onDismissRequest = { alreadySolvedNoticePair = null },
-            icon = {
-                Icon(
-                    imageVector = Icons.Default.CheckCircle,
-                    contentDescription = null,
-                    tint = Color(0xFF10B981),
-                    modifier = Modifier.size(34.dp)
-                )
-            },
-            title = {
-                Text(
-                    text = "Bu Görev Zaten Tamamlanmış",
-                    fontWeight = FontWeight.ExtraBold,
-                    textAlign = TextAlign.Center
-                )
-            },
-            text = {
-                Text(
-                    text = "${student.fullName} için \"${noticeQuiz.title}\" görevi daha önce$solverText çözülmüş.\n\n" +
-                        "İlk çözüm sonucu korunmaktadır: ${noticeSub.correctCount} Doğru • ${noticeSub.wrongCount} Yanlış (%${noticeSub.accuracyPercent})" +
-                        if (!noticeSub.isLateSubmission && noticeSub.totalStarsEarned > 0) {
-                            " • +${noticeSub.totalStarsEarned} ⭐"
-                        } else {
-                            ""
-                        },
-                    fontSize = 13.5.sp,
-                    lineHeight = 19.sp
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        alreadySolvedNoticePair = null
-                        reviewPair = noticeQuiz to noticeSub
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
-                    modifier = Modifier.heightIn(min = 48.dp)
-                ) {
-                    Text("Cevapları İncele", fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { alreadySolvedNoticePair = null },
-                    modifier = Modifier.heightIn(min = 48.dp)
-                ) {
-                    Text("Tamam", fontWeight = FontWeight.Bold)
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = CommDesignTokens.cardSurface(isDarkTheme),
+                border = BorderStroke(1.dp, CommDesignTokens.cardBorder(isDarkTheme)),
+                shadowElevation = 14.dp,
+                modifier = Modifier
+                    .fillMaxWidth(0.92f)
+                    .widthIn(max = 440.dp)
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    CommGradientDialogHeader(
+                        title = "Görev Tamamlanmış",
+                        subtitle = noticeQuiz.title,
+                        icon = Icons.Default.CheckCircle,
+                        gradient = CommDesignTokens.emeraldGradient(isDarkTheme),
+                        onDismiss = { alreadySolvedNoticePair = null }
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = "${student.fullName} için daha önce$solverText çözülmüş.\n" +
+                                "${noticeSub.correctCount} Doğru • ${noticeSub.wrongCount} Yanlış (%${noticeSub.accuracyPercent})" +
+                                if (!noticeSub.isLateSubmission && noticeSub.totalStarsEarned > 0) {
+                                    " • +${noticeSub.totalStarsEarned} ★"
+                                } else {
+                                    ""
+                                },
+                            fontSize = 13.5.sp,
+                            lineHeight = 19.sp,
+                            color = textSecondary
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { alreadySolvedNoticePair = null },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(0.9f)
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Text("Tamam", fontWeight = FontWeight.Bold)
+                            }
+                            CommGradientActionButton(
+                                text = "İncele",
+                                icon = Icons.Default.Visibility,
+                                gradient = CommDesignTokens.emeraldGradient(isDarkTheme),
+                                onClick = {
+                                    alreadySolvedNoticePair = null
+                                    reviewPair = noticeQuiz to noticeSub
+                                },
+                                modifier = Modifier.weight(1.1f)
+                            )
+                        }
+                    }
                 }
             }
-        )
+        }
     }
 
     // Tek Cihaz Kilidi / 1 Dakikalık Güvenlik Beklemesi / Çevrimdışı Engeli Penceresi
@@ -378,45 +396,54 @@ fun ParentDailyQuizSubScreen(
             is QuizDeviceLockResult.BlockedActiveOnOtherDevice -> {
                 val holderText = blockedReason.holderName.trim()
                     .takeIf { it.isNotBlank() }
-                    ?.let { " ($it cihazında)" }
+                    ?.let { " ($it)" }
                     .orEmpty()
-                AlertDialog(
+                Dialog(
                     onDismissRequest = { lockBlockedState = null },
-                    icon = {
-                        Icon(
-                            imageVector = Icons.Default.Lock,
-                            contentDescription = null,
-                            tint = Color(0xFFF59E0B),
-                            modifier = Modifier.size(34.dp)
-                        )
-                    },
-                    title = {
-                        Text(
-                            text = "Başka Bir Cihazda Çözülüyor",
-                            fontWeight = FontWeight.ExtraBold,
-                            textAlign = TextAlign.Center
-                        )
-                    },
-                    text = {
-                        Text(
-                            text = "${student.fullName} için \"${blockedQuiz.title}\" görevi şu anda başka bir cihazda$holderText açık durumda.\n\n" +
-                                "Çift çözümü ve karışıklığı önlemek için diğer cihazdaki oturum bitene kadar bu cihazdan giriş yapılamaz.",
-                            fontSize = 13.5.sp,
-                            lineHeight = 19.sp
-                        )
-                    },
-                    confirmButton = {
-                        Button(
-                            onClick = { lockBlockedState = null },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("quiz_lock_active_ok_button")
-                        ) {
-                            Text("Tamam", fontWeight = FontWeight.Bold)
+                    properties = DialogProperties(usePlatformDefaultWidth = false)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = CommDesignTokens.cardSurface(isDarkTheme),
+                        border = BorderStroke(1.dp, CommDesignTokens.cardBorder(isDarkTheme)),
+                        shadowElevation = 14.dp,
+                        modifier = Modifier
+                            .fillMaxWidth(0.92f)
+                            .widthIn(max = 440.dp)
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            CommGradientDialogHeader(
+                                title = "Başka Cihazda Açık",
+                                subtitle = blockedQuiz.title,
+                                icon = Icons.Default.Lock,
+                                gradient = CommDesignTokens.amberGradient(isDarkTheme),
+                                onDismiss = { lockBlockedState = null }
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Text(
+                                    text = "${student.fullName} için görev şu anda başka bir cihazda$holderText açık. Diğer oturum bitene kadar giriş yapılamaz.",
+                                    fontSize = 13.5.sp,
+                                    lineHeight = 19.sp,
+                                    color = textSecondary
+                                )
+                                CommGradientActionButton(
+                                    text = "Tamam",
+                                    icon = Icons.Default.CheckCircle,
+                                    gradient = CommDesignTokens.heroGradient(isDarkTheme),
+                                    onClick = { lockBlockedState = null },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("quiz_lock_active_ok_button")
+                                )
+                            }
                         }
                     }
-                )
+                }
             }
             is QuizDeviceLockResult.BlockedCooldown -> {
                 val holderText = blockedReason.holderName.trim()
@@ -429,128 +456,155 @@ fun ParentDailyQuizSubScreen(
                     "Kısa Güvenlik Beklemesi"
                 }
                 val bodyText = if (blockedReason.completedByOtherDevice) {
-                    "${student.fullName} için \"${blockedQuiz.title}\" görevi başka bir cihazda$holderText az önce tamamlandı. " +
-                        "Sonuçların tüm cihazlara eşitlenmesi için lütfen kısa süre bekleyin."
+                    "${student.fullName} için görev başka bir cihazda$holderText az önce tamamlandı. Eşitleme için kısa süre bekleyin."
                 } else {
-                    "${student.fullName} için \"${blockedQuiz.title}\" görevi başka bir cihazda$holderText az önce kapatıldı. " +
-                        "Çift çözüm riskini önlemek için 1 dakikalık güvenlik süresi uygulanmaktadır."
+                    "${student.fullName} için görev başka bir cihazda$holderText az önce kapatıldı. Çift çözüm koruması için 1 dk beklenir."
                 }
-                AlertDialog(
+                Dialog(
                     onDismissRequest = { lockBlockedState = null },
-                    icon = {
-                        Icon(
-                            imageVector = Icons.Default.Schedule,
-                            contentDescription = null,
-                            tint = Color(0xFF6366F1),
-                            modifier = Modifier.size(34.dp)
-                        )
-                    },
-                    title = {
-                        Text(
-                            text = titleText,
-                            fontWeight = FontWeight.ExtraBold,
-                            textAlign = TextAlign.Center
-                        )
-                    },
-                    text = {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(
-                                text = bodyText,
-                                fontSize = 13.5.sp,
-                                lineHeight = 19.sp
+                    properties = DialogProperties(usePlatformDefaultWidth = false)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = CommDesignTokens.cardSurface(isDarkTheme),
+                        border = BorderStroke(1.dp, CommDesignTokens.cardBorder(isDarkTheme)),
+                        shadowElevation = 14.dp,
+                        modifier = Modifier
+                            .fillMaxWidth(0.92f)
+                            .widthIn(max = 440.dp)
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            CommGradientDialogHeader(
+                                title = titleText,
+                                subtitle = blockedQuiz.title,
+                                icon = Icons.Default.Schedule,
+                                gradient = CommDesignTokens.royalGradient(isDarkTheme),
+                                onDismiss = { lockBlockedState = null }
                             )
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = Color(0xFF6366F1).copy(alpha = 0.12f)
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 Text(
-                                    text = if (cooldownRemainingSec > 0) {
-                                        "Kalan bekleme süresi: $cooldownRemainingSec saniye"
-                                    } else {
-                                        "Bekleme süresi doldu. Durumu tekrar kontrol edebilirsiniz."
-                                    },
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF4F46E5),
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                    text = bodyText,
+                                    fontSize = 13.5.sp,
+                                    lineHeight = 19.sp,
+                                    color = textSecondary
                                 )
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = Color(0xFF4F46E5).copy(alpha = if (isDarkTheme) 0.22f else 0.11f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = if (cooldownRemainingSec > 0) {
+                                            "Kalan süre: $cooldownRemainingSec sn"
+                                        } else {
+                                            "Bekleme süresi doldu. Kontrol edebilirsiniz."
+                                        },
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (isDarkTheme) Color(0xFFC7D2FE) else Color(0xFF4F46E5),
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = { lockBlockedState = null },
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier
+                                            .weight(0.85f)
+                                            .heightIn(min = 48.dp)
+                                    ) {
+                                        Text("Kapat", fontWeight = FontWeight.Bold)
+                                    }
+                                    CommGradientActionButton(
+                                        text = "Tekrar Kontrol Et",
+                                        icon = Icons.Default.Refresh,
+                                        gradient = CommDesignTokens.royalGradient(isDarkTheme),
+                                        enabled = cooldownRemainingSec == 0,
+                                        onClick = {
+                                            lockBlockedState = null
+                                            startQuizAfterCloudCheck(blockedQuiz)
+                                        },
+                                        modifier = Modifier
+                                            .weight(1.15f)
+                                            .testTag("quiz_lock_cooldown_retry_button")
+                                    )
+                                }
                             }
                         }
-                    },
-                    confirmButton = {
-                        Button(
-                            onClick = {
-                                lockBlockedState = null
-                                startQuizAfterCloudCheck(blockedQuiz)
-                            },
-                            enabled = cooldownRemainingSec == 0,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("quiz_lock_cooldown_retry_button")
-                        ) {
-                            Text("Tekrar Kontrol Et", fontWeight = FontWeight.Bold)
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(
-                            onClick = { lockBlockedState = null },
-                            modifier = Modifier.heightIn(min = 48.dp)
-                        ) {
-                            Text("Kapat", fontWeight = FontWeight.Bold)
-                        }
                     }
-                )
+                }
             }
             is QuizDeviceLockResult.OfflineOrError -> {
-                AlertDialog(
+                Dialog(
                     onDismissRequest = { lockBlockedState = null },
-                    icon = {
-                        Icon(
-                            imageVector = Icons.Default.WifiOff,
-                            contentDescription = null,
-                            tint = Color(0xFFEF4444),
-                            modifier = Modifier.size(34.dp)
-                        )
-                    },
-                    title = {
-                        Text(
-                            text = "İnternet Bağlantısı Gerekli",
-                            fontWeight = FontWeight.ExtraBold,
-                            textAlign = TextAlign.Center
-                        )
-                    },
-                    text = {
-                        Text(
-                            text = "Günün Soruları görevine başlamadan önce diğer cihazlarla eşitleme yapılabilmesi için aktif internet bağlantısı gereklidir.\n\n" +
-                                "Lütfen internet bağlantınızı kontrol edip tekrar deneyin.",
-                            fontSize = 13.5.sp,
-                            lineHeight = 19.sp
-                        )
-                    },
-                    confirmButton = {
-                        Button(
-                            onClick = {
-                                lockBlockedState = null
-                                startQuizAfterCloudCheck(blockedQuiz)
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("quiz_lock_offline_retry_button")
-                        ) {
-                            Text("Tekrar Dene", fontWeight = FontWeight.Bold)
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(
-                            onClick = { lockBlockedState = null },
-                            modifier = Modifier.heightIn(min = 48.dp)
-                        ) {
-                            Text("Tamam", fontWeight = FontWeight.Bold)
+                    properties = DialogProperties(usePlatformDefaultWidth = false)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = CommDesignTokens.cardSurface(isDarkTheme),
+                        border = BorderStroke(1.dp, CommDesignTokens.cardBorder(isDarkTheme)),
+                        shadowElevation = 14.dp,
+                        modifier = Modifier
+                            .fillMaxWidth(0.92f)
+                            .widthIn(max = 440.dp)
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            CommGradientDialogHeader(
+                                title = "İnternet Gerekli",
+                                icon = Icons.Default.WifiOff,
+                                gradient = CommDesignTokens.crimsonGradient(isDarkTheme),
+                                onDismiss = { lockBlockedState = null }
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Text(
+                                    text = "Göreve başlamadan önce cihazlar arası eşitleme için aktif internet bağlantısı gerekir.",
+                                    fontSize = 13.5.sp,
+                                    lineHeight = 19.sp,
+                                    color = textSecondary
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = { lockBlockedState = null },
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier
+                                            .weight(0.85f)
+                                            .heightIn(min = 48.dp)
+                                    ) {
+                                        Text("Tamam", fontWeight = FontWeight.Bold)
+                                    }
+                                    CommGradientActionButton(
+                                        text = "Tekrar Dene",
+                                        icon = Icons.Default.Refresh,
+                                        gradient = CommDesignTokens.heroGradient(isDarkTheme),
+                                        onClick = {
+                                            lockBlockedState = null
+                                            startQuizAfterCloudCheck(blockedQuiz)
+                                        },
+                                        modifier = Modifier
+                                            .weight(1.15f)
+                                            .testTag("quiz_lock_offline_retry_button")
+                                    )
+                                }
+                            }
                         }
                     }
-                )
+                }
             }
             is QuizDeviceLockResult.Acquired -> {
                 lockBlockedState = null
@@ -1244,48 +1298,59 @@ private fun ParentDailyQuizCard(
     val countdownLabel = DailyQuizAnalyticsHelper.formatDeadlineCountdownLabel(quiz.effectiveEndDateKey, todayKey)
 
     val cardBg = when {
-        isStarEarningToday -> if (isDarkTheme) Color(0xFF282012) else Color(0xFFFFFBEB)
-        isMissedPast -> if (isDarkTheme) Color(0xFF1A2332) else Color(0xFFF8FAFC)
-        else -> if (isDarkTheme) Color(0xFF1E293B) else Color.White
+        isStarEarningToday -> if (isDarkTheme) Color(0xFF231C0E) else Color(0xFFFFFBEB)
+        isMissedPast -> CommDesignTokens.subtleSurface(isDarkTheme)
+        else -> CommDesignTokens.cardSurface(isDarkTheme)
     }
     val accent = when {
-        isSolved -> Color(0xFF10B981)
-        isStarEarningToday -> Color(0xFFF59E0B)
+        isSolved -> CommDesignTokens.Emerald
+        isStarEarningToday -> CommDesignTokens.AmberGold
         else -> Color(0xFF64748B)
     }
-    val borderWidth = if (isStarEarningToday) 2.dp else 1.2.dp
+    val borderWidth = if (isStarEarningToday) 1.5.dp else 1.dp
     val borderColor = when {
-        isStarEarningToday -> Color(0xFFF59E0B)
-        isMissedPast -> if (isDarkTheme) Color(0xFF334155) else Color(0xFFCBD5E1)
-        else -> accent.copy(alpha = 0.5f)
+        isStarEarningToday -> CommDesignTokens.AmberGold.copy(alpha = 0.7f)
+        isMissedPast -> CommDesignTokens.cardBorder(isDarkTheme)
+        else -> accent.copy(alpha = 0.45f)
     }
 
-    Card(
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = cardBg),
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = cardBg,
         border = BorderStroke(borderWidth, borderColor),
-        elevation = CardDefaults.cardElevation(defaultElevation = if (isStarEarningToday) 3.dp else 0.dp)
+        shadowElevation = if (isDarkTheme) 0.dp else if (isStarEarningToday) 3.dp else 1.5.dp,
+        modifier = Modifier.fillMaxWidth()
     ) {
-        Box(modifier = Modifier.fillMaxWidth()) {
-            // Aktif yıldızlı görev kartlarında gözden kaçmaması için zarif yarı saydam yıldız filigranı
-            if (isStarEarningToday) {
-                Icon(
-                    imageVector = Icons.Default.Star,
-                    contentDescription = null,
-                    tint = Color(0xFFF59E0B).copy(alpha = if (isDarkTheme) 0.10f else 0.12f),
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(top = 42.dp, end = 12.dp)
-                        .size(68.dp)
-                )
-            }
-
-            Column(
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min)
+        ) {
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
+                    .width(4.dp)
+                    .fillMaxHeight()
+                    .background(accent)
+            )
+            Box(modifier = Modifier.weight(1f)) {
+                if (isStarEarningToday) {
+                    Icon(
+                        imageVector = Icons.Default.Star,
+                        contentDescription = null,
+                        tint = CommDesignTokens.AmberGold.copy(alpha = if (isDarkTheme) 0.09f else 0.11f),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 42.dp, end = 12.dp)
+                            .size(68.dp)
+                    )
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(15.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1577,6 +1642,7 @@ private fun ParentDailyQuizCard(
                     }
                 }
             }
+        }
         }
     }
 }
@@ -2343,92 +2409,70 @@ private fun ParentQuizRunnerView(
         // Kazara Çıkışı Önleme Onay Penceresi (Dışarı dokunarak veya geri tuşuyla kapanmaz)
         if (showExitConfirmDialog) {
             val answeredCount = collectedAnswers.size
-            AlertDialog(
+            Dialog(
                 onDismissRequest = { /* Boşluğa dokunarak kapanmaz; açık seçim zorunludur */ },
                 properties = DialogProperties(
                     dismissOnBackPress = false,
-                    dismissOnClickOutside = false
-                ),
-                icon = {
-                    Box(
-                        modifier = Modifier
-                            .size(52.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFFF59E0B).copy(alpha = 0.16f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Lock,
-                            contentDescription = null,
-                            tint = Color(0xFFD97706),
-                            modifier = Modifier.size(26.dp)
+                    dismissOnClickOutside = false,
+                    usePlatformDefaultWidth = false
+                )
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = CommDesignTokens.cardSurface(isDarkTheme),
+                    border = BorderStroke(1.dp, CommDesignTokens.cardBorder(isDarkTheme)),
+                    shadowElevation = 16.dp,
+                    modifier = Modifier
+                        .fillMaxWidth(0.92f)
+                        .widthIn(max = 440.dp)
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        CommGradientDialogHeader(
+                            title = "Görevden Çıkılsın mı?",
+                            subtitle = "$answeredCount / ${questions.size} cevaplandı • Soru ${safeIndex + 1}",
+                            icon = Icons.Default.Lock,
+                            gradient = CommDesignTokens.amberGradient(isDarkTheme),
+                            onDismiss = { showExitConfirmDialog = false }
                         )
-                    }
-                },
-                title = {
-                    Text(
-                        text = "Görevden Çıkmak İstiyor musunuz?",
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        textAlign = TextAlign.Center
-                    )
-                },
-                text = {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = Color(0xFF0EA5E9).copy(alpha = 0.14f)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                text = "$answeredCount / ${questions.size} soru cevaplandı • Soru ${safeIndex + 1}",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color(0xFF0284C7),
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                                text = "İlerlemeniz bu cihazda güvenle saklanır. İstediğiniz zaman kaldığınız sorudan devam edebilirsiniz.",
+                                fontSize = 13.sp,
+                                lineHeight = 19.sp,
+                                color = textSecondary
                             )
+                            CommGradientActionButton(
+                                text = "Çözüme Devam Et",
+                                icon = Icons.Default.PlayArrow,
+                                gradient = CommDesignTokens.heroGradient(isDarkTheme),
+                                onClick = { showExitConfirmDialog = false },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("quiz_exit_continue_button")
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    persistCurrentDraft()
+                                    showExitConfirmDialog = false
+                                    onClose()
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("quiz_exit_confirm_save_button")
+                            ) {
+                                Text("İlerlemeyi Kaydet ve Çık", fontWeight = FontWeight.Bold)
+                            }
                         }
-                        Text(
-                            text = "Çıksanız bile işaretlediğiniz ve cevapladığınız sorular bu cihazda güvenle saklanır. İstediğiniz zaman kaldığınız sorudan devam edebilirsiniz.",
-                            fontSize = 13.sp,
-                            lineHeight = 19.sp,
-                            color = textSecondary,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                },
-                confirmButton = {
-                    Button(
-                        onClick = { showExitConfirmDialog = false },
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0EA5E9)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("quiz_exit_continue_button")
-                    ) {
-                        Text("Çözüme Devam Et", fontWeight = FontWeight.ExtraBold, color = Color.White)
-                    }
-                },
-                dismissButton = {
-                    OutlinedButton(
-                        onClick = {
-                            persistCurrentDraft()
-                            showExitConfirmDialog = false
-                            onClose()
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("quiz_exit_confirm_save_button")
-                    ) {
-                        Text("İlerlemeyi Kaydet ve Çık", fontWeight = FontWeight.Bold)
                     }
                 }
-            )
+            }
         }
     }
 }
@@ -2816,7 +2860,7 @@ private fun ParentStudentMasteryView(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         contentPadding = PaddingValues(bottom = 84.dp)
     ) {
-        // Dönem Filtresi
+        // Dönem Filtresi (48.dp Studio CommFilterPill)
         item {
             Row(
                 modifier = Modifier
@@ -2825,128 +2869,195 @@ private fun ParentStudentMasteryView(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 DailyQuizAnalyticsHelper.MasteryPeriod.entries.forEach { period ->
-                    FilterChip(
+                    CommFilterPill(
+                        label = period.label,
                         selected = selectedPeriod == period,
-                        onClick = { selectedPeriod = period },
-                        label = { Text(period.label, fontSize = 12.sp) }
+                        isDark = isDarkTheme,
+                        accentColor = if (isDarkTheme) CommDesignTokens.Turquoise else Color(0xFF4F46E5),
+                        onClick = { selectedPeriod = period }
                     )
                 }
             }
         }
 
-        // Genel Özet Hero Kartı
+        // Genel Özet Luminous Royal Hero Kartı
         item {
-            Card(
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = cardBg),
-                border = BorderStroke(1.2.dp, Color(0xFF6366F1).copy(alpha = 0.45f))
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = Color.Transparent,
+                shadowElevation = if (isDarkTheme) 0.dp else 5.dp,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text("Genel Başarı Durumu", fontSize = 12.sp, color = textSecondary)
-                            Text(
-                                text = if (summary.totalQuestions > 0) "%${summary.accuracyPercent}" else "—",
-                                fontSize = 30.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = masteryLevelColor(summary.level)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(CommDesignTokens.royalGradient(isDarkTheme))
+                        .drawBehind {
+                            drawCircle(
+                                color = Color.White.copy(alpha = 0.09f),
+                                radius = size.height * 0.85f,
+                                center = Offset(size.width * 0.92f, size.height * 0.1f)
                             )
                         }
-                        if (summary.streakDays > 0) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = Color(0xFFF97316).copy(alpha = 0.14f)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        .padding(18.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text(
+                                    text = "Genel Başarı",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White.copy(alpha = 0.82f)
+                                )
+                                Text(
+                                    text = if (summary.totalQuestions > 0) "%${summary.accuracyPercent}" else "—",
+                                    fontSize = 32.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = Color.White
+                                )
+                            }
+                            if (summary.streakDays > 0) {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = Color.White.copy(alpha = 0.20f),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.30f))
                                 ) {
-                                    Icon(Icons.Default.LocalFireDepartment, contentDescription = null, tint = Color(0xFFF97316), modifier = Modifier.size(18.dp))
-                                    Text(
-                                        text = "${summary.streakDays} Gün Seri",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = Color(0xFFEA580C)
-                                    )
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.LocalFireDepartment,
+                                            contentDescription = null,
+                                            tint = Color(0xFFFDE047),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = "${summary.streakDays} Gün Seri",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Black,
+                                            color = Color.White
+                                        )
+                                    }
                                 }
                             }
                         }
-                    }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        StatMiniItem("Çözülen", "${summary.totalQuestions}", Color(0xFF0EA5E9), textSecondary)
-                        StatMiniItem("Doğru", "${summary.correctCount}", Color(0xFF10B981), textSecondary)
-                        StatMiniItem("Yanlış", "${summary.wrongCount}", Color(0xFFEF4444), textSecondary)
-                        StatMiniItem("Yıldız", "${summary.totalStarsEarned} ⭐", Color(0xFFF59E0B), textSecondary)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf(
+                                Triple("Çözülen", "${summary.totalQuestions}", Color(0xFF7DD3FC)),
+                                Triple("Doğru", "${summary.correctCount}", Color(0xFF6EE7B7)),
+                                Triple("Yanlış", "${summary.wrongCount}", Color(0xFFFDA4AF)),
+                                Triple("Yıldız", "${summary.totalStarsEarned} ★", Color(0xFFFDE047))
+                            ).forEach { (lbl, valStr, valCol) ->
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = Color.White.copy(alpha = 0.14f),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Text(valStr, fontSize = 14.sp, fontWeight = FontWeight.Black, color = valCol, maxLines = 1)
+                                        Text(lbl, fontSize = 10.sp, color = Color.White.copy(alpha = 0.80f), maxLines = 1)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
 
-        // Yapıcı Veli Rehberlik Kutusu (En Güçlü & Birlikte Destekleyelim)
+        // Yapıcı Veli Rehberlik Kutusu (4.dp sol şeritli)
         if (summary.strongestCategory != null || summary.supportNeededCategory != null) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     summary.strongestCategory?.let { st ->
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = Color(0xFF10B981).copy(alpha = if (isDarkTheme) 0.18f else 0.11f),
-                            border = BorderStroke(1.dp, Color(0xFF10B981).copy(alpha = 0.4f))
+                            shape = RoundedCornerShape(16.dp),
+                            color = CommDesignTokens.cardSurface(isDarkTheme),
+                            border = BorderStroke(1.dp, CommDesignTokens.Emerald.copy(alpha = 0.4f)),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(
+                            Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    .height(IntrinsicSize.Min)
                             ) {
-                                Text(
-                                    text = "🌟 En Güçlü Alanı: ${st.categoryName}",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = if (isDarkTheme) Color(0xFF6EE7B7) else Color(0xFF047857)
+                                Box(
+                                    modifier = Modifier
+                                        .width(4.dp)
+                                        .fillMaxHeight()
+                                        .background(CommDesignTokens.Emerald)
                                 )
-                                Text(
-                                    text = "${st.totalQuestions} soruda ${st.correctCount} doğru (%${st.accuracyPercent}) ile harika bir ilerleme gösteriyor!",
-                                    fontSize = 12.sp,
-                                    color = textPrimary
-                                )
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "En Güçlü Alan: ${st.categoryName}",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (isDarkTheme) Color(0xFF6EE7B7) else CommDesignTokens.Emerald
+                                    )
+                                    Text(
+                                        text = "${st.totalQuestions} soruda ${st.correctCount} doğru (%${st.accuracyPercent})",
+                                        fontSize = 12.sp,
+                                        color = textSecondary
+                                    )
+                                }
                             }
                         }
                     }
                     summary.supportNeededCategory?.let { sp ->
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = Color(0xFFF59E0B).copy(alpha = if (isDarkTheme) 0.18f else 0.12f),
-                            border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.45f))
+                            shape = RoundedCornerShape(16.dp),
+                            color = CommDesignTokens.cardSurface(isDarkTheme),
+                            border = BorderStroke(1.dp, CommDesignTokens.AmberGold.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(
+                            Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    .height(IntrinsicSize.Min)
                             ) {
-                                Text(
-                                    text = "💡 Birlikte Destekleyelim: ${sp.categoryName}",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFFB45309)
+                                Box(
+                                    modifier = Modifier
+                                        .width(4.dp)
+                                        .fillMaxHeight()
+                                        .background(CommDesignTokens.AmberGold)
                                 )
-                                Text(
-                                    text = "Bu alanda %${sp.accuracyPercent} başarı (${sp.wrongCount} yanlış) bulunuyor. Evde kısa tekrarlarla hızla güçlendirebilirsiniz.",
-                                    fontSize = 12.sp,
-                                    color = textPrimary
-                                )
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "Destek Alanı: ${sp.categoryName}",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (isDarkTheme) Color(0xFFFDE68A) else Color(0xFFB45309)
+                                    )
+                                    Text(
+                                        text = "%${sp.accuracyPercent} başarı • ${sp.wrongCount} yanlış",
+                                        fontSize = 12.sp,
+                                        color = textSecondary
+                                    )
+                                }
                             }
                         }
                     }
@@ -2957,25 +3068,30 @@ private fun ParentStudentMasteryView(
         // Ders / Kategori Bazlı Birikimli İlerleme Kartları
         item {
             Text(
-                text = "Kategori Bazlı Birikimli Gelişim",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.ExtraBold,
+                text = "Kategori Bazlı Gelişim",
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.Black,
                 color = textPrimary
             )
         }
 
         if (summary.categoryStats.isEmpty()) {
             item {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = cardBg),
-                    border = BorderStroke(1.dp, borderCol)
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = CommDesignTokens.cardSurface(isDarkTheme),
+                    border = BorderStroke(1.dp, CommDesignTokens.cardBorder(isDarkTheme)),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "Henüz çözülmüş soru bulunmuyor. Günün Soruları çözüldükçe her dersin birikimli başarısı burada otomatik olarak oluşacaktır.",
+                        text = "Henüz çözülmüş soru yok.",
                         fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
                         color = textSecondary,
-                        modifier = Modifier.padding(16.dp)
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(20.dp)
                     )
                 }
             }
@@ -2983,67 +3099,84 @@ private fun ParentStudentMasteryView(
             items(summary.categoryStats, key = { it.categoryId }) { stat ->
                 val cat = StarCategory.findById(stat.categoryId)
                 val levelCol = masteryLevelColor(stat.level)
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = cardBg),
-                    border = BorderStroke(1.dp, borderCol)
+                val catColor = Color(cat.colorHex)
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = CommDesignTokens.cardSurface(isDarkTheme),
+                    border = BorderStroke(1.dp, CommDesignTokens.cardBorder(isDarkTheme)),
+                    shadowElevation = if (isDarkTheme) 0.dp else 1.5.dp,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Min)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                        Box(
+                            modifier = Modifier
+                                .width(4.dp)
+                                .fillMaxHeight()
+                                .background(catColor)
+                        )
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Row(
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(34.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(cat.colorHex).copy(alpha = 0.16f)),
-                                    contentAlignment = Alignment.Center
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Icon(cat.icon, contentDescription = null, tint = Color(cat.colorHex), modifier = Modifier.size(18.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(RoundedCornerShape(11.dp))
+                                            .background(catColor.copy(alpha = 0.16f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(cat.icon, contentDescription = null, tint = catColor, modifier = Modifier.size(19.dp))
+                                    }
+                                    Column {
+                                        Text(cat.name, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = textPrimary)
+                                        Text(
+                                            text = "${stat.totalQuestions} Soru • ${stat.correctCount}D • ${stat.wrongCount}Y",
+                                            fontSize = 11.sp,
+                                            color = textSecondary
+                                        )
+                                    }
                                 }
-                                Column {
-                                    Text(cat.name, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = textPrimary)
+                                Column(horizontalAlignment = Alignment.End) {
                                     Text(
-                                        text = "${stat.totalQuestions} Soru • ${stat.correctCount} Doğru • ${stat.wrongCount} Yanlış",
+                                        text = "%${stat.accuracyPercent}",
+                                        fontSize = 17.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = levelCol
+                                    )
+                                    Text(
+                                        text = "+${stat.totalStarsEarned} ★",
                                         fontSize = 11.sp,
-                                        color = textSecondary
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = CommDesignTokens.AmberGold
                                     )
                                 }
                             }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text(
-                                    text = "%${stat.accuracyPercent}",
-                                    fontSize = 17.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = levelCol
-                                )
-                                Text(
-                                    text = "+${stat.totalStarsEarned} ⭐",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFFD97706)
-                                )
-                            }
-                        }
 
-                        LinearProgressIndicator(
-                            progress = { stat.accuracyPercent / 100f },
-                            color = levelCol,
-                            trackColor = levelCol.copy(alpha = 0.14f),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(8.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                        )
+                            LinearProgressIndicator(
+                                progress = { stat.accuracyPercent / 100f },
+                                color = levelCol,
+                                trackColor = levelCol.copy(alpha = 0.14f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(7.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                            )
+                        }
                     }
                 }
             }

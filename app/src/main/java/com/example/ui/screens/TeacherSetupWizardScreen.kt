@@ -13,12 +13,16 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -181,32 +185,33 @@ fun TeacherSetupWizardScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(backgroundBrush)
+            .windowInsetsPadding(WindowInsets.safeDrawing)
     ) {
-        // Üst Bar & Navigasyon (Sabit, dokunma engellenemez)
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            color = if (isDarkTheme) Color(0xD00D1B2A) else BirizNavyPrimary,
-            shadowElevation = 6.dp
+        // Üst Bar & Navigasyon (Ocean-Teal Studio Header)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(CommDesignTokens.heroGradient(isDarkTheme))
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
+                    CommIconActionButton(
+                        icon = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Geri",
                         onClick = onBackToRoles,
+                        tint = Color.White,
+                        containerColor = Color.White.copy(alpha = 0.16f),
+                        visualSize = 38.dp,
+                        iconSize = 20.dp,
                         modifier = Modifier.testTag("back_to_roles_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Geri",
-                            tint = Color.White
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(6.dp))
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
                     Column {
                         Text(
                             text = "Sınıf Kurulumu",
@@ -215,7 +220,7 @@ fun TeacherSetupWizardScreen(
                             color = Color.White
                         )
                         Text(
-                            text = "Hiyerarşik Sınıf ve Şube Tanımlama",
+                            text = "Sınıf ve Şube Tanımlama",
                             fontSize = 11.sp,
                             color = BirizTurquoise
                         )
@@ -457,9 +462,9 @@ fun TeacherSetupWizardScreen(
                     val label = "${currentGrade}/${branch.section}"
 
                     Surface(
+                        onClick = { onSectionSelected(branch.section) },
                         modifier = Modifier
-                            .clip(RoundedCornerShape(22.dp))
-                            .clickable { onSectionSelected(branch.section) }
+                            .heightIn(min = 48.dp)
                             .testTag("branch_pill_${branch.section}"),
                         shape = RoundedCornerShape(22.dp),
                         color = when {

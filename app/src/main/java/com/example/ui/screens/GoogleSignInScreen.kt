@@ -13,12 +13,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -154,12 +158,13 @@ fun GoogleSignInScreen(
         modifier = modifier
             .fillMaxSize()
             .background(backgroundBrush)
+            .windowInsetsPadding(WindowInsets.safeDrawing)
     ) {
-        // ÜST BAR: Sürüm Rozeti & Güncelleme Tuşu + Tema Değiştirici
+        // ÜST BAR: Sürüm Rozeti & Güncelleme Tuşu + Kılavuz & Tema Değiştirici
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 14.dp),
+                .padding(horizontal = 20.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -183,7 +188,9 @@ fun GoogleSignInScreen(
                     else if (isDarkTheme) Color(0x6028B8C2)
                     else Color(0x2513294B)
                 ),
-                modifier = Modifier.testTag("login_version_update_badge")
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("login_version_update_badge")
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
@@ -473,15 +480,19 @@ fun GoogleSignInScreen(
                         },
                         shape = RoundedCornerShape(14.dp),
                         color = Color.Transparent,
-                        modifier = Modifier.testTag("switch_google_account_button")
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("switch_google_account_button")
                     ) {
-                        Text(
-                            text = "Farklı Google Hesabıyla Giriş Yap",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                        )
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "Farklı Google Hesabıyla Giriş Yap",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                            )
+                        }
                     }
                 }
 
@@ -503,13 +514,15 @@ fun GoogleSignInScreen(
                         // 1. Kullanım Şartları Butonu
                         Surface(
                             onClick = { showTermsDialog = true },
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (isDarkTheme) Color(0x3013294B) else Color(0xFFF1F5F9),
+                            shape = RoundedCornerShape(12.dp),
+                            color = CommDesignTokens.cardSurface(isDarkTheme),
                             border = BorderStroke(
                                 1.dp,
-                                if (isDarkTheme) BirizDarkCardBorder else BirizBorder
+                                CommDesignTokens.cardBorder(isDarkTheme)
                             ),
-                            modifier = Modifier.testTag("btn_open_terms_dialog")
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("btn_open_terms_dialog")
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -520,11 +533,11 @@ fun GoogleSignInScreen(
                                     imageVector = Icons.Default.Description,
                                     contentDescription = null,
                                     tint = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary,
-                                    modifier = Modifier.size(14.dp)
+                                    modifier = Modifier.size(15.dp)
                                 )
                                 Text(
                                     text = "Kullanım Şartları",
-                                    fontSize = 11.5.sp,
+                                    fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
                                 )
@@ -536,13 +549,15 @@ fun GoogleSignInScreen(
                         // 2. KVKK Sözleşmesi Butonu
                         Surface(
                             onClick = { showKvkkDialog = true },
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (isDarkTheme) Color(0x3013294B) else Color(0xFFF1F5F9),
+                            shape = RoundedCornerShape(12.dp),
+                            color = CommDesignTokens.cardSurface(isDarkTheme),
                             border = BorderStroke(
                                 1.dp,
-                                if (isDarkTheme) BirizDarkCardBorder else BirizBorder
+                                CommDesignTokens.cardBorder(isDarkTheme)
                             ),
-                            modifier = Modifier.testTag("btn_open_kvkk_dialog")
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("btn_open_kvkk_dialog")
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -553,11 +568,11 @@ fun GoogleSignInScreen(
                                     imageVector = Icons.Default.Shield,
                                     contentDescription = null,
                                     tint = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary,
-                                    modifier = Modifier.size(14.dp)
+                                    modifier = Modifier.size(15.dp)
                                 )
                                 Text(
                                     text = "KVKK Sözleşmesi",
-                                    fontSize = 11.5.sp,
+                                    fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
                                 )

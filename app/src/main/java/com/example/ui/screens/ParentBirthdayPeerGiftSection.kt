@@ -7,9 +7,11 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -25,6 +27,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Cake
 import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Remove
@@ -105,161 +108,179 @@ fun ParentBirthdayPeersHomeCard(
             .associateBy { "${it.recipientId}_${it.scheduledDateYmd}" }
     }
 
-    val cardBg = if (isDarkTheme) Color(0xFF1A1432) else Color(0xFFFFFBF5)
-    val cardBorder = if (isDarkTheme) Color(0x66F59E0B) else Color(0xFFFCD34D)
-    val primaryText = if (isDarkTheme) Color(0xFFF8FAFC) else Color(0xFF1E293B)
-    val secondaryText = if (isDarkTheme) Color(0xFFCBD5E1) else Color(0xFF475569)
+    val cardBg = CommDesignTokens.cardSurface(isDarkTheme)
+    val cardBorder = CommDesignTokens.cardBorder(isDarkTheme)
+    val primaryText = CommDesignTokens.primaryText(isDarkTheme)
+    val secondaryText = CommDesignTokens.secondaryText(isDarkTheme)
+    val accentColor = Color(0xFFDB2777)
 
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(20.dp),
         color = cardBg,
-        shadowElevation = if (isDarkTheme) 0.dp else 3.dp,
-        border = BorderStroke(1.3.dp, cardBorder),
+        shadowElevation = if (isDarkTheme) 0.dp else 2.dp,
+        border = BorderStroke(1.dp, accentColor.copy(alpha = if (isDarkTheme) 0.35f else 0.25f)),
         modifier = modifier
             .fillMaxWidth()
             .testTag("parent_birthday_peers_home_card")
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 13.dp, vertical = 11.dp),
-            verticalArrangement = Arrangement.spacedBy(9.dp)
+                .height(IntrinsicSize.Min)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .fillMaxHeight()
+                    .background(accentColor)
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFFF59E0B).copy(alpha = 0.18f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("🎂", fontSize = 18.sp)
-                    }
-                    Column {
-                        Text(
-                            text = "Arkadaş Doğum Günleri",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = primaryText
-                        )
-                        Text(
-                            text = "1 hafta içinde kendi yıldızlarından en fazla ${birthdayConfig.maxPeerGiftStars} ⭐ gönderebilirsin",
-                            fontSize = 11.sp,
-                            lineHeight = 14.sp,
-                            color = secondaryText
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.width(6.dp))
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (isDarkTheme) Color(0x33F59E0B) else Color(0xFFFEF3C7),
-                    border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.45f))
-                ) {
-                    Text(
-                        text = "$senderAvailableStars ⭐",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Black,
-                        color = if (isDarkTheme) Color(0xFFFDE047) else Color(0xFF92400E),
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
-            }
-
-            activeTargets.forEach { (entry, recipient) ->
-                val sent = sentByKey["${recipient.id}_${entry.scheduledDateYmd}"]
-                val remaining = remember(entry.scheduledDateYmd, birthdayConfig.peerWindowDays) {
-                    GiftEventEngine.formatBirthdayPeerRemainingCountdown(
-                        scheduledDateYmd = entry.scheduledDateYmd,
-                        windowDays = birthdayConfig.peerWindowDays
-                    )
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(13.dp),
-                    color = if (isDarkTheme) Color(0xFF261E45) else Color.White,
-                    border = BorderStroke(
-                        1.dp,
-                        if (sent != null) Color(0xFF10B981).copy(alpha = 0.45f)
-                        else Color(0xFFE879F9).copy(alpha = 0.40f)
-                    ),
-                    modifier = Modifier.fillMaxWidth()
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(accentColor.copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = "🎉 ${recipient.fullName}",
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = primaryText,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "📅 ${GiftEventEngine.formatYmdTr(entry.scheduledDateYmd)} • ⏳ $remaining",
-                                fontSize = 11.sp,
-                                color = secondaryText,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                            Icon(
+                                imageVector = Icons.Default.Cake,
+                                contentDescription = null,
+                                tint = accentColor,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
+                        Column {
+                            Text(
+                                text = "Arkadaş Doğum Günleri",
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = primaryText
+                            )
+                            Text(
+                                text = "En fazla ${birthdayConfig.maxPeerGiftStars} ⭐ hediye et",
+                                fontSize = 11.5.sp,
+                                lineHeight = 15.sp,
+                                color = secondaryText
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isDarkTheme) Color(0x33F59E0B) else Color(0xFFFEF3C7),
+                        border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.4f))
+                    ) {
+                        Text(
+                            text = "$senderAvailableStars ⭐",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Black,
+                            color = if (isDarkTheme) Color(0xFFFDE047) else Color(0xFF92400E),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
 
-                        if (sent != null) {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (isDarkTheme) Color(0x3310B981) else Color(0xFFD1FAE5),
-                                border = BorderStroke(1.dp, Color(0xFF10B981).copy(alpha = 0.5f))
+                activeTargets.forEach { (entry, recipient) ->
+                    val sent = sentByKey["${recipient.id}_${entry.scheduledDateYmd}"]
+                    val remaining = remember(entry.scheduledDateYmd, birthdayConfig.peerWindowDays) {
+                        GiftEventEngine.formatBirthdayPeerRemainingCountdown(
+                            scheduledDateYmd = entry.scheduledDateYmd,
+                            windowDays = birthdayConfig.peerWindowDays
+                        )
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isDarkTheme) Color.White.copy(alpha = 0.04f) else Color(0xFFF8FAFC),
+                        border = BorderStroke(
+                            1.dp,
+                            if (sent != null) Color(0xFF10B981).copy(alpha = 0.4f)
+                            else cardBorder
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 Text(
-                                    text = "✅ Gönderildi (-${sent.stars} ⭐)",
-                                    fontSize = 11.5.sp,
+                                    text = recipient.fullName,
+                                    fontSize = 13.5.sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = if (isDarkTheme) Color(0xFF6EE7B7) else Color(0xFF065F46),
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                    color = primaryText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${GiftEventEngine.formatYmdTr(entry.scheduledDateYmd)} • $remaining",
+                                    fontSize = 11.5.sp,
+                                    color = secondaryText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                        } else {
-                            Button(
-                                onClick = { onSendGiftClick(entry, recipient) },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0xFFDB2777),
-                                    contentColor = Color.White
-                                ),
-                                shape = RoundedCornerShape(11.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("bday_peer_send_btn_${recipient.id}")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.CardGiftcard,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text(
-                                    text = "Hediye Gönder",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
+
+                            if (sent != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (isDarkTheme) Color(0x3310B981) else Color(0xFFD1FAE5),
+                                    border = BorderStroke(1.dp, Color(0xFF10B981).copy(alpha = 0.45f))
+                                ) {
+                                    Text(
+                                        text = "Gönderildi (-${sent.stars} ⭐)",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (isDarkTheme) Color(0xFF6EE7B7) else Color(0xFF065F46),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                    )
+                                }
+                            } else {
+                                Button(
+                                    onClick = { onSendGiftClick(entry, recipient) },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = accentColor,
+                                        contentColor = Color.White
+                                    ),
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("bday_peer_send_btn_${recipient.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.CardGiftcard,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = "Hediye Et",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                }
                             }
                         }
                     }
@@ -359,7 +380,12 @@ fun ParentBirthdayPeerGiftDialog(
                                 .background(Color.White.copy(alpha = 0.18f)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("🎂", fontSize = 22.sp)
+                            Icon(
+                                imageVector = Icons.Default.Cake,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp)
+                            )
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -369,7 +395,7 @@ fun ParentBirthdayPeerGiftDialog(
                                 color = Color.White
                             )
                             Text(
-                                text = "🎉 ${recipient.fullName} • ⏳ $remainingText",
+                                text = "${recipient.fullName} • $remainingText",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Color(0xFFFEF08A),

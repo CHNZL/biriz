@@ -21,6 +21,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -87,10 +89,10 @@ fun ParentGiftHistoryTabContent(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    val primaryText = if (isDarkTheme) BirizDarkTextPrimary else BirizTextPrimary
-    val secondaryText = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
-    val cardBg = if (isDarkTheme) BirizDarkCardGlass else Color.White
-    val cardBorder = if (isDarkTheme) BirizDarkCardBorder else BirizBorder
+    val primaryText = CommDesignTokens.primaryText(isDarkTheme)
+    val secondaryText = CommDesignTokens.secondaryText(isDarkTheme)
+    val cardBg = CommDesignTokens.cardSurface(isDarkTheme)
+    val cardBorder = CommDesignTokens.cardBorder(isDarkTheme)
 
     var innerTab by remember { mutableIntStateOf(0) } // 0 = Gelen, 1 = Gönderdiğim
     var cachedReceived by remember(classId, student.id) {
@@ -184,10 +186,10 @@ fun ParentGiftHistoryTabContent(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     val subTabs = listOf(
-                        "📥 Gelen (${receivedRows.size})" to "gift_history_received_tab",
-                        "📤 Gönderdiğim (${sentRows.size})" to "gift_history_sent_tab"
+                        Triple("Gelen (${receivedRows.size})", Icons.Default.CardGiftcard, "gift_history_received_tab"),
+                        Triple("Gönderdiğim (${sentRows.size})", Icons.AutoMirrored.Filled.Send, "gift_history_sent_tab")
                     )
-                    subTabs.forEachIndexed { idx, (label, tag) ->
+                    subTabs.forEachIndexed { idx, (label, icon, tag) ->
                         val isSel = innerTab == idx
                         Surface(
                             onClick = { innerTab = idx },
@@ -203,10 +205,21 @@ fun ParentGiftHistoryTabContent(
                                 .heightIn(min = 48.dp)
                                 .testTag(tag)
                         ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
                             ) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = null,
+                                    tint = when {
+                                        isSel && idx == 0 -> BirizNavyDark
+                                        isSel -> Color.White
+                                        else -> secondaryText
+                                    },
+                                    modifier = Modifier.size(16.dp)
+                                )
                                 Text(
                                     text = label,
                                     fontSize = 12.sp,
@@ -284,8 +297,9 @@ fun ParentGiftHistoryTabContent(
         ) {
             if (activeList.isEmpty()) {
                 item(key = "empty_gifts_$innerTab") {
+                    val emptyAccent = if (innerTab == 0) BirizAmber else Color(0xFF10B981)
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(20.dp),
                         color = cardBg,
                         border = BorderStroke(1.dp, cardBorder),
                         modifier = Modifier.fillMaxWidth()
@@ -293,30 +307,33 @@ fun ParentGiftHistoryTabContent(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(24.dp),
+                                .padding(26.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text(if (innerTab == 0) "🎁" else "💌", fontSize = 30.sp)
+                            Box(
+                                modifier = Modifier
+                                    .size(52.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(emptyAccent.copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (innerTab == 0) Icons.Default.CardGiftcard else Icons.AutoMirrored.Filled.Send,
+                                    contentDescription = null,
+                                    tint = emptyAccent,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
                             Text(
                                 text = if (innerTab == 0) {
-                                    "Henüz gelen bir hediye yıldızın yok."
+                                    "Henüz gelen hediye yok"
                                 } else {
-                                    "Henüz arkadaşlarına gönderdiğin bir hediye yok."
+                                    "Henüz gönderilen hediye yok"
                                 },
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
                                 color = primaryText,
-                                textAlign = TextAlign.Center
-                            )
-                            Text(
-                                text = if (innerTab == 0) {
-                                    "Doğum günü, yılbaşı, bayram ve arkadaş hediyelerin burada en yeniden en eskiye sıralanır."
-                                } else {
-                                    "Etkinliklerde arkadaşlarına gönderdiğin hediye yıldızlar burada listelenir."
-                                },
-                                fontSize = 12.sp,
-                                color = secondaryText,
                                 textAlign = TextAlign.Center
                             )
                         }

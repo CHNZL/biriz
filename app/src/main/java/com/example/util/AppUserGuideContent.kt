@@ -18,21 +18,21 @@ object AppUserGuideContent {
     /**
      * Kılavuzun son güncellenme tarihi. İlk sayfada ve PDF kapağında görünür.
      */
-    const val LAST_UPDATED_DATE = "20 Aralık 2026"
+    const val LAST_UPDATED_DATE = "25 Aralık 2026"
 
     val appVersionLabel: String
         get() = "v${BuildConfig.VERSION_NAME}"
 
     const val WELCOME_INTRO =
         "BİRİZ; ilkokul sınıf öğretmenleri, veliler ve öğrenciler arasında güvenli, hızlı ve düzenli bir dijital köprü kuran kapsamlı sınıf yönetimi uygulamasıdır. " +
-            "Sınıf listesi, oturma planı, yıldızlar sınıfı, sürpriz hediye ve doğum günü kutlamaları, kitaplık okuma takibi, günlük testler, turnuvalar, öğretmenlere özel Asistan (Optik Sınav) araçları, duyuru-anket ve güvenli mesajlaşma tek çatı altında sunulur."
+            "Bütüncül modern Stüdyo arayüzü altında sınıf listesi, oturma planı, yıldızlar sınıfı, sürpriz hediye ve doğum günü kutlamaları, kitaplık okuma takibi, günlük testler, turnuvalar, öğretmenlere özel Asistan (Optik Sınav, Zümre & Veli Toplantısı, Sosyal Kulüp, Okul Gezisi ve Hazır Dilekçe), Veli Sınavlarım karne ekranı, duyuru-anket ve güvenli mesajlaşma tek çatı altında sunulur."
 
     val LATEST_HIGHLIGHTS: List<String> = listOf(
-        "Öğretmenlere özel 'Asistan' menüsü ve 'Optik Sınav' modülü eklendi: Klasik bordo tam sayfa (A4) veya %50 kağıt tasarruflu 2 öğrencilik yarım sayfa (A5 Mini) optik formları özelleştirilebilir sınav adı, dersler, soru/şık sayısı ve kitapçık türleriyle PDF üretin; kamera/galeriden QR destekli yüksek hassasiyetli OMR ile okutup bireysel/sınıf/ders/şube/soru analizleri ve PDF karneler oluşturun.",
-        "Sürpriz Hediyeler & Paylaşım Etkinliği eklendi: Öğretmenler Yılbaşı, Milli Bayram (Türk bayraklı kutular), Dini Bayram (baklava, sarma, çikolata, şeker ikramları), Karne, 23 Nisan, Okul Açılışı veya Genel Sürpriz temalarıyla 4 animasyonlu kutu hazırlayıp tarih/saat planlayabilir; öğrenciler kazandıkları kadar yıldızı arkadaşlarına iyi dilek notlarıyla paylaşabilir.",
-        "Gizli Planlamalı Doğum Günü Hediyeleri & Arkadaş Hediyeleşmesi eklendi: Öğretmenler her öğrencinin doğum günü hediye tarihini ve yıldız miktarını (varsayılan 100 ⭐) önceden gizlice planlar. Günü geldiğinde sürpriz kutlama açılır; ayrıca arkadaşları doğum gününden itibaren 1 hafta boyunca kendi kazandıkları yıldızlardan en fazla 50 ⭐ (1 defaya mahsus) hediye gönderebilir.",
-        "Birleşik Hediye Takip Merkezi eklendi: Öğretmenler '📊 Takip' sekmesinde aktif ve geçmiş tüm özel gün etkinliklerini, doğum günü hediye durumlarını (günü gelip açmayanlara tek tıkla hatırlatma bildirimiyle) ve 7 günlük arkadaş doğum günü gönderimlerini tek yerden izler; herhangi bir öğrenciye dokunarak kime ne gönderdiğini ve kimden ne aldığını iyi dilek notlarıyla görür.",
-        "Veli Yıldızlar ekranına 🎁 Hediyelerim sekmesi eklendi: İlk 10 Sıralaması sekmesinin hemen yanındaki hediye paketi simgesinden 'Gelen' ve 'Gönderdiğim' tüm hediyeler (gönderen/alıcı, etkinlik veya doğum günü açıklaması ve yıldız miktarıyla) en yeniden en eskiye sıralı görüntülenir."
+        "Uygulama %100 Bütüncül Stüdyo Tasarımına Kavuştu: Giriş, Rol Seçimi, Kurulum, Öğretmen ve Veli portalları, KVKK/Sözleşme ve tüm onay pencereleri Açık/Koyu tema uyumlu modern Okyanus-Turkuaz Stüdyo dilinde ve ergonomik dokunma hedefleriyle yenilendi.",
+        "Genişletilmiş Öğretmen Asistanı & Belge Stüdyosu: Klasik bordo tam sayfa (A4) ve %50 kağıt tasarruflu 2 öğrencilik yarım sayfa (A5 Mini) optik form, yakınlaştırma destekli optik önizleme ve OMR okuyucunun yanında; Zümre Toplantısı, Veli Toplantısı, Sosyal Kulüp, Okul Gezisi ve Hazır Dilekçe modülleriyle resmi PDF çıktıları eklendi.",
+        "Veli Sınavlarım & Kişisel Optik Karne Görüntüleyici: Veliler çocuklarının optik sınav sonuçlarını, ders bazlı doğru/yanlış analizlerini, yakınlaştırılabilir kişisel optik form önizlemesini ve sınav karnesi PDF'ini doğrudan kendi panellerinden inceleyip indirebilir.",
+        "Sürpriz Hediyeler, Gizli Doğum Günü Planlaması & Birleşik Hediye Takibi: Öğretmenler 7 özel gün temasıyla 4 animasyonlu kutu ve gizli doğum günü (varsayılan 100 ⭐) planlar; öğrenciler kazandıkları kadar yıldızı arkadaşlarına paylaşabilir, veliler ise 🎁 Hediyelerim sekmesinden gelen/gönderilen tüm hediyeleri izler.",
+        "Gelişmiş Sohbet, Günlük Test & Sınıf Araçları: Mesaj tepkileri, gönderildi/iletildi/okundu zaman çizelgesi, zamanlanmış iletim; Excel ve fotoğraftan test tarama, süre uzatma ve tekrar okuma yıldız koruması tam uyumla çalışır."
     )
 
     data class GuideFeatureItem(
@@ -70,19 +70,19 @@ object AppUserGuideContent {
                 ),
                 GuideFeatureItem(
                     heading = "KVKK ve Kullanım Şartları Güvencesi",
-                    description = "İlk girişte KVKK Aydınlatma Metni ve Kullanım Şartları onaylanarak öğrenci ve veli gizliliği koruma altına alınır."
+                    description = "İlk girişte ve rol seçimi ekranında KVKK Aydınlatma Metni ile Kullanım Şartları incelenip onaylanarak öğrenci ve veli gizliliği koruma altına alınır."
                 ),
                 GuideFeatureItem(
                     heading = "Öğretmen Sınıf Kurulum Sihirbazı",
-                    description = "Öğretmen rolü seçildiğinde okul, sınıf seviyesi ve şube bilgileri girilerek sınıf oluşturulur; velilerle paylaşılacak özel Sınıf Kodu ve QR kod otomatik üretilir."
+                    description = "Öğretmen rolü seçildiğinde okul, sınıf seviyesi ve şube bilgileri modern kurulum sihirbazıyla girilerek sınıf oluşturulur; velilerle paylaşılacak özel Sınıf Kodu ve QR kod otomatik üretilir."
                 ),
                 GuideFeatureItem(
-                    heading = "Veli Olarak Öğrenciye Bağlanma",
-                    description = "Veliler, öğretmenin paylaştığı Sınıf Kodu veya QR Kod ile öğrencilerini seçerek sınıfa katılır. Birden fazla çocuğu olan veliler profil menüsünden tüm öğrencilerini ekleyip aralarında geçiş yapabilir."
+                    heading = "Veli Olarak Öğrenciye Bağlanma ve Çoklu Öğrenci",
+                    description = "Veliler, öğretmenin paylaştığı Sınıf Kodu veya QR Kod ile öğrencilerini seçerek sınıfa katılır. Birden fazla çocuğu olan veliler profil menüsünden tüm öğrencilerini ekleyip tek dokunuşla aralarında geçiş yapabilir."
                 )
             ),
             tips = listOf(
-                "Henüz üye olmayan ziyaretçiler de giriş ekranındaki kılavuz simgesinden tüm özellikleri inceleyebilir ve PDF kılavuzu indirebilir."
+                "Henüz üye olmayan ziyaretçiler de giriş ekranındaki Kılavuz düğmesinden tüm özellikleri inceleyebilir ve PDF kılavuzu indirebilir."
             )
         ),
         GuideSection(
@@ -135,8 +135,8 @@ object AppUserGuideContent {
                     description = "Okuma, sınav veya grup etkinliği sürelerini görsel geri sayım sayacı ile kolayca yönetebilirsiniz. Etkinlik tamamlandığında geçen süreye orantılı olarak tüm sınıfa tek dokunuşla yıldız ödülü verilebilir."
                 ),
                 GuideFeatureItem(
-                    heading = "Günlük Test (Mini Sınav), Tarih Aralığı, Excel'den Yükleme ve Fotoğraftan Tarama",
-                    description = "Öğretmenler konu pekiştirme sorularını elle yazabilir, hazır Excel (.xlsx) şablonunu indirip Çoktan Seçmeli, Doğru/Yanlış ve Kısa Cevap türlerinde topluca yükleyebilir veya test sayfasının fotoğrafını seçerek hızlıca metne aktarabilir. Her etkinlik için başlangıç ve bitiş (son yıldız) tarihi belirlenebilir; mevcut ve kısmen cevaplanmış etkinliklerin bitiş süresi kart üzerindeki 'Süreyi Uzat' butonuyla öğrenci cevap ve yıldızları korunarak anında güncellenebilir. Veliler aktif yıldızlı görevleri en üstte altın vurgulu kartlarla görür; süresi dolan görevler de yıldız ödülü olmadan telafi amaçlı çözülerek öğrencinin ders başarı istatistiklerine işlenir."
+                    heading = "Günlük Test (Mini Sınav), Tarih Aralığı, Excel ve Fotoğraftan Tarama",
+                    description = "Öğretmenler konu pekiştirme sorularını elle yazabilir, hazır Excel (.xlsx) şablonunu indirip Çoktan Seçmeli, Doğru/Yanlış ve Kısa Cevap türlerinde topluca yükleyebilir veya test sayfasının fotoğrafını çekip/seçerek metne aktarabilir. Her etkinlik için başlangıç ve bitiş tarihi belirlenebilir; mevcut etkinliklerin bitiş süresi 'Süreyi Uzat' butonuyla öğrenci cevapları korunarak güncellenir, çözmeyen velilere tek dokunuşla nazik hatırlatma gönderilebilir."
                 ),
                 GuideFeatureItem(
                     heading = "Akıllı Tahta Yansıtma",
@@ -144,7 +144,7 @@ object AppUserGuideContent {
                 )
             ),
             tips = listOf(
-                "Veliler, Ders Programı ekranından ertesi günün derslerini kontrol ederek çanta hazırlığını kolayca takip edebilir."
+                "Veliler, Ders Programı ekranından ertesi günün derslerini kontrol ederek çanta hazırlığını kolayca takip edebilir; süresi dolan günlük testleri de yıldızsız telafi amaçlı çözebilir."
             )
         ),
         GuideSection(
@@ -198,15 +198,15 @@ object AppUserGuideContent {
                 ),
                 GuideFeatureItem(
                     heading = "Zamanlama, Geri Sayım, Birleşik Takip Merkezi ve Güvenli Önizleme",
-                    description = "Etkinlik anında açılabilir veya belirli tarih-saat için planlanabilir; bitiş süresi eklendiğinde kalan paylaşım süresi öğrencilere gösterilir. Öğretmenler 'Önizle' aracıyla velilere hiç bildirim gitmeden tüm deneyimi test edebilir. '📊 Takip' sekmesi ise aktif ve geçmiş tüm özel gün etkinliklerini, doğum günü hediye durumlarını (tarihi gelip henüz açmayanlara tek tıkla hatırlatma bildirimiyle — gizli planlı ileri tarihlere asla bildirim gitmez) ve 7 günlük arkadaş doğum günü gönderimlerini tek ekranda toplar; listede bir öğrenciye dokunulduğunda gönderdiği ve aldığı tüm hediyeler iyi dilek notlarıyla açılır."
+                    description = "Etkinlik anında açılabilir veya belirli tarih-saat için planlanabilir; bitiş süresi eklendiğinde kalan paylaşım süresi öğrencilere gösterilir. Öğretmenler 'Önizle' aracıyla velilere hiç bildirim gitmeden tüm deneyimi test edebilir. '📊 Takip' sekmesi aktif ve geçmiş tüm etkinlikleri, doğum günü hediye durumlarını ve 7 günlük arkadaş doğum günü gönderimlerini tek ekranda toplar."
                 ),
                 GuideFeatureItem(
                     heading = "🎂 Gizli Planlamalı Öğrenci Doğum Günü Hediyeleri",
-                    description = "Öğretmenler '🎂 Doğum Günü' sekmesinden her öğrencinin hediye tarihini ve yıldız miktarını (varsayılan 100 ⭐, hem genel hem öğrenci bazlı değiştirilebilir) önceden planlayabilir. Planlanan gün gelene kadar öğrenci hiçbir şey görmez; günü geldiğinde veli ana sayfasında sürpriz doğum günü kutlaması aniden belirir. Geçmiş veya yaz tatiline denk gelen doğum günleri de öğretmenin seçeceği ortak bir tarihe topluca planlanabilir."
+                    description = "Öğretmenler '🎂 Doğum Günü' sekmesinden her öğrencinin hediye tarihini ve yıldız miktarını (varsayılan 100 ⭐, hem genel hem öğrenci bazlı değiştirilebilir) önceden planlayabilir. Planlanan gün gelene kadar öğrenci hiçbir şey görmez; günü geldiğinde veli ana sayfasında sürpriz doğum günü kutlaması belirir."
                 ),
                 GuideFeatureItem(
                     heading = "💌 Arkadaştan Doğum Günü Hediyeleşmesi (1 Hafta • En Fazla 50 ⭐)",
-                    description = "Öğrencinin doğum günü geldiğinde, 1 hafta (7 gün) boyunca sınıf arkadaşlarının ana sayfasında da tebrik ve hediye gönderme kartı görünür. Arkadaşlar kendi kazanılmış yıldız bakiyelerinden en fazla 50 ⭐ olmak üzere bir defaya mahsus iyi dilek notuyla doğum günü hediyesi gönderebilir; gönderilen yıldız bakiyeden düşer, alan arkadaşın hesabına ve 🎁 Hediyelerim geçmişine eklenir. Öğretmen dilediğinde bu özelliği '🎂 Doğum Günü' sekmesinden açıp kapatabilir."
+                    description = "Öğrencinin doğum günü geldiğinde, 1 hafta (7 gün) boyunca sınıf arkadaşlarının ana sayfasında da tebrik ve hediye gönderme kartı görünür. Arkadaşlar kendi kazanılmış yıldız bakiyelerinden en fazla 50 ⭐ olmak üzere bir defaya mahsus iyi dilek notuyla doğum günü hediyesi gönderebilir; öğretmen dilediğinde bu özelliği '🎂 Doğum Günü' sekmesinden açıp kapatabilir."
                 )
             ),
             tips = listOf(
@@ -296,8 +296,8 @@ object AppUserGuideContent {
                     description = "Duyurulara anket ekleyerek gezi, toplantı veya etkinlik kararlarını hızlıca oylayabilirsiniz. Her öğrenci velisi tek oy kullanır ve sonuçlar yüzdelik grafiklerle anlık görünür."
                 ),
                 GuideFeatureItem(
-                    heading = "Güvenli Bireysel Sohbet ve Sessiz Saatler",
-                    description = "Öğretmen ve veli arasında alıntılama ve fotoğraf/belge paylaşımı destekli bireysel sohbet bulunur. Sessiz Saatler özelliğiyle mesai dışı gönderimler zamanlanabilir veya bildirimler ertelenebilir."
+                    heading = "Tepkili, Zamanlanmış & Güvenli Bireysel Sohbet",
+                    description = "Öğretmen ve veli arasında alıntılama, emoji tepkileri (kimlerin tepki verdiğini görme/kaldırma), mesaj bilgi zaman çizelgesi (gönderildi/iletildi/okundu) ve fotoğraf/belge paylaşımı destekli bireysel sohbet bulunur. Sessiz Saatler özelliğiyle mesai dışı gönderimler zamanlanabilir veya bildirimler ertelenebilir."
                 )
             ),
             tips = listOf(
@@ -309,26 +309,26 @@ object AppUserGuideContent {
             order = 9,
             shortLabel = "Asistan",
             emoji = "📋",
-            title = "Asistan: Klasik Optik Form, Okuyucu ve Sınav Analizi",
-            audienceBadge = "Öğretmen",
+            title = "Asistan: Optik Sınav, Veli Karne & Belge Merkezi",
+            audienceBadge = "Öğretmen & Veli",
             accentColorHex = 0xFF9F1239,
-            summary = "Yalnızca öğretmenlere açık Asistan menüsü; klasik optik cevap kağıdı tasarımı, kamera/fotoğraf optik okuma ve kapsamlı ölçme-değerlendirme raporlarını tek yerde sunar.",
+            summary = "Öğretmenler için optik sınav, toplantı tutanağı, kulüp, gezi ve dilekçe belge üreticileri; veliler için kişisel optik sınav karne ve form inceleme merkezi.",
             items = listOf(
                 GuideFeatureItem(
-                    heading = "Tam Sayfa (A4) & 2 Öğrencilik Mini Yarım Sayfa (A5) Seçeneği",
-                    description = "Sınav adı, tarih, sınıf düzeyi, 1–6 arası ders, 3/4/5 şık, A–D kitapçık ve yanlış götürme kuralını özelleştirebilirsiniz. Büyük denemeler için klasik Tam Sayfa (1 öğrenci/A4), tek ders veya 40 soruya kadar mini sınavlar için ortadan makas kesimli 2 Öğrencilik Mini Yarım Sayfa (yazılı bilgi + Okul No + Kitapçık + cevap baloncukları) seçip boş veya sınıf seti PDF üretebilirsiniz."
+                    heading = "Tam Sayfa (A4) & 2 Öğrencilik Mini Yarım Sayfa (A5) Optik Form",
+                    description = "Sınav adı, tarih, sınıf düzeyi, 1–6 arası ders, 3/4/5 şık, A–D kitapçık ve yanlış götürme kuralını özelleştirebilirsiniz. Büyük denemeler için klasik Tam Sayfa (A4), mini sınavlar için ortadan makas kesimli 2 Öğrencilik Yarım Sayfa (A5) seçip boş veya sınıf seti PDF üretebilirsiniz."
                 ),
                 GuideFeatureItem(
-                    heading = "Cevap Anahtarı (Elle, Hızlı Yapıştır veya Optik Okut)",
-                    description = "Her kitapçık türü (A/B/C/D) için cevap anahtarını soru bazında işaretleyebilir, 'ABCD...' metniyle toplu yapıştırabilir ya da doldurulmuş cevap anahtarı formunu kamerayla okutabilirsiniz."
+                    heading = "Cevap Anahtarı & Yüksek Hassasiyetli Kamera/Galeri OMR",
+                    description = "Her kitapçık türü (A/B/C/D) için cevap anahtarını elle, toplu yapıştırarak veya optik okutarak tanımlayın. Dört köşe işaretçisi, perspektif düzeltme ve QR öğrenci kimliğiyle kağıtlar hızla okunur; yakınlaştırma destekli optik form önizlemesinde çift/belirsiz işaretlemeler anında kontrol edilir."
                 ),
                 GuideFeatureItem(
-                    heading = "Yüksek Hassasiyetli Kamera & Galeri OMR Okuyucu",
-                    description = "Dört köşe hizalama işaretçisi, perspektif düzeltme ve QR öğrenci kimliği sayesinde kağıtlar otomatik hizalanır; çift işaretleme ve belirsiz şıklar anlık görsel önizlemede vurgulanır. Tek dokunuşla kaydedip sıradaki kağıda geçebilirsiniz."
+                    heading = "Veli Sınavlarım & Kişisel Optik Form / PDF Karne Paylaşımı",
+                    description = "Öğretmen sınav sonuçlarını paylaştığında veliler kendi panellerindeki 'Sınavlarım' sekmesinden öğrencinin puanını, ders bazlı doğru/yanlış analizini ve işaretlediği optik formun yakınlaştırılabilir önizlemesini görür; kişisel sınav karnesini PDF olarak indirebilir."
                 ),
                 GuideFeatureItem(
-                    heading = "Sınıf, Ders, Şube, Soru Analizi ve PDF Karneler",
-                    description = "Genel ortalama, puan dağılımı, ders bazlı başarı, şube karşılaştırması ve en çok zorlanılan sorular (çeldirici oranlarıyla) anında hesaplanır. Tek öğrenci karnesi, tüm sınıf bireysel karneleri ve genel değerlendirme raporu PDF olarak indirilebilir."
+                    heading = "Zümre Toplantısı, Veli Toplantısı, Sosyal Kulüp, Okul Gezisi & Hazır Dilekçe",
+                    description = "Asistan menüsündeki diğer sekmelerden dönemlik zümre ve veli toplantı tutanaklarını (hazır gündem maddeleri ve imza çizelgesiyle), sosyal kulüp plan ve üye listelerini, okul gezisi veli izin/katılım belgelerini ve sık kullanılan resmi okul dilekçelerini saniyeler içinde doldurup resmi PDF olarak üretebilirsiniz."
                 )
             ),
             tips = listOf(
@@ -350,16 +350,16 @@ object AppUserGuideContent {
                     description = "Profil menüsünden tek tıkla Açık veya Koyu tema arasında geçiş yapabilir, ilgili ekranlardaki A- / A+ tuşlarıyla metin boyutunu göz konforunuza göre ayarlayabilirsiniz."
                 ),
                 GuideFeatureItem(
-                    heading = "Kategori Bazlı Bildirim Tercihleri",
-                    description = "Duyuru, mesaj, kitaplık, yıldızlar, hediyeler ve turnuva gibi bildirim kategorilerini ayrı ayrı açıp kapatabilir, kendinize özel Sessiz Saatler aralığı belirleyebilirsiniz."
+                    heading = "Kategori Bazlı Bildirim Tercihleri & Bildirim Merkezi",
+                    description = "Duyuru, mesaj, kitaplık, yıldızlar, hediyeler, sınavlar ve turnuva gibi bildirim kategorilerini ayrı ayrı açıp kapatabilir, kendinize özel Sessiz Saatler aralığı belirleyebilirsiniz. Üst çubuktaki Zil simgesinden tüm bildirim geçmişinize ulaşabilirsiniz."
                 ),
                 GuideFeatureItem(
                     heading = "Sürüm Bilgisi ve Uygulama İçi Güncelleme",
                     description = "Profil menüsündeki Sürüm Bilgisi bölümünden kurulu sürümünüzü görebilir ve yeni güncellemeleri tek tıkla denetleyip kurabilirsiniz."
                 ),
                 GuideFeatureItem(
-                    heading = "Güncel Kılavuz ve PDF İndirme",
-                    description = "Uygulamaya eklenen her yeni özellikle birlikte bu kılavuz da güncellenir. İstediğiniz zaman profil başlığındaki renkli kılavuz simgesine dokunarak okuyabilir veya PDF olarak indirebilirsiniz."
+                    heading = "Güncel Kılavuz, KVKK ve PDF İndirme",
+                    description = "Uygulamaya eklenen her yeni özellikle birlikte bu kılavuz da güncellenir. İstediğiniz zaman profil başlığındaki renkli kılavuz simgesine dokunarak okuyabilir, paylaşabilir veya PDF olarak indirebilirsiniz; ayrıca profilinizden KVKK Aydınlatma Metnine de her an erişebilirsiniz."
                 )
             ),
             tips = listOf(

@@ -42,12 +42,14 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.LibraryBooks
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.TableChart
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -64,6 +66,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -955,115 +959,222 @@ fun TeacherDailyQuizEditorScreen(
 
     // --- TEST SAYFASI TARAMA KAYNAK SEÇİCİ DİYALOĞU ---
     if (showScanSourceDialog) {
-        AlertDialog(
+        val royalGradient = CommDesignTokens.royalGradient(isDarkTheme)
+        Dialog(
             onDismissRequest = { showScanSourceDialog = false },
-            title = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(Icons.Default.DocumentScanner, contentDescription = null, tint = Color(0xFF6366F1))
-                    Text("Test Sayfasından Soru Tara", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
-                }
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Bir test sayfasının veya sorunun fotoğrafını çekin ya da galeriden seçin. Soru metni ve şıklar cihaz üzerinden hızla okunup kartlara aktarılır; size sadece kontrol edip doğru cevabı ve yıldızı işaretlemek kalır.",
-                        fontSize = 13.sp,
-                        color = textSecondary
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth(0.92f)
+                    .widthIn(max = 460.dp)
+                    .padding(vertical = 20.dp),
+                shape = RoundedCornerShape(24.dp),
+                color = CommDesignTokens.dialogSurface(isDarkTheme),
+                shadowElevation = 18.dp,
+                border = BorderStroke(1.dp, CommDesignTokens.cardBorder(isDarkTheme))
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    CommGradientDialogHeader(
+                        title = "Test Sayfasından Soru Tara",
+                        subtitle = "Fotoğraftan Otomatik Soru Aktarımı",
+                        icon = Icons.Default.DocumentScanner,
+                        gradient = royalGradient,
+                        onDismiss = { showScanSourceDialog = false }
                     )
-                    Button(
-                        onClick = {
-                            showScanSourceDialog = false
-                            startAiScanFromCamera()
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6366F1)),
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("ai_scan_camera_button")
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Icon(Icons.Default.CameraAlt, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Kamera ile Test Sayfası Çek", fontWeight = FontWeight.Bold)
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            showScanSourceDialog = false
-                            startAiScanFromGallery()
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("ai_scan_gallery_button")
-                    ) {
-                        Icon(Icons.Default.Image, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Galeriden Fotoğraf Seç", fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "Bir test sayfasının veya sorunun fotoğrafını çekin ya da galeriden seçin. Soru metni ve şıklar cihaz üzerinden hızla okunup kartlara aktarılır; size sadece kontrol edip doğru cevabı ve yıldızı işaretlemek kalır.",
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp,
+                            color = textSecondary
+                        )
+                        CommGradientActionButton(
+                            text = "Kamera ile Test Sayfası Çek",
+                            icon = Icons.Default.CameraAlt,
+                            gradient = royalGradient,
+                            onClick = {
+                                showScanSourceDialog = false
+                                startAiScanFromCamera()
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("ai_scan_camera_button")
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                showScanSourceDialog = false
+                                startAiScanFromGallery()
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("ai_scan_gallery_button")
+                        ) {
+                            Icon(Icons.Default.Image, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Galeriden Fotoğraf Seç", fontWeight = FontWeight.Bold)
+                        }
+                        OutlinedButton(
+                            onClick = { showScanSourceDialog = false },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                        ) {
+                            Text("Vazgeç", fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
-            },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = { showScanSourceDialog = false }) { Text("Vazgeç") }
             }
-        )
+        }
     }
 
     // --- FOTOĞRAFTAN SORU TARAMA DURUM DİYALOGLARI (Yükleniyor / Önizleme / Hata) ---
     when (val st = scanState) {
         is QuizScanUiState.Scanning -> {
-            AlertDialog(
+            val royalGradient = CommDesignTokens.royalGradient(isDarkTheme)
+            Dialog(
                 onDismissRequest = { scannerViewModel.resetState() },
-                title = { Text("Hızlı Soru Tarama", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp) },
-                text = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        modifier = Modifier.padding(vertical = 8.dp)
-                    ) {
-                        CircularProgressIndicator(color = Color(0xFF6366F1), modifier = Modifier.size(34.dp))
-                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text(
-                                text = st.statusText,
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Yalnızca soru ve şıklar aktarılır; doğru cevabı kartta siz işaretlersiniz.",
-                                fontSize = 11.5.sp,
-                                color = if (isDarkTheme) Color(0xFF94A3B8) else Color(0xFF64748B)
-                            )
+                properties = DialogProperties(usePlatformDefaultWidth = false)
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth(0.90f)
+                        .widthIn(max = 420.dp)
+                        .padding(vertical = 20.dp),
+                    shape = RoundedCornerShape(24.dp),
+                    color = CommDesignTokens.dialogSurface(isDarkTheme),
+                    shadowElevation = 18.dp,
+                    border = BorderStroke(1.dp, CommDesignTokens.cardBorder(isDarkTheme))
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        CommGradientDialogHeader(
+                            title = "Hızlı Soru Tarama",
+                            subtitle = "Görsel Metne Çevriliyor",
+                            icon = Icons.Default.DocumentScanner,
+                            gradient = royalGradient,
+                            onDismiss = { scannerViewModel.resetState() }
+                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                modifier = Modifier.padding(vertical = 6.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    color = Color(0xFF6366F1),
+                                    modifier = Modifier.size(34.dp)
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        text = st.statusText,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = textPrimary
+                                    )
+                                    Text(
+                                        text = "Yalnızca soru ve şıklar aktarılır; doğru cevabı kartta siz işaretlersiniz.",
+                                        fontSize = 11.5.sp,
+                                        lineHeight = 16.sp,
+                                        color = textSecondary
+                                    )
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = { scannerViewModel.resetState() },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Text("İptal", fontWeight = FontWeight.SemiBold)
+                            }
                         }
                     }
-                },
-                confirmButton = {},
-                dismissButton = {
-                    TextButton(onClick = { scannerViewModel.resetState() }) { Text("İptal") }
                 }
-            )
+            }
         }
 
         is QuizScanUiState.Error -> {
-            AlertDialog(
+            val crimsonGradient = CommDesignTokens.crimsonGradient(isDarkTheme)
+            val royalGradient = CommDesignTokens.royalGradient(isDarkTheme)
+            Dialog(
                 onDismissRequest = { scannerViewModel.resetState() },
-                title = { Text("Tarama Tamamlanamadı", fontWeight = FontWeight.ExtraBold, color = Color(0xFFDC2626)) },
-                text = { Text(st.message, fontSize = 13.sp) },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            scannerViewModel.resetState()
-                            showScanSourceDialog = true
+                properties = DialogProperties(usePlatformDefaultWidth = false)
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth(0.90f)
+                        .widthIn(max = 420.dp)
+                        .padding(vertical = 20.dp),
+                    shape = RoundedCornerShape(24.dp),
+                    color = CommDesignTokens.dialogSurface(isDarkTheme),
+                    shadowElevation = 18.dp,
+                    border = BorderStroke(1.dp, CommDesignTokens.cardBorder(isDarkTheme))
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        CommGradientDialogHeader(
+                            title = "Tarama Tamamlanamadı",
+                            subtitle = "Lütfen Görseli Kontrol Edin",
+                            icon = Icons.Default.Warning,
+                            gradient = crimsonGradient,
+                            onDismiss = { scannerViewModel.resetState() }
+                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Text(
+                                text = st.message,
+                                fontSize = 13.sp,
+                                lineHeight = 19.sp,
+                                color = textPrimary
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { scannerViewModel.resetState() },
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                ) {
+                                    Text("Kapat", fontWeight = FontWeight.SemiBold)
+                                }
+                                CommGradientActionButton(
+                                    text = "Tekrar Dene",
+                                    icon = Icons.Default.Refresh,
+                                    gradient = royalGradient,
+                                    onClick = {
+                                        scannerViewModel.resetState()
+                                        showScanSourceDialog = true
+                                    },
+                                    modifier = Modifier
+                                        .weight(1.2f)
+                                        .heightIn(min = 48.dp)
+                                )
+                            }
                         }
-                    ) { Text("Tekrar Dene") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { scannerViewModel.resetState() }) { Text("Kapat") }
+                    }
                 }
-            )
+            }
         }
 
         is QuizScanUiState.Preview -> {
