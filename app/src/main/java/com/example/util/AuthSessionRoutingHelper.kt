@@ -133,6 +133,31 @@ object AuthSessionRoutingHelper {
     }
 
     /**
+     * Doğrulanmış bir kullanıcı oturumunun her soğuk başlangıçta `users/{uid}` ve `classrooms/{id}`
+     * belgelerini yeniden sorgulaması yerine yerel doğrulanmış oturumla hızlı açılma süresi (6 saat).
+     */
+    const val SESSION_CLOUD_REVERIFY_TTL_MS = 6L * 60L * 60_000L
+
+    fun shouldUseCachedVerifiedSession(
+        forceRetry: Boolean,
+        localSessionMatchesUser: Boolean,
+        hasCompleteLocalSession: Boolean,
+        verifiedUid: String?,
+        currentUid: String?,
+        lastVerifiedAtMs: Long,
+        nowMs: Long = System.currentTimeMillis(),
+        ttlMs: Long = SESSION_CLOUD_REVERIFY_TTL_MS
+    ): Boolean {
+        if (forceRetry) return false
+        if (!localSessionMatchesUser || !hasCompleteLocalSession) return false
+        val cleanCurrent = currentUid?.trim().orEmpty()
+        val cleanVerified = verifiedUid?.trim().orEmpty()
+        if (cleanCurrent.isBlank() || cleanVerified != cleanCurrent) return false
+        if (lastVerifiedAtMs <= 0L || nowMs < lastVerifiedAtMs) return false
+        return (nowMs - lastVerifiedAtMs) < ttlMs
+    }
+
+    /**
      * Bulut (ve gerekirse doğrulanmış yerel yedek) sinyallerine göre giriş yapan kullanıcının
      * kesin hedef ekranını belirler.
      */

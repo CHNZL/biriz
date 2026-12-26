@@ -58,6 +58,9 @@ object BirthdayGiftPersistenceHelper {
     private const val KEY_BDAY_NOTIFIED_PREFIX = "bday_notified_"
     private const val KEY_SENT_BDAY_PEERS_PREFIX = "sent_bday_peers_"
     private const val KEY_UNIFIED_TRACKING_PREFIX = "unified_track_"
+    private const val KEY_VERIFIED_BDAY_STAR_IDS_PREFIX = "verified_bday_star_ids_"
+    private const val KEY_LAST_BDAY_RECONCILE_AT_PREFIX = "last_bday_reconcile_at_"
+    private const val MAX_VERIFIED_BDAY_STAR_IDS = 500
 
     private const val COLL_CONFIG = "gift_event_config"
     private const val DOC_BIRTHDAYS = "birthdays"
@@ -65,7 +68,7 @@ object BirthdayGiftPersistenceHelper {
 
     const val CONFIG_TTL_MS = 30L * 60_000L
     const val HISTORY_TTL_MS = 30L * 60_000L
-    const val TEACHER_REFRESH_COOLDOWN_MS = 30_000L
+    const val TEACHER_REFRESH_COOLDOWN_MS = 3L * 60_000L
 
     private val lastBdayCfgFetchMs = ConcurrentHashMap<String, Long>()
     private val lastBdayClaimFetchMs = ConcurrentHashMap<String, Long>()
@@ -77,7 +80,7 @@ object BirthdayGiftPersistenceHelper {
     private val prefsLock = Any()
     private val appSyncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    private const val BIRTHDAY_STAR_RECONCILE_COOLDOWN_MS = 5L * 60_000L
+    private const val BIRTHDAY_STAR_RECONCILE_COOLDOWN_MS = 6L * 60L * 60_000L
 
     private fun isLocalParentRole(context: Context): Boolean {
         return try {
@@ -113,6 +116,7 @@ object BirthdayGiftPersistenceHelper {
         val errorMessage: String? = null
     ) {
         val totalVisibleRestored: Int get() = recoveredCount + syncedFromCloudCount
+        val actuallyRepairedOnServer: Boolean get() = recoveredCount > 0
 
         fun buildUserFeedbackMessage(): String {
             return when {
@@ -248,7 +252,14 @@ object BirthdayGiftPersistenceHelper {
                 if (currentLocalTs <= stamped.updatedAt) {
                     setPendingBirthdayConfigSync(appCtx, classId, false)
                 }
-                lastBdayCfgFetchMs[classId] = System.currentTimeMillis()
+                val savedAt = System.currentTimeMillis()
+                lastBdayCfgFetchMs[classId] = savedAt
+                com.example.util.ClassActivityPulseHelper.markActivity(
+                    appCtx, classId, com.example.util.ActivityPulseDomain.BIRTHDAY_GIFT
+                )
+                com.example.util.ClassActivityPulseHelper.recordDomainSynced(
+                    appCtx, classId, com.example.util.ActivityPulseDomain.BIRTHDAY_GIFT, 0L, savedAt
+                )
             }
             completed
         } catch (e: Exception) {
@@ -302,18 +313,38 @@ object BirthdayGiftPersistenceHelper {
             local = loadBirthdayConfigLocal(appCtx, classId)
         }
         val nowMs = System.currentTimeMillis()
-        if (!force && !shouldFetch(lastBdayCfgFetchMs[classId] ?: 0L, nowMs, ttlMs)) {
+        val (lastDomainTs, persistedSyncAt) = com.example.util.ClassActivityPulseHelper.getDomainSyncState(
+            appCtx, classId, com.example.util.ActivityPulseDomain.BIRTHDAY_GIFT
+        )
+        val effectiveLastMs = maxOf(lastBdayCfgFetchMs[classId] ?: 0L, persistedSyncAt)
+        val pulse = if (force) null else com.example.util.ClassActivityPulseHelper.fetchActivityPulseCached(appCtx, classId)
+        val shouldFetchNow = com.example.util.ClassActivityPulseHelper.shouldFetchWithPulseAndTtl(
+            pulse = pulse,
+            domain = com.example.util.ActivityPulseDomain.BIRTHDAY_GIFT,
+            lastSyncedDomainTs = lastDomainTs,
+            lastLocalSyncAtMs = effectiveLastMs,
+            hasLocalData = local != null,
+            nowMs = nowMs,
+            fallbackTtlMs = ttlMs,
+            force = force
+        )
+        if (!shouldFetchNow) {
             return local
         }
         if (FirestoreQuotaGuard.isForegroundCoolingDown()) return local
         val db = getFirestore(appCtx) ?: return local
+        val pulseDomainTs = pulse?.timestampFor(com.example.util.ActivityPulseDomain.BIRTHDAY_GIFT) ?: 0L
 
         return try {
             val snap = db.collection("classrooms").document(classId)
                 .collection(COLL_CONFIG).document(DOC_BIRTHDAYS)
                 .get()
                 .await()
-            lastBdayCfgFetchMs[classId] = System.currentTimeMillis()
+            val syncedAt = System.currentTimeMillis()
+            lastBdayCfgFetchMs[classId] = syncedAt
+            com.example.util.ClassActivityPulseHelper.recordDomainSynced(
+                appCtx, classId, com.example.util.ActivityPulseDomain.BIRTHDAY_GIFT, pulseDomainTs, syncedAt
+            )
             if (!snap.exists()) return local
             val parsed = parseBirthdayConfigFromSnapshot(snap)
             val chosen = chooseAuthoritativeBirthdayConfig(
@@ -732,6 +763,9 @@ object BirthdayGiftPersistenceHelper {
         val starDocId = GiftEventEngine.birthdayStarRecordId(student.id, entry.scheduledDateYmd)
         val starRef = db.collection("classrooms").document(classId)
             .collection("stars").document(starDocId)
+        val studentSummaryRef = db.collection("classrooms").document(classId)
+            .collection(StarRewardPersistenceHelper.STUDENT_STAR_SUMMARIES_COLLECTION)
+            .document(student.id)
         val nowMs = System.currentTimeMillis()
         val targetStars = entry.starCount.coerceIn(1, 500)
 
@@ -739,13 +773,22 @@ object BirthdayGiftPersistenceHelper {
             val claim: BirthdayGiftClaim,
             val wasAlreadyOpened: Boolean,
             val starRecord: StarRewardRecord,
-            val starWrittenInTx: Boolean
+            val starWrittenInTx: Boolean,
+            val updatedStudentSummary: StudentStarSummary? = null
         )
 
         return try {
             val txResult = db.runTransaction { tx ->
                 val existing = tx.get(claimRef)
                 val existingStar = tx.get(starRef)
+                val summarySnap = tx.get(studentSummaryRef)
+                val parsedSummary = if (summarySnap.exists() &&
+                    summarySnap.getBoolean("initializedByTeacher") == true
+                ) {
+                    StarRewardPersistenceHelper.parseStudentStarSummaryFromDoc(summarySnap, classId)
+                } else {
+                    null
+                }
                 if (existing.exists()) {
                     val parsed = parseBirthdayClaimFromSnapshot(existing)
                     if (parsed != null && parsed.isOpened) {
@@ -756,14 +799,29 @@ object BirthdayGiftPersistenceHelper {
                             timestampMs = parsed.openedAt.takeIf { it > 0L } ?: nowMs
                         )
                         var healedWritten = false
+                        var updatedSummary: StudentStarSummary? = null
                         if (!existingStar.exists()) {
                             tx.set(
                                 starRef,
                                 StarRewardPersistenceHelper.buildStarRecordFirestoreMap(classId, healedStar)
                             )
                             healedWritten = true
+                            if (parsedSummary != null) {
+                                val next = StarRewardPersistenceHelper.applyIdempotentStarDeltaToSummary(
+                                    parsedSummary,
+                                    listOf(healedStar),
+                                    nowMs
+                                )
+                                if (next != parsedSummary) {
+                                    tx.set(
+                                        studentSummaryRef,
+                                        StarRewardPersistenceHelper.buildStudentStarSummaryFirestoreMap(classId, next)
+                                    )
+                                }
+                                updatedSummary = next
+                            }
                         }
-                        return@runTransaction BirthdayOpenTxOutcome(parsed, true, healedStar, healedWritten)
+                        return@runTransaction BirthdayOpenTxOutcome(parsed, true, healedStar, healedWritten, updatedSummary)
                     }
                 }
                 val fresh = BirthdayGiftClaim(
@@ -780,9 +838,25 @@ object BirthdayGiftPersistenceHelper {
                     entry = entry.copy(starCount = fresh.awardedStars),
                     timestampMs = fresh.openedAt
                 )
+                val updatedSummary = if (parsedSummary != null) {
+                    val next = StarRewardPersistenceHelper.applyIdempotentStarDeltaToSummary(
+                        parsedSummary,
+                        listOf(starRec),
+                        nowMs
+                    )
+                    if (next != parsedSummary) {
+                        tx.set(
+                            studentSummaryRef,
+                            StarRewardPersistenceHelper.buildStudentStarSummaryFirestoreMap(classId, next)
+                        )
+                    }
+                    next
+                } else {
+                    null
+                }
                 tx.set(claimRef, birthdayClaimToFirestoreMap(fresh))
                 tx.set(starRef, StarRewardPersistenceHelper.buildStarRecordFirestoreMap(classId, starRec))
-                BirthdayOpenTxOutcome(fresh, false, starRec, true)
+                BirthdayOpenTxOutcome(fresh, false, starRec, true, updatedSummary)
             }.await()
 
             val claim = txResult.claim
@@ -790,12 +864,16 @@ object BirthdayGiftPersistenceHelper {
             val starRec = txResult.starRecord
             saveBirthdayClaimLocal(appCtx, classId, claim)
             lastBdayClaimFetchMs["${classId}_${student.id}_${entry.scheduledDateYmd}"] = System.currentTimeMillis()
+            txResult.updatedStudentSummary?.let {
+                StarRewardPersistenceHelper.saveStudentStarSummaryLocal(appCtx, classId, it)
+            }
 
             if (txResult.starWrittenInTx) {
-                StarRewardPersistenceHelper.recordUploadedStarRecordsLocallyAndSyncSummaries(
+                StarRewardPersistenceHelper.recordUploadedStarRecordsLocallyAndSyncSummariesAwait(
                     context = appCtx,
                     classId = classId,
-                    uploadedRecords = listOf(starRec)
+                    uploadedRecords = listOf(starRec),
+                    alreadySyncedStudentSummaries = txResult.updatedStudentSummary?.let { mapOf(it.studentId to it) } ?: emptyMap()
                 )
             } else {
                 StarRewardPersistenceHelper.mergeExistingCloudStarRecordsLocally(
@@ -1135,7 +1213,7 @@ object BirthdayGiftPersistenceHelper {
                     saveCachedSentBirthdayPeerGifts(appCtx, classId, sender.id, updatedList)
                 }
                 if (txResult.writtenStars.isNotEmpty()) {
-                    StarRewardPersistenceHelper.recordUploadedStarRecordsLocallyAndSyncSummaries(
+                    StarRewardPersistenceHelper.recordUploadedStarRecordsLocallyAndSyncSummariesAwait(
                         context = appCtx,
                         classId = classId,
                         uploadedRecords = txResult.writtenStars
@@ -1162,11 +1240,13 @@ object BirthdayGiftPersistenceHelper {
                 StarRewardPersistenceHelper.saveStudentStarSummaryLocal(appCtx, classId, it)
             }
 
-            // Alıcı (+amount ⭐) ve gönderen (-amount ⭐) kayıtları transaction ile buluta yazıldı; yerel + özetleri eşitle
-            StarRewardPersistenceHelper.recordUploadedStarRecordsLocallyAndSyncSummaries(
+            // Alıcı (+amount ⭐) ve gönderen (-amount ⭐) kayıtları transaction ile buluta yazıldı;
+            // gönderen özeti zaten TX içinde güncellendiği için ikinci kez TX açmadan alıcı özetini + meta özeti eşitle
+            StarRewardPersistenceHelper.recordUploadedStarRecordsLocallyAndSyncSummariesAwait(
                 context = appCtx,
                 classId = classId,
-                uploadedRecords = txResult.writtenStars
+                uploadedRecords = txResult.writtenStars,
+                alreadySyncedStudentSummaries = txResult.updatedSenderSummary?.let { mapOf(it.studentId to it) } ?: emptyMap()
             )
 
             // Doğum günü olan arkadaşın velisine nazik bildirim gönder
@@ -1312,6 +1392,26 @@ object BirthdayGiftPersistenceHelper {
      * Mevcut bir Firestore `stars` belgesinin beklenen doğum günü hediyesi kaydıyla tutarlı olup
      * olmadığını denetler. Tutarlıysa `StarRewardRecord` döner; eksik/bozuksa `null` döner (onarım tetiklenir).
      */
+    internal fun isExistingStarDocValidForCandidate(
+        docId: String,
+        studentId: String,
+        categoryId: String,
+        starCount: Int,
+        timestampMs: Long,
+        candidate: StarRewardRecord
+    ): Boolean {
+        val cleanSid = studentId.trim()
+        val sameSign = (starCount > 0 && candidate.starCount > 0) || (starCount < 0 && candidate.starCount < 0)
+        if (cleanSid != candidate.studentId.trim() || !sameSign) {
+            return false
+        }
+        val effectiveCatId = categoryId.trim().ifBlank { candidate.categoryId }
+        if (!GiftEventEngine.isValidStarDelta(docId, effectiveCatId, starCount)) {
+            return false
+        }
+        return timestampMs >= 0L
+    }
+
     internal fun parseValidExistingStarForCandidate(
         classId: String,
         candidate: StarRewardRecord,
@@ -1321,12 +1421,13 @@ object BirthdayGiftPersistenceHelper {
         val sId = snap.getString("studentId")?.trim().orEmpty()
         val catId = snap.getString("categoryId")?.trim().orEmpty()
         val count = (snap.getLong("starCount") ?: 0L).toInt()
-        val ts = snap.getLong("timestamp") ?: 0L
-        if (sId != candidate.studentId.trim() ||
-            count != candidate.starCount ||
-            ts <= 0L ||
-            !GiftEventEngine.isValidStarDelta(snap.id, catId, count)
-        ) {
+        val rawTs = snap.get("timestamp")
+        val ts = when (rawTs) {
+            is Number -> rawTs.toLong()
+            is com.google.firebase.Timestamp -> rawTs.toDate().time
+            else -> candidate.timestamp
+        }.takeIf { it > 0L } ?: candidate.timestamp.coerceAtLeast(1L)
+        if (!isExistingStarDocValidForCandidate(snap.id, sId, catId, count, ts, candidate)) {
             return null
         }
         return StarRewardRecord(
@@ -1368,6 +1469,54 @@ object BirthdayGiftPersistenceHelper {
         ).totalVisibleRestored
     }
 
+    internal fun loadVerifiedBirthdayStarIds(context: Context, classId: String): Set<String> {
+        if (classId.isBlank() || classId == "default") return emptySet()
+        return synchronized(prefsLock) {
+            try {
+                val raw = context.applicationContext
+                    .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .getString("$KEY_VERIFIED_BDAY_STAR_IDS_PREFIX$classId", null)
+                    ?: return@synchronized emptySet()
+                val arr = JSONArray(raw)
+                val out = LinkedHashSet<String>()
+                for (i in 0 until arr.length()) {
+                    val id = arr.optString(i, "").trim()
+                    if (id.isNotBlank()) out.add(id)
+                }
+                out
+            } catch (_: Exception) {
+                emptySet()
+            }
+        }
+    }
+
+    internal fun recordVerifiedBirthdayStarIds(context: Context, classId: String, ids: Collection<String>) {
+        if (classId.isBlank() || classId == "default" || ids.isEmpty()) return
+        val cleanNew = ids.map { it.trim() }.filter { it.isNotBlank() }
+        if (cleanNew.isEmpty()) return
+        synchronized(prefsLock) {
+            try {
+                val existing = loadVerifiedBirthdayStarIds(context, classId).toMutableList()
+                val newSet = cleanNew.toSet()
+                existing.removeAll { it in newSet }
+                existing.addAll(cleanNew)
+                val trimmed = if (existing.size > MAX_VERIFIED_BDAY_STAR_IDS) {
+                    existing.takeLast(MAX_VERIFIED_BDAY_STAR_IDS)
+                } else {
+                    existing
+                }
+                val arr = JSONArray()
+                trimmed.forEach { arr.put(it) }
+                context.applicationContext
+                    .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString("$KEY_VERIFIED_BDAY_STAR_IDS_PREFIX$classId", arr.toString())
+                    .apply()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     suspend fun reconcileMissingBirthdayGiftStarRecordsForTeacherDetailed(
         context: Context,
         classId: String,
@@ -1387,8 +1536,15 @@ object BirthdayGiftPersistenceHelper {
         }
 
         val nowMs = System.currentTimeMillis()
+        val persistedLastReconcile = try {
+            appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getLong("$KEY_LAST_BDAY_RECONCILE_AT_PREFIX$classId", 0L)
+        } catch (_: Exception) {
+            0L
+        }
+        val effectiveLastReconcile = maxOf(lastBirthdayStarReconcileMs[classId] ?: 0L, persistedLastReconcile)
         if (!force && !ignoreCooldown && trackingSnapshotOverride == null &&
-            !shouldFetch(lastBirthdayStarReconcileMs[classId] ?: 0L, nowMs, BIRTHDAY_STAR_RECONCILE_COOLDOWN_MS)
+            !shouldFetch(effectiveLastReconcile, nowMs, BIRTHDAY_STAR_RECONCILE_COOLDOWN_MS)
         ) {
             return BirthdayStarReconcileResult()
         }
@@ -1399,15 +1555,39 @@ object BirthdayGiftPersistenceHelper {
             force = force,
             ignoreCooldown = ignoreCooldown
         )
+        fun markReconcileCompletedNow() {
+            val doneAt = System.currentTimeMillis()
+            lastBirthdayStarReconcileMs[classId] = doneAt
+            try {
+                appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putLong("$KEY_LAST_BDAY_RECONCILE_AT_PREFIX$classId", doneAt)
+                    .apply()
+            } catch (_: Exception) {
+            }
+        }
         if (tracking.birthdayClaims.isEmpty() && tracking.birthdayPeerGifts.isEmpty()) {
-            lastBirthdayStarReconcileMs[classId] = System.currentTimeMillis()
+            markReconcileCompletedNow()
             return BirthdayStarReconcileResult()
         }
 
         val studentsById = students.filter { it.id.isNotBlank() }.associateBy { it.id.trim() }
         val manuallyDeletedIds = StarRewardPersistenceHelper.loadManuallyDeletedStarIds(appCtx, classId)
-        val knownExistingIds = authoritativeExistingStarIds
-            ?: StarRewardPersistenceHelper.loadStarRecords(appCtx, classId).map { it.id.trim() }.toSet()
+        val localStarIds = StarRewardPersistenceHelper.loadStarRecords(appCtx, classId)
+            .map { it.id.trim() }
+            .filter { it.isNotBlank() }
+            .toSet()
+        // Manuel zorla kontrol (ignoreCooldown=true) değilse, daha önce sunucuda doğrulanan ID'leri tekrar sorgulama
+        val verifiedCloudIds = if (ignoreCooldown) {
+            emptySet()
+        } else {
+            loadVerifiedBirthdayStarIds(appCtx, classId)
+        }
+        val knownExistingIds = buildSet {
+            addAll(localStarIds)
+            authoritativeExistingStarIds?.forEach { if (it.isNotBlank()) add(it.trim()) }
+            addAll(verifiedCloudIds)
+        }
 
         val candidates = computeMissingBirthdayGiftStarRecords(
             classId = classId,
@@ -1417,7 +1597,7 @@ object BirthdayGiftPersistenceHelper {
             manuallyDeletedIds = manuallyDeletedIds
         )
         if (candidates.isEmpty()) {
-            lastBirthdayStarReconcileMs[classId] = System.currentTimeMillis()
+            markReconcileCompletedNow()
             return BirthdayStarReconcileResult(alreadyPresentCount = knownExistingIds.size)
         }
 
@@ -1432,61 +1612,60 @@ object BirthdayGiftPersistenceHelper {
         var checkQuotaError: String? = null
         var checkErrorCount = 0
 
-        if (authoritativeExistingStarIds != null) {
-            toUpload.addAll(candidates)
-        } else {
-            val starsColl = db.collection("classrooms").document(classId).collection("stars")
-            for (chunk in candidates.chunked(8)) {
-                val results = coroutineScope {
-                    chunk.map { candidate ->
-                        async(Dispatchers.IO) {
-                            try {
-                                val docRef = starsColl.document(candidate.id)
-                                val snap = try {
-                                    docRef.get(Source.SERVER).await()
-                                } catch (serverErr: Exception) {
-                                    if (serverErr is CancellationException) throw serverErr
-                                    if (FirestoreQuotaGuard.isQuotaExceededError(serverErr)) throw serverErr
-                                    docRef.get().await()
-                                }
-                                if (!snap.exists()) {
-                                    Triple(candidate, null as StarRewardRecord?, null as Exception?)
-                                } else {
-                                    val validExisting = parseValidExistingStarForCandidate(classId, candidate, snap)
-                                    if (validExisting != null) {
-                                        Triple(null as StarRewardRecord?, validExisting, null as Exception?)
-                                    } else {
-                                        // Belge bozuk/eksik alanlı: deterministik doğru kayıtla onar
-                                        Triple(candidate, null as StarRewardRecord?, null as Exception?)
-                                    }
-                                }
-                            } catch (e: Exception) {
-                                if (e is CancellationException) throw e
-                                Triple(null as StarRewardRecord?, null as StarRewardRecord?, e)
+        // KRİTİK KORUMA: Yerel / delta önbelleğe güvenip sunucu kontrolünü ASLA atlama!
+        // Her aday kayıt için önce Firestore sunucusunda belge gerçekten eksik mi diye doğrula.
+        val starsColl = db.collection("classrooms").document(classId).collection("stars")
+        for (chunk in candidates.chunked(8)) {
+            val results = coroutineScope {
+                chunk.map { candidate ->
+                    async(Dispatchers.IO) {
+                        try {
+                            val docRef = starsColl.document(candidate.id)
+                            val snap = try {
+                                docRef.get(Source.SERVER).await()
+                            } catch (serverErr: Exception) {
+                                if (serverErr is CancellationException) throw serverErr
+                                if (FirestoreQuotaGuard.isQuotaExceededError(serverErr)) throw serverErr
+                                docRef.get().await()
                             }
+                            if (!snap.exists()) {
+                                Triple(candidate, null as StarRewardRecord?, null as Exception?)
+                            } else {
+                                val validExisting = parseValidExistingStarForCandidate(classId, candidate, snap)
+                                if (validExisting != null) {
+                                    Triple(null as StarRewardRecord?, validExisting, null as Exception?)
+                                } else {
+                                    // Belge bozuk/eksik alanlı: deterministik doğru kayıtla onar
+                                    Triple(candidate, null as StarRewardRecord?, null as Exception?)
+                                }
+                            }
+                        } catch (e: Exception) {
+                            if (e is CancellationException) throw e
+                            Triple(null as StarRewardRecord?, null as StarRewardRecord?, e)
                         }
-                    }.awaitAll()
-                }
-                for ((missingCandidate, validCloud, err) in results) {
-                    if (err != null) {
-                        checkErrorCount++
-                        if (FirestoreQuotaGuard.isQuotaExceededError(err)) {
-                            FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "bday_reconcile:$classId", classId, "gift_event")
-                            checkQuotaError = FirestoreQuotaGuard.QUOTA_USER_MESSAGE
-                        } else {
-                            Log.w(TAG, "reconcile candidate check error: ${err.message}")
-                        }
-                    } else if (missingCandidate != null) {
-                        toUpload.add(missingCandidate)
-                    } else if (validCloud != null) {
-                        existingValidCloudRecords.add(validCloud)
                     }
-                }
-                if (checkQuotaError != null) break
+                }.awaitAll()
             }
+            for ((missingCandidate, validCloud, err) in results) {
+                if (err != null) {
+                    checkErrorCount++
+                    if (FirestoreQuotaGuard.isQuotaExceededError(err)) {
+                        FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "bday_reconcile:$classId", classId, "gift_event")
+                        checkQuotaError = FirestoreQuotaGuard.QUOTA_USER_MESSAGE
+                    } else {
+                        Log.w(TAG, "reconcile candidate check error: ${err.message}")
+                    }
+                } else if (missingCandidate != null) {
+                    toUpload.add(missingCandidate)
+                } else if (validCloud != null) {
+                    existingValidCloudRecords.add(validCloud)
+                }
+            }
+            if (checkQuotaError != null) break
         }
 
         if (existingValidCloudRecords.isNotEmpty()) {
+            recordVerifiedBirthdayStarIds(appCtx, classId, existingValidCloudRecords.map { it.id })
             StarRewardPersistenceHelper.mergeExistingCloudStarRecordsLocally(
                 context = appCtx,
                 classId = classId,
@@ -1503,7 +1682,7 @@ object BirthdayGiftPersistenceHelper {
             )
         }
 
-        lastBirthdayStarReconcileMs[classId] = System.currentTimeMillis()
+        markReconcileCompletedNow()
         if (toUpload.isEmpty()) {
             return BirthdayStarReconcileResult(
                 syncedFromCloudCount = existingValidCloudRecords.size,
@@ -1515,6 +1694,9 @@ object BirthdayGiftPersistenceHelper {
         }
 
         val uploadResult = StarRewardPersistenceHelper.addStarRecordsAndAwaitResult(appCtx, classId, toUpload)
+        if (uploadResult.uploadedCount > 0) {
+            recordVerifiedBirthdayStarIds(appCtx, classId, toUpload.take(uploadResult.uploadedCount).map { it.id })
+        }
         val failedUploads = (toUpload.size - uploadResult.uploadedCount).coerceAtLeast(0)
         return BirthdayStarReconcileResult(
             recoveredCount = uploadResult.uploadedCount,

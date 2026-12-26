@@ -38,7 +38,9 @@ enum class ActivityPulseDomain(val fieldName: String) {
     STUDENTS("studentsAt"),
     DAILY_QUIZZES("dailyQuizzesAt"),
     OPTICAL_EXAMS("opticalExamsAt"),
-    BADGE_CONFIG("badgeConfigAt")
+    BADGE_CONFIG("badgeConfigAt"),
+    GIFT_EVENT("giftEventsAt"),
+    BIRTHDAY_GIFT("birthdayGiftsAt")
 }
 
 data class ClassActivityPulse(
@@ -64,6 +66,9 @@ object ClassActivityPulseHelper {
     private val pendingDomainsByClass = ConcurrentHashMap<String, MutableSet<ActivityPulseDomain>>()
     private val debounceJobs = ConcurrentHashMap<String, Job>()
     private val cachedPulseByClass = ConcurrentHashMap<String, Pair<Long, ClassActivityPulse?>>()
+    private val inFlightPulseJobs = ConcurrentHashMap<String, kotlinx.coroutines.Deferred<ClassActivityPulse?>>()
+    private const val KEY_SYNCED_DOMAIN_TS_PREFIX = "synced_domain_ts_"
+    private const val KEY_SYNCED_LOCAL_AT_PREFIX = "synced_local_at_"
 
     fun shouldRunTeacherBootstrap(
         lastVerifiedAtMs: Long,
@@ -253,7 +258,113 @@ object ClassActivityPulseHelper {
         } catch (_: Exception) {
             return cachedPulseByClass[classId]?.second
         }
-        return fetchActivityPulse(db, classId)
+        if (!force) {
+            inFlightPulseJobs[classId]?.takeIf { it.isActive }?.let { existing ->
+                return try {
+                    existing.await()
+                } catch (_: Exception) {
+                    cachedPulseByClass[classId]?.second
+                }
+            }
+        }
+        val deferred = kotlinx.coroutines.CompletableDeferred<ClassActivityPulse?>()
+        val prev = inFlightPulseJobs.putIfAbsent(classId, deferred)
+        if (prev != null && prev.isActive && !force) {
+            return try {
+                prev.await()
+            } catch (_: Exception) {
+                cachedPulseByClass[classId]?.second
+            }
+        }
+        if (force) {
+            inFlightPulseJobs[classId] = deferred
+        }
+        return try {
+            val result = fetchActivityPulse(db, classId)
+            deferred.complete(result)
+            result
+        } catch (e: Exception) {
+            deferred.complete(null)
+            cachedPulseByClass[classId]?.second
+        } finally {
+            inFlightPulseJobs.remove(classId, deferred)
+        }
+    }
+
+    /**
+     * Bir modül için son senkronize edilen nabız damgası (`domainTs`) ve yerel kontrol zamanını okur.
+     */
+    fun getDomainSyncState(
+        context: Context,
+        classId: String,
+        domain: ActivityPulseDomain
+    ): Pair<Long, Long> {
+        if (classId.isBlank() || classId == "default") return 0L to 0L
+        return try {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val syncedDomainTs = prefs.getLong("${KEY_SYNCED_DOMAIN_TS_PREFIX}${classId}_${domain.fieldName}", 0L)
+            val syncedLocalAt = prefs.getLong("${KEY_SYNCED_LOCAL_AT_PREFIX}${classId}_${domain.fieldName}", 0L)
+            syncedDomainTs to syncedLocalAt
+        } catch (_: Exception) {
+            0L to 0L
+        }
+    }
+
+    /**
+     * Bir modül sunucudan başarıyla okunduğunda (veya öğretmen yeni kaydettiğinde)
+     * son eşleşen nabız damgasını ve yerel kontrol zamanını kalıcı olarak kaydeder.
+     */
+    fun recordDomainSynced(
+        context: Context,
+        classId: String,
+        domain: ActivityPulseDomain,
+        pulseDomainTs: Long,
+        syncedAtMs: Long = System.currentTimeMillis()
+    ) {
+        if (classId.isBlank() || classId == "default") return
+        try {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val editor = prefs.edit()
+                .putLong("${KEY_SYNCED_LOCAL_AT_PREFIX}${classId}_${domain.fieldName}", syncedAtMs)
+            if (pulseDomainTs > 0L) {
+                editor.putLong("${KEY_SYNCED_DOMAIN_TS_PREFIX}${classId}_${domain.fieldName}", pulseDomainTs)
+            }
+            editor.apply()
+        } catch (_: Exception) {
+        }
+    }
+
+    /**
+     * Nadiren değişen modüller (Ders Programı, Oturma Planı, Gruplar, Hediye Etkinliği, Doğum Günü)
+     * için saat kaymasına dayanıklı nabız + TTL okuma kararı:
+     * - [force] == true -> her zaman oku.
+     * - [pulse] başlatılmış ve `domainTs > 0L` ise:
+     *   - `domainTs != lastSyncedDomainTs` -> öğretmen yeni güncelleme yaptı, TTL beklemeden HEMEN oku!
+     *   - `domainTs == lastSyncedDomainTs` ve yerel veri mevcut (veya son kontrol yapılmış) -> ATLA (0 okuma)!
+     * - [pulse] yok/başlatılmamış veya bu modülün damgası henüz 0 (eski APK uyumluluğu) ise:
+     *   - Standart [fallbackTtlMs] süresine göre karar ver.
+     */
+    fun shouldFetchWithPulseAndTtl(
+        pulse: ClassActivityPulse?,
+        domain: ActivityPulseDomain,
+        lastSyncedDomainTs: Long,
+        lastLocalSyncAtMs: Long,
+        hasLocalData: Boolean,
+        nowMs: Long = System.currentTimeMillis(),
+        fallbackTtlMs: Long = 30L * 60_000L,
+        force: Boolean = false
+    ): Boolean {
+        if (force) return true
+        if (pulse != null && pulse.initialized) {
+            val domainTs = pulse.timestampFor(domain)
+            if (domainTs > 0L) {
+                if (lastSyncedDomainTs != domainTs) return true
+                return !hasLocalData && lastLocalSyncAtMs <= 0L
+            }
+        }
+        if (lastLocalSyncAtMs <= 0L) return true
+        if (nowMs < lastLocalSyncAtMs) return true
+        return (nowMs - lastLocalSyncAtMs) >= fallbackTtlMs.coerceAtLeast(0L)
     }
 
     /**

@@ -29,6 +29,7 @@ object FirestoreListenerHub {
      * uygulama arka plana atıldığında [BACKGROUND_IDLE_CLOSE_MS] sonunda otomatik kapanır.
      */
     const val DEFAULT_SCREEN_KEEP_ALIVE_MS = 10L * 60_000L
+    const val FOREGROUND_IDLE_CLOSE_MS = 90_000L
     const val BACKGROUND_IDLE_CLOSE_MS = 15L * 60_000L
 
     private class SharedChannel<T>(
@@ -74,6 +75,12 @@ object FirestoreListenerHub {
                 channels.forEach { (key, ch) ->
                     ch.pendingClose?.cancel(false)
                     ch.pendingClose = null
+                    if (ch.subscribers.isEmpty() && ch.upstream != null && ch.keepAliveMs > 0L) {
+                        val effectiveFgDelayMs = ch.keepAliveMs.coerceAtMost(FOREGROUND_IDLE_CLOSE_MS)
+                        ch.pendingClose = keepAliveExecutor.schedule({
+                            closeChannelIfStillIdle(key)
+                        }, effectiveFgDelayMs, TimeUnit.MILLISECONDS)
+                    }
                     val factory = ch.upstreamFactory
                     val canRetryErrored = ch.hadError &&
                         (!ch.hadQuotaError || !FirestoreQuotaGuard.isForegroundCoolingDown())
@@ -397,15 +404,14 @@ object FirestoreListenerHub {
                 val delayMs = channel.keepAliveMs
                 if (delayMs > 0L && channel.upstream != null) {
                     channel.pendingClose?.cancel(false)
-                    if (isAppInForeground) {
-                        // Uygulama açıkken sekme geçişlerinde dinleyiciyi sıcak tut (0 ek okuma)
-                        channel.pendingClose = null
+                    val effectiveDelayMs = if (isAppInForeground) {
+                        delayMs.coerceAtMost(FOREGROUND_IDLE_CLOSE_MS)
                     } else {
-                        val effectiveBgDelayMs = delayMs.coerceAtMost(BACKGROUND_IDLE_CLOSE_MS)
-                        channel.pendingClose = keepAliveExecutor.schedule({
-                            closeChannelIfStillIdle(key)
-                        }, effectiveBgDelayMs, TimeUnit.MILLISECONDS)
+                        delayMs.coerceAtMost(BACKGROUND_IDLE_CLOSE_MS)
                     }
+                    channel.pendingClose = keepAliveExecutor.schedule({
+                        closeChannelIfStillIdle(key)
+                    }, effectiveDelayMs, TimeUnit.MILLISECONDS)
                 } else if (!channel.isCreatingUpstream) {
                     channel.pendingClose?.cancel(false)
                     channel.pendingClose = null
@@ -426,7 +432,7 @@ object FirestoreListenerHub {
     private fun closeChannelIfStillIdle(key: String) {
         val toClose: ListenerRegistration? = synchronized(lock) {
             val channel = channels[key] ?: return
-            if (channel.subscribers.isNotEmpty() || (isAppInForeground && channel.keepAliveMs > 0L)) {
+            if (channel.subscribers.isNotEmpty()) {
                 channel.pendingClose = null
                 return
             }

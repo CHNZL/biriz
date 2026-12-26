@@ -231,8 +231,22 @@ object GiftEventPersistenceHelper {
         val appCtx = context.applicationContext ?: context
         val local = loadConfigLocal(appCtx, classId)
         val nowMs = System.currentTimeMillis()
-        val lastMs = lastConfigFetchMs[classId] ?: 0L
-        if (!force && !shouldRunTtlFetch(lastMs, nowMs, ttlMs)) {
+        val (lastDomainTs, persistedSyncAt) = com.example.util.ClassActivityPulseHelper.getDomainSyncState(
+            appCtx, classId, com.example.util.ActivityPulseDomain.GIFT_EVENT
+        )
+        val effectiveLastMs = maxOf(lastConfigFetchMs[classId] ?: 0L, persistedSyncAt)
+        val pulse = if (force) null else com.example.util.ClassActivityPulseHelper.fetchActivityPulseCached(appCtx, classId)
+        val shouldFetch = com.example.util.ClassActivityPulseHelper.shouldFetchWithPulseAndTtl(
+            pulse = pulse,
+            domain = com.example.util.ActivityPulseDomain.GIFT_EVENT,
+            lastSyncedDomainTs = lastDomainTs,
+            lastLocalSyncAtMs = effectiveLastMs,
+            hasLocalData = local != null,
+            nowMs = nowMs,
+            fallbackTtlMs = ttlMs,
+            force = force
+        )
+        if (!shouldFetch) {
             return local
         }
         if (FirestoreQuotaGuard.isForegroundCoolingDown()) {
@@ -241,9 +255,14 @@ object GiftEventPersistenceHelper {
         val db = getFirestore(appCtx) ?: return local
         val docRef = db.collection("classrooms").document(classId)
             .collection(COLL_CONFIG).document(DOC_ACTIVE_CONFIG)
+        val pulseDomainTs = pulse?.timestampFor(com.example.util.ActivityPulseDomain.GIFT_EVENT) ?: 0L
         return try {
             val snap = docRef.get().await()
-            lastConfigFetchMs[classId] = System.currentTimeMillis()
+            val syncedAt = System.currentTimeMillis()
+            lastConfigFetchMs[classId] = syncedAt
+            com.example.util.ClassActivityPulseHelper.recordDomainSynced(
+                appCtx, classId, com.example.util.ActivityPulseDomain.GIFT_EVENT, pulseDomainTs, syncedAt
+            )
             if (!snap.exists()) {
                 return local
             }
@@ -279,7 +298,14 @@ object GiftEventPersistenceHelper {
             .collection(COLL_CONFIG).document(DOC_ACTIVE_CONFIG)
         return try {
             docRef.set(configToFirestoreMap(stamped), SetOptions.merge()).await()
-            lastConfigFetchMs[classId] = System.currentTimeMillis()
+            val savedAt = System.currentTimeMillis()
+            lastConfigFetchMs[classId] = savedAt
+            com.example.util.ClassActivityPulseHelper.markActivity(
+                appCtx, classId, com.example.util.ActivityPulseDomain.GIFT_EVENT
+            )
+            com.example.util.ClassActivityPulseHelper.recordDomainSynced(
+                appCtx, classId, com.example.util.ActivityPulseDomain.GIFT_EVENT, 0L, savedAt
+            )
 
             if (notifyParentsNow && stamped.isEnabled && stamped.openImmediately) {
                 val targetIds = stamped.testOnlyStudentId.trim()
@@ -428,6 +454,9 @@ object GiftEventPersistenceHelper {
         val starDocId = GiftEventEngine.teacherGiftStarRecordId(config.campaignId, student.id)
         val starRef = db.collection("classrooms").document(classId)
             .collection("stars").document(starDocId)
+        val studentSummaryRef = db.collection("classrooms").document(classId)
+            .collection(StarRewardPersistenceHelper.STUDENT_STAR_SUMMARIES_COLLECTION)
+            .document(student.id)
         val shuffled = GiftEventEngine.shuffleBoxesForStudent(
             boxValues = config.safeBoxValues,
             campaignId = config.campaignId,
@@ -440,7 +469,8 @@ object GiftEventPersistenceHelper {
             val claim: GiftEventClaim,
             val wasAlreadyOpened: Boolean,
             val starRecord: com.example.data.model.StarRewardRecord,
-            val starWrittenInTx: Boolean
+            val starWrittenInTx: Boolean,
+            val updatedStudentSummary: StudentStarSummary? = null
         )
 
         return try {
@@ -448,6 +478,14 @@ object GiftEventPersistenceHelper {
                 // Tüm tx.get okumaları yazımlardan önce yapılır
                 val snap = tx.get(claimRef)
                 val existingStar = tx.get(starRef)
+                val summarySnap = tx.get(studentSummaryRef)
+                val parsedSummary = if (summarySnap.exists() &&
+                    summarySnap.getBoolean("initializedByTeacher") == true
+                ) {
+                    StarRewardPersistenceHelper.parseStudentStarSummaryFromDoc(summarySnap, classId)
+                } else {
+                    null
+                }
                 val existing = if (snap.exists()) parseClaimFromSnapshot(snap) else null
                 if (existing != null && existing.isOpened) {
                     val healedStar = GiftEventEngine.buildTeacherGiftStarRecord(
@@ -458,14 +496,29 @@ object GiftEventPersistenceHelper {
                         timestampMs = existing.openedAt.takeIf { it > 0L } ?: nowMs
                     )
                     var healedWritten = false
+                    var updatedSummary: StudentStarSummary? = null
                     if (!existingStar.exists()) {
                         tx.set(
                             starRef,
                             StarRewardPersistenceHelper.buildStarRecordFirestoreMap(classId, healedStar)
                         )
                         healedWritten = true
+                        if (parsedSummary != null) {
+                            val next = StarRewardPersistenceHelper.applyIdempotentStarDeltaToSummary(
+                                parsedSummary,
+                                listOf(healedStar),
+                                nowMs
+                            )
+                            if (next != parsedSummary) {
+                                tx.set(
+                                    studentSummaryRef,
+                                    StarRewardPersistenceHelper.buildStudentStarSummaryFirestoreMap(classId, next)
+                                )
+                            }
+                            updatedSummary = next
+                        }
                     }
-                    GiftBoxOpenOutcome(existing, true, healedStar, healedWritten)
+                    GiftBoxOpenOutcome(existing, true, healedStar, healedWritten, updatedSummary)
                 } else {
                     val created = GiftEventClaim(
                         id = docId,
@@ -489,9 +542,25 @@ object GiftEventPersistenceHelper {
                         wonStars = created.wonStars,
                         timestampMs = created.openedAt
                     )
+                    val updatedSummary = if (parsedSummary != null) {
+                        val next = StarRewardPersistenceHelper.applyIdempotentStarDeltaToSummary(
+                            parsedSummary,
+                            listOf(starRec),
+                            nowMs
+                        )
+                        if (next != parsedSummary) {
+                            tx.set(
+                                studentSummaryRef,
+                                StarRewardPersistenceHelper.buildStudentStarSummaryFirestoreMap(classId, next)
+                            )
+                        }
+                        next
+                    } else {
+                        null
+                    }
                     tx.set(claimRef, claimToFirestoreMap(created))
                     tx.set(starRef, StarRewardPersistenceHelper.buildStarRecordFirestoreMap(classId, starRec))
-                    GiftBoxOpenOutcome(created, false, starRec, true)
+                    GiftBoxOpenOutcome(created, false, starRec, true, updatedSummary)
                 }
             }.await()
 
@@ -499,12 +568,16 @@ object GiftEventPersistenceHelper {
             val wasAlreadyOpened = outcome.wasAlreadyOpened
             saveStudentClaimLocal(appCtx, classId, finalClaim)
             lastClaimFetchMs["${classId}_${config.campaignId}_${student.id}"] = System.currentTimeMillis()
+            outcome.updatedStudentSummary?.let {
+                StarRewardPersistenceHelper.saveStudentStarSummaryLocal(appCtx, classId, it)
+            }
 
             if (outcome.starWrittenInTx) {
-                StarRewardPersistenceHelper.recordUploadedStarRecordsLocallyAndSyncSummaries(
+                StarRewardPersistenceHelper.recordUploadedStarRecordsLocallyAndSyncSummariesAwait(
                     context = appCtx,
                     classId = classId,
-                    uploadedRecords = listOf(outcome.starRecord)
+                    uploadedRecords = listOf(outcome.starRecord),
+                    alreadySyncedStudentSummaries = outcome.updatedStudentSummary?.let { mapOf(it.studentId to it) } ?: emptyMap()
                 )
             } else {
                 StarRewardPersistenceHelper.mergeExistingCloudStarRecordsLocally(

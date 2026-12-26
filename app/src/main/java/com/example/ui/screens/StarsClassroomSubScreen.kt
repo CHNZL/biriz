@@ -183,27 +183,7 @@ fun StarsClassroomSubScreen(
 
     var reconciledAfterLiveSync by remember(classRoom.id) { mutableStateOf(false) }
 
-    LaunchedEffect(classRoom.id, students.size) {
-        if (classRoom.id.isNotBlank() && classRoom.id != "default" && students.isNotEmpty()) {
-            val result = com.example.data.repository.BirthdayGiftPersistenceHelper
-                .reconcileMissingBirthdayGiftStarRecordsForTeacherDetailed(
-                    context = context,
-                    classId = classRoom.id,
-                    students = students,
-                    authoritativeExistingStarIds = if (hasLiveStarsSnapshot) starRecords.map { it.id }.toSet() else null,
-                    force = false
-                )
-            if (hasLiveStarsSnapshot) {
-                reconciledAfterLiveSync = true
-            }
-            if (result.totalVisibleRestored > 0) {
-                starRecords = StarRewardPersistenceHelper.loadStarRecords(context, classRoom.id)
-                Toast.makeText(context, result.buildUserFeedbackMessage(), Toast.LENGTH_LONG).show()
-            }
-        }
-    }
-
-    LaunchedEffect(classRoom.id, hasLiveStarsSnapshot) {
+    LaunchedEffect(classRoom.id, hasLiveStarsSnapshot, students.size) {
         if (hasLiveStarsSnapshot && !reconciledAfterLiveSync &&
             classRoom.id.isNotBlank() && classRoom.id != "default" && students.isNotEmpty()
         ) {
@@ -214,11 +194,10 @@ fun StarsClassroomSubScreen(
                     classId = classRoom.id,
                     students = students,
                     authoritativeExistingStarIds = starRecords.map { it.id }.toSet(),
-                    force = true
+                    force = false
                 )
             if (result.totalVisibleRestored > 0) {
                 starRecords = StarRewardPersistenceHelper.loadStarRecords(context, classRoom.id)
-                Toast.makeText(context, result.buildUserFeedbackMessage(), Toast.LENGTH_LONG).show()
             }
         }
     }

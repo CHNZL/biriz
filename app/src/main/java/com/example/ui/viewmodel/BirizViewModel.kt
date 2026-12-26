@@ -1653,6 +1653,12 @@ class BirizViewModel(
                     if (fetched && existsInCloud && resolveActiveClassId() == fgClassId) {
                         applyRemoteNotificationReadSyncState(ctx, fgClassId, fgViewerKey, mergedReadState)
                     }
+                    // Nabız tabanlı tek seferlik tazeleme (meta/activity_pulse paylaşımlı 1 okuma; değişiklik yoksa 0 ek okuma)
+                    loadScheduleFromStorage(fgClassId)
+                    loadSeatingPlanFromStorage(fgClassId)
+                    if (state.currentRole != UserRole.PARENT) {
+                        loadGroupMakerFromStorage(fgClassId)
+                    }
                 }
             }
         }
@@ -2172,18 +2178,17 @@ class BirizViewModel(
         }
 
         // Ders programı dönem boyunca nadiren değiştiği için:
-        // - Öğretmen Ders Programı ekranına girdiğinde veya Akıllı Tahta bağlıyken canlı dinleyici açılır.
-        // - Veli ve diğer ekranlarda kalıcı snapshot listener yerine 30 dk TTL önbellekli tek seferlik `.get()` kullanılır.
+        // - Yalnızca Firestore tabanlı Akıllı Tahta canlı aynası bağlıyken anlık dinleyici açılır.
+        // - Öğretmen ve Veli ekranlarında kalıcı snapshot listener yerine `meta/activity_pulse`
+        //   destekli tek seferlik `.get()` kullanılır (değişiklik yoksa 0 okuma, değişiklikte anında çeker).
         val stateSnapshot = _uiState.value
         val isSmartBoardActive = stateSnapshot.currentRole != UserRole.PARENT &&
             !SmartBoardHelper.getSavedSessionCode(ctx).isNullOrBlank() &&
             !SmartBoardHelper.isCloudflareActive(ctx)
-        val shouldAttachCloud = attachCloudListener ||
-            (stateSnapshot.currentRole != UserRole.PARENT && stateSnapshot.currentSubPage == DashboardSubPage.DERS_PROGRAMI) ||
-            isSmartBoardActive
+        val shouldAttachCloud = attachCloudListener || isSmartBoardActive
 
         if (!shouldAttachCloud) {
-            if (observedScheduleClassId != null && observedScheduleClassId != classId) {
+            if (scheduleListenerRegistration != null) {
                 scheduleListenerRegistration?.remove()
                 scheduleListenerRegistration = null
                 observedScheduleClassId = null
@@ -2248,18 +2253,16 @@ class BirizViewModel(
         }
 
         // Oturma planı haftada/ayda bir değiştiğinden:
-        // - Öğretmen Oturma Planı sayfasını açtığında veya Akıllı Tahta bağlıyken canlı dinleyici açılır.
-        // - Veli rolünde kalıcı snapshot listener açmak yerine 30 dk TTL önbellekli tek seferlik `.get()` kullanılır.
+        // - Yalnızca Firestore tabanlı Akıllı Tahta canlı aynası bağlıyken canlı dinleyici açılır.
+        // - Öğretmen ve Veli ekranlarında kalıcı snapshot listener yerine nabız destekli tek seferlik `.get()` kullanılır.
         val stateSnapshot = _uiState.value
         val isSmartBoardActive = stateSnapshot.currentRole != UserRole.PARENT &&
             !SmartBoardHelper.getSavedSessionCode(ctx).isNullOrBlank() &&
             !SmartBoardHelper.isCloudflareActive(ctx)
-        val shouldAttachCloud = attachCloudListener ||
-            (stateSnapshot.currentRole != UserRole.PARENT && stateSnapshot.currentSubPage == DashboardSubPage.OTURMA_PLANI) ||
-            isSmartBoardActive
+        val shouldAttachCloud = attachCloudListener || isSmartBoardActive
 
         if (!shouldAttachCloud) {
-            if (observedSeatingClassId != null && observedSeatingClassId != classId) {
+            if (seatingPlanListenerRegistration != null) {
                 seatingPlanListenerRegistration?.remove()
                 seatingPlanListenerRegistration = null
                 observedSeatingClassId = null
@@ -2309,8 +2312,8 @@ class BirizViewModel(
             _uiState.value = _uiState.value.copy(groupMakerState = saved)
         }
 
-        // Veli ekranında Grup Oluşturma özelliği bulunmadığından Veli rolünde bulut dinleyici açılmaz.
-        // Öğretmen rolünde yalnızca Grup Oluşturma sayfası açıldığında veya Akıllı Tahta bağlıyken dinlenir.
+        // Veli ekranında Grup Oluşturma özelliği bulunmadığından Veli rolünde bulut sorgusu yapılmaz.
+        // Öğretmen rolünde Akıllı Tahta yoksa nabız destekli tek seferlik `.get()` ile eşitlenir.
         val stateSnapshot = _uiState.value
         if (stateSnapshot.currentRole == UserRole.PARENT) {
             groupMakerListenerRegistration?.remove()
@@ -2320,15 +2323,26 @@ class BirizViewModel(
         }
         val isSmartBoardActive = !SmartBoardHelper.getSavedSessionCode(ctx).isNullOrBlank() &&
             !SmartBoardHelper.isCloudflareActive(ctx)
-        val shouldAttachCloud = attachCloudListener ||
-            stateSnapshot.currentSubPage == DashboardSubPage.GRUP_OLUSTURMA ||
-            isSmartBoardActive
+        val shouldAttachCloud = attachCloudListener || isSmartBoardActive
 
         if (!shouldAttachCloud) {
-            if (observedGroupMakerClassId != null && observedGroupMakerClassId != classId) {
+            if (groupMakerListenerRegistration != null) {
                 groupMakerListenerRegistration?.remove()
                 groupMakerListenerRegistration = null
                 observedGroupMakerClassId = null
+            }
+            GroupMakerPersistenceHelper.syncGroupsFromFirestoreIfStale(
+                context = ctx,
+                classId = classId,
+                onUpdatedAtMillis = { updatedAtMs ->
+                    if (updatedAtMs > 0L) latestGroupsUpdatedAtMs = updatedAtMs
+                }
+            ) { cloudGroups ->
+                hasCloudGroups = true
+                _uiState.value = _uiState.value.copy(groupMakerState = cloudGroups)
+                if (cloudGroups.groups.isNotEmpty()) {
+                    evaluateActivityNotifications(classId)
+                }
             }
             return
         }
@@ -5041,8 +5055,20 @@ class BirizViewModel(
                     (if (localSessionMatchesUser) _uiState.value.linkedParentStudentIds else emptyList())
                 ).map { it.trim() }.filter { it.isNotBlank() }.distinct()
 
-            fun enterTeacherDashboard(room: ClassRoom, preserveCurrentSubPage: Boolean = false) {
+            fun markSessionCloudVerifiedNow() {
+                localPrefs?.edit()
+                    ?.putString("key_session_cloud_verified_uid", fbUser.uid)
+                    ?.putLong("key_session_cloud_verified_at", System.currentTimeMillis())
+                    ?.apply()
+            }
+
+            fun enterTeacherDashboard(
+                room: ClassRoom,
+                preserveCurrentSubPage: Boolean = false,
+                markCloudVerified: Boolean = false
+            ) {
                 lastResolvedUid = fbUser.uid
+                if (markCloudVerified) markSessionCloudVerifiedNow()
                 repository.stopSetupWizardObserving()
                 repository.observeActiveClassroom(room.id)
                 val nextSubPage = if (preserveCurrentSubPage && _uiState.value.currentScreen == ScreenState.TEACHER_DASHBOARD) {
@@ -5071,7 +5097,8 @@ class BirizViewModel(
             fun enterParentPortal(
                 parentClass: ClassRoom,
                 combinedLinkedStudentIds: List<String>,
-                shouldHealRoleInCloud: Boolean
+                shouldHealRoleInCloud: Boolean,
+                markCloudVerified: Boolean = false
             ) {
                 val activeStudentId = if (_uiState.value.activeParentStudentId in combinedLinkedStudentIds) {
                     _uiState.value.activeParentStudentId
@@ -5079,6 +5106,7 @@ class BirizViewModel(
                     combinedLinkedStudentIds.firstOrNull()
                 }
                 lastResolvedUid = fbUser.uid
+                if (markCloudVerified) markSessionCloudVerifiedNow()
                 repository.stopSetupWizardObserving()
                 repository.observeActiveClassroom(parentClass.id)
                 _uiState.value = _uiState.value.copy(
@@ -5108,6 +5136,31 @@ class BirizViewModel(
                         }
                     } catch (_: Exception) {}
                 }
+            }
+
+            // Yakın zamanda bulutta doğrulanmış yerel oturum varsa her soğuk başlangıçta
+            // users/{uid} + classrooms/{id} tekrarını atlayarak anında paneli aç (canlı sınıf/öğrenci
+            // dinleyicileri yine de güncel veriyi anında alır; 6 saatte bir veya hesap değişince bulut doğrulaması çalışır).
+            val hasCompleteLocalTeacher = hasMatchingLocalTeacherClass && localCachedClassRoom != null
+            val hasCompleteLocalParent = hasMatchingLocalParentSession &&
+                localCachedClassRoom != null &&
+                combinedLocalLinkedIds.isNotEmpty()
+            val canFastPathVerifiedSession = AuthSessionRoutingHelper.shouldUseCachedVerifiedSession(
+                forceRetry = forceRetry,
+                localSessionMatchesUser = localSessionMatchesUser,
+                hasCompleteLocalSession = hasCompleteLocalTeacher || hasCompleteLocalParent,
+                verifiedUid = localPrefs?.getString("key_session_cloud_verified_uid", ""),
+                currentUid = fbUser.uid,
+                lastVerifiedAtMs = localPrefs?.getLong("key_session_cloud_verified_at", 0L) ?: 0L
+            )
+            if (canFastPathVerifiedSession && localCachedClassRoom != null) {
+                activeResolvingUid = null
+                if (hasCompleteLocalTeacher) {
+                    enterTeacherDashboard(localCachedClassRoom, preserveCurrentSubPage = true, markCloudVerified = false)
+                } else {
+                    enterParentPortal(localCachedClassRoom, combinedLocalLinkedIds, shouldHealRoleInCloud = false, markCloudVerified = false)
+                }
+                return
             }
 
             fun handleTransientNetworkFailure() {
@@ -5163,6 +5216,8 @@ class BirizViewModel(
                             ?.remove("key_linked_classroom_id")
                             ?.remove("key_linked_student_ids")
                             ?.remove("key_active_parent_student_id")
+                            ?.remove("key_session_cloud_verified_uid")
+                            ?.remove("key_session_cloud_verified_at")
                             ?.putString("key_account_bookmarks_json", cleanedBookmarks)
                             ?.apply()
                         lastResolvedUid = fbUser.uid
@@ -5258,7 +5313,11 @@ class BirizViewModel(
                         AuthSessionRoutingHelper.AuthenticatedRouteTarget.TEACHER_DASHBOARD -> {
                             val targetRoom = resolvedClass ?: localCachedClassRoom
                             if (targetRoom != null) {
-                                enterTeacherDashboard(targetRoom, preserveCurrentSubPage = true)
+                                enterTeacherDashboard(
+                                    room = targetRoom,
+                                    preserveCurrentSubPage = true,
+                                    markCloudVerified = profile.loadedFromCloud || resolvedClass != null
+                                )
                                 true
                             } else {
                                 false
@@ -5280,7 +5339,8 @@ class BirizViewModel(
                             enterParentPortal(
                                 parentClass = parentClass,
                                 combinedLinkedStudentIds = combinedLinkedStudentIds,
-                                shouldHealRoleInCloud = !isProfileParent
+                                shouldHealRoleInCloud = !isProfileParent,
+                                markCloudVerified = profile.loadedFromCloud || parentLinkedMatches.isNotEmpty()
                             )
                             true
                         }
@@ -5899,14 +5959,14 @@ class BirizViewModel(
             loadScheduleFromStorage(
                 classId = activeClassId,
                 resetDayToToday = isEnteringSchedule,
-                attachCloudListener = subPage == DashboardSubPage.DERS_PROGRAMI
+                attachCloudListener = false
             )
         }
         if (subPage == DashboardSubPage.OTURMA_PLANI) {
-            loadSeatingPlanFromStorage(activeClassId, attachCloudListener = true)
+            loadSeatingPlanFromStorage(activeClassId, attachCloudListener = false)
         }
         if (subPage == DashboardSubPage.GRUP_OLUSTURMA) {
-            loadGroupMakerFromStorage(activeClassId, attachCloudListener = true)
+            loadGroupMakerFromStorage(activeClassId, attachCloudListener = false)
         }
         if (subPage == DashboardSubPage.ANA_SAYFA || subPage == DashboardSubPage.ILETISIM_DUYURULAR || subPage == DashboardSubPage.ILETISIM_MESAJLAR) {
             if (loadedNotifiedClassId != activeClassId || communicationMessagesListener == null) {
@@ -7326,6 +7386,8 @@ class BirizViewModel(
                 .remove("key_active_parent_student_id")
                 .remove("key_user_email")
                 .remove("key_user_name")
+                .remove("key_session_cloud_verified_uid")
+                .remove("key_session_cloud_verified_at")
                 .apply()
             BackgroundNotificationSyncHelper.cancelAllBackgroundSync(ctx)
             com.example.auth.GoogleAuthHelper.launchClearCredentialState(viewModelScope, ctx)

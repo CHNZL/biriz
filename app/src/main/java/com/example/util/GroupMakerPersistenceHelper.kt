@@ -25,7 +25,9 @@ import org.json.JSONObject
 object GroupMakerPersistenceHelper {
     private const val PREFS_NAME = "biriz_group_maker_storage"
     private const val KEY_PREFIX = "group_state_"
+    const val STATIC_SYNC_TTL_MS = 30L * 60_000L
     private val syncScope = CoroutineScope(Dispatchers.IO)
+    private val lastOneShotSyncAtMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     private fun getFirestore(context: Context): FirebaseFirestore? {
         return try {
@@ -174,6 +176,9 @@ object GroupMakerPersistenceHelper {
                                 SetOptions.merge()
                             )
                         ClassActivityPulseHelper.markActivity(context, classId, ActivityPulseDomain.GROUPS)
+                        val nowMs = System.currentTimeMillis()
+                        lastOneShotSyncAtMs[classId] = nowMs
+                        ClassActivityPulseHelper.recordDomainSynced(context, classId, ActivityPulseDomain.GROUPS, 0L, nowMs)
                     } catch (_: Exception) {}
                 }
             }
@@ -192,6 +197,74 @@ object GroupMakerPersistenceHelper {
         } catch (e: Exception) {
             e.printStackTrace()
             return null
+        }
+    }
+
+    fun syncGroupsFromFirestoreIfStale(
+        context: Context,
+        classId: String,
+        ttlMs: Long = STATIC_SYNC_TTL_MS,
+        force: Boolean = false,
+        onUpdatedAtMillis: (Long) -> Unit = {},
+        onLoaded: (GroupMakerState) -> Unit
+    ) {
+        if (classId.isBlank() || classId == "default") return
+        if (FirestoreQuotaGuard.isForegroundCoolingDown()) return
+        val appCtx = context.applicationContext ?: context
+        val db = getFirestore(appCtx) ?: return
+
+        syncScope.launch {
+            val now = System.currentTimeMillis()
+            val (lastDomainTs, persistedSyncAt) = ClassActivityPulseHelper.getDomainSyncState(
+                appCtx, classId, ActivityPulseDomain.GROUPS
+            )
+            val effectiveLastSyncAt = maxOf(lastOneShotSyncAtMs[classId] ?: 0L, persistedSyncAt)
+            val hasLocalData = loadState(appCtx, classId) != null
+            val pulse = if (force) null else ClassActivityPulseHelper.fetchActivityPulseCached(appCtx, classId)
+            val shouldFetch = ClassActivityPulseHelper.shouldFetchWithPulseAndTtl(
+                pulse = pulse,
+                domain = ActivityPulseDomain.GROUPS,
+                lastSyncedDomainTs = lastDomainTs,
+                lastLocalSyncAtMs = effectiveLastSyncAt,
+                hasLocalData = hasLocalData,
+                nowMs = now,
+                fallbackTtlMs = ttlMs,
+                force = force
+            )
+            if (!shouldFetch) return@launch
+
+            val pulseDomainTs = pulse?.timestampFor(ActivityPulseDomain.GROUPS) ?: 0L
+            db.collection("classrooms").document(classId)
+                .collection("groups").document("current")
+                .get()
+                .addOnSuccessListener { snapshot ->
+                    val syncedAt = System.currentTimeMillis()
+                    lastOneShotSyncAtMs[classId] = syncedAt
+                    ClassActivityPulseHelper.recordDomainSynced(
+                        appCtx, classId, ActivityPulseDomain.GROUPS, pulseDomainTs, syncedAt
+                    )
+                    if (snapshot != null && snapshot.exists()) {
+                        val groupsJson = snapshot.getString("groupsJson")
+                        if (!groupsJson.isNullOrBlank()) {
+                            try {
+                                val state = deserializeState(JSONObject(groupsJson))
+                                val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                                prefs.edit()
+                                    .putString(KEY_PREFIX + classId, groupsJson)
+                                    .putString(KEY_PREFIX + "default", groupsJson)
+                                    .apply()
+                                val updatedAtMs = snapshot.getTimestamp("updatedAt")?.toDate()?.time ?: 0L
+                                if (updatedAtMs > 0L) onUpdatedAtMillis(updatedAtMs)
+                                onLoaded(state)
+                            } catch (_: Exception) {}
+                        }
+                    }
+                }
+                .addOnFailureListener { error ->
+                    if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
+                        FirestoreQuotaGuard.recordQuotaExceeded("Groups.oneShotSync")
+                    }
+                }
         }
     }
 

@@ -131,13 +131,13 @@ fun TeacherGiftEventSubScreen(
     var showResetConfirmDialog by remember { mutableStateOf(false) }
     var showTestStudentMenu by remember { mutableStateOf(false) }
 
-    // İlk açılışta 1 belgelik güncel ayarı çek
+    // İlk açılışta nabız tabanlı önbellekli 1 belgelik güncel ayarı çek (değişiklik yoksa 0 okuma)
     LaunchedEffect(classRoom.id) {
         isLoadingConfig = true
         val remote = GiftEventPersistenceHelper.fetchConfigIfStale(
             context = context,
             classId = classRoom.id,
-            force = true
+            force = false
         )
         if (remote != null) {
             config = remote
@@ -159,16 +159,13 @@ fun TeacherGiftEventSubScreen(
                 classId = classRoom.id,
                 force = false
             )
-            val reconcileResult = BirthdayGiftPersistenceHelper.reconcileMissingBirthdayGiftStarRecordsForTeacherDetailed(
+            BirthdayGiftPersistenceHelper.reconcileMissingBirthdayGiftStarRecordsForTeacherDetailed(
                 context = context,
                 classId = classRoom.id,
                 students = sortedStudents,
                 trackingSnapshotOverride = trackingSnapshot,
-                force = true
+                force = false
             )
-            if (reconcileResult.totalVisibleRestored > 0 || reconcileResult.failedCount > 0) {
-                Toast.makeText(context, reconcileResult.buildUserFeedbackMessage(), Toast.LENGTH_LONG).show()
-            }
             BirthdayGiftPersistenceHelper.fetchBirthdayConfigIfStale(
                 context = context,
                 classId = classRoom.id,
@@ -1082,7 +1079,7 @@ fun TeacherGiftEventSubScreen(
                             force = true,
                             ignoreCooldown = true
                         )
-                        if (result.totalVisibleRestored > 0 || result.failedCount > 0) {
+                        if (result.actuallyRepairedOnServer || result.failedCount > 0) {
                             Toast.makeText(context, result.buildUserFeedbackMessage(), Toast.LENGTH_LONG).show()
                         }
                         BirthdayGiftPersistenceHelper.fetchBirthdayConfigIfStale(

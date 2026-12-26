@@ -294,6 +294,9 @@ object SchedulePersistenceHelper {
                 }
                 docRef.set(payload, SetOptions.merge())
                 ClassActivityPulseHelper.markActivity(context, classId, ActivityPulseDomain.SCHEDULE)
+                val nowMs = System.currentTimeMillis()
+                lastOneShotSyncAtMs[classId] = nowMs
+                ClassActivityPulseHelper.recordDomainSynced(context, classId, ActivityPulseDomain.SCHEDULE, 0L, nowMs)
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to upload schedule to Firestore", e)
             }
@@ -412,7 +415,8 @@ object SchedulePersistenceHelper {
 
     /**
      * Ders programı nadiren değiştiğinden (haftada/dönemde birkaç kez) kalıcı snapshot listener
-     * açmak yerine 30 dakikalık TTL önbellekli tek seferlik `.get()` ile eşitler.
+     * açmak yerine paylaşımlı `meta/activity_pulse` (`scheduleAt`) + kalıcı TTL denetimiyle
+     * yalnızca gerçekten değişiklik olduğunda tek seferlik `.get()` ile eşitler.
      */
     fun syncScheduleFromFirestoreIfStale(
         context: Context,
@@ -423,68 +427,92 @@ object SchedulePersistenceHelper {
         onLoaded: (ScheduleConfig?, List<ScheduleLesson>?) -> Unit
     ) {
         if (classId.isBlank() || classId == "default") return
-        val now = System.currentTimeMillis()
-        val lastAt = lastOneShotSyncAtMs[classId] ?: 0L
-        if (!force && !shouldRunTtlSync(lastAt, now, ttlMs)) return
         if (FirestoreQuotaGuard.isForegroundCoolingDown()) return
         val appCtx = context.applicationContext ?: context
         val db = getFirestore(appCtx) ?: return
 
-        db.collection("classrooms").document(classId).collection("schedule").document("current")
-            .get()
-            .addOnSuccessListener { snapshot ->
-                lastOneShotSyncAtMs[classId] = System.currentTimeMillis()
-                if (snapshot == null || !snapshot.exists()) return@addOnSuccessListener
-                try {
-                    val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                    var parsedConfig: ScheduleConfig? = null
-                    val configJsonStr = snapshot.getString("configJson")
-                    if (!configJsonStr.isNullOrBlank()) {
-                        parsedConfig = decodeScheduleConfigFromJson(JSONObject(configJsonStr))
-                        prefs.edit()
-                            .putString(KEY_CONFIG_PREFIX + classId, configJsonStr)
-                            .putString(KEY_CONFIG_PREFIX + "default", configJsonStr)
-                            .apply()
-                    }
-                    var parsedLessons: List<ScheduleLesson>? = null
-                    val lessonsJsonStr = snapshot.getString("lessonsJson")
-                    if (!lessonsJsonStr.isNullOrBlank()) {
-                        val array = JSONArray(lessonsJsonStr)
-                        val list = mutableListOf<ScheduleLesson>()
-                        for (i in 0 until array.length()) {
-                            val obj = array.getJSONObject(i)
-                            list.add(
-                                ScheduleLesson(
-                                    dayOfWeek = obj.getString("dayOfWeek"),
-                                    lessonIndex = obj.getInt("lessonIndex"),
-                                    subjectName = obj.getString("subjectName"),
-                                    topicOrNotes = obj.optString("topicOrNotes", ""),
-                                    teacherName = obj.optString("teacherName", ""),
-                                    colorTheme = obj.optString("colorTheme", "NAVY")
-                                )
-                            )
-                        }
-                        if (list.isNotEmpty()) {
-                            parsedLessons = list
+        syncScope.launch {
+            val now = System.currentTimeMillis()
+            val (lastDomainTs, persistedSyncAt) = ClassActivityPulseHelper.getDomainSyncState(
+                appCtx, classId, ActivityPulseDomain.SCHEDULE
+            )
+            val effectiveLastSyncAt = maxOf(lastOneShotSyncAtMs[classId] ?: 0L, persistedSyncAt)
+            val hasLocalData = loadScheduleConfig(appCtx, classId) != null ||
+                !loadScheduleLessons(appCtx, classId).isNullOrEmpty()
+            val pulse = if (force) null else ClassActivityPulseHelper.fetchActivityPulseCached(appCtx, classId)
+            val shouldFetch = ClassActivityPulseHelper.shouldFetchWithPulseAndTtl(
+                pulse = pulse,
+                domain = ActivityPulseDomain.SCHEDULE,
+                lastSyncedDomainTs = lastDomainTs,
+                lastLocalSyncAtMs = effectiveLastSyncAt,
+                hasLocalData = hasLocalData,
+                nowMs = now,
+                fallbackTtlMs = ttlMs,
+                force = force
+            )
+            if (!shouldFetch) return@launch
+
+            val pulseDomainTs = pulse?.timestampFor(ActivityPulseDomain.SCHEDULE) ?: 0L
+            db.collection("classrooms").document(classId).collection("schedule").document("current")
+                .get()
+                .addOnSuccessListener { snapshot ->
+                    val syncedAt = System.currentTimeMillis()
+                    lastOneShotSyncAtMs[classId] = syncedAt
+                    ClassActivityPulseHelper.recordDomainSynced(
+                        appCtx, classId, ActivityPulseDomain.SCHEDULE, pulseDomainTs, syncedAt
+                    )
+                    if (snapshot == null || !snapshot.exists()) return@addOnSuccessListener
+                    try {
+                        val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                        var parsedConfig: ScheduleConfig? = null
+                        val configJsonStr = snapshot.getString("configJson")
+                        if (!configJsonStr.isNullOrBlank()) {
+                            parsedConfig = decodeScheduleConfigFromJson(JSONObject(configJsonStr))
                             prefs.edit()
-                                .putString(KEY_LESSONS_PREFIX + classId, lessonsJsonStr)
-                                .putString(KEY_LESSONS_PREFIX + "default", lessonsJsonStr)
+                                .putString(KEY_CONFIG_PREFIX + classId, configJsonStr)
+                                .putString(KEY_CONFIG_PREFIX + "default", configJsonStr)
                                 .apply()
                         }
+                        var parsedLessons: List<ScheduleLesson>? = null
+                        val lessonsJsonStr = snapshot.getString("lessonsJson")
+                        if (!lessonsJsonStr.isNullOrBlank()) {
+                            val array = JSONArray(lessonsJsonStr)
+                            val list = mutableListOf<ScheduleLesson>()
+                            for (i in 0 until array.length()) {
+                                val obj = array.getJSONObject(i)
+                                list.add(
+                                    ScheduleLesson(
+                                        dayOfWeek = obj.getString("dayOfWeek"),
+                                        lessonIndex = obj.getInt("lessonIndex"),
+                                        subjectName = obj.getString("subjectName"),
+                                        topicOrNotes = obj.optString("topicOrNotes", ""),
+                                        teacherName = obj.optString("teacherName", ""),
+                                        colorTheme = obj.optString("colorTheme", "NAVY")
+                                    )
+                                )
+                            }
+                            if (list.isNotEmpty()) {
+                                parsedLessons = list
+                                prefs.edit()
+                                    .putString(KEY_LESSONS_PREFIX + classId, lessonsJsonStr)
+                                    .putString(KEY_LESSONS_PREFIX + "default", lessonsJsonStr)
+                                    .apply()
+                            }
+                        }
+                        val updatedAtMs = snapshot.getTimestamp("updatedAt")?.toDate()?.time ?: 0L
+                        if (updatedAtMs > 0L) onUpdatedAtMillis(updatedAtMs)
+                        if (parsedConfig != null || parsedLessons != null) {
+                            onLoaded(parsedConfig, parsedLessons)
+                        }
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Failed to parse one-shot schedule snapshot", e)
                     }
-                    val updatedAtMs = snapshot.getTimestamp("updatedAt")?.toDate()?.time ?: 0L
-                    if (updatedAtMs > 0L) onUpdatedAtMillis(updatedAtMs)
-                    if (parsedConfig != null || parsedLessons != null) {
-                        onLoaded(parsedConfig, parsedLessons)
+                }
+                .addOnFailureListener { error ->
+                    if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
+                        FirestoreQuotaGuard.recordQuotaExceeded("Schedule.oneShotSync")
                     }
-                } catch (e: Exception) {
-                    Log.e(TAG, "Failed to parse one-shot schedule snapshot", e)
                 }
-            }
-            .addOnFailureListener { error ->
-                if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
-                    FirestoreQuotaGuard.recordQuotaExceeded("Schedule.oneShotSync")
-                }
-            }
+        }
     }
 }

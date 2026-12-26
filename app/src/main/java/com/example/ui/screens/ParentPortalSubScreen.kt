@@ -481,8 +481,10 @@ fun ParentPortalSubScreen(
                 .take(StarRewardPersistenceHelper.MAX_RECENT_PARENT_STARS)
         } else emptyList()
     }
-    val totalStars = remember(activeStudentStarSummary, activeStudentStars) {
-        activeStudentStarSummary?.totalStars ?: activeStudentStars.sumOf { it.starCount }
+    val totalStars = remember(activeStudentStarSummary, classStarTotalsSummary, activeStudent, activeStudentStars) {
+        activeStudentStarSummary?.totalStars
+            ?: activeStudent?.id?.let { classStarTotalsSummary?.get(it) }
+            ?: activeStudentStars.sumOf { it.starCount }
     }
 
     // Kitaplık, turnuva ve Günün Soruları durumları (açılışta anında yerel önbellekten yüklenir; ağır dinleyiciler tembel açılır)
@@ -519,15 +521,36 @@ fun ParentPortalSubScreen(
         dailyQuizSyncScope.launch {
             isDailyQuizSyncing = true
             try {
-                com.example.util.DailyQuizPersistenceHelper.refreshQuizzesFromCloud(context, targetClassId, force = force)
-                    .onSuccess { classDailyQuizzes = it }
-                com.example.util.DailyQuizPersistenceHelper.refreshSubmissionsForStudentsFromCloud(
-                    context = context,
-                    classId = targetClassId,
-                    studentIds = linkedStudentIds,
-                    force = force,
-                    forceFullHistory = force
-                ).onSuccess { classDailyQuizSubmissions = it }
+                val quizzesResult = if (force) {
+                    com.example.util.DailyQuizPersistenceHelper.refreshQuizzesFromCloud(context, targetClassId, force = true)
+                } else {
+                    com.example.util.DailyQuizPersistenceHelper.fetchQuizzesIfStale(
+                        context = context,
+                        classId = targetClassId,
+                        ttlMs = com.example.util.DailyQuizPersistenceHelper.PARENT_QUIZZES_TAB_TTL_MS,
+                        force = false
+                    )
+                }
+                quizzesResult.onSuccess { classDailyQuizzes = it }
+
+                val subsResult = if (force) {
+                    com.example.util.DailyQuizPersistenceHelper.refreshSubmissionsForStudentsFromCloud(
+                        context = context,
+                        classId = targetClassId,
+                        studentIds = linkedStudentIds,
+                        force = true,
+                        forceFullHistory = true
+                    )
+                } else {
+                    com.example.util.DailyQuizPersistenceHelper.fetchSubmissionsForStudentsIfStale(
+                        context = context,
+                        classId = targetClassId,
+                        studentIds = linkedStudentIds,
+                        ttlMs = com.example.util.DailyQuizPersistenceHelper.PARENT_DAILY_QUIZ_ENTRY_TTL_MS,
+                        force = false
+                    )
+                }
+                subsResult.onSuccess { classDailyQuizSubmissions = it }
             } finally {
                 isDailyQuizSyncing = false
             }

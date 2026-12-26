@@ -2938,11 +2938,10 @@ class ClassRegistryRepository(
         val wasAccountExplicitlyDeleted = tombstoneProbe is TombstoneProbeResult.Deleted
         val tombstoneSnap = (tombstoneProbe as? TombstoneProbeResult.Deleted)?.snapshot
 
-        // Eğer kullanıcı profili gerçekten mevcut ve silme mezar taşı yoksa doğrudan döndür
+        // Eğer kullanıcı profili gerçekten mevcut ve silme mezar taşı yoksa doğrudan döndür.
+        // Yetim belge temizliği yalnızca yeni kayıt / hesap silme akışında çalıştırılır;
+        // normal uygulama açılışlarında gereksiz users/classrooms koleksiyon sorgusu yapılmaz.
         if (!wasAccountExplicitlyDeleted && userProbe is ProfileProbeResult.Existing) {
-            scope.launch {
-                purgeStaleAndOrphanedUserDocuments(activeUid = uid, activeEmail = cleanEmail, force = false)
-            }
             return userProbe.profile
         }
 
@@ -3631,6 +3630,11 @@ class ClassRegistryRepository(
                         }
                     },
                     {
+                        if (com.example.util.FirestoreQuotaGuard.shouldSkipCollectionGroupQuery(ctx, "students_parentEmail") ||
+                            com.example.util.FirestoreQuotaGuard.isForegroundCoolingDown()
+                        ) {
+                            return@raceFirstMatch null
+                        }
                         try {
                             val emailVariants = listOfNotNull(cleanEmail, lowerEmail.takeIf { it != cleanEmail }).distinct()
                             val matchedStudentDocs = mutableListOf<com.google.firebase.firestore.DocumentSnapshot>()

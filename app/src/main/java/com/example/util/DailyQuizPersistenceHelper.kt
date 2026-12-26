@@ -1825,7 +1825,7 @@ object DailyQuizPersistenceHelper {
                     when (retryRes) {
                         is CreateSubmissionCloudResult.Created -> {
                             if (plan.starRecords.isNotEmpty()) {
-                                StarRewardPersistenceHelper.addStarRecords(appCtx, classId, plan.starRecords)
+                                StarRewardPersistenceHelper.addStarRecordsAndAwait(appCtx, classId, plan.starRecords)
                             }
                         }
                         is CreateSubmissionCloudResult.AlreadyExists -> {
@@ -1850,7 +1850,7 @@ object DailyQuizPersistenceHelper {
                 upsertSubmissionLocalOnly(appCtx, classId, plan.submission)
                 clearQuizDraft(appCtx, classId, quiz.id, student.id)
                 if (plan.starRecords.isNotEmpty()) {
-                    StarRewardPersistenceHelper.addStarRecords(appCtx, classId, plan.starRecords)
+                    StarRewardPersistenceHelper.addStarRecordsAndAwait(appCtx, classId, plan.starRecords)
                 }
             }
         }
