@@ -1573,25 +1573,45 @@ object DailyQuizPersistenceHelper {
                 )
             }
             is CreateSubmissionCloudResult.OfflineOrError -> {
-                // Çevrimdışıysa yerel kaydet; arka planda da yalnızca yoksa oluşturmayı dene (asla overwrite etme)
+                // Çevrimdışıysa yerel kaydet; yıldızları buluta göndermeden önce create-only kilidi kazanmayı bekle
                 upsertSubmissionLocalOnly(appCtx, classId, plan.submission)
                 clearQuizDraft(appCtx, classId, quiz.id, student.id)
+                if (plan.starRecords.isNotEmpty()) {
+                    StarRewardPersistenceHelper.addStarRecordsLocalOnly(appCtx, classId, plan.starRecords)
+                }
                 syncScope.launch {
                     val retryRes = createSubmissionInFirestoreIfAbsent(appCtx, classId, plan.submission)
-                    if (retryRes is CreateSubmissionCloudResult.AlreadyExists && retryRes.existing != null) {
-                        upsertSubmissionLocalOnly(appCtx, classId, retryRes.existing)
+                    when (retryRes) {
+                        is CreateSubmissionCloudResult.Created -> {
+                            if (plan.starRecords.isNotEmpty()) {
+                                StarRewardPersistenceHelper.addStarRecords(appCtx, classId, plan.starRecords)
+                            }
+                        }
+                        is CreateSubmissionCloudResult.AlreadyExists -> {
+                            if (plan.starRecords.isNotEmpty()) {
+                                StarRewardPersistenceHelper.purgeLocalStarRecordsByIds(
+                                    appCtx,
+                                    classId,
+                                    plan.starRecords.map { it.id }.toSet()
+                                )
+                            }
+                            if (retryRes.existing != null) {
+                                upsertSubmissionLocalOnly(appCtx, classId, retryRes.existing)
+                            }
+                        }
+                        is CreateSubmissionCloudResult.OfflineOrError -> {
+                            // Çevrimdışı kaldı; sunucu onayı gelmeden başka cihazın ödülünü ezmemek için buluta yazılmaz.
+                        }
                     }
                 }
             }
             is CreateSubmissionCloudResult.Created -> {
                 upsertSubmissionLocalOnly(appCtx, classId, plan.submission)
                 clearQuizDraft(appCtx, classId, quiz.id, student.id)
+                if (plan.starRecords.isNotEmpty()) {
+                    StarRewardPersistenceHelper.addStarRecords(appCtx, classId, plan.starRecords)
+                }
             }
-        }
-
-        // 4) Kazanılan yıldızları ilgili ders/değer kategorilerine + varsa bonus kategorisine işle
-        if (plan.starRecords.isNotEmpty()) {
-            StarRewardPersistenceHelper.addStarRecords(appCtx, classId, plan.starRecords)
         }
 
         val msg = when {

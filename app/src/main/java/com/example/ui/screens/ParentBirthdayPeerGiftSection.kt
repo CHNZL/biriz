@@ -42,6 +42,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -327,6 +328,25 @@ fun ParentBirthdayPeerGiftDialog(
     var selectedWish by remember { mutableStateOf(GiftEventEngine.DEFAULT_BIRTHDAY_WISH_TAGS.first()) }
     var customWish by remember { mutableStateOf("") }
     var isSending by remember { mutableStateOf(false) }
+    var liveAlreadySent by remember(alreadySentRecord, entry.scheduledDateYmd, recipient.id, sender.id) {
+        mutableStateOf(alreadySentRecord)
+    }
+
+    LaunchedEffect(classId, entry.scheduledDateYmd, recipient.id, sender.id, isPreviewSandbox) {
+        if (!isPreviewSandbox && liveAlreadySent == null && classId.isNotBlank()) {
+            val serverRecord = BirthdayGiftPersistenceHelper.fetchSingleBirthdayPeerGiftFromServer(
+                context = context,
+                classId = classId,
+                scheduledDateYmd = entry.scheduledDateYmd,
+                recipientId = recipient.id,
+                senderId = sender.id
+            )
+            if (serverRecord != null) {
+                liveAlreadySent = serverRecord
+                onGiftSent(serverRecord)
+            }
+        }
+    }
 
     Dialog(
         onDismissRequest = { if (!isSending) onDismiss() },
@@ -484,7 +504,8 @@ fun ParentBirthdayPeerGiftDialog(
                         }
                     }
 
-                    if (alreadySentRecord != null) {
+                    val activeAlreadySent = liveAlreadySent
+                    if (activeAlreadySent != null) {
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = Color(0xFFD1FAE5),
@@ -492,7 +513,7 @@ fun ParentBirthdayPeerGiftDialog(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = "✅ ${recipient.fullName} için bu doğum gününde zaten ${alreadySentRecord.stars} ⭐ hediye gönderdin!",
+                                text = "✅ ${recipient.fullName} için bu doğum gününde zaten ${activeAlreadySent.stars} ⭐ hediye gönderdin!",
                                 color = Color(0xFF065F46),
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 13.sp,
@@ -715,6 +736,7 @@ fun ParentBirthdayPeerGiftDialog(
                                         onGiftSent(result.record)
                                         onDismiss()
                                     } else if (result.alreadySent && result.record != null) {
+                                        liveAlreadySent = result.record
                                         onGiftSent(result.record)
                                     }
                                 }

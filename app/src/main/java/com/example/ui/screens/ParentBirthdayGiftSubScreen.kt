@@ -50,6 +50,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -215,6 +216,23 @@ fun ParentBirthdayGiftSubScreen(
     var claim by remember(initialClaim, entry.scheduledDateYmd, student.id) { mutableStateOf(initialClaim) }
     var isOpening by remember { mutableStateOf(false) }
     var showConfetti by remember { mutableStateOf(initialClaim?.isOpened == true) }
+
+    LaunchedEffect(classId, student.id, entry.scheduledDateYmd, isPreviewSandbox) {
+        if (!isPreviewSandbox && classId.isNotBlank() && student.id.isNotBlank() && claim?.isOpened != true) {
+            val fresh = BirthdayGiftPersistenceHelper.fetchBirthdayClaimIfStale(
+                context = context,
+                classId = classId,
+                studentId = student.id,
+                scheduledDateYmd = entry.scheduledDateYmd,
+                force = true
+            )
+            if (fresh != null && fresh.isOpened) {
+                claim = fresh
+                showConfetti = true
+                onClaimOpened(fresh)
+            }
+        }
+    }
 
     val firstName = student.fullName.trim().substringBefore(" ").ifBlank { student.fullName }
     val greetingRaw = entry.customMessage.trim().ifBlank { scheduleConfig.defaultMessageTemplate }

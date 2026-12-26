@@ -107,6 +107,15 @@ object AnnouncementIdentityHelper {
         return trimmed
     }
 
+    fun formatStudentVoteLabel(student: Student?, rawParentName: String): String {
+        val cleanRaw = rawParentName.trim().ifBlank { "Veli" }
+        return if (student != null) {
+            formatStudentParentLabel(student, cleanRaw)
+        } else {
+            cleanRaw
+        }
+    }
+
     fun voterAliasesForParent(
         activeStudent: Student?,
         linkedStudents: List<Student>,
@@ -114,14 +123,46 @@ object AnnouncementIdentityHelper {
     ): Set<String> {
         val aliases = mutableSetOf<String>()
         val cleanRaw = rawParentName.trim()
+        val distinctLinked = linkedStudents.distinctBy { it.id }
+
+        if (activeStudent != null) {
+            // Çok çocuklu velide kardeşlerin oyları birbirini kilitlememesi için yalnızca aktif öğrenci kapsamı alınır.
+            val allowBareParentAliases = distinctLinked.size <= 1
+            if (allowBareParentAliases && cleanRaw.isNotEmpty()) {
+                aliases.add(cleanRaw)
+            }
+            if (allowBareParentAliases) {
+                val combinedLabel = formatParentActionLabel(activeStudent, linkedStudents, cleanRaw)
+                if (combinedLabel.isNotBlank()) aliases.add(combinedLabel)
+            } else {
+                val singleLabel = formatStudentVoteLabel(activeStudent, cleanRaw)
+                if (singleLabel.isNotBlank()) aliases.add(singleLabel)
+            }
+
+            aliases.add(formatStudentParentLabel(activeStudent, cleanRaw))
+            aliases.add(formatStudentParentLabel(activeStudent, activeStudent.parentName))
+            aliases.add("${activeStudent.fullName.trim()} Velisi")
+            val numPrefixed = "${activeStudent.studentNumber.trim()} ${activeStudent.fullName.trim()} Velisi".trim()
+            if (numPrefixed.isNotBlank()) aliases.add(numPrefixed)
+            if (allowBareParentAliases) {
+                activeStudent.parentName?.trim()?.takeIf { it.isNotEmpty() }?.let { aliases.add(it) }
+            }
+            activeStudent.allLinkedParents.forEach { lp ->
+                val lpName = lp.name.trim()
+                if (lpName.isNotEmpty()) {
+                    if (allowBareParentAliases) aliases.add(lpName)
+                    aliases.add(formatStudentParentLabel(activeStudent, lpName))
+                }
+            }
+            return aliases
+        }
+
         if (cleanRaw.isNotEmpty()) {
             aliases.add(cleanRaw)
         }
-        val combinedLabel = formatParentActionLabel(activeStudent, linkedStudents, cleanRaw)
+        val combinedLabel = formatParentActionLabel(null, linkedStudents, cleanRaw)
         if (combinedLabel.isNotBlank()) aliases.add(combinedLabel)
-
-        val allRelevant = (listOfNotNull(activeStudent) + linkedStudents).distinctBy { it.id }
-        allRelevant.forEach { s ->
+        distinctLinked.forEach { s ->
             aliases.add(formatStudentParentLabel(s, cleanRaw))
             aliases.add(formatStudentParentLabel(s, s.parentName))
             aliases.add("${s.fullName.trim()} Velisi")
@@ -139,7 +180,16 @@ object AnnouncementIdentityHelper {
         return aliases
     }
 
-    fun buildVoterAccountKeys(userId: String = "", userEmail: String = ""): Set<String> {
+    fun buildVoterAccountKeys(
+        userId: String = "",
+        userEmail: String = "",
+        studentId: String = ""
+    ): Set<String> {
+        val cleanStudentId = studentId.trim()
+        if (cleanStudentId.isNotEmpty()) {
+            // Adalet kuralı: Anket oy hakkı veli hesabına/cihazına değil doğrudan öğrenciye bağlıdır.
+            return setOf("student:$cleanStudentId")
+        }
         val keys = mutableSetOf<String>()
         val cleanUid = userId.trim()
         if (cleanUid.isNotEmpty()) {
@@ -152,17 +202,46 @@ object AnnouncementIdentityHelper {
         return keys
     }
 
+    private fun matchesStudentVotePrefix(rawVoterName: String, student: Student): Boolean {
+        val tr = java.util.Locale("tr", "TR")
+        val norm = rawVoterName.trim().lowercase(tr)
+        if (norm.isEmpty()) return false
+        val cleanName = student.fullName.trim().lowercase(tr)
+        if (cleanName.isEmpty()) return false
+        val cleanNum = student.studentNumber.trim().lowercase(tr)
+        if (cleanNum.isNotEmpty()) {
+            val prefixWithNum = "$cleanNum $cleanName velisi"
+            if (norm == prefixWithNum || norm.startsWith("$prefixWithNum (")) return true
+            if (norm.firstOrNull()?.isDigit() == true) return false
+        }
+        val prefixNameOnly = "$cleanName velisi"
+        return norm == prefixNameOnly || norm.startsWith("$prefixNameOnly (")
+    }
+
     fun isOptionVotedByParent(
         option: PollOption,
         voterAliases: Set<String>,
-        voterAccountKeys: Set<String> = emptySet()
+        voterAccountKeys: Set<String> = emptySet(),
+        activeStudent: Student? = null
     ): Boolean {
         val normalizedAliases = voterAliases.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
-        if (option.voterParentNames.any { it.trim().lowercase() in normalizedAliases }) {
+        if (option.voterParentNames.any { rawName ->
+                val clean = rawName.trim().lowercase()
+                clean in normalizedAliases ||
+                    (activeStudent != null && matchesStudentVotePrefix(rawName, activeStudent))
+            }
+        ) {
             return true
         }
-        if (voterAccountKeys.isNotEmpty() && option.voterIds.isNotEmpty()) {
-            val normalizedKeys = voterAccountKeys.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+        val studentKey = activeStudent?.id?.trim()?.takeIf { it.isNotEmpty() }?.let { "student:$it".lowercase() }
+        val normalizedKeys = buildSet {
+            voterAccountKeys.forEach { k ->
+                val clean = k.trim().lowercase()
+                if (clean.isNotEmpty()) add(clean)
+            }
+            if (studentKey != null) add(studentKey)
+        }
+        if (normalizedKeys.isNotEmpty() && option.voterIds.isNotEmpty()) {
             if (option.voterIds.any { it.trim().lowercase() in normalizedKeys }) {
                 return true
             }
@@ -173,37 +252,44 @@ object AnnouncementIdentityHelper {
     fun findVotedOption(
         poll: AnnouncementPoll,
         voterAliases: Set<String>,
-        voterAccountKeys: Set<String> = emptySet()
+        voterAccountKeys: Set<String> = emptySet(),
+        activeStudent: Student? = null
     ): PollOption? {
-        return poll.options.firstOrNull { isOptionVotedByParent(it, voterAliases, voterAccountKeys) }
+        return poll.options.firstOrNull {
+            isOptionVotedByParent(it, voterAliases, voterAccountKeys, activeStudent)
+        }
     }
 
     fun hasVotedInPoll(
         poll: AnnouncementPoll,
         voterAliases: Set<String>,
-        voterAccountKeys: Set<String> = emptySet()
+        voterAccountKeys: Set<String> = emptySet(),
+        activeStudent: Student? = null
     ): Boolean {
-        return findVotedOption(poll, voterAliases, voterAccountKeys) != null
+        return findVotedOption(poll, voterAliases, voterAccountKeys, activeStudent) != null
     }
 
     /**
-     * Tek oy kuralı: Kullanıcı bu ankette daha önce oy verdiyse null döner ve oy değişikliğine izin vermez.
+     * Tek oy kuralı: Öğrenci için bu ankette daha önce oy verildiyse null döner ve oy değişikliğine/çift oya izin vermez.
      */
     fun applySingleVote(
         poll: AnnouncementPoll,
         optionId: String,
         voterLabel: String,
         voterAliases: Set<String>,
-        voterAccountKeys: Set<String> = emptySet()
+        voterAccountKeys: Set<String> = emptySet(),
+        activeStudent: Student? = null
     ): AnnouncementPoll? {
         val allAliases = voterAliases + voterLabel
-        if (hasVotedInPoll(poll, allAliases, voterAccountKeys)) {
+        if (hasVotedInPoll(poll, allAliases, voterAccountKeys, activeStudent)) {
             return null
         }
         val targetExists = poll.options.any { it.id == optionId }
         if (!targetExists) return null
 
-        val cleanKeys = voterAccountKeys.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val studentKey = activeStudent?.id?.trim()?.takeIf { it.isNotEmpty() }?.let { "student:$it" }
+        val cleanKeys = (voterAccountKeys.map { it.trim() }.filter { it.isNotEmpty() } + listOfNotNull(studentKey))
+            .distinct()
         val updatedOptions = poll.options.map { opt ->
             if (opt.id == optionId) {
                 opt.copy(

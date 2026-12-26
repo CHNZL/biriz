@@ -393,7 +393,7 @@ fun ParentGiftEventSubScreen(
                 classId = classId,
                 campaignId = config.campaignId,
                 studentId = student.id,
-                force = false
+                force = true
             )
             if (fresh != null) {
                 claim = fresh
@@ -1002,6 +1002,12 @@ fun ParentGiftEventSubScreen(
                                                     delay(2200L)
                                                     showConfettiBurst = false
                                                 } else {
+                                                    if (res.claim != null) {
+                                                        claim = res.claim
+                                                        if (res.claim.isOpened) greetingAcknowledged = true
+                                                        draftDeltaMap = emptyMap()
+                                                        onClaimUpdated(res.claim)
+                                                    }
                                                     Toast.makeText(context, res.message, Toast.LENGTH_LONG).show()
                                                 }
                                             }

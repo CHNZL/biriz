@@ -260,7 +260,9 @@ object CommunicationPersistenceHelper {
         voterLabel: String,
         voterAliases: Set<String>,
         voterAccountKeys: Set<String> = emptySet(),
-        fallbackAnnouncement: Announcement
+        fallbackAnnouncement: Announcement,
+        activeStudent: Student? = null,
+        onResult: (accepted: Boolean, authoritativeAnnouncement: Announcement?) -> Unit = { _, _ -> }
     ) {
         if (classId.isBlank() || classId == "default") return
         val db = getFirestore(context) ?: return
@@ -268,25 +270,26 @@ object CommunicationPersistenceHelper {
             .collection("announcements").document(announcementId)
         syncScope.launch {
             try {
-                db.runTransaction { tx ->
+                val txOutcome = db.runTransaction { tx ->
                     val snap = tx.get(docRef)
                     // Öğretmen duyuruyu sildiyse kesinlikle yeniden oluşturma
-                    if (!snap.exists()) return@runTransaction null
-                    val raw = snap.getString("json") ?: return@runTransaction null
+                    if (!snap.exists()) return@runTransaction (false to null)
+                    val raw = snap.getString("json") ?: return@runTransaction (false to null)
                     val baseAnn = try {
                         parseAnnouncementJson(JSONObject(raw))
                     } catch (_: Exception) {
-                        return@runTransaction null
+                        return@runTransaction (false to null)
                     }
 
-                    val currentPoll = baseAnn.poll ?: return@runTransaction null
+                    val currentPoll = baseAnn.poll ?: return@runTransaction (false to baseAnn.copy(classId = classId))
                     val updatedPoll = AnnouncementIdentityHelper.applySingleVote(
                         poll = currentPoll,
                         optionId = optionId,
                         voterLabel = voterLabel,
                         voterAliases = voterAliases,
-                        voterAccountKeys = voterAccountKeys
-                    ) ?: return@runTransaction null
+                        voterAccountKeys = voterAccountKeys,
+                        activeStudent = activeStudent
+                    ) ?: return@runTransaction (false to baseAnn.copy(classId = classId))
 
                     val mergedAnn = baseAnn.copy(classId = classId, poll = updatedPoll)
                     val data = mapOf(
@@ -298,8 +301,9 @@ object CommunicationPersistenceHelper {
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                     tx.set(docRef, data, SetOptions.merge())
-                    null
+                    true to mergedAnn
                 }.await()
+                onResult(txOutcome.first, txOutcome.second)
             } catch (e: Exception) {
                 Log.e(TAG, "Failed transactionally recording poll vote", e)
             }

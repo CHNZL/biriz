@@ -136,7 +136,7 @@ object AppUserGuideContent {
                 ),
                 GuideFeatureItem(
                     heading = "Günlük Test (Mini Sınav), Tarih Aralığı, Excel ve Fotoğraftan Tarama",
-                    description = "Öğretmenler konu pekiştirme sorularını elle yazabilir, hazır Excel (.xlsx) şablonunu indirip Çoktan Seçmeli, Doğru/Yanlış ve Kısa Cevap türlerinde topluca yükleyebilir veya test sayfasının fotoğrafını çekip/seçerek metne aktarabilir. Her etkinlik için başlangıç ve bitiş tarihi belirlenebilir; mevcut etkinliklerin bitiş süresi 'Süreyi Uzat' butonuyla öğrenci cevapları korunarak güncellenir, çözmeyen velilere tek dokunuşla nazik hatırlatma gönderilebilir."
+                    description = "Öğretmenler konu pekiştirme sorularını elle yazabilir, hazır Excel (.xlsx) şablonunu indirip Çoktan Seçmeli, Doğru/Yanlış ve Kısa Cevap türlerinde topluca yükleyebilir veya test sayfasının fotoğrafını çekip/seçerek metne aktarabilir. Her öğrenciye bağlı veli/cihaz sayısı kaç olursa olsun her öğrenci testi yalnızca 1 kez çözebilir. Her etkinlik için başlangıç ve bitiş tarihi belirlenebilir; mevcut etkinliklerin bitiş süresi 'Süreyi Uzat' butonuyla öğrenci cevapları korunarak güncellenir, çözmeyen velilere tek dokunuşla nazik hatırlatma gönderilebilir."
                 ),
                 GuideFeatureItem(
                     heading = "Akıllı Tahta Yansıtma",
@@ -194,7 +194,7 @@ object AppUserGuideContent {
                 ),
                 GuideFeatureItem(
                     heading = "Paylaşmak Güzeldir! (Arkadaşlara Yıldız Gönderme)",
-                    description = "Öğrenci seçtiği kutudan kazandığı yıldızları kendi hanesine ekler ve ek olarak aynı miktar kadar yıldızı arkadaşlarına iyi dilek notlarıyla hediye edebilir. Öğretmen dağıtım kuralını (ör. herkese en az 1, en çok 10 ⭐ veya serbest dağıtım) seçebilir; öğrenci hakkı bitene kadar tek seferde ya da parça parça paylaşım yapabilir."
+                    description = "Öğrenci seçtiği kutudan kazandığı yıldızları kendi hanesine ekler ve ek olarak aynı miktar kadar yıldızı arkadaşlarına iyi dilek notlarıyla hediye edebilir. Her öğrenci adına bağlı farklı veli/cihazlar olsa bile kutu açma ve paylaşım bütçesi öğrenci başına tektir. Öğretmen dağıtım kuralını (ör. herkese en az 1, en çok 10 ⭐ veya serbest dağıtım) seçebilir; öğrenci hakkı bitene kadar tek seferde ya da parça parça paylaşım yapabilir."
                 ),
                 GuideFeatureItem(
                     heading = "Zamanlama, Geri Sayım, Birleşik Takip Merkezi ve Güvenli Önizleme",
@@ -202,11 +202,11 @@ object AppUserGuideContent {
                 ),
                 GuideFeatureItem(
                     heading = "🎂 Gizli Planlamalı Öğrenci Doğum Günü Hediyeleri",
-                    description = "Öğretmenler '🎂 Doğum Günü' sekmesinden her öğrencinin hediye tarihini ve yıldız miktarını (varsayılan 100 ⭐, hem genel hem öğrenci bazlı değiştirilebilir) önceden planlayabilir. Planlanan gün gelene kadar öğrenci hiçbir şey görmez; günü geldiğinde veli ana sayfasında sürpriz doğum günü kutlaması belirir."
+                    description = "Öğretmenler '🎂 Doğum Günü' sekmesinden her öğrencinin hediye tarihini ve yıldız miktarını (varsayılan 100 ⭐, hem genel hem öğrenci bazlı değiştirilebilir) önceden planlayabilir. Planlanan gün gelene kadar öğrenci hiçbir şey görmez; günü geldiğinde veli ana sayfasında sürpriz doğum günü kutlaması belirir ve her öğrenci hediyesini yalnızca 1 kez açar."
                 ),
                 GuideFeatureItem(
                     heading = "💌 Arkadaştan Doğum Günü Hediyeleşmesi (1 Hafta • En Fazla 50 ⭐)",
-                    description = "Öğrencinin doğum günü geldiğinde, 1 hafta (7 gün) boyunca sınıf arkadaşlarının ana sayfasında da tebrik ve hediye gönderme kartı görünür. Arkadaşlar kendi kazanılmış yıldız bakiyelerinden en fazla 50 ⭐ olmak üzere bir defaya mahsus iyi dilek notuyla doğum günü hediyesi gönderebilir; öğretmen dilediğinde bu özelliği '🎂 Doğum Günü' sekmesinden açıp kapatabilir."
+                    description = "Öğrencinin doğum günü geldiğinde, 1 hafta (7 gün) boyunca sınıf arkadaşlarının ana sayfasında da tebrik ve hediye gönderme kartı görünür. Arkadaşlar kendi kazanılmış yıldız bakiyelerinden en fazla 50 ⭐ olmak üzere (öğrenci başına 1 kez) iyi dilek notuyla doğum günü hediyesi gönderebilir; öğretmen dilediğinde bu özelliği '🎂 Doğum Günü' sekmesinden açıp kapatabilir."
                 )
             ),
             tips = listOf(
@@ -292,8 +292,8 @@ object AppUserGuideContent {
                     description = "Bir duyuru düzenlendiğinde velilerin güncel metni kaçırmaması için okunma bilgisi otomatik sıfırlanır. Her duyuru tek dokunuşla WhatsApp üzerinden de paylaşılabilir."
                 ),
                 GuideFeatureItem(
-                    heading = "Tek Oy Kurallı Veli Anketleri",
-                    description = "Duyurulara anket ekleyerek gezi, toplantı veya etkinlik kararlarını hızlıca oylayabilirsiniz. Her öğrenci velisi tek oy kullanır ve sonuçlar yüzdelik grafiklerle anlık görünür."
+                    heading = "Öğrenci Başına Tek Oy Kurallı Veli Anketleri",
+                    description = "Duyurulara anket ekleyerek gezi, toplantı veya etkinlik kararlarını hızlıca oylayabilirsiniz. Bir öğrenciye birden fazla veli hesabı veya cihazı bağlı olsa bile her öğrenci adına yalnızca 1 oy kullanılabilir; birden fazla çocuğu olan veliler her öğrencisi için ayrı oy hakkına sahiptir."
                 ),
                 GuideFeatureItem(
                     heading = "Tepkili, Zamanlanmış & Güvenli Bireysel Sohbet",

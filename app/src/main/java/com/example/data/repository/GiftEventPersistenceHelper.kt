@@ -17,6 +17,8 @@ import com.example.util.handleFirestoreError
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
+import com.google.firebase.firestore.Source
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.tasks.await
 import org.json.JSONArray
 import org.json.JSONObject
@@ -328,7 +330,17 @@ object GiftEventPersistenceHelper {
         val docRef = db.collection("classrooms").document(classId)
             .collection(COLL_CLAIMS).document(docId)
         return try {
-            val snap = docRef.get().await()
+            val snap = if (force || local?.isOpened != true) {
+                try {
+                    docRef.get(Source.SERVER).await()
+                } catch (serverErr: Exception) {
+                    if (serverErr is CancellationException) throw serverErr
+                    if (FirestoreQuotaGuard.isQuotaExceededError(serverErr)) throw serverErr
+                    docRef.get().await()
+                }
+            } else {
+                docRef.get().await()
+            }
             lastClaimFetchMs[cacheKey] = System.currentTimeMillis()
             if (!snap.exists()) return local
             val parsed = parseClaimFromSnapshot(snap)
@@ -338,6 +350,8 @@ object GiftEventPersistenceHelper {
             } else {
                 local
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
                 FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "gift_claim:$cacheKey", classId, "gift_event")
@@ -411,6 +425,9 @@ object GiftEventPersistenceHelper {
         val docId = "${config.campaignId}_${student.id}"
         val claimRef = db.collection("classrooms").document(classId)
             .collection(COLL_CLAIMS).document(docId)
+        val starDocId = GiftEventEngine.teacherGiftStarRecordId(config.campaignId, student.id)
+        val starRef = db.collection("classrooms").document(classId)
+            .collection("stars").document(starDocId)
         val shuffled = GiftEventEngine.shuffleBoxesForStudent(
             boxValues = config.safeBoxValues,
             campaignId = config.campaignId,
@@ -419,12 +436,36 @@ object GiftEventPersistenceHelper {
         val chosenStars = shuffled[selectedBoxIndex]
         val nowMs = System.currentTimeMillis()
 
+        data class GiftBoxOpenOutcome(
+            val claim: GiftEventClaim,
+            val wasAlreadyOpened: Boolean,
+            val starRecord: com.example.data.model.StarRewardRecord,
+            val starWrittenInTx: Boolean
+        )
+
         return try {
-            val (finalClaim, wasAlreadyOpened) = db.runTransaction { tx ->
+            val outcome = db.runTransaction { tx ->
+                // Tüm tx.get okumaları yazımlardan önce yapılır
                 val snap = tx.get(claimRef)
+                val existingStar = tx.get(starRef)
                 val existing = if (snap.exists()) parseClaimFromSnapshot(snap) else null
                 if (existing != null && existing.isOpened) {
-                    existing to true
+                    val healedStar = GiftEventEngine.buildTeacherGiftStarRecord(
+                        classId = classId,
+                        config = config,
+                        student = student,
+                        wonStars = existing.wonStars,
+                        timestampMs = existing.openedAt.takeIf { it > 0L } ?: nowMs
+                    )
+                    var healedWritten = false
+                    if (!existingStar.exists()) {
+                        tx.set(
+                            starRef,
+                            StarRewardPersistenceHelper.buildStarRecordFirestoreMap(classId, healedStar)
+                        )
+                        healedWritten = true
+                    }
+                    GiftBoxOpenOutcome(existing, true, healedStar, healedWritten)
                 } else {
                     val created = GiftEventClaim(
                         id = docId,
@@ -441,30 +482,44 @@ object GiftEventPersistenceHelper {
                         lastSharedAt = 0L,
                         eventLabel = "${config.theme.emoji} ${config.theme.peerGiftNoun}"
                     )
+                    val starRec = GiftEventEngine.buildTeacherGiftStarRecord(
+                        classId = classId,
+                        config = config,
+                        student = student,
+                        wonStars = created.wonStars,
+                        timestampMs = created.openedAt
+                    )
                     tx.set(claimRef, claimToFirestoreMap(created))
-                    created to false
+                    tx.set(starRef, StarRewardPersistenceHelper.buildStarRecordFirestoreMap(classId, starRec))
+                    GiftBoxOpenOutcome(created, false, starRec, true)
                 }
             }.await()
 
+            val finalClaim = outcome.claim
+            val wasAlreadyOpened = outcome.wasAlreadyOpened
             saveStudentClaimLocal(appCtx, classId, finalClaim)
             lastClaimFetchMs["${classId}_${config.campaignId}_${student.id}"] = System.currentTimeMillis()
 
-            // Deterministik ID ile yıldız kaydını ekle (zaten eklendiyse çift sayılmaz)
-            val rewardRecord = GiftEventEngine.buildTeacherGiftStarRecord(
-                classId = classId,
-                config = config,
-                student = student,
-                wonStars = finalClaim.wonStars,
-                timestampMs = finalClaim.openedAt.takeIf { it > 0L } ?: nowMs
-            )
-            StarRewardPersistenceHelper.addStarRecordsAndAwait(appCtx, classId, listOf(rewardRecord))
+            if (outcome.starWrittenInTx) {
+                StarRewardPersistenceHelper.recordUploadedStarRecordsLocallyAndSyncSummaries(
+                    context = appCtx,
+                    classId = classId,
+                    uploadedRecords = listOf(outcome.starRecord)
+                )
+            } else {
+                StarRewardPersistenceHelper.mergeExistingCloudStarRecordsLocally(
+                    context = appCtx,
+                    classId = classId,
+                    cloudRecords = listOf(outcome.starRecord)
+                )
+            }
 
             BoxOpenResult(
                 success = true,
                 claim = finalClaim,
                 alreadyOpened = wasAlreadyOpened,
                 message = if (wasAlreadyOpened) {
-                    "Hediye kutun daha önce açılmıştı (+${finalClaim.wonStars} ⭐)."
+                    "Hediye kutun başka bir cihazdan/veliden daha önce açılmıştı (+${finalClaim.wonStars} ⭐)."
                 } else {
                     "Tebrikler! +${finalClaim.wonStars} hediye yıldız kazandın!"
                 }
@@ -548,6 +603,10 @@ object GiftEventPersistenceHelper {
 
             val (ok, updatedClaim, errMsg) = txResult
             if (!ok || updatedClaim == null) {
+                if (updatedClaim != null) {
+                    saveStudentClaimLocal(appCtx, classId, updatedClaim)
+                    lastClaimFetchMs["${classId}_${config.campaignId}_${sender.id}"] = System.currentTimeMillis()
+                }
                 return PeerGiftSendResult(false, claim = updatedClaim, message = errMsg.ifBlank { "Gönderim onaylanamadı." })
             }
 

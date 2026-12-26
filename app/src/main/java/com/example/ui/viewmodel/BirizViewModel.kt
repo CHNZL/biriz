@@ -358,12 +358,16 @@ class BirizViewModel(
     private var notificationReadSyncState: NotificationReadSyncState = NotificationReadSyncState()
     private data class PendingPollVote(
         val announcementId: String,
+        val studentId: String,
+        val student: Student?,
         val optionId: String,
         val voterLabel: String,
         val voterAliases: Set<String>,
         val voterAccountKeys: Set<String>
     )
-    private val pendingPollVotes = mutableMapOf<String, PendingPollVote>()
+    private val pendingPollVotes = java.util.concurrent.ConcurrentHashMap<String, PendingPollVote>()
+    private fun pollPendingKey(announcementId: String, studentId: String): String =
+        if (studentId.isNotBlank()) "${announcementId}_${studentId.trim()}" else announcementId
     @Volatile
     private var isAppInForeground: Boolean = true
     @Volatile
@@ -2600,32 +2604,39 @@ class BirizViewModel(
                     olderAnnouncements = loadedOlderAnnouncements
                 )
                 val allVisibleIds = mergedLiveAndOlder.map { it.id }.toSet()
-                pendingPollVotes.keys.retainAll(allVisibleIds)
+                pendingPollVotes.entries.removeAll { it.value.announcementId !in allVisibleIds }
                 val reconciledRaw = mergedLiveAndOlder.map { ann ->
-                    val pending = pendingPollVotes[ann.id]
-                    val poll = ann.poll
-                    if (pending != null && poll != null) {
-                        val alreadyInCloud = AnnouncementIdentityHelper.hasVotedInPoll(
-                            poll = poll,
-                            voterAliases = pending.voterAliases + pending.voterLabel,
-                            voterAccountKeys = pending.voterAccountKeys
-                        )
-                        if (alreadyInCloud) {
-                            pendingPollVotes.remove(ann.id)
-                            ann
-                        } else {
-                            val mergedPoll = AnnouncementIdentityHelper.applySingleVote(
-                                poll = poll,
-                                optionId = pending.optionId,
-                                voterLabel = pending.voterLabel,
-                                voterAliases = pending.voterAliases,
-                                voterAccountKeys = pending.voterAccountKeys
+                    val matchingPending = pendingPollVotes.entries
+                        .filter { it.value.announcementId == ann.id }
+                        .map { it.key to it.value }
+                    var updatedAnn = ann
+                    if (matchingPending.isNotEmpty() && updatedAnn.poll != null) {
+                        matchingPending.forEach { (pendingKey, pending) ->
+                            val currentPoll = updatedAnn.poll ?: return@forEach
+                            val alreadyInCloud = AnnouncementIdentityHelper.hasVotedInPoll(
+                                poll = currentPoll,
+                                voterAliases = pending.voterAliases + pending.voterLabel,
+                                voterAccountKeys = pending.voterAccountKeys,
+                                activeStudent = pending.student
                             )
-                            if (mergedPoll != null) ann.copy(poll = mergedPoll) else ann
+                            if (alreadyInCloud) {
+                                pendingPollVotes.remove(pendingKey)
+                            } else {
+                                val mergedPoll = AnnouncementIdentityHelper.applySingleVote(
+                                    poll = currentPoll,
+                                    optionId = pending.optionId,
+                                    voterLabel = pending.voterLabel,
+                                    voterAliases = pending.voterAliases,
+                                    voterAccountKeys = pending.voterAccountKeys,
+                                    activeStudent = pending.student
+                                )
+                                if (mergedPoll != null) {
+                                    updatedAnn = updatedAnn.copy(poll = mergedPoll)
+                                }
+                            }
                         }
-                    } else {
-                        ann
                     }
+                    updatedAnn
                 }
                 val reconciled = if (_uiState.value.currentRole == UserRole.TEACHER && latestAnnouncementReceipts.isNotEmpty()) {
                     CommunicationPersistenceHelper.mergeAnnouncementReadReceipts(reconciledRaw, latestAnnouncementReceipts)
@@ -3025,7 +3036,7 @@ class BirizViewModel(
     fun deleteAnnouncement(id: String) {
         if (_uiState.value.currentRole != UserRole.TEACHER) return
         val classId = resolveActiveClassId()
-        pendingPollVotes.remove(id)
+        pendingPollVotes.entries.removeAll { it.value.announcementId == id }
         loadedOlderAnnouncements = loadedOlderAnnouncements.filter { it.id != id }
         val updatedList = _uiState.value.announcements.filter { it.id != id }
         latestAnnouncements = updatedList
@@ -3118,10 +3129,15 @@ class BirizViewModel(
         val allStudents = repository.students.value
         val linkedStudents = allStudents.filter { it.id in state.linkedParentStudentIds }
         val activeStudent = allStudents.firstOrNull { it.id == state.activeParentStudentId } ?: linkedStudents.firstOrNull()
+        if (activeStudent == null) {
+            _uiState.value = state.copy(
+                snackbarMessage = "Oy kullanmak için önce bağlı öğrenci profilini seçin."
+            )
+            return
+        }
 
-        val resolvedVoterLabel = AnnouncementIdentityHelper.formatParentActionLabel(
-            activeStudent = activeStudent,
-            linkedStudents = linkedStudents,
+        val resolvedVoterLabel = AnnouncementIdentityHelper.formatStudentVoteLabel(
+            student = activeStudent,
             rawParentName = rawVoter
         )
         val voterAliases = AnnouncementIdentityHelper.voterAliasesForParent(
@@ -3129,15 +3145,14 @@ class BirizViewModel(
             linkedStudents = linkedStudents,
             rawParentName = rawVoter
         )
-        val firebaseUid = try { Firebase.auth.currentUser?.uid ?: "" } catch (_: Throwable) { "" }
         val voterAccountKeys = AnnouncementIdentityHelper.buildVoterAccountKeys(
-            userId = firebaseUid,
-            userEmail = state.currentUser.email
+            studentId = activeStudent.id
         )
+        val pendingKey = pollPendingKey(announcementId, activeStudent.id)
 
-        if (pendingPollVotes.containsKey(announcementId)) {
+        if (pendingPollVotes.containsKey(pendingKey)) {
             _uiState.value = state.copy(
-                snackbarMessage = "🔒 Bu ankete zaten oy kullandınız. Verilen oy değiştirilemez."
+                snackbarMessage = "🔒 ${activeStudent.fullName} adına bu ankette zaten oy kullanıldı. Verilen oy değiştirilemez."
             )
             return
         }
@@ -3149,17 +3164,20 @@ class BirizViewModel(
             optionId = optionId,
             voterLabel = resolvedVoterLabel,
             voterAliases = voterAliases,
-            voterAccountKeys = voterAccountKeys
+            voterAccountKeys = voterAccountKeys,
+            activeStudent = activeStudent
         )
         if (updatedPoll == null) {
             _uiState.value = state.copy(
-                snackbarMessage = "🔒 Bu ankete zaten oy kullandınız. Verilen oy değiştirilemez."
+                snackbarMessage = "🔒 ${activeStudent.fullName} adına bu ankette zaten oy kullanılmış. Öğrenci başına 1 oy hakkı vardır."
             )
             return
         }
 
-        pendingPollVotes[announcementId] = PendingPollVote(
+        pendingPollVotes[pendingKey] = PendingPollVote(
             announcementId = announcementId,
+            studentId = activeStudent.id,
+            student = activeStudent,
             optionId = optionId,
             voterLabel = resolvedVoterLabel,
             voterAliases = voterAliases,
@@ -3177,7 +3195,7 @@ class BirizViewModel(
         latestAnnouncements = updatedList
         _uiState.value = state.copy(
             announcements = updatedList,
-            snackbarMessage = "✅ Anket oyunuz kaydedildi (değiştirilemez)."
+            snackbarMessage = "✅ ${activeStudent.fullName} adına anket oyu kaydedildi (değiştirilemez)."
         )
         appContext?.let { ctx ->
             CommunicationPersistenceHelper.saveAnnouncementsLocalOnly(ctx, classId, updatedList)
@@ -3189,7 +3207,27 @@ class BirizViewModel(
                 voterLabel = resolvedVoterLabel,
                 voterAliases = voterAliases,
                 voterAccountKeys = voterAccountKeys,
-                fallbackAnnouncement = savedAnn
+                fallbackAnnouncement = savedAnn,
+                activeStudent = activeStudent,
+                onResult = { accepted, authoritativeAnn ->
+                    viewModelScope.launch {
+                        pendingPollVotes.remove(pendingKey)
+                        if (!accepted && authoritativeAnn != null) {
+                            loadedOlderAnnouncements = loadedOlderAnnouncements.map {
+                                if (it.id == announcementId) authoritativeAnn else it
+                            }
+                            val syncedList = _uiState.value.announcements.map {
+                                if (it.id == announcementId) authoritativeAnn else it
+                            }
+                            latestAnnouncements = syncedList
+                            CommunicationPersistenceHelper.saveAnnouncementsLocalOnly(ctx, classId, syncedList)
+                            _uiState.value = _uiState.value.copy(
+                                announcements = syncedList,
+                                snackbarMessage = "🔒 ${activeStudent.fullName} adına başka bir veli veya cihazdan zaten oy kullanılmış."
+                            )
+                        }
+                    }
+                }
             )
         }
     }

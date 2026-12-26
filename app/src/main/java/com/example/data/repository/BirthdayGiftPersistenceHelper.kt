@@ -430,10 +430,19 @@ object BirthdayGiftPersistenceHelper {
 
         val docId = GiftEventEngine.birthdayClaimDocId(studentId, scheduledDateYmd)
         return try {
-            val snap = db.collection("classrooms").document(classId)
+            val docRef = db.collection("classrooms").document(classId)
                 .collection(COLL_CLAIMS).document(docId)
-                .get()
-                .await()
+            val snap = if (force || local?.isOpened != true) {
+                try {
+                    docRef.get(Source.SERVER).await()
+                } catch (serverErr: Exception) {
+                    if (serverErr is CancellationException) throw serverErr
+                    if (FirestoreQuotaGuard.isQuotaExceededError(serverErr)) throw serverErr
+                    docRef.get().await()
+                }
+            } else {
+                docRef.get().await()
+            }
             lastBdayClaimFetchMs[cacheKey] = System.currentTimeMillis()
             if (!snap.exists()) return local
             val parsed = parseBirthdayClaimFromSnapshot(snap)
@@ -443,6 +452,8 @@ object BirthdayGiftPersistenceHelper {
             } else {
                 local
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
                 FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "bday_claim:$cacheKey", classId, "gift_event")
@@ -724,6 +735,13 @@ object BirthdayGiftPersistenceHelper {
         val nowMs = System.currentTimeMillis()
         val targetStars = entry.starCount.coerceIn(1, 500)
 
+        data class BirthdayOpenTxOutcome(
+            val claim: BirthdayGiftClaim,
+            val wasAlreadyOpened: Boolean,
+            val starRecord: StarRewardRecord,
+            val starWrittenInTx: Boolean
+        )
+
         return try {
             val txResult = db.runTransaction { tx ->
                 val existing = tx.get(claimRef)
@@ -737,13 +755,15 @@ object BirthdayGiftPersistenceHelper {
                             entry = entry.copy(starCount = parsed.awardedStars),
                             timestampMs = parsed.openedAt.takeIf { it > 0L } ?: nowMs
                         )
+                        var healedWritten = false
                         if (!existingStar.exists()) {
                             tx.set(
                                 starRef,
                                 StarRewardPersistenceHelper.buildStarRecordFirestoreMap(classId, healedStar)
                             )
+                            healedWritten = true
                         }
-                        return@runTransaction Triple(parsed, true, healedStar)
+                        return@runTransaction BirthdayOpenTxOutcome(parsed, true, healedStar, healedWritten)
                     }
                 }
                 val fresh = BirthdayGiftClaim(
@@ -762,26 +782,35 @@ object BirthdayGiftPersistenceHelper {
                 )
                 tx.set(claimRef, birthdayClaimToFirestoreMap(fresh))
                 tx.set(starRef, StarRewardPersistenceHelper.buildStarRecordFirestoreMap(classId, starRec))
-                Triple(fresh, false, starRec)
+                BirthdayOpenTxOutcome(fresh, false, starRec, true)
             }.await()
 
-            val (claim, wasAlreadyOpened, starRec) = txResult
+            val claim = txResult.claim
+            val wasAlreadyOpened = txResult.wasAlreadyOpened
+            val starRec = txResult.starRecord
             saveBirthdayClaimLocal(appCtx, classId, claim)
             lastBdayClaimFetchMs["${classId}_${student.id}_${entry.scheduledDateYmd}"] = System.currentTimeMillis()
 
-            // Yıldız kaydı transaction içinde buluta atomik olarak yazıldı; yerel önbellek ve özetleri eşitle
-            StarRewardPersistenceHelper.recordUploadedStarRecordsLocallyAndSyncSummaries(
-                context = appCtx,
-                classId = classId,
-                uploadedRecords = listOf(starRec)
-            )
+            if (txResult.starWrittenInTx) {
+                StarRewardPersistenceHelper.recordUploadedStarRecordsLocallyAndSyncSummaries(
+                    context = appCtx,
+                    classId = classId,
+                    uploadedRecords = listOf(starRec)
+                )
+            } else {
+                StarRewardPersistenceHelper.mergeExistingCloudStarRecordsLocally(
+                    context = appCtx,
+                    classId = classId,
+                    cloudRecords = listOf(starRec)
+                )
+            }
 
             BirthdayOpenResult(
                 success = true,
                 claim = claim,
                 alreadyOpened = wasAlreadyOpened,
                 message = if (wasAlreadyOpened) {
-                    "Doğum günü hediyen (+${claim.awardedStars} ⭐) zaten açılmıştı!"
+                    "Doğum günü hediyen (+${claim.awardedStars} ⭐) başka bir cihazdan/veliden zaten açılmıştı!"
                 } else {
                     "İyi ki doğdun! +${claim.awardedStars} ⭐ yıldız hanene eklendi!"
                 }
@@ -885,6 +914,54 @@ object BirthdayGiftPersistenceHelper {
         }
     }
 
+    /**
+     * Tek bir arkadaş doğum günü hediye belgesini sunucudan (`Source.SERVER` öncelikli) sorgular;
+     * aynı öğrenciye bağlı diğer veli/cihaz daha önce gönderdiyse anında yerelde eşitler.
+     */
+    suspend fun fetchSingleBirthdayPeerGiftFromServer(
+        context: Context,
+        classId: String,
+        scheduledDateYmd: String,
+        recipientId: String,
+        senderId: String
+    ): BirthdayPeerGiftRecord? {
+        if (classId.isBlank() || scheduledDateYmd.isBlank() || recipientId.isBlank() || senderId.isBlank()) {
+            return null
+        }
+        val appCtx = context.applicationContext ?: context
+        val docId = GiftEventEngine.birthdayPeerClaimDocId(scheduledDateYmd, recipientId, senderId)
+        val local = loadCachedSentBirthdayPeerGifts(appCtx, classId, senderId).firstOrNull { it.id == docId }
+        if (local != null) return local
+        if (FirestoreQuotaGuard.isForegroundCoolingDown()) return null
+        val db = getFirestore(appCtx) ?: return null
+
+        return try {
+            val docRef = db.collection("classrooms").document(classId)
+                .collection(COLL_CLAIMS).document(docId)
+            val snap = try {
+                docRef.get(Source.SERVER).await()
+            } catch (serverErr: Exception) {
+                if (serverErr is CancellationException) throw serverErr
+                if (FirestoreQuotaGuard.isQuotaExceededError(serverErr)) throw serverErr
+                docRef.get().await()
+            }
+            if (!snap.exists()) return null
+            val parsed = parseBirthdayPeerGiftFromSnapshot(snap) ?: return null
+            val merged = (listOf(parsed) + loadCachedSentBirthdayPeerGifts(appCtx, classId, senderId))
+                .distinctBy { it.id }
+                .sortedByDescending { it.sentAt }
+            saveCachedSentBirthdayPeerGifts(appCtx, classId, senderId, merged)
+            parsed
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "bday_peer_single:$docId", classId, "gift_event")
+            }
+            null
+        }
+    }
+
     suspend fun sendBirthdayPeerGiftAtomic(
         context: Context,
         classId: String,
@@ -931,7 +1008,8 @@ object BirthdayGiftPersistenceHelper {
             val ok: Boolean,
             val record: BirthdayPeerGiftRecord?,
             val errMsg: String,
-            val writtenStars: List<StarRewardRecord> = emptyList()
+            val writtenStars: List<StarRewardRecord> = emptyList(),
+            val updatedSenderSummary: StudentStarSummary? = null
         )
 
         return try {
@@ -941,6 +1019,13 @@ object BirthdayGiftPersistenceHelper {
                 val existingCreditStar = tx.get(creditStarRef)
                 val existingDebitStar = tx.get(debitStarRef)
                 val senderSummarySnap = tx.get(senderSummaryRef)
+                val parsedSenderSummary = if (senderSummarySnap.exists() &&
+                    senderSummarySnap.getBoolean("initializedByTeacher") == true
+                ) {
+                    StarRewardPersistenceHelper.parseStudentStarSummaryFromDoc(senderSummarySnap, classId)
+                } else {
+                    null
+                }
 
                 if (existingClaim.exists()) {
                     val parsedExisting = parseBirthdayPeerGiftFromSnapshot(existingClaim)
@@ -979,13 +1064,7 @@ object BirthdayGiftPersistenceHelper {
                 }
 
                 // Sunucu özet belgesi varsa güncel bakiyeyi bulut tarafında da doğrula
-                val authoritativeBalance = if (senderSummarySnap.exists() &&
-                    senderSummarySnap.getBoolean("initializedByTeacher") == true
-                ) {
-                    (senderSummarySnap.getLong("totalStars") ?: 0L).toInt().coerceAtLeast(0)
-                } else {
-                    currentAvailableStars
-                }
+                val authoritativeBalance = parsedSenderSummary?.totalStars ?: currentAvailableStars
                 val serverErr = GiftEventEngine.validateBirthdayPeerGiftSend(
                     senderId = sender.id,
                     recipientId = recipient.id,
@@ -1021,11 +1100,28 @@ object BirthdayGiftPersistenceHelper {
                     wishNote = cleanWish,
                     timestampMs = nowMs
                 )
-                // Claim + Alıcı (+amount ⭐) + Gönderen (-amount ⭐) TEK ATOMİK TRANSACTION içinde yazılır!
+                // Eşzamanlı çoklu cihaz çift harcamasını önlemek için gönderen bakiyesini de aynı transaction'da düşür!
+                val updatedSenderSummary = if (parsedSenderSummary != null) {
+                    val nextSummary = StarRewardPersistenceHelper.applyIdempotentStarDeltaToSummary(
+                        parsedSenderSummary,
+                        listOf(debitRecord),
+                        nowMs
+                    )
+                    if (nextSummary != parsedSenderSummary) {
+                        tx.set(
+                            senderSummaryRef,
+                            StarRewardPersistenceHelper.buildStudentStarSummaryFirestoreMap(classId, nextSummary)
+                        )
+                    }
+                    nextSummary
+                } else {
+                    null
+                }
+                // Claim + Alıcı (+amount ⭐) + Gönderen (-amount ⭐) + Gönderen Özet Bakiyesi TEK ATOMİK TRANSACTION içinde yazılır!
                 tx.set(claimRef, birthdayPeerGiftToFirestoreMap(fresh))
                 tx.set(creditStarRef, StarRewardPersistenceHelper.buildStarRecordFirestoreMap(classId, creditRecord))
                 tx.set(debitStarRef, StarRewardPersistenceHelper.buildStarRecordFirestoreMap(classId, debitRecord))
-                PeerTxOutcome(true, fresh, "", listOf(creditRecord, debitRecord))
+                PeerTxOutcome(true, fresh, "", listOf(creditRecord, debitRecord), updatedSenderSummary)
             }.await()
 
             val ok = txResult.ok
@@ -1062,6 +1158,9 @@ object BirthdayGiftPersistenceHelper {
                 .sortedByDescending { it.sentAt }
             saveCachedSentBirthdayPeerGifts(appCtx, classId, sender.id, updatedCached)
             lastSentBdayPeersFetchMs["${classId}_${sender.id}"] = System.currentTimeMillis()
+            txResult.updatedSenderSummary?.let {
+                StarRewardPersistenceHelper.saveStudentStarSummaryLocal(appCtx, classId, it)
+            }
 
             // Alıcı (+amount ⭐) ve gönderen (-amount ⭐) kayıtları transaction ile buluta yazıldı; yerel + özetleri eşitle
             StarRewardPersistenceHelper.recordUploadedStarRecordsLocallyAndSyncSummaries(

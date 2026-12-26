@@ -535,7 +535,7 @@ fun ParentPortalSubScreen(
 
     LaunchedEffect(activeTab, classRoom?.id) {
         val cid = classRoom?.id
-        if (!cid.isNullOrBlank() && activeTab == ParentPortalTab.DAILY_QUIZ && classDailyQuizzes.isEmpty()) {
+        if (!cid.isNullOrBlank() && activeTab == ParentPortalTab.DAILY_QUIZ) {
             refreshDailyQuizzesNow(cid, force = false)
         }
     }
@@ -4593,9 +4593,9 @@ private fun ParentCommunicationDetailView(
             }
         } else {
             // --- 2. SINIF DUYURULARI & VELİ ANKETLERİ (Kompakt Satır Listesi + Detay Görünümü) ---
-            val voterAccountKeys = remember(currentUser.email) {
+            val voterAccountKeys = remember(student.id) {
                 AnnouncementIdentityHelper.buildVoterAccountKeys(
-                    userEmail = currentUser.email
+                    studentId = student.id
                 )
             }
             if (selectedAnnouncement != null) {
@@ -4851,7 +4851,12 @@ private fun ParentAnnouncementsListView(
             items(filteredList, key = { it.id }) { ann ->
                 val isRead = AnnouncementIdentityHelper.findStudentReadTimestamp(student, ann.readReceipts) != null
                 val hasVoted = ann.poll?.let {
-                    AnnouncementIdentityHelper.hasVotedInPoll(it, voterAliases, voterAccountKeys)
+                    AnnouncementIdentityHelper.hasVotedInPoll(
+                        poll = it,
+                        voterAliases = voterAliases,
+                        voterAccountKeys = voterAccountKeys,
+                        activeStudent = student
+                    )
                 } ?: false
                 ParentAnnouncementSummaryRowCard(
                     announcement = ann,
@@ -5316,8 +5321,13 @@ private fun ParentAnnouncementDetailView(
                                 rawParentName = parentDisplayName
                             )
                         }
-                        val hasVotedInPoll = AnnouncementIdentityHelper.hasVotedInPoll(poll, voterAliases, voterAccountKeys)
-                        var voteSubmittedLocally by remember(announcement.id, poll.id) { mutableStateOf(false) }
+                        val hasVotedInPoll = AnnouncementIdentityHelper.hasVotedInPoll(
+                            poll = poll,
+                            voterAliases = voterAliases,
+                            voterAccountKeys = voterAccountKeys,
+                            activeStudent = student
+                        )
+                        var voteSubmittedLocally by remember(announcement.id, poll.id, student.id) { mutableStateOf(false) }
                         val isPollLocked = hasVotedInPoll || voteSubmittedLocally
 
                         Spacer(modifier = Modifier.height(14.dp))
@@ -5362,7 +5372,11 @@ private fun ParentAnnouncementDetailView(
                                         }
                                     ) {
                                         Text(
-                                            text = if (isPollLocked) "🔒 Oyunuz Kaydedildi" else "Tek Oy Hakkı",
+                                            text = if (isPollLocked) {
+                                                "🔒 ${student.fullName.substringBefore(' ')} Oyu Kaydedildi"
+                                            } else {
+                                                "Öğrenci Başına 1 Oy"
+                                            },
                                             fontSize = 10.5.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = if (isPollLocked) Color(0xFF059669) else BirizTurquoise,
@@ -5383,7 +5397,7 @@ private fun ParentAnnouncementDetailView(
 
                                 if (!isPollLocked) {
                                     Text(
-                                        text = "Tercihinizi seçin (oy verdikten sonra cevap değiştirilemez):",
+                                        text = "${student.fullName} adına tercihinizi seçin (öğrenci başına 1 oy hakkı vardır; verildikten sonra değiştirilemez):",
                                         fontSize = (11.5 + (fontOffset / 2)).sp,
                                         color = secondaryText,
                                         modifier = Modifier.padding(top = 3.dp)
@@ -5393,7 +5407,12 @@ private fun ParentAnnouncementDetailView(
                                 Spacer(modifier = Modifier.height(10.dp))
 
                                 poll.options.forEach { opt ->
-                                    val isVotedByMe = AnnouncementIdentityHelper.isOptionVotedByParent(opt, voterAliases, voterAccountKeys)
+                                    val isVotedByMe = AnnouncementIdentityHelper.isOptionVotedByParent(
+                                        option = opt,
+                                        voterAliases = voterAliases,
+                                        voterAccountKeys = voterAccountKeys,
+                                        activeStudent = student
+                                    )
                                     val percent = if (poll.totalVotes > 0) {
                                         (opt.voteCount * 100) / poll.totalVotes
                                     } else 0
@@ -5487,7 +5506,7 @@ private fun ParentAnnouncementDetailView(
 
                                 Text(
                                     text = if (isPollLocked) {
-                                        "Oyunuz kaydedildi • Toplam ${poll.totalVotes} oy"
+                                        "${student.fullName} adına oy kullanıldı • Toplam ${poll.totalVotes} oy"
                                     } else {
                                         "Toplam ${poll.totalVotes} oy"
                                     },

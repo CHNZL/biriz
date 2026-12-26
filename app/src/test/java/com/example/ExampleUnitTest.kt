@@ -2227,6 +2227,164 @@ class ExampleUnitTest {
   }
 
   @Test
+  fun testPollVotePerStudentFairnessAcrossMultipleParentsAndTwins() {
+    val helper = com.example.util.AnnouncementIdentityHelper
+    val studentA = com.example.data.model.Student(
+      id = "stu_a",
+      studentNumber = "12",
+      fullName = "ALİ YILMAZ",
+      gender = "Erkek",
+      parentName = "Ayşe Yılmaz",
+      linkedParents = listOf(
+        com.example.data.model.LinkedParentAccount(email = "anne@example.com", name = "Ayşe Yılmaz", relationship = "Anne"),
+        com.example.data.model.LinkedParentAccount(email = "baba@example.com", name = "Mehmet Yılmaz", relationship = "Baba")
+      )
+    )
+    val studentB = com.example.data.model.Student(
+      id = "stu_b",
+      studentNumber = "15",
+      fullName = "ZEYNEP YILMAZ",
+      gender = "Kız",
+      parentName = "Ayşe Yılmaz",
+      linkedParents = listOf(
+        com.example.data.model.LinkedParentAccount(email = "anne@example.com", name = "Ayşe Yılmaz", relationship = "Anne")
+      )
+    )
+    val linkedTwins = listOf(studentA, studentB)
+    val poll = com.example.data.model.AnnouncementPoll(
+      id = "poll_fair",
+      question = "Müze gezisi günü?",
+      options = listOf(
+        com.example.data.model.PollOption(id = "opt_a", text = "Çarşamba"),
+        com.example.data.model.PollOption(id = "opt_b", text = "Perşembe")
+      )
+    )
+
+    // 1. Anne (Device A) studentA adına oy kullanır -> öğrenci bazlı anahtar (student:stu_a) yazılır
+    val motherKeysA = helper.buildVoterAccountKeys(userId = "uid_anne", userEmail = "anne@example.com", studentId = studentA.id)
+    assertEquals(setOf("student:stu_a"), motherKeysA)
+    val motherLabelA = helper.formatStudentVoteLabel(studentA, "Ayşe Yılmaz")
+    val motherAliasesA = helper.voterAliasesForParent(studentA, linkedTwins, "Ayşe Yılmaz")
+    val afterMotherA = helper.applySingleVote(
+      poll = poll,
+      optionId = "opt_a",
+      voterLabel = motherLabelA,
+      voterAliases = motherAliasesA,
+      voterAccountKeys = motherKeysA,
+      activeStudent = studentA
+    )
+    assertNotNull(afterMotherA)
+    assertEquals(1, afterMotherA!!.totalVotes)
+
+    // 2. Baba (Device B, farklı hesap/isim) AYNI öğrenci (studentA) adına tekrar oy kullanamamalı
+    val fatherKeysA = helper.buildVoterAccountKeys(userId = "uid_baba", userEmail = "baba@example.com", studentId = studentA.id)
+    val fatherAliasesA = helper.voterAliasesForParent(studentA, listOf(studentA), "Mehmet Yılmaz")
+    assertTrue(helper.hasVotedInPoll(afterMotherA, fatherAliasesA, fatherKeysA, activeStudent = studentA))
+    val fatherAttemptA = helper.applySingleVote(
+      poll = afterMotherA,
+      optionId = "opt_b",
+      voterLabel = helper.formatStudentVoteLabel(studentA, "Mehmet Yılmaz"),
+      voterAliases = fatherAliasesA,
+      voterAccountKeys = fatherKeysA,
+      activeStudent = studentA
+    )
+    assertNull("Second parent device for same student MUST NOT cast a duplicate vote", fatherAttemptA)
+
+    // 2b. Eski format (voterIds boş olsa bile öğrenci etiket prefix'i eşleşerek) Babayı engellemeli
+    val legacyLabelOnlyPoll = poll.copy(
+      options = listOf(
+        com.example.data.model.PollOption(id = "opt_a", text = "Çarşamba", voterParentNames = listOf("12 ALİ YILMAZ Velisi (Ayşe Yılmaz)")),
+        com.example.data.model.PollOption(id = "opt_b", text = "Perşembe")
+      )
+    )
+    assertNull(
+      helper.applySingleVote(
+        poll = legacyLabelOnlyPoll,
+        optionId = "opt_b",
+        voterLabel = helper.formatStudentVoteLabel(studentA, "Mehmet Yılmaz"),
+        voterAliases = emptySet(),
+        voterAccountKeys = emptySet(),
+        activeStudent = studentA
+      )
+    )
+
+    // 3. Aynı veli (Anne) ikinci çocuğu (studentB) için BAĞIMSIZ 1 oy kullanabilmeli
+    val motherKeysB = helper.buildVoterAccountKeys(userId = "uid_anne", userEmail = "anne@example.com", studentId = studentB.id)
+    val motherAliasesB = helper.voterAliasesForParent(studentB, linkedTwins, "Ayşe Yılmaz")
+    assertFalse("Sibling B must NOT be locked by sibling A's vote", helper.hasVotedInPoll(afterMotherA, motherAliasesB, motherKeysB, activeStudent = studentB))
+    val afterMotherB = helper.applySingleVote(
+      poll = afterMotherA,
+      optionId = "opt_b",
+      voterLabel = helper.formatStudentVoteLabel(studentB, "Ayşe Yılmaz"),
+      voterAliases = motherAliasesB,
+      voterAccountKeys = motherKeysB,
+      activeStudent = studentB
+    )
+    assertNotNull("Parent with 2 linked children must get 1 vote per child", afterMotherB)
+    assertEquals(2, afterMotherB!!.totalVotes)
+
+    // 4. Ancak studentB için ikinci kez oy vermeye çalışırsa engellenmeli
+    assertNull(
+      helper.applySingleVote(
+        poll = afterMotherB,
+        optionId = "opt_a",
+        voterLabel = helper.formatStudentVoteLabel(studentB, "Ayşe Yılmaz"),
+        voterAliases = motherAliasesB,
+        voterAccountKeys = motherKeysB,
+        activeStudent = studentB
+      )
+    )
+  }
+
+  @Test
+  fun testGiftAndDailyQuizPerStudentFairnessInvariants() {
+    // Doğum günü hediyesi ve arkadaş doğum günü belgeleri veli hesabına değil öğrenci ID'sine deterministik bağlanır
+    val claim1 = com.example.data.model.GiftEventEngine.birthdayClaimDocId("stu_1", "2026-12-25")
+    val claim2 = com.example.data.model.GiftEventEngine.birthdayClaimDocId("stu_2", "2026-12-25")
+    assertTrue(claim1 != claim2)
+    assertTrue(claim1.contains("stu_1"))
+
+    val peerDoc = com.example.data.model.GiftEventEngine.birthdayPeerClaimDocId("2026-12-25", "recipient_1", "sender_1")
+    val siblingPeerDoc = com.example.data.model.GiftEventEngine.birthdayPeerClaimDocId("2026-12-25", "recipient_1", "sender_2")
+    assertEquals("bdaypeer_2026-12-25_recipient_1_from_sender_1", peerDoc)
+    assertTrue(peerDoc != siblingPeerDoc)
+
+    // Hediye paylaşım bütçesi ilk cihaz tüm yıldızı gönderdikten sonra 2. cihazı engeller
+    val errExhausted = com.example.data.model.GiftEventEngine.validateSendBatch(
+      senderId = "sender_1",
+      classmateIds = listOf("r1", "r2"),
+      wonStars = 10,
+      alreadySentMap = mapOf("r1" to 10),
+      draftDeltaMap = mapOf("r2" to 1),
+      sharingRule = com.example.data.model.GiftSharingRule.FREE_CHOICE_MAX_TEN,
+      maxPerFriend = 10
+    )
+    assertNotNull("Exhausted per-student gift budget must reject second device batch", errExhausted)
+
+    // Günün soruları bulut çakışma çözümünde başka veli hesabından gelen aynı öğrenci teslimini yakalar
+    val existingCloudSub = com.example.data.model.DailyQuizSubmission(
+      id = "q1_stu_1",
+      quizId = "q1",
+      classId = "cls_1",
+      publishDateKey = "2026-12-25",
+      studentId = "stu_1",
+      studentName = "ALİ YILMAZ",
+      studentNumber = "12",
+      submittedByParentEmail = "anne@example.com",
+      correctCount = 4,
+      totalQuestions = 5,
+      totalStarsEarned = 8
+    )
+    val conflict = com.example.util.DailyQuizPersistenceHelper.resolveSubmissionConflict(
+      submissionId = "q1_stu_1",
+      localSubmissions = emptyList(),
+      cloudExisting = existingCloudSub
+    )
+    assertTrue(conflict.isDuplicate)
+    assertEquals(existingCloudSub, conflict.authoritativeSubmission)
+  }
+
+  @Test
   fun testRolloverVersionNaming101FormatAndComparison() {
     val manager = com.example.util.AppUpdateManager
     assertEquals(1099, manager.extractVersionCode("1.0.99"))

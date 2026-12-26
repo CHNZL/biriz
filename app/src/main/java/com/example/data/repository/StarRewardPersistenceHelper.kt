@@ -709,7 +709,7 @@ object StarRewardPersistenceHelper {
         )
     }
 
-    private fun parseStudentStarSummaryFromDoc(
+    fun parseStudentStarSummaryFromDoc(
         doc: DocumentSnapshot,
         classId: String
     ): StudentStarSummary? {
@@ -1493,6 +1493,42 @@ object StarRewardPersistenceHelper {
                 cloudRecords.map { it.studentId }.filter { it.isNotBlank() }.toSet()
             )
         }
+        return current
+    }
+
+    /**
+     * Bulut onayı (ör. Günün Soruları tek-öğrenci create-only yazımı) beklenirken yıldızları
+     * yalnızca yerel listede gösterir; henüz buluta veya özet belgesine yazmaz.
+     */
+    fun addStarRecordsLocalOnly(
+        context: Context,
+        classId: String,
+        newRecords: List<StarRewardRecord>
+    ): List<StarRewardRecord> {
+        if (newRecords.isEmpty()) return loadStarRecords(context, classId)
+        val appCtx = context.applicationContext ?: context
+        val current = loadStarRecords(appCtx, classId).toMutableList()
+        val newIds = newRecords.map { it.id }.toSet()
+        current.removeAll { it.id in newIds }
+        current.addAll(0, newRecords)
+        current.sortByDescending { it.timestamp }
+        saveStarRecords(appCtx, classId, current)
+        return current
+    }
+
+    /**
+     * Başka bir cihazın zaten tamamladığı görevde çevrimdışı geçici oluşturulan yerel yıldızları temizler.
+     */
+    fun purgeLocalStarRecordsByIds(
+        context: Context,
+        classId: String,
+        recordIds: Set<String>
+    ): List<StarRewardRecord> {
+        if (recordIds.isEmpty()) return loadStarRecords(context, classId)
+        val appCtx = context.applicationContext ?: context
+        val current = loadStarRecords(appCtx, classId).filterNot { it.id in recordIds }
+        saveStarRecords(appCtx, classId, current)
+        removePendingOutboxIds(appCtx, classId, recordIds)
         return current
     }
 
