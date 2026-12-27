@@ -45,6 +45,7 @@ object CommunicationPersistenceHelper {
     private const val KEY_NOTIFICATIONS_PREFIX = "notifications_"
     private const val KEY_NOTIFICATION_READ_STATE_PREFIX = "notif_read_sync_state_"
     private const val KEY_NOTIF_READ_STATE_FETCH_AT_PREFIX = "notif_read_sync_fetch_at_"
+    private const val KEY_CHAT_CLEAR_FETCH_AT_PREFIX = "chat_clear_fetch_at_"
     private const val KEY_FONT_OFFSET = "key_communication_font_offset"
     private const val KEY_PARENT_FONT_OFFSET = "key_parent_communication_font_offset"
     private val syncScope = CoroutineScope(Dispatchers.IO)
@@ -1900,9 +1901,18 @@ object CommunicationPersistenceHelper {
         val local = loadChatClearTimestamps(appCtx, classId, viewerDocKey)
         if (classId.isBlank() || classId == "default") return local
         val cacheKey = "$classId|$viewerDocKey"
+        val prefs = try {
+            appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        } catch (_: Exception) {
+            null
+        }
         val now = System.currentTimeMillis()
-        val lastAt = lastChatClearFetchAtMs[cacheKey] ?: 0L
-        if (!force && lastAt > 0L && (now - lastAt) < ttlMs) return local
+        val persistedLastAt = prefs?.getLong("$KEY_CHAT_CLEAR_FETCH_AT_PREFIX$cacheKey", 0L) ?: 0L
+        val lastAt = maxOf(lastChatClearFetchAtMs[cacheKey] ?: 0L, persistedLastAt)
+        if (!force && lastAt > 0L && (now - lastAt) < ttlMs) {
+            lastChatClearFetchAtMs[cacheKey] = lastAt
+            return local
+        }
         if (FirestoreQuotaGuard.isForegroundCoolingDown()) return local
         val db = getFirestore(appCtx) ?: return local
         return try {
@@ -1910,7 +1920,9 @@ object CommunicationPersistenceHelper {
                 .collection("chat_clear_state").document(viewerDocKey)
                 .get()
                 .await()
-            lastChatClearFetchAtMs[cacheKey] = System.currentTimeMillis()
+            val syncedAt = System.currentTimeMillis()
+            lastChatClearFetchAtMs[cacheKey] = syncedAt
+            prefs?.edit()?.putLong("$KEY_CHAT_CLEAR_FETCH_AT_PREFIX$cacheKey", syncedAt)?.apply()
             if (snapshot == null || !snapshot.exists()) return local
             @Suppress("UNCHECKED_CAST")
             val remoteRaw = snapshot.get("clearedBeforeByKey") as? Map<*, *> ?: emptyMap<Any?, Any?>()

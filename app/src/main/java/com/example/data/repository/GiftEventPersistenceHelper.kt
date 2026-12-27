@@ -43,6 +43,7 @@ object GiftEventPersistenceHelper {
     private const val KEY_CLAIM_PREFIX = "gift_claim_"
     private const val KEY_CLASS_CLAIMS_PREFIX = "gift_class_claims_"
     private const val KEY_NOTIFIED_CAMPAIGN_PREFIX = "gift_notified_"
+    private const val KEY_CLAIM_FETCH_AT_PREFIX = "gift_claim_fetch_at_"
 
     private const val COLL_CONFIG = "gift_event_config"
     private const val DOC_ACTIVE_CONFIG = "active"
@@ -50,6 +51,7 @@ object GiftEventPersistenceHelper {
 
     const val CONFIG_SYNC_TTL_MS = 30L * 60_000L
     const val CLAIM_SYNC_TTL_MS = 10L * 60_000L
+    const val OPENED_CLAIM_SYNC_TTL_MS = 6L * 60L * 60_000L
     const val TEACHER_CLAIMS_REFRESH_COOLDOWN_MS = 30_000L
 
     private val lastConfigFetchMs = ConcurrentHashMap<String, Long>()
@@ -144,10 +146,14 @@ object GiftEventPersistenceHelper {
         synchronized(prefsLock) {
             try {
                 val key = "$KEY_CLAIM_PREFIX${classId}_${claim.campaignId}_${claim.studentId}"
+                val cacheKey = "${classId}_${claim.campaignId}_${claim.studentId}"
+                val nowMs = System.currentTimeMillis()
+                lastClaimFetchMs[cacheKey] = nowMs
                 context.applicationContext
                     .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                     .edit()
                     .putString(key, claimToJson(claim).toString())
+                    .putLong("$KEY_CLAIM_FETCH_AT_PREFIX$cacheKey", nowMs)
                     .apply()
             } catch (_: Exception) {
             }
@@ -343,9 +349,19 @@ object GiftEventPersistenceHelper {
         val appCtx = context.applicationContext ?: context
         val local = loadStudentClaimLocal(appCtx, classId, campaignId, studentId)
         val cacheKey = "${classId}_${campaignId}_$studentId"
+        val prefs = try {
+            appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        } catch (_: Exception) {
+            null
+        }
         val nowMs = System.currentTimeMillis()
-        val lastMs = lastClaimFetchMs[cacheKey] ?: 0L
-        if (!force && !shouldRunTtlFetch(lastMs, nowMs, ttlMs)) {
+        val persistedLastMs = synchronized(prefsLock) {
+            prefs?.getLong("$KEY_CLAIM_FETCH_AT_PREFIX$cacheKey", 0L) ?: 0L
+        }
+        val lastMs = maxOf(lastClaimFetchMs[cacheKey] ?: 0L, persistedLastMs)
+        val effectiveTtlMs = if (local?.isOpened == true) maxOf(ttlMs, OPENED_CLAIM_SYNC_TTL_MS) else ttlMs
+        if (!force && !shouldRunTtlFetch(lastMs, nowMs, effectiveTtlMs)) {
+            lastClaimFetchMs[cacheKey] = lastMs
             return local
         }
         if (FirestoreQuotaGuard.isForegroundCoolingDown()) {
@@ -367,7 +383,11 @@ object GiftEventPersistenceHelper {
             } else {
                 docRef.get().await()
             }
-            lastClaimFetchMs[cacheKey] = System.currentTimeMillis()
+            val fetchedAt = System.currentTimeMillis()
+            lastClaimFetchMs[cacheKey] = fetchedAt
+            synchronized(prefsLock) {
+                prefs?.edit()?.putLong("$KEY_CLAIM_FETCH_AT_PREFIX$cacheKey", fetchedAt)?.apply()
+            }
             if (!snap.exists()) return local
             val parsed = parseClaimFromSnapshot(snap)
             if (parsed != null) {

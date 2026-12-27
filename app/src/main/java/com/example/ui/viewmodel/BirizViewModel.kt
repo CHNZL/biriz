@@ -2438,6 +2438,7 @@ class BirizViewModel(
         rawChatMessages = loadedMessages
         knownMessageIds.addAll(loadedMessages.map { it.id })
 
+        val prevClearStateKey = loadedClearStateKey
         loadedClearStateKey = "$classId|$viewerDocKey"
         chatClearTimestamps = CommunicationPersistenceHelper.loadChatClearTimestamps(ctx, classId, viewerDocKey)
 
@@ -2449,7 +2450,11 @@ class BirizViewModel(
         evaluateDueScheduledMessages()
         _uiState.value.availableUpdateInfo?.let { syncUpdateNotification(it) }
 
-        val classChanged = observedNotificationClassId != classId
+        val prevObservedNotificationClassId = observedNotificationClassId
+        val classChanged = prevObservedNotificationClassId != classId
+        val switchedObservedClass = !prevObservedNotificationClassId.isNullOrBlank() &&
+            prevObservedNotificationClassId != "default" &&
+            prevObservedNotificationClassId != classId
         if (classChanged) {
             observedNotificationClassId = classId
             hasCloudAnnouncements = false
@@ -2481,7 +2486,9 @@ class BirizViewModel(
         evaluateActivityNotifications(classId, forceReloadViewerNotifications = true)
 
         val readStateKey = "$classId|$viewerDocKey"
-        val readStateKeyChanged = loadedReadStateKey != readStateKey
+        val prevReadStateKey = loadedReadStateKey
+        val readStateKeyChanged = prevReadStateKey != readStateKey
+        val switchedReadStateKey = !prevReadStateKey.isNullOrBlank() && prevReadStateKey != readStateKey
         if (classChanged || readStateKeyChanged || !hasCloudNotificationReadState) {
             notificationReadStateListener?.remove()
             notificationReadStateListener = null
@@ -2514,7 +2521,7 @@ class BirizViewModel(
                             context = ctx,
                             classId = classId,
                             viewerDocKey = viewerDocKey,
-                            force = classChanged || readStateKeyChanged
+                            force = switchedObservedClass || switchedReadStateKey
                         )
                     if (loadedReadStateKey != readStateKey) return@launch
                     notificationReadStateGateJob?.cancel()
@@ -2578,7 +2585,8 @@ class BirizViewModel(
         }
 
         val clearCacheKey = "$classId|$viewerDocKey"
-        if (classChanged || loadedClearStateKey != clearCacheKey) {
+        val switchedClearStateKey = !prevClearStateKey.isNullOrBlank() && prevClearStateKey != clearCacheKey
+        if (classChanged || prevClearStateKey != clearCacheKey) {
             loadedClearStateKey = clearCacheKey
             communicationClearStateListener?.remove()
             communicationClearStateListener = null
@@ -2587,7 +2595,7 @@ class BirizViewModel(
                     context = ctx,
                     classId = classId,
                     viewerDocKey = viewerDocKey,
-                    force = classChanged
+                    force = switchedObservedClass || switchedClearStateKey
                 )
                 if (loadedClearStateKey == clearCacheKey) {
                     chatClearTimestamps = mergedClearMap

@@ -63,15 +63,17 @@ object StarRewardPersistenceHelper {
     private const val KEY_MANUALLY_DELETED_IDS_PREFIX = "star_manually_deleted_ids_"
     private const val MAX_MANUALLY_DELETED_IDS = 250
     private const val KEY_STAR_SUMMARY_PREFIX = "star_summary_"
+    private const val KEY_STAR_SUMMARY_SYNCED_SIG_PREFIX = "star_summary_synced_sig_"
     private const val KEY_STAR_SUMMARY_VERIFIED_AT_PREFIX = "star_summary_verified_at_"
     private const val KEY_STUDENT_SUMMARY_PREFIX = "student_star_summary_"
+    private const val KEY_STUDENT_SYNCED_SIG_PREFIX = "student_summary_synced_sig_"
     private const val KEY_STARS_FULL_SYNC_AT_PREFIX = "stars_full_sync_at_"
     private const val KEY_STARS_DELTA_WATERMARK_PREFIX = "stars_delta_watermark_"
     private const val META_COLLECTION = "meta"
     private const val META_STARS_SUMMARY_DOC = "stars_summary"
     const val STUDENT_STAR_SUMMARIES_COLLECTION = "student_star_summaries"
     const val MAX_RECENT_PARENT_STARS = 5
-    const val MAX_EXTRA_APPLIED_STAR_IDS = 20
+    const val MAX_EXTRA_APPLIED_STAR_IDS = 10
     private const val SUMMARY_SYNC_DEBOUNCE_MS = 1_200L
     const val SUMMARY_BOOTSTRAP_TTL_MS = 24L * 60L * 60_000L
     const val FULL_STARS_RECONCILE_INTERVAL_MS = 7L * 24L * 60L * 60_000L
@@ -92,6 +94,85 @@ object StarRewardPersistenceHelper {
     private val activeTeacherStarsListenerClasses = ConcurrentHashMap<String, Boolean>()
     private val appliedLegacyDeltaRecordIds: MutableSet<String> =
         java.util.Collections.synchronizedSet(mutableSetOf())
+
+    private fun hasVerifiedBootstrapForClass(context: Context, classId: String): Boolean {
+        if (classId.isBlank() || classId == "default") return false
+        return try {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            maxOf(
+                prefs.getLong("$KEY_STAR_SUMMARY_VERIFIED_AT_PREFIX$classId", 0L),
+                prefs.getLong("${KEY_STAR_SUMMARY_VERIFIED_AT_PREFIX}v2_$classId", 0L)
+            ) > 0L
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    internal fun getConfirmedClassStarSummarySignature(context: Context, classId: String): String? {
+        if (classId.isBlank() || classId == "default") return null
+        lastSyncedStarSummarySignatureByClass[classId]?.let { return it }
+        return try {
+            val persisted = context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString("$KEY_STAR_SUMMARY_SYNCED_SIG_PREFIX$classId", null)
+                ?.takeIf { it.isNotBlank() }
+            if (persisted != null) {
+                lastSyncedStarSummarySignatureByClass[classId] = persisted
+            }
+            persisted
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    internal fun saveConfirmedClassStarSummarySignature(context: Context, classId: String, signature: String) {
+        if (classId.isBlank() || classId == "default" || signature.isBlank()) return
+        lastSyncedStarSummarySignatureByClass[classId] = signature
+        try {
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString("$KEY_STAR_SUMMARY_SYNCED_SIG_PREFIX$classId", signature)
+                .apply()
+        } catch (_: Exception) {
+        }
+    }
+
+    internal fun getConfirmedStudentSummarySignature(context: Context, classId: String, studentId: String): String? {
+        if (classId.isBlank() || classId == "default" || studentId.isBlank()) return null
+        val sigKey = "$classId:$studentId"
+        lastSyncedStudentSummarySignature[sigKey]?.let { return it }
+        return try {
+            val persisted = context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString("${KEY_STUDENT_SYNCED_SIG_PREFIX}${classId}_$studentId", null)
+                ?.takeIf { it.isNotBlank() }
+            if (persisted != null) {
+                lastSyncedStudentSummarySignature[sigKey] = persisted
+            }
+            persisted
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    internal fun saveConfirmedStudentSummarySignature(
+        context: Context,
+        classId: String,
+        studentId: String,
+        signature: String
+    ) {
+        if (classId.isBlank() || classId == "default" || studentId.isBlank() || signature.isBlank()) return
+        lastSyncedStudentSummarySignature["$classId:$studentId"] = signature
+        try {
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString("${KEY_STUDENT_SYNCED_SIG_PREFIX}${classId}_$studentId", signature)
+                .apply()
+        } catch (_: Exception) {
+        }
+    }
 
     fun isLiveCloudStarsSynced(classId: String): Boolean {
         return classId.isNotBlank() &&
@@ -404,9 +485,10 @@ object StarRewardPersistenceHelper {
         val prevLocalSignature = computeTotalsSignature(prevLocalTotals)
         saveClassStarTotalsSummaryLocal(appCtx, classId, totals)
         val signature = computeTotalsSignature(totals)
-        if (lastSyncedStarSummarySignatureByClass[classId] == signature) return
-        if (lastSyncedStarSummarySignatureByClass[classId] == null && prevLocalSignature == signature && totals.isNotEmpty()) {
-            lastSyncedStarSummarySignatureByClass[classId] = signature
+        val confirmedSig = getConfirmedClassStarSummarySignature(appCtx, classId)
+        if (confirmedSig == signature) return
+        if (confirmedSig == null && prevLocalSignature == signature && totals.isNotEmpty() && hasVerifiedBootstrapForClass(appCtx, classId)) {
+            saveConfirmedClassStarSummarySignature(appCtx, classId, signature)
             return
         }
 
@@ -437,7 +519,7 @@ object StarRewardPersistenceHelper {
             val latestAll = loadStarRecords(appCtx, classId).ifEmpty { allRecords }
             val latestTotals = buildStudentTotalsMap(latestAll)
             val latestSignature = computeTotalsSignature(latestTotals)
-            if (lastSyncedStarSummarySignatureByClass[classId] == latestSignature) return@launch
+            if (getConfirmedClassStarSummarySignature(appCtx, classId) == latestSignature) return@launch
             val db = getFirestore(appCtx) ?: return@launch
             val docRef = db.collection("classrooms").document(classId)
                 .collection(META_COLLECTION).document(META_STARS_SUMMARY_DOC)
@@ -469,7 +551,7 @@ object StarRewardPersistenceHelper {
                 partialUpdates["updatedAt"] = System.currentTimeMillis()
                 try {
                     docRef.update(partialUpdates).await()
-                    lastSyncedStarSummarySignatureByClass[classId] = latestSignature
+                    saveConfirmedClassStarSummarySignature(appCtx, classId, latestSignature)
                     return@launch
                 } catch (updateErr: Exception) {
                     if (com.example.util.FirestoreQuotaGuard.isQuotaExceededError(updateErr)) {
@@ -488,7 +570,7 @@ object StarRewardPersistenceHelper {
 
             docRef.set(fullPayload)
                 .addOnSuccessListener {
-                    lastSyncedStarSummarySignatureByClass[classId] = latestSignature
+                    saveConfirmedClassStarSummarySignature(appCtx, classId, latestSignature)
                     try {
                         appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                             .edit()
@@ -706,7 +788,7 @@ object StarRewardPersistenceHelper {
             .sortedBy { it.key }
             .joinToString(",") { "${it.key}=${it.value}" }
         val recentPart = summary.recentStars.joinToString(",") {
-            "${it.id}:${it.starCount}:${it.timestamp}:${it.note.trim().take(48).hashCode()}"
+            "${it.id}:${it.starCount}:${it.timestamp}:${it.note.trim().take(32).hashCode()}"
         }
         val effWeek = effectiveThisWeekStars(summary, nowMs)
         val effMonth = effectiveThisMonthStars(summary, nowMs)
@@ -812,7 +894,7 @@ object StarRewardPersistenceHelper {
         if (record.categoryName.isNotBlank()) map["categoryName"] = record.categoryName
         map["starCount"] = record.starCount
         val trimmedNote = record.note.trim()
-        if (trimmedNote.isNotBlank()) map["note"] = trimmedNote.take(48)
+        if (trimmedNote.isNotBlank()) map["note"] = trimmedNote.take(32)
         if (record.isLuckyBonus) map["isLuckyBonus"] = true
         map["timestamp"] = record.timestamp
         return map
@@ -839,15 +921,23 @@ object StarRewardPersistenceHelper {
         payload["studentId"] = summary.studentId
         payload["totalStars"] = summary.totalStars
         payload["totalRecords"] = summary.totalRecords
-        payload["categoryTotals"] = summary.categoryTotals
-        payload["recentStarsJson"] = recentArr.toString()
+        if (summary.categoryTotals.isNotEmpty()) {
+            payload["categoryTotals"] = summary.categoryTotals
+        }
+        if (recentArr.length() > 0) {
+            payload["recentStarsJson"] = recentArr.toString()
+        }
         if (summary.recentAppliedIds.isNotEmpty()) {
             payload["recentAppliedIds"] = summary.recentAppliedIds.take(MAX_EXTRA_APPLIED_STAR_IDS)
         }
-        payload["weekKey"] = summary.weekKey
-        payload["thisWeekStars"] = summary.thisWeekStars
-        payload["monthKey"] = summary.monthKey
-        payload["thisMonthStars"] = summary.thisMonthStars
+        if (summary.thisWeekStars > 0 && summary.weekKey.isNotBlank()) {
+            payload["weekKey"] = summary.weekKey
+            payload["thisWeekStars"] = summary.thisWeekStars
+        }
+        if (summary.thisMonthStars > 0 && summary.monthKey.isNotBlank()) {
+            payload["monthKey"] = summary.monthKey
+            payload["thisMonthStars"] = summary.thisMonthStars
+        }
         payload["updatedAt"] = summary.updatedAt
         return payload
     }
@@ -1001,6 +1091,7 @@ object StarRewardPersistenceHelper {
             }
             val byStudent = latestAll.groupBy { it.studentId.trim() }
             val nowMs = System.currentTimeMillis()
+            val hasBootstrap = hasVerifiedBootstrapForClass(appCtx, classId)
             val toWrite = mutableListOf<Triple<StudentStarSummary, String, Set<String>>>()
             idsToSync.forEach { sid ->
                 val prevLocalSummary = loadStudentStarSummary(appCtx, classId, sid)
@@ -1012,15 +1103,15 @@ object StarRewardPersistenceHelper {
                     nowMs = nowMs,
                     initializedByTeacher = true
                 )
-                val sigKey = "$classId:$sid"
                 val sig = computeStudentSummarySignature(summary, nowMs)
+                val confirmedSig = getConfirmedStudentSummarySignature(appCtx, classId, sid)
                 val prevLocalSig = prevLocalSummary
                     ?.takeIf { it.initializedByTeacher }
                     ?.let { computeStudentSummarySignature(it, nowMs) }
                 saveStudentStarSummaryLocal(appCtx, classId, summary)
-                if (!allowForceOverwrite && lastSyncedStudentSummarySignature[sigKey] == null && prevLocalSig == sig) {
-                    lastSyncedStudentSummarySignature[sigKey] = sig
-                } else if (allowForceOverwrite || lastSyncedStudentSummarySignature[sigKey] != sig) {
+                if (!allowForceOverwrite && confirmedSig == null && hasBootstrap && prevLocalSig == sig) {
+                    saveConfirmedStudentSummarySignature(appCtx, classId, sid, sig)
+                } else if (allowForceOverwrite || confirmedSig != sig) {
                     val recIds = studentRecords.map { it.id.trim() }.filter { it.isNotBlank() }.toSet()
                     toWrite.add(Triple(summary, sig, recIds))
                 }
@@ -1043,7 +1134,7 @@ object StarRewardPersistenceHelper {
                     batch.commit()
                         .addOnSuccessListener {
                             chunk.forEach { (summary, sig, _) ->
-                                lastSyncedStudentSummarySignature["$classId:${summary.studentId}"] = sig
+                                saveConfirmedStudentSummarySignature(appCtx, classId, summary.studentId, sig)
                             }
                         }
                         .addOnFailureListener { e ->
@@ -1096,7 +1187,7 @@ object StarRewardPersistenceHelper {
                         }.await()
                         val (reconciled, reconciledSig, unseen) = txOutcome
                         saveStudentStarSummaryLocal(appCtx, classId, reconciled)
-                        lastSyncedStudentSummarySignature["$classId:${reconciled.studentId}"] = reconciledSig
+                        saveConfirmedStudentSummarySignature(appCtx, classId, reconciled.studentId, reconciledSig)
                         if (unseen.isNotEmpty()) {
                             discoveredUnseenRecords.addAll(unseen)
                             if (reconciled.totalStars != summary.totalStars) {
@@ -1159,7 +1250,7 @@ object StarRewardPersistenceHelper {
                         }
                     }
                     if (serverSig == reconciledSig) {
-                        lastSyncedStudentSummarySignature["$classId:${reconciled.studentId}"] = reconciledSig
+                        saveConfirmedStudentSummarySignature(appCtx, classId, reconciled.studentId, reconciledSig)
                     } else {
                         actuallyChanged.add(reconciled to reconciledSig)
                     }
@@ -1176,7 +1267,7 @@ object StarRewardPersistenceHelper {
                     batch.commit()
                         .addOnSuccessListener {
                             chunk.forEach { (summary, sig) ->
-                                lastSyncedStudentSummarySignature["$classId:${summary.studentId}"] = sig
+                                saveConfirmedStudentSummarySignature(appCtx, classId, summary.studentId, sig)
                             }
                         }
                         .addOnFailureListener { e ->
@@ -1355,8 +1446,12 @@ object StarRewardPersistenceHelper {
 
             builtSummaries.forEach { summary ->
                 saveStudentStarSummaryLocal(appCtx, classId, summary)
-                lastSyncedStudentSummarySignature["$classId:${summary.studentId}"] =
-                    computeStudentSummarySignature(summary)
+                saveConfirmedStudentSummarySignature(
+                    appCtx,
+                    classId,
+                    summary.studentId,
+                    computeStudentSummarySignature(summary, nowMs)
+                )
             }
             if (serverRecords.isNotEmpty()) {
                 val sortedServer = serverRecords.sortedByDescending { it.timestamp }
@@ -1369,7 +1464,7 @@ object StarRewardPersistenceHelper {
                 )
             }
             saveClassStarTotalsSummaryLocal(appCtx, classId, totals)
-            lastSyncedStarSummarySignatureByClass[classId] = signature
+            saveConfirmedClassStarSummarySignature(appCtx, classId, signature)
             prefs?.edit()?.putLong(verifiedKey, System.currentTimeMillis())?.apply()
             true
         } catch (e: Exception) {
@@ -1445,7 +1540,7 @@ object StarRewardPersistenceHelper {
             val preSynced = alreadySyncedStudentSummaries[sid]
             if (preSynced != null) {
                 saveStudentStarSummaryLocal(appCtx, classId, preSynced)
-                lastSyncedStudentSummarySignature["$classId:$sid"] = computeStudentSummarySignature(preSynced, nowMs)
+                saveConfirmedStudentSummarySignature(appCtx, classId, sid, computeStudentSummarySignature(preSynced, nowMs))
                 val localClassTotals = loadClassStarTotalsSummary(appCtx, classId).toMutableMap()
                 if (localClassTotals.isNotEmpty()) {
                     localClassTotals[sid] = preSynced.totalStars
@@ -1512,8 +1607,12 @@ object StarRewardPersistenceHelper {
 
             if (txSucceeded && updatedSummary != null) {
                 saveStudentStarSummaryLocal(appCtx, classId, updatedSummary)
-                lastSyncedStudentSummarySignature["$classId:$sid"] =
+                saveConfirmedStudentSummarySignature(
+                    appCtx,
+                    classId,
+                    sid,
                     computeStudentSummarySignature(updatedSummary, nowMs)
+                )
                 val localClassTotals = loadClassStarTotalsSummary(appCtx, classId).toMutableMap()
                 if (localClassTotals.isNotEmpty()) {
                     localClassTotals[sid] = updatedSummary.totalStars
@@ -3128,7 +3227,7 @@ object StarRewardPersistenceHelper {
                     .set(buildStudentStarSummaryFirestoreMap(classId, summary))
                     .await()
                 saveStudentStarSummaryLocal(appCtx, classId, summary)
-                lastSyncedStudentSummarySignature["$classId:$sid"] = computeStudentSummarySignature(summary)
+                saveConfirmedStudentSummarySignature(appCtx, classId, sid, computeStudentSummarySignature(summary, nowMs))
                 updatedTotals[sid] = summary.totalStars
             } catch (e: Exception) {
                 if (com.example.util.FirestoreQuotaGuard.isQuotaExceededError(e)) {
