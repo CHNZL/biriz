@@ -152,21 +152,28 @@ fun TeacherDailyQuizSubScreen(
         Toast.makeText(context, toastText, Toast.LENGTH_LONG).show()
     }
 
-    // Canlı 90 çözüm penceresi dışına düşebilecek eski görevlerin çözümlerini yalnızca öğretmen
-    // o eski görevin raporunu seçtiğinde tek seferlik (5 dk önbellekli) olarak tamamla
+    // Tam geçmiş henüz indirilmediyse veya seçili görev bugün hâlâ aktifse, canlı pencere dışına düşebilecek
+    // görevlerin çözümlerini tek seferlik (5 dk önbellekli) olarak tamamla
     LaunchedEffect(classId, selectedTab, selectedReportQuizId, quizzes.size) {
         val targetQuizId = selectedReportQuizId?.trim().orEmpty()
         if (selectedTab != 1 || targetQuizId.isBlank()) return@LaunchedEffect
         val newestTwoIds = quizzes.take(2).map { it.id }.toSet()
         if (targetQuizId !in newestTwoIds) {
-            DailyQuizPersistenceHelper.fetchSubmissionsForQuizFromCloud(
-                context = context,
-                classId = classId,
-                quizId = targetQuizId,
-                force = false
-            ).onSuccess { merged ->
-                if (merged.size >= submissions.size) {
-                    submissions = merged
+            val targetQuiz = quizzes.firstOrNull { it.id == targetQuizId }
+            val isTargetActiveToday = targetQuiz != null &&
+                DailyQuizAnalyticsHelper.getQuizLifecycleStatus(targetQuiz) ==
+                DailyQuizAnalyticsHelper.QuizLifecycleStatus.ACTIVE_TODAY
+            val backfillDone = DailyQuizPersistenceHelper.hasCompletedSubmissionFullBackfillV2(context, classId)
+            if (!backfillDone || isTargetActiveToday) {
+                DailyQuizPersistenceHelper.fetchSubmissionsForQuizFromCloud(
+                    context = context,
+                    classId = classId,
+                    quizId = targetQuizId,
+                    force = false
+                ).onSuccess { merged ->
+                    if (merged.size >= submissions.size) {
+                        submissions = merged
+                    }
                 }
             }
         }

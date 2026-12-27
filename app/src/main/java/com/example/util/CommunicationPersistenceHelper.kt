@@ -44,6 +44,7 @@ object CommunicationPersistenceHelper {
     private const val KEY_CHAT_MESSAGES_PREFIX = "chat_messages_"
     private const val KEY_NOTIFICATIONS_PREFIX = "notifications_"
     private const val KEY_NOTIFICATION_READ_STATE_PREFIX = "notif_read_sync_state_"
+    private const val KEY_NOTIF_READ_STATE_FETCH_AT_PREFIX = "notif_read_sync_fetch_at_"
     private const val KEY_FONT_OFFSET = "key_communication_font_offset"
     private const val KEY_PARENT_FONT_OFFSET = "key_parent_communication_font_offset"
     private val syncScope = CoroutineScope(Dispatchers.IO)
@@ -2126,8 +2127,8 @@ object CommunicationPersistenceHelper {
                     if (merged == knownRemote && knownWasCompact) {
                         return@launch
                     }
-                    // Canlı dinleyici güncel uzak durumu zaten sağladığı için ek transaction okuması yapma
-                    docRef.set(buildNotificationReadSyncPayload(merged), SetOptions.merge()).await()
+                    // Eski/şişkin artık alanları temizlemek için tam belge olarak kompakt yaz (merge kullanma)
+                    docRef.set(buildNotificationReadSyncPayload(merged)).await()
                     merged
                 } else {
                     db.runTransaction { tx ->
@@ -2139,10 +2140,21 @@ object CommunicationPersistenceHelper {
                         }
                         val merged = NotificationLifecycleHelper.mergeReadSyncState(compactState, remote)
                         val remoteWasCompact = remote == NotificationLifecycleHelper.compactForCloudStorage(remote)
-                        if (existingSnap.exists() && merged == remote && remoteWasCompact) {
+                        val hasUnexpectedLegacyFields = existingSnap.exists() &&
+                            (existingSnap.data?.keys?.any {
+                                it !in setOf(
+                                    "readAllBeforeMs",
+                                    "baselineMs",
+                                    "readNotificationIds",
+                                    "seenEventKeys",
+                                    "dismissedMessageIds",
+                                    "updatedAt"
+                                )
+                            } == true)
+                        if (existingSnap.exists() && merged == remote && remoteWasCompact && !hasUnexpectedLegacyFields) {
                             return@runTransaction merged
                         }
-                        tx.set(docRef, buildNotificationReadSyncPayload(merged), SetOptions.merge())
+                        tx.set(docRef, buildNotificationReadSyncPayload(merged))
                         merged
                     }.await()
                 }
@@ -2156,7 +2168,7 @@ object CommunicationPersistenceHelper {
                 }
                 // Çevrimdışıysa Firestore yerel kuyruğuna yazarak yeniden bağlantıda eşitlenmesini sağla
                 try {
-                    docRef.set(buildNotificationReadSyncPayload(compactState), SetOptions.merge())
+                    docRef.set(buildNotificationReadSyncPayload(compactState))
                 } catch (fallbackErr: Exception) {
                     Log.w(TAG, "Failed to update notification read sync state in Firestore", fallbackErr)
                 }
@@ -2212,8 +2224,15 @@ object CommunicationPersistenceHelper {
         }
         val cacheKey = "$classId|$safeViewer"
         val now = System.currentTimeMillis()
-        val lastAt = lastNotifReadStateFetchAtMs[cacheKey] ?: 0L
-        if (!force && lastAt > 0L && (now - lastAt) < ttlMs) {
+        val prefs = try {
+            appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        } catch (_: Exception) {
+            null
+        }
+        val persistedLastAt = prefs?.getLong("$KEY_NOTIF_READ_STATE_FETCH_AT_PREFIX$cacheKey", 0L) ?: 0L
+        val lastAt = maxOf(lastNotifReadStateFetchAtMs[cacheKey] ?: 0L, persistedLastAt)
+        if (!force && lastAt > 0L && now >= lastAt && (now - lastAt) < ttlMs) {
+            lastNotifReadStateFetchAtMs[cacheKey] = lastAt
             val cachedRemoteExists = lastSyncedNotificationReadState.containsKey(cacheKey)
             return Triple(false, cachedRemoteExists, local)
         }
@@ -2222,7 +2241,9 @@ object CommunicationPersistenceHelper {
         }
         val db = getFirestore(appCtx) ?: return Triple(false, false, local)
         val (existsInCloud, merged) = fetchNotificationReadSyncStateFromFirestore(db, appCtx, classId, safeViewer)
-        lastNotifReadStateFetchAtMs[cacheKey] = System.currentTimeMillis()
+        val syncedNow = System.currentTimeMillis()
+        lastNotifReadStateFetchAtMs[cacheKey] = syncedNow
+        prefs?.edit()?.putLong("$KEY_NOTIF_READ_STATE_FETCH_AT_PREFIX$cacheKey", syncedNow)?.apply()
         return Triple(true, existsInCloud, merged)
     }
 

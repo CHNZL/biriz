@@ -557,12 +557,8 @@ fun ParentPortalSubScreen(
         }
     }
 
-    LaunchedEffect(activeTab, classRoom?.id) {
-        val cid = classRoom?.id
-        if (!cid.isNullOrBlank() && activeTab == ParentPortalTab.DAILY_QUIZ) {
-            refreshDailyQuizzesNow(cid, force = false)
-        }
-    }
+    // Not: Günün Soruları sekmesi ve Ana Sayfa senkronizasyonu aşağıdaki birleşik nabız/TTL
+    // LaunchedEffect blokları (satır 800+) tarafından tekil olarak yürütülür; burada çift çağrı yapılmaz.
 
     // 1) Açılışta yerel önbellekleri anında doldur (0 Firestore okuması)
     LaunchedEffect(classRoom?.id, linkedStudentIdsKey) {

@@ -343,26 +343,30 @@ object NotificationLifecycleHelper {
         }
     }
 
-    const val MAX_SYNCED_READ_IDS = 20
-    const val MAX_SYNCED_SEEN_KEYS = 25
-    const val MAX_SYNCED_MESSAGE_IDS = 20
+    const val MAX_SYNCED_READ_IDS = 15
+    const val MAX_SYNCED_SEEN_KEYS = 16
+    const val MAX_SYNCED_MESSAGE_IDS = 12
     private const val MAX_SYNCED_UPDATE_IDS = 6
+    const val MAX_SYNCED_KEY_LENGTH = 128
 
     fun effectiveBaselineMs(state: NotificationReadSyncState): Long {
         return maxOf(state.baselineMs, state.readAllBeforeMs)
     }
 
     /**
-     * Buluta yazılacak okundu durumunu 4 KB/1 KB Firestore Enterprise faturalandırma eşiğinin
-     * çok altında (<1.5 KB) tutar; uygulama güncelleme bildirimlerinin kapatılma bilgisini korur.
+     * Buluta yazılacak okundu durumunu 1 KiB (1-2 Write Unit) Firestore Enterprise hedefine
+     * yaklaştırır; aşırı uzun/bozuk anahtarları ayıklar ve güncelleme bildirimlerinin
+     * kapatılma bilgisini korur.
      */
     fun compactForCloudStorage(state: NotificationReadSyncState): NotificationReadSyncState {
         val updateIds = state.readNotificationIds
-            .filter { it.startsWith("app_update_") }
+            .map { it.trim() }
+            .filter { it.startsWith("app_update_") && it.length <= MAX_SYNCED_KEY_LENGTH }
             .takeLast(MAX_SYNCED_UPDATE_IDS)
         val regularBudget = (MAX_SYNCED_READ_IDS - updateIds.size).coerceAtLeast(0)
         val regularIds = state.readNotificationIds
-            .filter { it.isNotBlank() && !it.startsWith("app_update_") }
+            .map { it.trim() }
+            .filter { it.isNotBlank() && !it.startsWith("app_update_") && it.length <= MAX_SYNCED_KEY_LENGTH }
             .takeLast(regularBudget)
         val compactReadIds = LinkedHashSet<String>(updateIds.size + regularIds.size).apply {
             addAll(updateIds)
@@ -401,8 +405,14 @@ object NotificationLifecycleHelper {
         limit: Int
     ): Set<String> {
         val ordered = LinkedHashSet<String>()
-        first.forEach { if (it.isNotBlank()) ordered.add(it) }
-        second.forEach { if (it.isNotBlank()) ordered.add(it) }
+        first.forEach { raw ->
+            val clean = raw.trim()
+            if (clean.isNotBlank() && clean.length <= MAX_SYNCED_KEY_LENGTH) ordered.add(clean)
+        }
+        second.forEach { raw ->
+            val clean = raw.trim()
+            if (clean.isNotBlank() && clean.length <= MAX_SYNCED_KEY_LENGTH) ordered.add(clean)
+        }
         if (ordered.size <= limit) return ordered
         return ordered.toList().takeLast(limit).toCollection(LinkedHashSet())
     }

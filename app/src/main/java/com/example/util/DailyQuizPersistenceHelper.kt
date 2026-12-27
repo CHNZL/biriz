@@ -100,6 +100,7 @@ object DailyQuizPersistenceHelper {
     private const val KEY_SUB_FULL_BACKFILL_V2_PREFIX = "dq_sub_full_backfill_v2_"
     private const val KEY_SUB_STUDENT_FULL_SYNC_DONE_PREFIX = "dq_sub_student_full_sync_done_"
     private const val KEY_SUB_STUDENT_FULL_BACKFILL_V2_PREFIX = "dq_sub_student_full_backfill_v2_"
+    private const val KEY_SUB_STUDENT_LAST_SYNC_AT_PREFIX = "dq_sub_student_last_sync_at_"
     private const val KEY_SCOPED_SUB_DELTA_INDEX_MISSING_UNTIL = "dq_scoped_sub_delta_index_missing_until"
     private const val KEY_QUIZ_DEVICE_ID = "dq_device_id"
     private const val KEY_DRAFT_PREFIX = "dq_draft_"
@@ -119,6 +120,9 @@ object DailyQuizPersistenceHelper {
     const val QUIZ_FULL_RECONCILE_INTERVAL_MS = 6L * 60L * 60_000L
     const val PARENT_SUBMISSIONS_TTL_MS = 30L * 60_000L
     const val PARENT_DAILY_QUIZ_ENTRY_TTL_MS = 15L * 60_000L
+    const val STUDENT_SUBMISSIONS_FALLBACK_TTL_MS = 6L * 60L * 60_000L
+    const val STUDENT_SUBMISSIONS_RECENT_WINDOW_MS = 14L * 24L * 60L * 60_000L
+    const val STUDENT_SUBMISSIONS_DIRECT_LOOKUP_MAX = 4
     const val INCREMENTAL_WATERMARK_OVERLAP_MS = 5_000L
     const val QUIZ_LOCK_LEASE_MS = 4L * 60_000L
     const val QUIZ_LOCK_HEARTBEAT_MS = 2L * 60_000L
@@ -135,6 +139,7 @@ object DailyQuizPersistenceHelper {
     sealed class QuizFetchStrategy {
         object SkipUnmodified : QuizFetchStrategy()
         data class DeltaNewOnly(val createdAfterMs: Long) : QuizFetchStrategy()
+        data class DeltaUpdatedOnly(val updatedAfterMs: Long) : QuizFetchStrategy()
         object FullWindow : QuizFetchStrategy()
     }
 
@@ -147,6 +152,8 @@ object DailyQuizPersistenceHelper {
     private val lastQuizCloudRefreshAtMs = ConcurrentHashMap<String, Long>()
     private val lastSubCloudRefreshAtMs = ConcurrentHashMap<String, Long>()
     private val lastQuizSpecificSubFetchAtMs = ConcurrentHashMap<String, Long>()
+    private val inFlightQuizFetchByClass = ConcurrentHashMap<String, kotlinx.coroutines.Deferred<Result<List<DailyQuiz>>>>()
+    private val inFlightStudentSubFetchByKey = ConcurrentHashMap<String, kotlinx.coroutines.Deferred<Result<List<DailyQuizSubmission>>>>()
 
     fun computeIncrementalQuizWatermarkMs(
         cachedQuizzes: List<DailyQuiz>,
@@ -157,13 +164,25 @@ object DailyQuizPersistenceHelper {
         return (maxCreated - overlapMs.coerceAtLeast(0L)).coerceAtLeast(1L)
     }
 
+    fun computeIncrementalQuizUpdatedWatermarkMs(
+        cachedQuizzes: List<DailyQuiz>,
+        overlapMs: Long = INCREMENTAL_WATERMARK_OVERLAP_MS
+    ): Long? {
+        val maxUpdated = cachedQuizzes.maxOfOrNull { maxOf(it.updatedAt, it.createdAt) } ?: 0L
+        if (maxUpdated <= 0L) return null
+        return (maxUpdated - overlapMs.coerceAtLeast(0L)).coerceAtLeast(1L)
+    }
+
     /**
      * Veli cihazlarının her açılışta 8-12 adet büyük (~5 KB = 2 RU) soru belgesini baştan okumasını
      * önleyen akıllı çekim stratejisi:
-     * 1) `meta/activity_pulse.dailyQuizzesAt` son yerel senkronizasyondan eskiyse -> 0 soru okuması (`SkipUnmodified`).
-     * 2) Öğretmen henüz yeni nabız alanını yazmamış eski sürümdeyse ve son 6 saat içinde tam senkronizasyon
-     *    yapıldıysa -> yalnızca `createdAt > watermark` yeni soruları çek (`DeltaNewOnly`, 0-1 okuma).
-     * 3) Aksi halde (ilk açılış, öğretmen soru ekledi/düzenledi/sildi veya 6 saatlik tam kontrol) -> `FullWindow`.
+     * 1) `meta/activity_pulse` içindeki `dailyQuizzesAt` ve `dailyQuizzesDeletedAt` son eşleşen
+     *    damgalarla aynıysa -> 0 soru okuması (`SkipUnmodified`, saat kaymasına tam dayanıklı).
+     * 2) Öğretmen soru sildiyse (`dailyQuizzesDeletedAt` değiştiyse) -> `FullWindow`.
+     * 3) Öğretmen yalnızca yeni soru eklediyse veya tarih/içerik güncellediyse -> `DeltaUpdatedOnly`
+     *    (`updatedAt > watermark` tek alanlı indeks ile 8 belge yerine yalnızca 1 yeni/güncel belge okunur).
+     * 4) Öğretmen henüz yeni nabız alanını yazmamış eski sürümdeyse ve son 6 saat içinde tam senkronizasyon
+     *    yapıldıysa -> `DeltaNewOnly` (`createdAt > watermark`).
      */
     fun decideQuizFetchStrategy(
         cachedQuizzes: List<DailyQuiz>,
@@ -171,22 +190,40 @@ object DailyQuizPersistenceHelper {
         lastSyncMs: Long,
         pulse: ClassActivityPulse?,
         force: Boolean = false,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        lastSyncedQuizDomainTs: Long = 0L,
+        lastSyncedDeletedDomainTs: Long = 0L
     ): QuizFetchStrategy {
         if (force || cachedQuizzes.isEmpty() || lastFullSyncAtMs <= 0L) {
             return QuizFetchStrategy.FullWindow
         }
-        val pulseChanged = ClassActivityPulseHelper.hasDomainChangedSince(
-            pulse = pulse,
-            domain = ActivityPulseDomain.DAILY_QUIZZES,
-            lastLocalSyncMs = lastSyncMs.takeIf { it > 0L } ?: lastFullSyncAtMs,
-            requirePositiveDomainStamp = true
-        )
-        if (pulseChanged == false) {
-            return QuizFetchStrategy.SkipUnmodified
-        }
-        if (pulseChanged == true) {
-            return QuizFetchStrategy.FullWindow
+        if (pulse != null && pulse.initialized) {
+            val deletedDomainTs = pulse.timestampFor(ActivityPulseDomain.DAILY_QUIZZES_DELETED)
+            if (deletedDomainTs > 0L && deletedDomainTs != lastSyncedDeletedDomainTs) {
+                return QuizFetchStrategy.FullWindow
+            }
+            val quizDomainTs = pulse.timestampFor(ActivityPulseDomain.DAILY_QUIZZES)
+            if (quizDomainTs > 0L) {
+                if (lastSyncedQuizDomainTs > 0L && lastSyncedQuizDomainTs == quizDomainTs) {
+                    return QuizFetchStrategy.SkipUnmodified
+                }
+                if (lastSyncedQuizDomainTs <= 0L) {
+                    val pulseChangedLegacy = ClassActivityPulseHelper.hasDomainChangedSince(
+                        pulse = pulse,
+                        domain = ActivityPulseDomain.DAILY_QUIZZES,
+                        lastLocalSyncMs = lastSyncMs.takeIf { it > 0L } ?: lastFullSyncAtMs,
+                        requirePositiveDomainStamp = true
+                    )
+                    if (pulseChangedLegacy == false) {
+                        return QuizFetchStrategy.SkipUnmodified
+                    }
+                }
+                val updatedWatermark = computeIncrementalQuizUpdatedWatermarkMs(cachedQuizzes)
+                if (updatedWatermark != null) {
+                    return QuizFetchStrategy.DeltaUpdatedOnly(updatedWatermark)
+                }
+                return QuizFetchStrategy.FullWindow
+            }
         }
         // Geriye dönük uyumluluk: Öğretmen henüz `dailyQuizzesAt` yazmıyorsa 6 saat boyunca delta pencere kullan
         val fullSyncFresh = nowMs >= lastFullSyncAtMs &&
@@ -198,6 +235,45 @@ object DailyQuizPersistenceHelper {
             }
         }
         return QuizFetchStrategy.FullWindow
+    }
+
+    /**
+     * Veli cihazında çoklu cihaz senkronizasyonu (anne/baba telefonu) için tüm geçmişi taramak yerine
+     * yalnızca son 14 günde açılmış/aktif ve yerelde henüz çözülmemiş `(quizId, studentId)` çiftlerini seçer.
+     */
+    fun selectUnsolvedRecentQuizStudentPairs(
+        quizzes: List<DailyQuiz>,
+        submissions: List<DailyQuizSubmission>,
+        studentIds: Collection<String>,
+        todayKey: String = DailyQuizAnalyticsHelper.todayDateKey(),
+        nowMs: Long = System.currentTimeMillis(),
+        recentWindowMs: Long = STUDENT_SUBMISSIONS_RECENT_WINDOW_MS
+    ): List<Pair<String, String>> {
+        val cleanStudentIds = studentIds.map { it.trim() }.filter { it.isNotBlank() }.distinct().sorted()
+        if (quizzes.isEmpty() || cleanStudentIds.isEmpty()) return emptyList()
+        val solvedKeys = HashSet<String>(submissions.size * 2)
+        submissions.forEach { sub ->
+            if (sub.quizId.isNotBlank() && sub.studentId.isNotBlank()) {
+                solvedKeys.add("${sub.quizId}_${sub.studentId}")
+            }
+        }
+        val cutoffMs = (nowMs - recentWindowMs.coerceAtLeast(0L)).coerceAtLeast(0L)
+        val recentOrActiveQuizzes = sortQuizzesCanonical(quizzes).filter { quiz ->
+            quiz.id.isNotBlank() && (
+                DailyQuizAnalyticsHelper.getQuizLifecycleStatus(quiz, todayKey) ==
+                    DailyQuizAnalyticsHelper.QuizLifecycleStatus.ACTIVE_TODAY ||
+                    maxOf(quiz.updatedAt, quiz.createdAt) >= cutoffMs
+                )
+        }
+        val pairs = ArrayList<Pair<String, String>>()
+        recentOrActiveQuizzes.forEach { quiz ->
+            cleanStudentIds.forEach { sid ->
+                if ("${quiz.id}_$sid" !in solvedKeys) {
+                    pairs.add(quiz.id to sid)
+                }
+            }
+        }
+        return pairs
     }
 
     fun computeIncrementalSubmissionWatermarkMs(
@@ -294,6 +370,29 @@ object DailyQuizPersistenceHelper {
                 .edit()
                 .putBoolean("$KEY_SUB_STUDENT_FULL_BACKFILL_V2_PREFIX$cacheKey", true)
                 .putBoolean("$KEY_SUB_STUDENT_FULL_SYNC_DONE_PREFIX$cacheKey", true)
+                .apply()
+        }
+    }
+
+    internal fun loadStudentSubLastSyncAtMs(context: Context, cacheKey: String): Long {
+        if (cacheKey.isBlank()) return 0L
+        return synchronized(prefsLock) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getLong("$KEY_SUB_STUDENT_LAST_SYNC_AT_PREFIX$cacheKey", 0L)
+        }
+    }
+
+    internal fun markStudentSubLastSyncAtMs(
+        context: Context,
+        cacheKey: String,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        if (cacheKey.isBlank()) return
+        lastSubCloudRefreshAtMs[cacheKey] = nowMs
+        synchronized(prefsLock) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putLong("$KEY_SUB_STUDENT_LAST_SYNC_AT_PREFIX$cacheKey", nowMs)
                 .apply()
         }
     }
@@ -601,7 +700,12 @@ object DailyQuizPersistenceHelper {
                         ?.collection("classrooms")?.document(classId)
                         ?.collection(COLL_QUIZZES)?.document(quizId)
                         ?.delete()
-                    ClassActivityPulseHelper.markActivity(appCtx, classId, ActivityPulseDomain.DAILY_QUIZZES)
+                    ClassActivityPulseHelper.markActivity(
+                        appCtx,
+                        classId,
+                        ActivityPulseDomain.DAILY_QUIZZES,
+                        ActivityPulseDomain.DAILY_QUIZZES_DELETED
+                    )
                 } catch (e: Exception) {
                     Log.e(TAG, "Quiz Firestore'dan silinemedi ($quizId): ${e.message}")
                 }
@@ -898,19 +1002,119 @@ object DailyQuizPersistenceHelper {
         val cached = loadQuizzes(appCtx, classId)
         val backfillDone = hasCompletedQuizFullBackfillV2(appCtx, classId)
         val now = System.currentTimeMillis()
-        val lastAt = lastQuizCloudRefreshAtMs[classId] ?: 0L
-        if (!force && backfillDone && lastAt > 0L && (now - lastAt) < ttlMs && cached.isNotEmpty()) {
+        val persistedLastSync = loadQuizLastSyncMs(appCtx, classId)
+        val lastAt = maxOf(lastQuizCloudRefreshAtMs[classId] ?: 0L, persistedLastSync)
+        if (!force && backfillDone && lastAt > 0L && now >= lastAt && (now - lastAt) < ttlMs && cached.isNotEmpty()) {
+            lastQuizCloudRefreshAtMs[classId] = lastAt
             return@withContext Result.success(cached)
         }
         if (FirestoreQuotaGuard.isForegroundCoolingDown()) {
             return@withContext Result.success(cached)
         }
+        if (!force) {
+            inFlightQuizFetchByClass[classId]?.takeIf { it.isActive }?.let { existing ->
+                return@withContext try {
+                    existing.await()
+                } catch (_: Exception) {
+                    Result.success(loadQuizzes(appCtx, classId))
+                }
+            }
+        }
+        val deferred = kotlinx.coroutines.CompletableDeferred<Result<List<DailyQuiz>>>()
+        val prev = inFlightQuizFetchByClass.putIfAbsent(classId, deferred)
+        if (prev != null && prev.isActive && !force) {
+            return@withContext try {
+                prev.await()
+            } catch (_: Exception) {
+                Result.success(loadQuizzes(appCtx, classId))
+            }
+        }
+        if (force) {
+            inFlightQuizFetchByClass[classId] = deferred
+        }
+        try {
+            val result = executeFetchQuizzesIfStale(
+                appCtx = appCtx,
+                classId = classId,
+                cached = cached,
+                backfillDone = backfillDone,
+                now = now,
+                force = force
+            )
+            deferred.complete(result)
+            result
+        } catch (e: CancellationException) {
+            deferred.cancel(e)
+            throw e
+        } catch (e: Exception) {
+            val fallback = Result.success(loadQuizzes(appCtx, classId))
+            deferred.complete(fallback)
+            fallback
+        } finally {
+            inFlightQuizFetchByClass.remove(classId, deferred)
+        }
+    }
+
+    private fun recordQuizPulseDomainsSynced(
+        appCtx: Context,
+        classId: String,
+        pulse: ClassActivityPulse?,
+        syncedAtMs: Long
+    ) {
+        val quizDomainTs = pulse?.timestampFor(ActivityPulseDomain.DAILY_QUIZZES) ?: 0L
+        val deletedDomainTs = pulse?.timestampFor(ActivityPulseDomain.DAILY_QUIZZES_DELETED) ?: 0L
+        ClassActivityPulseHelper.recordDomainSynced(
+            context = appCtx,
+            classId = classId,
+            domain = ActivityPulseDomain.DAILY_QUIZZES,
+            pulseDomainTs = quizDomainTs,
+            syncedAtMs = syncedAtMs
+        )
+        if (deletedDomainTs > 0L) {
+            ClassActivityPulseHelper.recordDomainSynced(
+                context = appCtx,
+                classId = classId,
+                domain = ActivityPulseDomain.DAILY_QUIZZES_DELETED,
+                pulseDomainTs = deletedDomainTs,
+                syncedAtMs = syncedAtMs
+            )
+        }
+    }
+
+    private suspend fun executeFetchQuizzesIfStale(
+        appCtx: Context,
+        classId: String,
+        cached: List<DailyQuiz>,
+        backfillDone: Boolean,
+        now: Long,
+        force: Boolean
+    ): Result<List<DailyQuiz>> {
         if (!backfillDone) {
-            return@withContext refreshQuizzesFromCloud(appCtx, classId, force = true)
+            val res = refreshQuizzesFromCloud(appCtx, classId, force = true)
+            if (res.isSuccess) {
+                val pulseAfter = ClassActivityPulseHelper.fetchActivityPulseCached(
+                    context = appCtx,
+                    classId = classId,
+                    ttlMs = ClassActivityPulseHelper.FOREGROUND_PULSE_CACHE_TTL_MS,
+                    force = false
+                )
+                recordQuizPulseDomainsSynced(appCtx, classId, pulseAfter, System.currentTimeMillis())
+            }
+            return res
         }
 
         val lastFullSyncAt = loadQuizFullSyncAtMs(appCtx, classId)
         val lastSyncMs = loadQuizLastSyncMs(appCtx, classId)
+        val (lastSyncedQuizDomainTs, _) = ClassActivityPulseHelper.getDomainSyncState(
+            context = appCtx,
+            classId = classId,
+            domain = ActivityPulseDomain.DAILY_QUIZZES
+        )
+        val (lastSyncedDeletedDomainTs, _) = ClassActivityPulseHelper.getDomainSyncState(
+            context = appCtx,
+            classId = classId,
+            domain = ActivityPulseDomain.DAILY_QUIZZES_DELETED
+        )
         val pulse = if (!force && cached.isNotEmpty() && lastFullSyncAt > 0L) {
             ClassActivityPulseHelper.fetchActivityPulseCached(
                 context = appCtx,
@@ -929,13 +1133,61 @@ object DailyQuizPersistenceHelper {
                 lastSyncMs = lastSyncMs,
                 pulse = pulse,
                 force = force,
-                nowMs = now
+                nowMs = now,
+                lastSyncedQuizDomainTs = lastSyncedQuizDomainTs,
+                lastSyncedDeletedDomainTs = lastSyncedDeletedDomainTs
             )
         ) {
             is QuizFetchStrategy.SkipUnmodified -> {
                 lastQuizCloudRefreshAtMs[classId] = now
                 markQuizSyncMetadata(appCtx, classId, fullSync = false, nowMs = now)
-                return@withContext Result.success(cached)
+                recordQuizPulseDomainsSynced(appCtx, classId, pulse, now)
+                return Result.success(cached)
+            }
+            is QuizFetchStrategy.DeltaUpdatedOnly -> {
+                val db = getFirestore(appCtx)
+                if (db != null) {
+                    try {
+                        val deltaSnap = withTimeoutOrNull(6000L) {
+                            db.collection("classrooms").document(classId)
+                                .collection(COLL_QUIZZES)
+                                .whereGreaterThan("updatedAt", strategy.updatedAfterMs)
+                                .orderBy("updatedAt", Query.Direction.DESCENDING)
+                                .limit(LIVE_QUIZZES_WINDOW_LIMIT)
+                                .get(Source.SERVER)
+                                .await()
+                        }
+                        if (deltaSnap != null) {
+                            val fresh = deltaSnap.documents.mapNotNull { parseQuizDocument(it, classId) }
+                            val deletedIds = loadDeletedQuizIds(appCtx, classId)
+                            val merged = if (fresh.isNotEmpty()) {
+                                mergeQuizzesPreservingHistory(fresh, cached, deletedIds).also {
+                                    saveQuizzesLocalOnly(appCtx, classId, it)
+                                }
+                            } else {
+                                cached
+                            }
+                            val syncedNow = System.currentTimeMillis()
+                            lastQuizCloudRefreshAtMs[classId] = syncedNow
+                            markQuizSyncMetadata(appCtx, classId, fullSync = false, nowMs = syncedNow)
+                            recordQuizPulseDomainsSynced(appCtx, classId, pulse, syncedNow)
+                            return Result.success(merged)
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                            FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "DailyQuiz.fetchQuizzesUpdatedDelta")
+                            return Result.success(cached)
+                        }
+                        Log.w(TAG, "Delta updatedAt quiz fetch fallback: ${e.message}")
+                    }
+                }
+                val fallbackRes = refreshQuizzesFromCloud(appCtx, classId, force = false)
+                if (fallbackRes.isSuccess) {
+                    recordQuizPulseDomainsSynced(appCtx, classId, pulse, System.currentTimeMillis())
+                }
+                return fallbackRes
             }
             is QuizFetchStrategy.DeltaNewOnly -> {
                 val db = getFirestore(appCtx)
@@ -963,22 +1215,31 @@ object DailyQuizPersistenceHelper {
                             val syncedNow = System.currentTimeMillis()
                             lastQuizCloudRefreshAtMs[classId] = syncedNow
                             markQuizSyncMetadata(appCtx, classId, fullSync = false, nowMs = syncedNow)
-                            return@withContext Result.success(merged)
+                            recordQuizPulseDomainsSynced(appCtx, classId, pulse, syncedNow)
+                            return Result.success(merged)
                         }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
                         if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
                             FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "DailyQuiz.fetchQuizzesDelta")
-                            return@withContext Result.success(cached)
+                            return Result.success(cached)
                         }
                         Log.w(TAG, "Delta quiz fetch fallback: ${e.message}")
                     }
                 }
-                return@withContext refreshQuizzesFromCloud(appCtx, classId, force = false)
+                val fallbackRes = refreshQuizzesFromCloud(appCtx, classId, force = false)
+                if (fallbackRes.isSuccess) {
+                    recordQuizPulseDomainsSynced(appCtx, classId, pulse, System.currentTimeMillis())
+                }
+                return fallbackRes
             }
             is QuizFetchStrategy.FullWindow -> {
-                return@withContext refreshQuizzesFromCloud(appCtx, classId, force = force)
+                val res = refreshQuizzesFromCloud(appCtx, classId, force = force)
+                if (res.isSuccess) {
+                    recordQuizPulseDomainsSynced(appCtx, classId, pulse, System.currentTimeMillis())
+                }
+                return res
             }
         }
     }
@@ -1000,6 +1261,12 @@ object DailyQuizPersistenceHelper {
             keepAliveMs = FirestoreListenerHub.DEFAULT_SCREEN_KEEP_ALIVE_MS,
             createUpstream = { emit ->
                 val cachedAtStart = loadQuizzes(appCtx, classId)
+                val backfillDone = hasCompletedQuizFullBackfillV2(appCtx, classId)
+                val deltaUpdatedWatermark = if (backfillDone && cachedAtStart.isNotEmpty()) {
+                    computeIncrementalQuizUpdatedWatermarkMs(cachedAtStart)
+                } else {
+                    null
+                }
                 if (cachedAtStart.isNotEmpty()) {
                     emit(cachedAtStart)
                 }
@@ -1019,10 +1286,19 @@ object DailyQuizPersistenceHelper {
                     }
                 }
 
-                val upstream = db.collection("classrooms").document(classId)
+                val baseCol = db.collection("classrooms").document(classId)
                     .collection(COLL_QUIZZES)
-                    .orderBy("createdAt", Query.Direction.DESCENDING)
-                    .limit(LIVE_QUIZZES_WINDOW_LIMIT)
+                val effectiveQuery = if (deltaUpdatedWatermark != null) {
+                    baseCol
+                        .whereGreaterThan("updatedAt", deltaUpdatedWatermark)
+                        .orderBy("updatedAt", Query.Direction.DESCENDING)
+                        .limit(LIVE_QUIZZES_WINDOW_LIMIT)
+                } else {
+                    baseCol
+                        .orderBy("createdAt", Query.Direction.DESCENDING)
+                        .limit(LIVE_QUIZZES_WINDOW_LIMIT)
+                }
+                val upstream = effectiveQuery
                     .addSnapshotListener { snapshot, error ->
                         if (error != null || snapshot == null) {
                             if (error != null) {
@@ -1609,18 +1885,15 @@ object DailyQuizPersistenceHelper {
         data class OfflineOrError(val reason: String) : CreateSubmissionCloudResult()
     }
 
-    private fun buildSubmissionFirestoreMap(classId: String, submission: DailyQuizSubmission): HashMap<String, Any?> {
+    internal fun buildSubmissionFirestoreMap(classId: String, submission: DailyQuizSubmission): HashMap<String, Any?> {
         val answersJsonStr = serializeAnswers(submission.answers).toString()
-        return hashMapOf(
+        val map = hashMapOf<String, Any?>(
             "id" to submission.id,
             "quizId" to submission.quizId,
             "classId" to classId,
             "publishDateKey" to submission.publishDateKey,
             "studentId" to submission.studentId,
             "studentName" to submission.studentName,
-            "studentNumber" to submission.studentNumber,
-            "submittedByParentEmail" to submission.submittedByParentEmail,
-            "submittedByParentName" to submission.submittedByParentName,
             "correctCount" to submission.correctCount,
             "wrongCount" to submission.wrongCount,
             "totalQuestions" to submission.totalQuestions,
@@ -1631,6 +1904,10 @@ object DailyQuizPersistenceHelper {
             "completedAt" to submission.completedAt,
             "answersJson" to answersJsonStr
         )
+        if (submission.studentNumber.isNotBlank()) map["studentNumber"] = submission.studentNumber
+        if (submission.submittedByParentEmail.isNotBlank()) map["submittedByParentEmail"] = submission.submittedByParentEmail
+        if (submission.submittedByParentName.isNotBlank()) map["submittedByParentName"] = submission.submittedByParentName
+        return map
     }
 
     private fun buildSubmissionRestFields(classId: String, submission: DailyQuizSubmission): JSONObject {
@@ -1642,9 +1919,17 @@ object DailyQuizPersistenceHelper {
             .put("publishDateKey", FirestoreAuthRestHelper.restStringValue(submission.publishDateKey))
             .put("studentId", FirestoreAuthRestHelper.restStringValue(submission.studentId))
             .put("studentName", FirestoreAuthRestHelper.restStringValue(submission.studentName))
-            .put("studentNumber", FirestoreAuthRestHelper.restStringValue(submission.studentNumber))
-            .put("submittedByParentEmail", FirestoreAuthRestHelper.restStringValue(submission.submittedByParentEmail))
-            .put("submittedByParentName", FirestoreAuthRestHelper.restStringValue(submission.submittedByParentName))
+            .apply {
+                if (submission.studentNumber.isNotBlank()) {
+                    put("studentNumber", FirestoreAuthRestHelper.restStringValue(submission.studentNumber))
+                }
+                if (submission.submittedByParentEmail.isNotBlank()) {
+                    put("submittedByParentEmail", FirestoreAuthRestHelper.restStringValue(submission.submittedByParentEmail))
+                }
+                if (submission.submittedByParentName.isNotBlank()) {
+                    put("submittedByParentName", FirestoreAuthRestHelper.restStringValue(submission.submittedByParentName))
+                }
+            }
             .put("correctCount", FirestoreAuthRestHelper.restIntValue(submission.correctCount.toLong()))
             .put("wrongCount", FirestoreAuthRestHelper.restIntValue(submission.wrongCount.toLong()))
             .put("totalQuestions", FirestoreAuthRestHelper.restIntValue(submission.totalQuestions.toLong()))
@@ -1773,14 +2058,12 @@ object DailyQuizPersistenceHelper {
         val classId = quiz.classId
         val submissionId = "${quiz.id}_${student.id}"
 
-        // 1) Yerel + tek belgelik sunucu kontrolü
+        // 1) Hızlı yerel çakışma kontrolü (sunucu kontrolü aşağıdaki create-only transaction içinde tek okumayla atomik yapılır)
         val localList = loadSubmissions(appCtx, classId)
-        val cloudCheck = checkSubmissionExistsOnCloud(appCtx, classId, quiz.id, student.id)
-        val cloudExisting = (cloudCheck as? CloudSubmissionCheckResult.Found)?.submission
         val preConflict = resolveSubmissionConflict(
             submissionId = submissionId,
             localSubmissions = localList,
-            cloudExisting = cloudExisting
+            cloudExisting = null
         )
         if (preConflict.isDuplicate && preConflict.authoritativeSubmission != null) {
             upsertSubmissionLocalOnly(appCtx, classId, preConflict.authoritativeSubmission)
@@ -1824,6 +2107,7 @@ object DailyQuizPersistenceHelper {
                     val retryRes = createSubmissionInFirestoreIfAbsent(appCtx, classId, plan.submission)
                     when (retryRes) {
                         is CreateSubmissionCloudResult.Created -> {
+                            ClassActivityPulseHelper.markActivity(appCtx, classId, ActivityPulseDomain.DAILY_QUIZ_SUBMISSIONS)
                             if (plan.starRecords.isNotEmpty()) {
                                 StarRewardPersistenceHelper.addStarRecordsAndAwait(appCtx, classId, plan.starRecords)
                             }
@@ -1849,6 +2133,7 @@ object DailyQuizPersistenceHelper {
             is CreateSubmissionCloudResult.Created -> {
                 upsertSubmissionLocalOnly(appCtx, classId, plan.submission)
                 clearQuizDraft(appCtx, classId, quiz.id, student.id)
+                ClassActivityPulseHelper.markActivity(appCtx, classId, ActivityPulseDomain.DAILY_QUIZ_SUBMISSIONS)
                 if (plan.starRecords.isNotEmpty()) {
                     StarRewardPersistenceHelper.addStarRecordsAndAwait(appCtx, classId, plan.starRecords)
                 }
@@ -2062,6 +2347,7 @@ object DailyQuizPersistenceHelper {
                     bearerToken = getQuickBearerToken()
                 )
             }
+            ClassActivityPulseHelper.markActivity(appCtx, classId, ActivityPulseDomain.DAILY_QUIZ_SUBMISSIONS)
         }
     }
 
@@ -2454,8 +2740,12 @@ object DailyQuizPersistenceHelper {
     }
 
     /**
-     * Veli Günün Soruları sekmesi için kalıcı snapshot listener açmak yerine
-     * TTL önbellekli tek seferlik öğrenci bazlı çözüm çekimi.
+     * Veli Günün Soruları sekmesi için kalıcı snapshot listener açmak yerine:
+     * 1) Kalıcı (SharedPreferences) TTL önbelleğiyle soğuk başlangıçta mükerrer tam taramayı önler.
+     * 2) `meta/activity_pulse.dailyQuizSubmissionsAt` değişmediyse 0 okuma ile yerel geçmişi döner.
+     * 3) Değişiklik varsa tüm 24+ geçmiş çözümü taramak (`WHERE studentId = ?`) yerine yalnızca son 14 günde
+     *    henüz yerelde çözülmemiş en fazla 4 aktif/yeni görev için tek belgelik doğrudan kimlik (`{quizId}_{studentId}`)
+     *    sorgusu atar (26 RU -> 0-2 RU, sıfır bileşik indeks).
      */
     suspend fun fetchSubmissionsForStudentsIfStale(
         context: Context,
@@ -2463,27 +2753,207 @@ object DailyQuizPersistenceHelper {
         studentIds: Collection<String>,
         ttlMs: Long = PARENT_SUBMISSIONS_TTL_MS,
         force: Boolean = false
-    ): Result<List<DailyQuizSubmission>> {
+    ): Result<List<DailyQuizSubmission>> = withContext(Dispatchers.IO) {
         if (classId.isBlank() || classId == "default") {
-            return Result.success(loadSubmissions(context, classId))
+            return@withContext Result.success(loadSubmissions(context, classId))
         }
+        val appCtx = context.applicationContext ?: context
         val cleanIds = studentIds.map { it.trim() }.filter { it.isNotBlank() }.distinct().sorted()
         val scopedSet = cleanIds.toSet()
         val cacheKey = "$classId:${cleanIds.joinToString(",")}"
-        val backfillDone = hasCompletedStudentSubmissionFullBackfillV2(context, cacheKey)
+        val backfillDone = hasCompletedStudentSubmissionFullBackfillV2(appCtx, cacheKey)
         val now = System.currentTimeMillis()
-        val lastAt = lastSubCloudRefreshAtMs[cacheKey] ?: 0L
-        if (!force && backfillDone && lastAt > 0L && (now - lastAt) < ttlMs) {
-            val cached = loadSubmissions(context, classId)
-            return Result.success(if (scopedSet.isNotEmpty()) cached.filter { it.studentId in scopedSet } else cached)
+        val persistedLastAt = loadStudentSubLastSyncAtMs(appCtx, cacheKey)
+        val lastAt = maxOf(lastSubCloudRefreshAtMs[cacheKey] ?: 0L, persistedLastAt)
+        if (!force && backfillDone && lastAt > 0L && now >= lastAt && (now - lastAt) < ttlMs) {
+            lastSubCloudRefreshAtMs[cacheKey] = lastAt
+            val cached = loadSubmissions(appCtx, classId)
+            return@withContext Result.success(if (scopedSet.isNotEmpty()) cached.filter { it.studentId in scopedSet } else cached)
         }
-        return refreshSubmissionsForStudentsFromCloud(
-            context = context,
+        if (FirestoreQuotaGuard.isForegroundCoolingDown()) {
+            val cached = loadSubmissions(appCtx, classId)
+            return@withContext Result.success(if (scopedSet.isNotEmpty()) cached.filter { it.studentId in scopedSet } else cached)
+        }
+        if (!force) {
+            inFlightStudentSubFetchByKey[cacheKey]?.takeIf { it.isActive }?.let { existing ->
+                return@withContext try {
+                    existing.await()
+                } catch (_: Exception) {
+                    val cached = loadSubmissions(appCtx, classId)
+                    Result.success(if (scopedSet.isNotEmpty()) cached.filter { it.studentId in scopedSet } else cached)
+                }
+            }
+        }
+        val deferred = kotlinx.coroutines.CompletableDeferred<Result<List<DailyQuizSubmission>>>()
+        val prev = inFlightStudentSubFetchByKey.putIfAbsent(cacheKey, deferred)
+        if (prev != null && prev.isActive && !force) {
+            return@withContext try {
+                prev.await()
+            } catch (_: Exception) {
+                val cached = loadSubmissions(appCtx, classId)
+                Result.success(if (scopedSet.isNotEmpty()) cached.filter { it.studentId in scopedSet } else cached)
+            }
+        }
+        if (force) {
+            inFlightStudentSubFetchByKey[cacheKey] = deferred
+        }
+        try {
+            val result = executeFetchSubmissionsForStudentsIfStale(
+                appCtx = appCtx,
+                classId = classId,
+                cleanIds = cleanIds,
+                scopedSet = scopedSet,
+                cacheKey = cacheKey,
+                backfillDone = backfillDone,
+                lastAt = lastAt,
+                now = now,
+                force = force
+            )
+            deferred.complete(result)
+            result
+        } catch (e: CancellationException) {
+            deferred.cancel(e)
+            throw e
+        } catch (e: Exception) {
+            val cached = loadSubmissions(appCtx, classId)
+            val fallback = Result.success(if (scopedSet.isNotEmpty()) cached.filter { it.studentId in scopedSet } else cached)
+            deferred.complete(fallback)
+            fallback
+        } finally {
+            inFlightStudentSubFetchByKey.remove(cacheKey, deferred)
+        }
+    }
+
+    private suspend fun executeFetchSubmissionsForStudentsIfStale(
+        appCtx: Context,
+        classId: String,
+        cleanIds: List<String>,
+        scopedSet: Set<String>,
+        cacheKey: String,
+        backfillDone: Boolean,
+        lastAt: Long,
+        now: Long,
+        force: Boolean
+    ): Result<List<DailyQuizSubmission>> {
+        if (!force && backfillDone && cleanIds.isNotEmpty()) {
+            val cachedQuizzes = loadQuizzes(appCtx, classId)
+            val cachedSubsAll = loadSubmissions(appCtx, classId)
+            val cachedScoped = cachedSubsAll.filter { it.studentId in scopedSet }
+            val pulse = ClassActivityPulseHelper.fetchActivityPulseCached(
+                context = appCtx,
+                classId = classId,
+                ttlMs = ClassActivityPulseHelper.FOREGROUND_PULSE_CACHE_TTL_MS,
+                force = false
+            )
+            val (lastSyncedSubDomainTs, lastSubDomainLocalAt) = ClassActivityPulseHelper.getDomainSyncState(
+                context = appCtx,
+                classId = classId,
+                domain = ActivityPulseDomain.DAILY_QUIZ_SUBMISSIONS
+            )
+            val shouldCheckCloud = ClassActivityPulseHelper.shouldFetchWithPulseAndTtl(
+                pulse = pulse,
+                domain = ActivityPulseDomain.DAILY_QUIZ_SUBMISSIONS,
+                lastSyncedDomainTs = lastSyncedSubDomainTs,
+                lastLocalSyncAtMs = maxOf(lastAt, lastSubDomainLocalAt),
+                hasLocalData = true,
+                nowMs = now,
+                fallbackTtlMs = STUDENT_SUBMISSIONS_FALLBACK_TTL_MS,
+                force = false
+            )
+            val subPulseTs = pulse?.timestampFor(ActivityPulseDomain.DAILY_QUIZ_SUBMISSIONS) ?: 0L
+            if (!shouldCheckCloud) {
+                markStudentSubLastSyncAtMs(appCtx, cacheKey, now)
+                ClassActivityPulseHelper.recordDomainSynced(
+                    context = appCtx,
+                    classId = classId,
+                    domain = ActivityPulseDomain.DAILY_QUIZ_SUBMISSIONS,
+                    pulseDomainTs = subPulseTs,
+                    syncedAtMs = now
+                )
+                return Result.success(cachedScoped)
+            }
+            if (cachedQuizzes.isNotEmpty()) {
+                val unsolvedPairs = selectUnsolvedRecentQuizStudentPairs(
+                    quizzes = cachedQuizzes,
+                    submissions = cachedScoped,
+                    studentIds = cleanIds,
+                    nowMs = now
+                )
+                if (unsolvedPairs.isEmpty()) {
+                    // Son 14 günün tüm görevleri bu cihazda zaten çözülmüş -> 0 okuma!
+                    markStudentSubLastSyncAtMs(appCtx, cacheKey, now)
+                    ClassActivityPulseHelper.recordDomainSynced(
+                        context = appCtx,
+                        classId = classId,
+                        domain = ActivityPulseDomain.DAILY_QUIZ_SUBMISSIONS,
+                        pulseDomainTs = subPulseTs,
+                        syncedAtMs = now
+                    )
+                    return Result.success(cachedScoped)
+                }
+                if (unsolvedPairs.size <= STUDENT_SUBMISSIONS_DIRECT_LOOKUP_MAX) {
+                    var anyLookupFailed = false
+                    var foundAny = false
+                    for ((quizId, sid) in unsolvedPairs) {
+                        if (FirestoreQuotaGuard.isForegroundCoolingDown()) {
+                            anyLookupFailed = true
+                            break
+                        }
+                        when (val check = checkSubmissionExistsOnCloud(appCtx, classId, quizId, sid)) {
+                            is CloudSubmissionCheckResult.Found -> {
+                                upsertSubmissionLocalOnly(appCtx, classId, check.submission)
+                                foundAny = true
+                            }
+                            is CloudSubmissionCheckResult.NotFound -> Unit
+                            is CloudSubmissionCheckResult.OfflineOrError -> {
+                                anyLookupFailed = true
+                            }
+                        }
+                    }
+                    if (!anyLookupFailed) {
+                        val syncedNow = System.currentTimeMillis()
+                        markStudentSubLastSyncAtMs(appCtx, cacheKey, syncedNow)
+                        ClassActivityPulseHelper.recordDomainSynced(
+                            context = appCtx,
+                            classId = classId,
+                            domain = ActivityPulseDomain.DAILY_QUIZ_SUBMISSIONS,
+                            pulseDomainTs = subPulseTs,
+                            syncedAtMs = syncedNow
+                        )
+                        val updatedScoped = if (foundAny) {
+                            loadSubmissions(appCtx, classId).filter { it.studentId in scopedSet }
+                        } else {
+                            cachedScoped
+                        }
+                        return Result.success(updatedScoped)
+                    }
+                }
+            }
+        }
+        val res = refreshSubmissionsForStudentsFromCloud(
+            context = appCtx,
             classId = classId,
             studentIds = cleanIds,
             force = true,
             forceFullHistory = !backfillDone
         )
+        if (res.isSuccess) {
+            val syncedNow = System.currentTimeMillis()
+            val pulseAfter = ClassActivityPulseHelper.fetchActivityPulseCached(
+                context = appCtx,
+                classId = classId,
+                ttlMs = ClassActivityPulseHelper.FOREGROUND_PULSE_CACHE_TTL_MS,
+                force = false
+            )
+            ClassActivityPulseHelper.recordDomainSynced(
+                context = appCtx,
+                classId = classId,
+                domain = ActivityPulseDomain.DAILY_QUIZ_SUBMISSIONS,
+                pulseDomainTs = pulseAfter?.timestampFor(ActivityPulseDomain.DAILY_QUIZ_SUBMISSIONS) ?: 0L,
+                syncedAtMs = syncedNow
+            )
+        }
+        return res
     }
 
     /**
@@ -2615,7 +3085,7 @@ object DailyQuizPersistenceHelper {
                             val deltaList = deltaSnap.documents.mapNotNull { parseSubmissionDocument(it, classId) }
                             val mergedLocal = mergeSubmissionsPreservingHistory(deltaList, loadSubmissions(appCtx, classId))
                             saveSubmissionsLocalOnly(appCtx, classId, mergedLocal)
-                            lastSubCloudRefreshAtMs[cacheKey] = System.currentTimeMillis()
+                            markStudentSubLastSyncAtMs(appCtx, cacheKey)
                             return@withContext Result.success(mergedLocal.filter { it.studentId in scopedSet })
                         }
                     } catch (deltaEx: CancellationException) {
@@ -2632,33 +3102,54 @@ object DailyQuizPersistenceHelper {
                     }
                 }
 
-                val collected = mutableListOf<DailyQuizSubmission>()
-                var lastDoc: DocumentSnapshot? = null
-                var reachedEnd = false
-                for (page in 0 until 10) {
-                    val pageQuery = studentFilteredQuery
-                        .orderBy("completedAt", Query.Direction.DESCENDING)
-                        .limit(FULL_BACKFILL_PAGE_SIZE.toLong())
-                        .let { q -> if (lastDoc != null) q.startAfter(lastDoc!!) else q }
+                val skipCompositeOrder = isScopedSubDeltaIndexMissingCached(appCtx)
+                if (skipCompositeOrder) {
+                    // Bileşik (studentId + completedAt) indeksi yoksa tek alanlı studentId sorgusunu doğrudan çalıştır
                     val snap = withTimeoutOrNull(7000L) {
-                        pageQuery.get(Source.SERVER).await()
-                    } ?: break
-                    collected.addAll(snap.documents.mapNotNull { parseSubmissionDocument(it, classId) })
-                    if (snap.documents.size < FULL_BACKFILL_PAGE_SIZE) {
-                        reachedEnd = true
-                        break
+                        studentFilteredQuery
+                            .limit(FULL_BACKFILL_PAGE_SIZE.toLong())
+                            .get(Source.SERVER)
+                            .await()
                     }
-                    lastDoc = snap.documents.lastOrNull() ?: break
-                }
+                    if (snap != null) {
+                        val list = snap.documents.mapNotNull { parseSubmissionDocument(it, classId) }
+                        val mergedLocal = mergeSubmissionsPreservingHistory(list, loadSubmissions(appCtx, classId))
+                        saveSubmissionsLocalOnly(appCtx, classId, mergedLocal)
+                        if (snap.documents.size < FULL_BACKFILL_PAGE_SIZE) {
+                            markStudentSubmissionFullBackfillV2Done(appCtx, cacheKey)
+                        }
+                        markStudentSubLastSyncAtMs(appCtx, cacheKey)
+                        return@withContext Result.success(mergedLocal.filter { it.studentId in scopedSet })
+                    }
+                } else {
+                    val collected = mutableListOf<DailyQuizSubmission>()
+                    var lastDoc: DocumentSnapshot? = null
+                    var reachedEnd = false
+                    for (page in 0 until 10) {
+                        val pageQuery = studentFilteredQuery
+                            .orderBy("completedAt", Query.Direction.DESCENDING)
+                            .limit(FULL_BACKFILL_PAGE_SIZE.toLong())
+                            .let { q -> if (lastDoc != null) q.startAfter(lastDoc!!) else q }
+                        val snap = withTimeoutOrNull(7000L) {
+                            pageQuery.get(Source.SERVER).await()
+                        } ?: break
+                        collected.addAll(snap.documents.mapNotNull { parseSubmissionDocument(it, classId) })
+                        if (snap.documents.size < FULL_BACKFILL_PAGE_SIZE) {
+                            reachedEnd = true
+                            break
+                        }
+                        lastDoc = snap.documents.lastOrNull() ?: break
+                    }
 
-                if (collected.isNotEmpty() || reachedEnd) {
-                    val mergedLocal = mergeSubmissionsPreservingHistory(collected, loadSubmissions(appCtx, classId))
-                    saveSubmissionsLocalOnly(appCtx, classId, mergedLocal)
-                    if (reachedEnd) {
-                        markStudentSubmissionFullBackfillV2Done(appCtx, cacheKey)
+                    if (collected.isNotEmpty() || reachedEnd) {
+                        val mergedLocal = mergeSubmissionsPreservingHistory(collected, loadSubmissions(appCtx, classId))
+                        saveSubmissionsLocalOnly(appCtx, classId, mergedLocal)
+                        if (reachedEnd) {
+                            markStudentSubmissionFullBackfillV2Done(appCtx, cacheKey)
+                        }
+                        markStudentSubLastSyncAtMs(appCtx, cacheKey)
+                        return@withContext Result.success(mergedLocal.filter { it.studentId in scopedSet })
                     }
-                    lastSubCloudRefreshAtMs[cacheKey] = System.currentTimeMillis()
-                    return@withContext Result.success(mergedLocal.filter { it.studentId in scopedSet })
                 }
             }
         } catch (e: CancellationException) {
@@ -2667,6 +3158,9 @@ object DailyQuizPersistenceHelper {
             if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
                 FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "DailyQuiz.refreshScopedSubmissionsSDK")
                 return@withContext Result.failure(IllegalStateException(FirestoreQuotaGuard.QUOTA_USER_MESSAGE))
+            }
+            if (FirestoreQuotaGuard.isMissingIndexError(e)) {
+                markScopedSubDeltaIndexMissing(appCtx)
             }
             Log.w(TAG, "SDK scoped submissions fetch error: ${e.message}")
         }
@@ -2691,7 +3185,7 @@ object DailyQuizPersistenceHelper {
                 if (list.size < 300) {
                     markStudentSubmissionFullBackfillV2Done(appCtx, cacheKey)
                 }
-                lastSubCloudRefreshAtMs[cacheKey] = System.currentTimeMillis()
+                markStudentSubLastSyncAtMs(appCtx, cacheKey)
                 return@withContext Result.success(mergedLocal.filter { it.studentId in scopedSet })
             }
             is FirestoreAuthRestHelper.RestFetchResult.NotFound -> {
@@ -3315,17 +3809,17 @@ object DailyQuizPersistenceHelper {
         }
     }
 
-    private fun serializeAnswers(answers: List<DailyQuestionAnswerRecord>): JSONArray {
+    internal fun serializeAnswers(answers: List<DailyQuestionAnswerRecord>): JSONArray {
         val arr = JSONArray()
         answers.forEach { a ->
             arr.put(
                 JSONObject().apply {
                     put("questionId", a.questionId)
                     put("categoryId", a.categoryId)
-                    a.selectedOptionId?.let { put("selectedOptionId", it) }
-                    put("typedAnswer", a.typedAnswer)
-                    put("isCorrect", a.isCorrect)
-                    put("earnedStars", a.earnedStars)
+                    a.selectedOptionId?.takeIf { it.isNotBlank() }?.let { put("selectedOptionId", it) }
+                    if (a.typedAnswer.isNotEmpty()) put("typedAnswer", a.typedAnswer)
+                    if (a.isCorrect) put("isCorrect", true)
+                    if (a.earnedStars > 0) put("earnedStars", a.earnedStars)
                     put("answeredAt", a.answeredAt)
                 }
             )

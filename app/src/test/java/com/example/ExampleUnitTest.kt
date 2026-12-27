@@ -6643,11 +6643,11 @@ class ExampleUnitTest {
       var upstreamRemovals = 0
       var emitFn: ((List<String>) -> Unit)? = null
 
-      // Uygulama ön plandayken idle kanallar keepAliveMs dolsa dahi oturum boyunca açık kalmalı
+      // Uygulama ön plandayken kısa sekme dönüşünde (keepAliveMs içinde) sıcak önbellek korunmalı
       com.example.util.FirestoreListenerHub.onAppForegroundChanged(true)
       val reg1 = com.example.util.FirestoreListenerHub.subscribe<List<String>>(
         key = "stars_students:class_fg:std_1",
-        keepAliveMs = 150L,
+        keepAliveMs = 200L,
         createUpstream = { emit ->
           upstreamCreations++
           emitFn = emit
@@ -6658,15 +6658,15 @@ class ExampleUnitTest {
       emitFn?.invoke(listOf("star_1"))
       reg1?.remove()
 
-      Thread.sleep(250L)
+      Thread.sleep(60L)
       assertEquals(0, upstreamRemovals)
       assertEquals(1, com.example.util.FirestoreListenerHub.activeChannelCount())
 
-      // Sekmeye geri dönüldüğünde yeni Firestore okuması olmadan sıcak veri verilmeli
+      // Sekmeye kısa sürede geri dönüldüğünde yeni Firestore okuması olmadan sıcak veri verilmeli
       val receivedOnReturn = mutableListOf<List<String>>()
       val reg2 = com.example.util.FirestoreListenerHub.subscribe<List<String>>(
         key = "stars_students:class_fg:std_1",
-        keepAliveMs = 150L,
+        keepAliveMs = 200L,
         createUpstream = { _ ->
           upstreamCreations++
           com.google.firebase.firestore.ListenerRegistration { upstreamRemovals++ }
@@ -6677,10 +6677,24 @@ class ExampleUnitTest {
       assertEquals(listOf(listOf("star_1")), receivedOnReturn)
       reg2?.remove()
 
-      // Uygulama arka plana alındığında idle kanal keepAliveMs (<= 45s) sonrası temizce kapanmalı
-      com.example.util.FirestoreListenerHub.onAppForegroundChanged(false)
-      Thread.sleep(280L)
+      // Ön planda keepAliveMs dolunca boştaki alt ekran dinleyicisi kota için temizce kapanmalı
+      Thread.sleep(320L)
       assertEquals(1, upstreamRemovals)
+      assertEquals(0, com.example.util.FirestoreListenerHub.activeChannelCount())
+
+      // Arka plana geçişte aktif boştaki kanal da temizce kapanmalı
+      val reg3 = com.example.util.FirestoreListenerHub.subscribe<List<String>>(
+        key = "stars_students:class_fg:std_2",
+        keepAliveMs = 200L,
+        createUpstream = { _ ->
+          com.google.firebase.firestore.ListenerRegistration { upstreamRemovals++ }
+        },
+        onUpdate = {}
+      )
+      reg3?.remove()
+      com.example.util.FirestoreListenerHub.onAppForegroundChanged(false)
+      Thread.sleep(320L)
+      assertEquals(2, upstreamRemovals)
       assertEquals(0, com.example.util.FirestoreListenerHub.activeChannelCount())
     } finally {
       com.example.util.FirestoreListenerHub.onAppForegroundChanged(false)
@@ -8764,9 +8778,9 @@ class ExampleUnitTest {
   @Test
   fun testNotificationReadStateTightCapsAndLightweightHomeWindows() {
     val helper = com.example.util.NotificationLifecycleHelper
-    assertEquals(20, helper.MAX_SYNCED_READ_IDS)
-    assertEquals(25, helper.MAX_SYNCED_SEEN_KEYS)
-    assertEquals(20, helper.MAX_SYNCED_MESSAGE_IDS)
+    assertEquals(15, helper.MAX_SYNCED_READ_IDS)
+    assertEquals(16, helper.MAX_SYNCED_SEEN_KEYS)
+    assertEquals(12, helper.MAX_SYNCED_MESSAGE_IDS)
 
     val bloated = com.example.util.NotificationReadSyncState(
       readAllBeforeMs = 10_000L,
@@ -8806,7 +8820,7 @@ class ExampleUnitTest {
 
     // Verify lightweight home quiz & submission window limits
     assertEquals(5L, com.example.util.DailyQuizPersistenceHelper.LIVE_HOME_QUIZZES_WINDOW_LIMIT)
-    assertEquals(60L, com.example.util.DailyQuizPersistenceHelper.LIVE_HOME_SUBMISSIONS_WINDOW_LIMIT)
+    assertEquals(35L, com.example.util.DailyQuizPersistenceHelper.LIVE_HOME_SUBMISSIONS_WINDOW_LIMIT)
   }
 
   @Test
@@ -12451,8 +12465,8 @@ class ExampleUnitTest {
 
     // Tightened quota constants
     assertEquals(25L, com.example.util.LibraryRequestPersistenceHelper.FIRESTORE_REQUESTS_LIMIT)
-    assertEquals(5L * 60_000L, com.example.util.DailyQuizPersistenceHelper.PARENT_DAILY_QUIZ_ENTRY_TTL_MS)
-    assertEquals(10L * 60_000L, com.example.util.DailyQuizPersistenceHelper.PARENT_SUBMISSIONS_TTL_MS)
+    assertEquals(15L * 60_000L, com.example.util.DailyQuizPersistenceHelper.PARENT_DAILY_QUIZ_ENTRY_TTL_MS)
+    assertEquals(30L * 60_000L, com.example.util.DailyQuizPersistenceHelper.PARENT_SUBMISSIONS_TTL_MS)
   }
 
   @Test
@@ -12704,7 +12718,7 @@ class ExampleUnitTest {
       )
     )
 
-    // 2. Teacher published/edited a quiz after last sync -> FullWindow refresh
+    // 2. Teacher published/edited a quiz after last sync -> DeltaUpdatedOnly (only new/edited doc instead of full 8-doc window)
     val changedPulse = com.example.util.ClassActivityPulse(
       initialized = true,
       updatedAt = nowMs - 5_000L,
@@ -12712,17 +12726,15 @@ class ExampleUnitTest {
         com.example.util.ActivityPulseDomain.DAILY_QUIZZES to (nowMs - 5_000L)
       )
     )
-    assertEquals(
-      com.example.util.DailyQuizPersistenceHelper.QuizFetchStrategy.FullWindow,
-      com.example.util.DailyQuizPersistenceHelper.decideQuizFetchStrategy(
-        cachedQuizzes = listOf(cachedQuiz),
-        lastFullSyncAtMs = nowMs - 120_000L,
-        lastSyncMs = nowMs - 120_000L,
-        pulse = changedPulse,
-        force = false,
-        nowMs = nowMs
-      )
+    val changedStrategy = com.example.util.DailyQuizPersistenceHelper.decideQuizFetchStrategy(
+      cachedQuizzes = listOf(cachedQuiz),
+      lastFullSyncAtMs = nowMs - 120_000L,
+      lastSyncMs = nowMs - 120_000L,
+      pulse = changedPulse,
+      force = false,
+      nowMs = nowMs
     )
+    assertTrue(changedStrategy is com.example.util.DailyQuizPersistenceHelper.QuizFetchStrategy.DeltaUpdatedOnly)
 
     // 3. Legacy teacher APK without dailyQuizzesAt stamp -> DeltaNewOnly within 6h
     val legacyPulse = com.example.util.ClassActivityPulse(

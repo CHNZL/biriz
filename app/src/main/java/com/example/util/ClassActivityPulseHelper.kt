@@ -37,6 +37,8 @@ enum class ActivityPulseDomain(val fieldName: String) {
     GROUPS("groupsAt"),
     STUDENTS("studentsAt"),
     DAILY_QUIZZES("dailyQuizzesAt"),
+    DAILY_QUIZZES_DELETED("dailyQuizzesDeletedAt"),
+    DAILY_QUIZ_SUBMISSIONS("dailyQuizSubmissionsAt"),
     OPTICAL_EXAMS("opticalExamsAt"),
     BADGE_CONFIG("badgeConfigAt"),
     GIFT_EVENT("giftEventsAt"),
