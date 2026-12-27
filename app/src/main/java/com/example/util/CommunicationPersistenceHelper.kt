@@ -2096,6 +2096,37 @@ object CommunicationPersistenceHelper {
         )
     }
 
+    private const val KEY_NOTIF_READ_STATE_REMOTE_EXISTS_PREFIX = "notif_read_sync_remote_exists_"
+
+    private fun saveNotificationReadRemoteExists(
+        context: Context,
+        cacheKey: String,
+        exists: Boolean
+    ) {
+        try {
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean("$KEY_NOTIF_READ_STATE_REMOTE_EXISTS_PREFIX$cacheKey", exists)
+                .apply()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun hasCachedNotificationReadRemoteExists(
+        context: Context,
+        cacheKey: String
+    ): Boolean {
+        if (lastSyncedNotificationReadState.containsKey(cacheKey)) return true
+        return try {
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean("$KEY_NOTIF_READ_STATE_REMOTE_EXISTS_PREFIX$cacheKey", false)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     private fun buildNotificationReadSyncPayload(state: NotificationReadSyncState): Map<String, Any> {
         val compact = NotificationLifecycleHelper.compactForCloudStorage(state)
         return mapOf(
@@ -2171,6 +2202,7 @@ object CommunicationPersistenceHelper {
                     }.await()
                 }
                 lastSyncedNotificationReadState[syncKey] = finalMerged
+                saveNotificationReadRemoteExists(appCtx, syncKey, true)
                 saveNotificationReadSyncStateLocal(appCtx, classId, safeViewer, finalMerged)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
@@ -2188,33 +2220,57 @@ object CommunicationPersistenceHelper {
         }
     }
 
-    suspend fun fetchNotificationReadSyncStateFromFirestore(
+    private suspend fun fetchNotificationReadSyncStateResultFromFirestore(
         db: FirebaseFirestore,
         context: Context,
         classId: String,
         viewerDocKey: String
-    ): Pair<Boolean, NotificationReadSyncState> {
+    ): Triple<Boolean, Boolean, NotificationReadSyncState> {
         val safeViewer = viewerDocKey.ifBlank { "default" }
-        val local = loadNotificationReadSyncState(context, classId, safeViewer)
-        if (classId.isBlank() || classId == "default") return false to local
+        val appCtx = context.applicationContext ?: context
+        val local = loadNotificationReadSyncState(appCtx, classId, safeViewer)
+        if (classId.isBlank() || classId == "default") return Triple(false, false, local)
+        val cacheKey = "$classId|$safeViewer"
         return try {
             val doc = db.collection("classrooms").document(classId)
                 .collection("notification_read_state").document(safeViewer)
                 .get()
                 .await()
             if (!doc.exists()) {
-                false to local
+                saveNotificationReadRemoteExists(appCtx, cacheKey, false)
+                Triple(true, false, local)
             } else {
                 val remote = parseNotificationReadSyncDoc(doc.data)
-                lastSyncedNotificationReadState["$classId|$safeViewer"] = remote
+                lastSyncedNotificationReadState[cacheKey] = remote
+                saveNotificationReadRemoteExists(appCtx, cacheKey, true)
                 val merged = NotificationLifecycleHelper.mergeReadSyncState(local, remote)
-                saveNotificationReadSyncStateLocal(context, classId, safeViewer, merged)
-                true to merged
+                saveNotificationReadSyncStateLocal(appCtx, classId, safeViewer, merged)
+                Triple(true, true, merged)
             }
         } catch (e: Exception) {
-            Log.w(TAG, "Failed fetching notification read sync state from Firestore", e)
-            false to local
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "notification_read_state:$cacheKey")
+            } else {
+                Log.w(TAG, "Failed fetching notification read sync state from Firestore", e)
+            }
+            Triple(false, hasCachedNotificationReadRemoteExists(appCtx, cacheKey), local)
         }
+    }
+
+    suspend fun fetchNotificationReadSyncStateFromFirestore(
+        db: FirebaseFirestore,
+        context: Context,
+        classId: String,
+        viewerDocKey: String
+    ): Pair<Boolean, NotificationReadSyncState> {
+        val (_, existsInCloud, state) = fetchNotificationReadSyncStateResultFromFirestore(
+            db = db,
+            context = context,
+            classId = classId,
+            viewerDocKey = viewerDocKey
+        )
+        return existsInCloud to state
     }
 
     /**
@@ -2243,20 +2299,27 @@ object CommunicationPersistenceHelper {
         }
         val persistedLastAt = prefs?.getLong("$KEY_NOTIF_READ_STATE_FETCH_AT_PREFIX$cacheKey", 0L) ?: 0L
         val lastAt = maxOf(lastNotifReadStateFetchAtMs[cacheKey] ?: 0L, persistedLastAt)
+        val cachedRemoteExists = hasCachedNotificationReadRemoteExists(appCtx, cacheKey)
         if (!force && lastAt > 0L && now >= lastAt && (now - lastAt) < ttlMs) {
             lastNotifReadStateFetchAtMs[cacheKey] = lastAt
-            val cachedRemoteExists = lastSyncedNotificationReadState.containsKey(cacheKey)
             return Triple(false, cachedRemoteExists, local)
         }
         if (FirestoreQuotaGuard.isForegroundCoolingDown()) {
-            return Triple(false, lastSyncedNotificationReadState.containsKey(cacheKey), local)
+            return Triple(false, cachedRemoteExists, local)
         }
-        val db = getFirestore(appCtx) ?: return Triple(false, false, local)
-        val (existsInCloud, merged) = fetchNotificationReadSyncStateFromFirestore(db, appCtx, classId, safeViewer)
-        val syncedNow = System.currentTimeMillis()
-        lastNotifReadStateFetchAtMs[cacheKey] = syncedNow
-        prefs?.edit()?.putLong("$KEY_NOTIF_READ_STATE_FETCH_AT_PREFIX$cacheKey", syncedNow)?.apply()
-        return Triple(true, existsInCloud, merged)
+        val db = getFirestore(appCtx) ?: return Triple(false, cachedRemoteExists, local)
+        val (succeeded, existsInCloud, merged) = fetchNotificationReadSyncStateResultFromFirestore(
+            db = db,
+            context = appCtx,
+            classId = classId,
+            viewerDocKey = safeViewer
+        )
+        if (succeeded) {
+            val syncedNow = System.currentTimeMillis()
+            lastNotifReadStateFetchAtMs[cacheKey] = syncedNow
+            prefs?.edit()?.putLong("$KEY_NOTIF_READ_STATE_FETCH_AT_PREFIX$cacheKey", syncedNow)?.apply()
+        }
+        return Triple(succeeded, existsInCloud, merged)
     }
 
     fun observeFirestoreNotificationReadSyncState(

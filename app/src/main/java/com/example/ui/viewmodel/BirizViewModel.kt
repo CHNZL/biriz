@@ -2516,7 +2516,7 @@ class BirizViewModel(
                 // Kalıcı snapshot listener açmak yerine tek seferlik TTL önbellekli `.get()` ile eşitle
                 // (aynı cihazdaki bildirim okundu işaretlemelerinde yankı okuması üretmez).
                 viewModelScope.launch {
-                    val (_, existsInCloud, mergedFromCloud) =
+                    val (fetchedFromCloud, existsInCloud, mergedFromCloud) =
                         CommunicationPersistenceHelper.fetchNotificationReadSyncStateIfStale(
                             context = ctx,
                             classId = classId,
@@ -2527,7 +2527,7 @@ class BirizViewModel(
                     notificationReadStateGateJob?.cancel()
                     notificationReadStateGateJob = null
                     val now = System.currentTimeMillis()
-                    val resolvedState = if (!existsInCloud && !hasBootstrappedCloudReadState) {
+                    val resolvedState = if (fetchedFromCloud && !existsInCloud && !hasBootstrappedCloudReadState) {
                         hasBootstrappedCloudReadState = true
                         val bootstrapped = if (hadLocalSyncHistory) {
                             val currentBell = _uiState.value.notifications
@@ -2567,7 +2567,9 @@ class BirizViewModel(
                         )
                         bootstrapped
                     } else {
-                        hasBootstrappedCloudReadState = true
+                        if (existsInCloud || !fetchedFromCloud) {
+                            hasBootstrappedCloudReadState = true
+                        }
                         mergedFromCloud
                     }
 

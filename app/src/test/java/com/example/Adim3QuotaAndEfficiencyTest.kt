@@ -173,4 +173,46 @@ class Adim3QuotaAndEfficiencyTest {
         assertEquals(openedClaim, cached)
         assertEquals(6L * 60L * 60_000L, GiftEventPersistenceHelper.OPENED_CLAIM_SYNC_TTL_MS)
     }
+
+    @Test
+    fun notificationReadSyncState_persistedTtlPreservesRemoteExistenceAcrossColdRestart() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val classId = "cls_notif_read_ttl"
+        val viewerDocKey = "parent_veli_example_com"
+        val cacheKey = "$classId|$viewerDocKey"
+        val expectedState = com.example.util.NotificationReadSyncState(
+            readAllBeforeMs = 1_750_000_123_000L,
+            baselineMs = 1_750_000_000_000L,
+            readNotificationIds = setOf("notif_a"),
+            seenEventKeys = setOf("ev_1"),
+            dismissedMessageIds = setOf("msg_1")
+        )
+
+        CommunicationPersistenceHelper.saveNotificationReadSyncStateLocal(
+            context = context,
+            classId = classId,
+            viewerDocKey = viewerDocKey,
+            state = expectedState
+        )
+
+        val now = System.currentTimeMillis()
+        context.getSharedPreferences("biriz_communication_storage", Context.MODE_PRIVATE)
+            .edit()
+            .putLong("notif_read_sync_fetch_at_$cacheKey", now - 60_000L)
+            .putBoolean("notif_read_sync_remote_exists_$cacheKey", true)
+            .apply()
+
+        val (fetchedFromCloud, existsInCloud, resolvedState) =
+            CommunicationPersistenceHelper.fetchNotificationReadSyncStateIfStale(
+                context = context,
+                classId = classId,
+                viewerDocKey = viewerDocKey,
+                ttlMs = CommunicationPersistenceHelper.NOTIF_READ_SYNC_TTL_MS,
+                force = false
+            )
+
+        assertFalse(fetchedFromCloud)
+        assertTrue(existsInCloud)
+        assertEquals(expectedState, resolvedState)
+    }
 }
