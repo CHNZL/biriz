@@ -1616,11 +1616,12 @@ object OpticalOmrScannerEngine {
             strokeWidth = 2.6f
         }
 
+        val keysBySubject = exam.subjects.associate { it.id to exam.answerKeyFor(booklet, it.id) }
         layout.answerColumns.forEach { col ->
-            val key = exam.answerKeyFor(booklet, col.subjectId)
-            val givenList = answersBySubject[col.subjectId].orEmpty()
-            val flaggedSet = flaggedQuestions[col.subjectId].orEmpty()
             col.rows.forEach { row ->
+                val key = keysBySubject[row.subjectId].orEmpty()
+                val givenList = answersBySubject[row.subjectId].orEmpty()
+                val flaggedSet = flaggedQuestions[row.subjectId].orEmpty()
                 val given = givenList.getOrElse(row.questionIndex) { "" }
                 val expected = key.getOrElse(row.questionIndex) { "" }
                 val isFlagged = row.questionIndex in flaggedSet

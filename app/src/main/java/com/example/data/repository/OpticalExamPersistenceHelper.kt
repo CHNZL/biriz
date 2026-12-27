@@ -1157,6 +1157,7 @@ object OpticalExamPersistenceHelper {
             put("bookletCount", e.bookletCount)
             put("penaltyRule", e.penaltyRule.name)
             put("layoutType", e.layoutType.name)
+            put("continuousNumbering", e.continuousNumbering)
             put("isPublishedToParents", e.isPublishedToParents)
             if (e.previewStudentIds.isNotEmpty()) {
                 val pArr = JSONArray()
@@ -1251,6 +1252,7 @@ object OpticalExamPersistenceHelper {
             bookletCount = obj.optInt("bookletCount", 2).coerceIn(1, 4),
             penaltyRule = penalty,
             layoutType = layoutType,
+            continuousNumbering = obj.optBoolean("continuousNumbering", false),
             answerKeysByBooklet = keysMap,
             isPublishedToParents = obj.optBoolean("isPublishedToParents", false),
             previewStudentIds = previewIds.distinct(),
@@ -1278,6 +1280,7 @@ object OpticalExamPersistenceHelper {
             "bookletCount" to e.bookletCount,
             "penaltyRule" to e.penaltyRule.name,
             "layoutType" to e.layoutType.name,
+            "continuousNumbering" to e.continuousNumbering,
             "subjects" to e.subjects.map {
                 mapOf("id" to it.id, "name" to it.name, "questionCount" to it.questionCount)
             },
@@ -1344,6 +1347,7 @@ object OpticalExamPersistenceHelper {
             bookletCount = (snap.getLong("bookletCount")?.toInt() ?: 2).coerceIn(1, 4),
             penaltyRule = penalty,
             layoutType = layoutType,
+            continuousNumbering = snap.getBoolean("continuousNumbering") ?: false,
             answerKeysByBooklet = keysMap,
             isPublishedToParents = snap.getBoolean("isPublishedToParents") ?: false,
             previewStudentIds = previewIds,

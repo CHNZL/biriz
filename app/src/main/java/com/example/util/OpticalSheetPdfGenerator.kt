@@ -1095,6 +1095,9 @@ object OpticalSheetPdfGenerator {
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
 
+        val isContinuousMulti = exam.isContinuousMiniExam && exam.subjects.size > 1
+        val subjectIndexById = exam.subjects.mapIndexed { idx, s -> s.id to idx }.toMap()
+
         layout.answerColumns.forEach { col ->
             drawBoxWithCrimsonHeader(
                 canvas = canvas,
@@ -1105,7 +1108,12 @@ object OpticalSheetPdfGenerator {
                 crimsonStroke = crimsonStroke
             )
             col.rows.forEachIndexed { rIdx, row ->
-                if ((rIdx / 5) % 2 == 1) {
+                val isSubjectBandShaded = if (isContinuousMulti) {
+                    (subjectIndexById[row.subjectId] ?: 0) % 2 == 1
+                } else {
+                    (rIdx / 5) % 2 == 1
+                }
+                if (isSubjectBandShaded) {
                     canvas.drawRect(
                         col.rect.left + 0.6f,
                         row.rowTop,
@@ -1114,7 +1122,10 @@ object OpticalSheetPdfGenerator {
                         blushFill
                     )
                 }
-                if (rIdx > 0 && rIdx % 5 == 0) {
+                val isSubjectBoundary = isContinuousMulti && rIdx > 0 && col.rows[rIdx - 1].subjectId != row.subjectId
+                if (isSubjectBoundary) {
+                    canvas.drawLine(col.rect.left, row.rowTop, col.rect.right, row.rowTop, crimsonStroke)
+                } else if (rIdx > 0 && rIdx % 5 == 0) {
                     canvas.drawLine(col.rect.left, row.rowTop, col.rect.right, row.rowTop, softStroke)
                 }
                 val cy = (row.rowTop + row.rowBottom) * 0.5f
@@ -1123,6 +1134,86 @@ object OpticalSheetPdfGenerator {
                     drawBubble(canvas, b, false, crimsonStroke, prefillPaint, bubbleTextPaint)
                 }
             }
+        }
+
+        // <=12 soruluk sıralı karma mini sınavlarda sağ tarafa Ders & Soru Dağılımı bilgi tablosu çiz
+        layout.continuousLegendRect?.let { legR ->
+            val legHeaderBottom = legR.top + 17f
+            drawBoxWithCrimsonHeader(
+                canvas = canvas,
+                rect = legR,
+                headerBottom = legHeaderBottom,
+                title = "DERS & SORU DAĞILIMI",
+                crimsonFill = crimsonFill,
+                crimsonStroke = crimsonStroke
+            )
+            val footerBandH = 22f
+            val bodyTop = legHeaderBottom + 4f
+            val bodyBottom = legR.bottom - footerBandH - 2f
+            val itemCount = exam.subjects.size.coerceAtLeast(1)
+            val rowStep = ((bodyBottom - bodyTop) / itemCount.toFloat()).coerceIn(18f, 34f)
+
+            val rangePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = INK_CRIMSON_DARK
+                textSize = 8.2f
+                textAlign = Paint.Align.CENTER
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            }
+            val subjNamePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = INK_BLACK
+                textSize = 7.8f
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            }
+            val subjCountPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = INK_MUTED
+                textSize = 6.8f
+                textAlign = Paint.Align.RIGHT
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            }
+
+            exam.subjects.forEachIndexed { sIdx, subj ->
+                val rTop = bodyTop + sIdx * rowStep
+                val rBot = rTop + rowStep
+                if (sIdx % 2 == 1) {
+                    canvas.drawRect(legR.left + 0.8f, rTop, legR.right - 0.8f, rBot, blushFill)
+                }
+                if (sIdx > 0) {
+                    canvas.drawLine(legR.left + 4f, rTop, legR.right - 4f, rTop, softStroke)
+                }
+                val cy = (rTop + rBot) * 0.5f
+                val pillRect = RectF(legR.left + 6f, cy - 7.5f, legR.left + 44f, cy + 7.5f)
+                canvas.drawRoundRect(pillRect, 3.5f, 3.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = BG_HEADER_TINT })
+                canvas.drawRoundRect(pillRect, 3.5f, 3.5f, softStroke)
+                val rangeText = exam.subjectQuestionRangeLabel(subj.id)
+                canvas.drawText(rangeText, pillRect.centerX(), cy + 2.8f, rangePaint)
+
+                val countLabel = "${subj.questionCount} soru"
+                val countW = subjCountPaint.measureText(countLabel)
+                val nameStartX = pillRect.right + 6f
+                val maxNameW = (legR.right - 7f - countW - 4f - nameStartX).coerceAtLeast(24f)
+                canvas.drawText(
+                    ellipsizeText(subj.name.uppercase(Locale("tr", "TR")), subjNamePaint, maxNameW),
+                    nameStartX,
+                    cy + 2.7f,
+                    subjNamePaint
+                )
+                canvas.drawText(countLabel, legR.right - 7f, cy + 2.5f, subjCountPaint)
+            }
+
+            val footTop = legR.bottom - footerBandH
+            canvas.drawLine(legR.left, footTop, legR.right, footTop, softStroke)
+            val footPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = INK_CRIMSON_DARK
+                textSize = 6.8f
+                textAlign = Paint.Align.CENTER
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            }
+            canvas.drawText(
+                "Toplam ${exam.totalQuestions} Soru • 1'den ${exam.totalQuestions}'e Sıralı",
+                legR.centerX,
+                footTop + 13.5f,
+                footPaint
+            )
         }
 
         // 8. ALT BİLGİ (köşe işaretlerinden güvenli içeride)

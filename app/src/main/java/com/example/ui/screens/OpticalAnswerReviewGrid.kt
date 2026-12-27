@@ -145,53 +145,105 @@ fun OpticalColorCodedAnswerEditor(
     onQuestionEdited: ((subjectId: String, questionIndex: Int) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    var selectedSubjectIdx by remember(exam.id) { mutableIntStateOf(0) }
+    val isContinuousMulti = exam.isContinuousMiniExam && exam.subjects.size > 1
+    var selectedSubjectIdx by remember(exam.id, isContinuousMulti) {
+        mutableIntStateOf(if (isContinuousMulti) -1 else 0)
+    }
     // 0 = Tümü, 1 = Yanlışlar, 2 = Boşlar, 3 = Şüpheliler
     var questionFilter by remember(exam.id) { mutableIntStateOf(0) }
 
+    val showAllContinuous = isContinuousMulti && selectedSubjectIdx == -1
     val safeSubjIdx = selectedSubjectIdx.coerceIn(0, exam.subjects.lastIndex.coerceAtLeast(0))
     val curSubj = exam.subjects.getOrNull(safeSubjIdx) ?: return
-    val curAnswers = answersBySubject[curSubj.id] ?: List(curSubj.questionCount) { "" }
-    val curFlags = flaggedQuestions[curSubj.id].orEmpty()
-    val curKey = remember(exam, booklet, curSubj.id, isAnswerKeyMode) {
-        if (isAnswerKeyMode) emptyList() else exam.answerKeyFor(booklet, curSubj.id)
-    }
-    val hasAnyKey = remember(curKey) { curKey.any { it.isNotBlank() } }
+    val activeSubjects = if (showAllContinuous) exam.subjects else listOf(curSubj)
 
-    // Mevcut dersteki filtre sayaçları
-    val subjectCounts = remember(curAnswers, curKey, curFlags, curSubj.questionCount, isAnswerKeyMode) {
+    val keysBySubj = remember(exam, booklet, isAnswerKeyMode) {
+        if (isAnswerKeyMode) emptyMap()
+        else exam.subjects.associate { it.id to exam.answerKeyFor(booklet, it.id) }
+    }
+    val hasAnyKey = remember(keysBySubj, activeSubjects) {
+        activeSubjects.any { s -> keysBySubj[s.id].orEmpty().any { it.isNotBlank() } }
+    }
+
+    // Aktif kapsam (tek ders veya tüm sıralı sorular) için filtre sayaçları
+    val scopeCounts = remember(answersBySubject, keysBySubj, flaggedQuestions, activeSubjects, isAnswerKeyMode) {
+        var totalCnt = 0
         var wrongCnt = 0
         var blankCnt = 0
         var flagCnt = 0
-        for (i in 0 until curSubj.questionCount) {
-            val given = curAnswers.getOrElse(i) { "" }
-            val expected = curKey.getOrElse(i) { "" }
-            val isDouble = given == OpticalExamAnalyticsEngine.DOUBLE_MARK_TOKEN
-            if (i in curFlags || isDouble) flagCnt++
-            if (given.isEmpty()) {
-                blankCnt++
-            } else if (!isAnswerKeyMode && expected.isNotBlank() && given != expected) {
-                wrongCnt++
+        activeSubjects.forEach { subj ->
+            val sAns = answersBySubject[subj.id].orEmpty()
+            val sKey = keysBySubj[subj.id].orEmpty()
+            val sFlags = flaggedQuestions[subj.id].orEmpty()
+            totalCnt += subj.questionCount
+            for (i in 0 until subj.questionCount) {
+                val given = sAns.getOrElse(i) { "" }
+                val expected = sKey.getOrElse(i) { "" }
+                val isDouble = given == OpticalExamAnalyticsEngine.DOUBLE_MARK_TOKEN
+                if (i in sFlags || isDouble) flagCnt++
+                if (given.isEmpty()) {
+                    blankCnt++
+                } else if (!isAnswerKeyMode && expected.isNotBlank() && given != expected) {
+                    wrongCnt++
+                }
             }
         }
-        Triple(wrongCnt, blankCnt, flagCnt)
+        listOf(totalCnt, wrongCnt, blankCnt, flagCnt)
     }
 
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // 1. Ders Sekmeleri
+        // 1. Ders Sekmeleri (Sıralı Mini Sınavda Tümü 1-N dahil)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            if (isContinuousMulti) {
+                val allFlags = flaggedQuestions.values.sumOf { it.size }
+                val allWrong = if (!isAnswerKeyMode) {
+                    exam.subjects.sumOf { s ->
+                        val sKey = keysBySubj[s.id].orEmpty()
+                        val sAns = answersBySubject[s.id].orEmpty()
+                        if (sKey.any { it.isNotBlank() }) {
+                            (0 until s.questionCount).count { q ->
+                                val g = sAns.getOrElse(q) { "" }
+                                val e = sKey.getOrElse(q) { "" }
+                                g.isNotEmpty() && e.isNotBlank() && g != e
+                            }
+                        } else 0
+                    }
+                } else 0
+                val allLabel = buildString {
+                    append("Tümü (1-${exam.totalQuestions})")
+                    if (allFlags > 0) append(" ⚠$allFlags")
+                    else if (allWrong > 0) append(" (${allWrong}Y)")
+                }
+                Surface(
+                    onClick = { selectedSubjectIdx = -1 },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (showAllContinuous) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("optical_editor_subject_tab_all")
+                ) {
+                    Text(
+                        text = allLabel,
+                        color = if (showAllContinuous) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp)
+                    )
+                }
+            }
+
             exam.subjects.forEachIndexed { idx, s ->
-                val sel = idx == safeSubjIdx
+                val sel = !showAllContinuous && idx == safeSubjIdx
                 val sFlags = flaggedQuestions[s.id]?.size ?: 0
-                val sKey = if (isAnswerKeyMode) emptyList() else exam.answerKeyFor(booklet, s.id)
+                val sKey = keysBySubj[s.id].orEmpty()
                 val sAns = answersBySubject[s.id].orEmpty()
                 val sWrong = if (!isAnswerKeyMode && sKey.any { it.isNotBlank() }) {
                     (0 until s.questionCount).count { q ->
@@ -202,6 +254,7 @@ fun OpticalColorCodedAnswerEditor(
                 } else 0
                 val label = buildString {
                     append(s.name)
+                    if (isContinuousMulti) append(" (${exam.subjectQuestionRangeLabel(s.id)})")
                     if (sFlags > 0) append(" ⚠$sFlags")
                     else if (sWrong > 0) append(" (${sWrong}Y)")
                 }
@@ -233,9 +286,12 @@ fun OpticalColorCodedAnswerEditor(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val (wrongCnt, blankCnt, flagCnt) = subjectCounts
+                val totalCnt = scopeCounts[0]
+                val wrongCnt = scopeCounts[1]
+                val blankCnt = scopeCounts[2]
+                val flagCnt = scopeCounts[3]
                 val filterItems = buildList {
-                    add(Triple(0, "Tümü (${curSubj.questionCount})", MaterialTheme.colorScheme.primary))
+                    add(Triple(0, "Tümü ($totalCnt)", MaterialTheme.colorScheme.primary))
                     if (hasAnyKey) add(Triple(1, "Yanlış ($wrongCnt)", OpticalRed))
                     add(Triple(2, "Boş ($blankCnt)", OpticalSlate))
                     if (flagCnt > 0) add(Triple(3, "⚠ Şüpheli ($flagCnt)", OpticalAmber))
@@ -278,19 +334,29 @@ fun OpticalColorCodedAnswerEditor(
         }
 
         // 3. Renk Kodlu Soru Satırları
-        val visibleIndices = (0 until curSubj.questionCount).filter { i ->
-            val given = curAnswers.getOrElse(i) { "" }
-            val expected = curKey.getOrElse(i) { "" }
-            val isDouble = given == OpticalExamAnalyticsEngine.DOUBLE_MARK_TOKEN
-            when (questionFilter) {
-                1 -> !isAnswerKeyMode && expected.isNotBlank() && given.isNotEmpty() && given != expected
-                2 -> given.isEmpty()
-                3 -> (i in curFlags) || isDouble
-                else -> true
+        val visibleRows = buildList {
+            activeSubjects.forEach { subj ->
+                val sAns = answersBySubject[subj.id].orEmpty()
+                val sKey = keysBySubj[subj.id].orEmpty()
+                val sFlags = flaggedQuestions[subj.id].orEmpty()
+                for (i in 0 until subj.questionCount) {
+                    val given = sAns.getOrElse(i) { "" }
+                    val expected = sKey.getOrElse(i) { "" }
+                    val isDouble = given == OpticalExamAnalyticsEngine.DOUBLE_MARK_TOKEN
+                    val matches = when (questionFilter) {
+                        1 -> !isAnswerKeyMode && expected.isNotBlank() && given.isNotEmpty() && given != expected
+                        2 -> given.isEmpty()
+                        3 -> (i in sFlags) || isDouble
+                        else -> true
+                    }
+                    if (matches) {
+                        add(Triple(subj, i, exam.displayQuestionNumber(subj.id, i)))
+                    }
+                }
             }
         }
 
-        if (visibleIndices.isEmpty()) {
+        if (visibleRows.isEmpty()) {
             Surface(
                 color = OpticalGreen.copy(alpha = 0.10f),
                 shape = RoundedCornerShape(12.dp),
@@ -307,10 +373,24 @@ fun OpticalColorCodedAnswerEditor(
             }
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                visibleIndices.forEach { i ->
-                    val given = curAnswers.getOrElse(i) { "" }
-                    val expected = curKey.getOrElse(i) { "" }
-                    val isFlagged = i in curFlags
+                var lastRenderedSubjectId: String? = null
+                visibleRows.forEach { (rowSubj, i, displayQNo) ->
+                    if (showAllContinuous && lastRenderedSubjectId != rowSubj.id) {
+                        lastRenderedSubjectId = rowSubj.id
+                        Text(
+                            text = "${rowSubj.name} (${exam.subjectQuestionRangeLabel(rowSubj.id)})",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Black,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(top = 4.dp, bottom = 1.dp, start = 4.dp)
+                        )
+                    }
+                    val rowAnswers = answersBySubject[rowSubj.id] ?: List(rowSubj.questionCount) { "" }
+                    val rowKey = keysBySubj[rowSubj.id].orEmpty()
+                    val rowFlags = flaggedQuestions[rowSubj.id].orEmpty()
+                    val given = rowAnswers.getOrElse(i) { "" }
+                    val expected = rowKey.getOrElse(i) { "" }
+                    val isFlagged = i in rowFlags
                     val isDouble = given == OpticalExamAnalyticsEngine.DOUBLE_MARK_TOKEN
                     val isCorrect = !isAnswerKeyMode && expected.isNotBlank() && given == expected
                     val isWrong = !isAnswerKeyMode && expected.isNotBlank() && given.isNotEmpty() && given != expected
@@ -342,7 +422,7 @@ fun OpticalColorCodedAnswerEditor(
                         ) {
                             Column(modifier = Modifier.width(64.dp)) {
                                 Text(
-                                    text = "${i + 1}. Soru",
+                                    text = "$displayQNo. Soru",
                                     fontWeight = FontWeight.ExtraBold,
                                     fontSize = 12.5.sp,
                                     color = when {
@@ -400,13 +480,13 @@ fun OpticalColorCodedAnswerEditor(
 
                                     Surface(
                                         onClick = {
-                                            val nextList = curAnswers.toMutableList()
-                                            while (nextList.size < curSubj.questionCount) nextList.add("")
+                                            val nextList = rowAnswers.toMutableList()
+                                            while (nextList.size < rowSubj.questionCount) nextList.add("")
                                             nextList[i] = if (isSel) "" else letter
                                             val nextMap = answersBySubject.toMutableMap().apply {
-                                                put(curSubj.id, nextList.toList())
+                                                put(rowSubj.id, nextList.toList())
                                             }.toMap()
-                                            onQuestionEdited?.invoke(curSubj.id, i)
+                                            onQuestionEdited?.invoke(rowSubj.id, i)
                                             onAnswersChanged(nextMap)
                                         },
                                         shape = CircleShape,
@@ -415,7 +495,7 @@ fun OpticalColorCodedAnswerEditor(
                                         modifier = Modifier
                                             .heightIn(min = 48.dp)
                                             .widthIn(min = 48.dp)
-                                            .testTag("optical_q_${curSubj.id}_${i}_$letter")
+                                            .testTag("optical_q_${rowSubj.id}_${i}_$letter")
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Text(

@@ -155,7 +155,8 @@ object OpticalSheetGeometry {
         val bookletBubbles: List<BubbleSpec>, // A..D (based on exam.bookletCount)
         val instructionRect: RectBox,
         val answerAreaRect: RectBox,
-        val answerColumns: List<AnswerColumnSpec>
+        val answerColumns: List<AnswerColumnSpec>,
+        val continuousLegendRect: RectBox? = null
     ) {
         val isHalfSheet: Boolean
             get() = layoutType == OpticalSheetLayoutType.HALF_A5_TWO_UP
@@ -377,7 +378,7 @@ object OpticalSheetGeometry {
 
         // Sağ Geniş Cevap Alanı (40 soruya kadar 1-4 sütun)
         val answerAreaRect = RectBox(144f, codingTop, contentR, codingBottom)
-        val answerColumns = buildHalfSheetAnswerColumns(exam, answerAreaRect, fL, fT, fW, fH)
+        val (answerColumns, continuousLegendRect) = buildHalfSheetAnswerColumns(exam, answerAreaRect, fL, fT, fW, fH)
 
         val emptyRect = RectBox(0f, 0f, 0f, 0f)
         return OpticalSheetLayout(
@@ -412,15 +413,21 @@ object OpticalSheetGeometry {
             bookletBubbles = bookletBubbles,
             instructionRect = instructionRect,
             answerAreaRect = answerAreaRect,
-            answerColumns = answerColumns
+            answerColumns = answerColumns,
+            continuousLegendRect = continuousLegendRect
         )
     }
 
     /**
      * Mini Yarım Sayfa (A5) için 40 soruya kadar tek ders veya çok dersli mini sınav sütunları.
+     * - Sıralı Karma Mini Sınav (`isContinuousMiniExam && subjects.size > 1`):
+     *   Tüm derslerin soruları 1'den N'e art arda akar (ör. 1-5 Türkçe, 6-8 Mat, 9-10 Sosyal, 11-12 Fen).
+     *   <=12 soruda sol 212pt tek sütun + sağ 191pt Ders & Soru Dağılımı tablosu üretilir;
+     *   13-48 soruda 2-4 dengeli sütuna bölünür. Her satır gerçek `subjectId` ve yerel `questionIndex`
+     *   bilgisini taşıdığından OMR okuma ve ders bazlı analiz otomatik çalışır.
      * - Tek ders: <=12 soru 1 sütun, 13-24 soru 2 sütun (ör. 2x10), 25-36 soru 3 sütun (ör. 3x10),
      *   37-48 soru 4 sütun (ör. 4x10).
-     * - Çok dersli mini sınav: 2-4 ders yan yana (2 derste soru >15 ise 2'şer sütuna bölünerek 4x10).
+     * - Çok dersli klasik mini sınav: 2-4 ders yan yana (2 derste soru >15 ise 2'şer sütuna bölünerek 4x10).
      */
     private fun buildHalfSheetAnswerColumns(
         exam: OpticalExamDefinition,
@@ -429,7 +436,119 @@ object OpticalSheetGeometry {
         fT: Float,
         fW: Float,
         fH: Float
-    ): List<AnswerColumnSpec> {
+    ): Pair<List<AnswerColumnSpec>, RectBox?> {
+        val safeSubjects = exam.subjects.ifEmpty {
+            listOf(OpticalSubjectConfig("genel", "GENEL TEST", 20))
+        }
+        val choices = exam.choiceLetters
+        val headerH = 17f
+
+        if (exam.isContinuousMiniExam && safeSubjects.size > 1) {
+            data class ContinuousQuestionItem(
+                val subject: OpticalSubjectConfig,
+                val localIndex: Int,
+                val globalNumber: Int
+            )
+
+            val flatItems = mutableListOf<ContinuousQuestionItem>()
+            var globalNo = 1
+            safeSubjects.forEach { s ->
+                val cnt = s.questionCount.coerceIn(1, 60)
+                for (localIdx in 0 until cnt) {
+                    flatItems.add(ContinuousQuestionItem(s, localIdx, globalNo++))
+                }
+            }
+            val totalQ = flatItems.size.coerceAtLeast(1)
+            val targetCols = when {
+                totalQ <= 12 -> 1
+                totalQ <= 24 -> 2
+                totalQ <= 36 -> 3
+                else -> 4
+            }
+            val perCol = (totalQ + targetCols - 1) / targetCols
+            val colSlices = mutableListOf<List<ContinuousQuestionItem>>()
+            var offset = 0
+            while (offset < totalQ) {
+                val end = minOf(offset + perCol, totalQ)
+                colSlices.add(flatItems.subList(offset, end))
+                offset = end
+            }
+
+            val colCount = colSlices.size.coerceAtLeast(1)
+            val useSingleColWithLegend = colCount == 1
+            val columnsAreaWidth = if (useSingleColWithLegend) 212f else area.width
+            val legendRect = if (useSingleColWithLegend) {
+                RectBox(area.left + columnsAreaWidth + 8f, area.top, area.right, area.bottom)
+            } else {
+                null
+            }
+            val colW = columnsAreaWidth / colCount.toFloat()
+            val maxRows = colSlices.maxOf { it.size }.coerceAtLeast(10)
+            val gridH = area.height - headerH - 4f
+            val rowH = (gridH / maxRows.toFloat()).coerceAtMost(24.5f)
+
+            val columns = colSlices.mapIndexed { colIdx, items ->
+                val left = area.left + colIdx * colW
+                val right = left + colW
+                val rect = RectBox(left, area.top, right, area.bottom)
+                val headerBottom = area.top + headerH
+                val numAreaW = when {
+                    colCount >= 5 -> 16f
+                    colCount == 4 -> 19f
+                    else -> 24f
+                }
+                val bubblesLeft = left + numAreaW + 3f
+                val bubblesRight = right - 5f
+                val bubbleSpanW = (bubblesRight - bubblesLeft).coerceAtLeast(36f)
+                val bubbleStep = bubbleSpanW / choices.size.toFloat()
+                val radius = minOf(rowH * 0.38f, bubbleStep * 0.37f).coerceIn(3.8f, 5.8f)
+
+                val firstNo = items.first().globalNumber
+                val lastNo = items.last().globalNumber
+                val title = "CEVAPLAR ($firstNo-$lastNo)"
+
+                val rows = items.mapIndexed { localRow, item ->
+                    val rTop = headerBottom + 2f + localRow * rowH
+                    val rBottom = rTop + rowH
+                    val cy = (rTop + rBottom) * 0.5f
+                    val bubbles = choices.mapIndexed { cIdx, letter ->
+                        val cx = bubblesLeft + (cIdx + 0.5f) * bubbleStep
+                        BubbleSpec(
+                            x = cx,
+                            y = cy,
+                            radius = radius,
+                            label = letter,
+                            frameLeft = fL,
+                            frameTop = fT,
+                            frameW = fW,
+                            frameH = fH
+                        )
+                    }
+                    QuestionRowSpec(
+                        subjectId = item.subject.id,
+                        subjectName = item.subject.name,
+                        questionIndex = item.localIndex,
+                        questionNumber = item.globalNumber,
+                        rowTop = rTop,
+                        rowBottom = rBottom,
+                        numberX = left + numAreaW * 0.54f,
+                        bubbles = bubbles
+                    )
+                }
+
+                AnswerColumnSpec(
+                    columnIndex = colIdx,
+                    subjectId = items.first().subject.id,
+                    subjectName = "CEVAPLAR",
+                    titleText = title,
+                    rect = rect,
+                    headerBottom = headerBottom,
+                    rows = rows
+                )
+            }
+            return columns to legendRect
+        }
+
         data class HalfChunk(
             val subject: OpticalSubjectConfig,
             val startIndex: Int,
@@ -438,9 +557,6 @@ object OpticalSheetGeometry {
         )
 
         val chunks = mutableListOf<HalfChunk>()
-        val safeSubjects = exam.subjects.ifEmpty {
-            listOf(OpticalSubjectConfig("genel", "GENEL TEST", 20))
-        }
 
         if (safeSubjects.size == 1) {
             val s = safeSubjects[0]
@@ -480,13 +596,11 @@ object OpticalSheetGeometry {
 
         val colCount = chunks.size.coerceAtLeast(1)
         val colW = area.width / colCount.toFloat()
-        val headerH = 17f
         val maxRows = chunks.maxOf { it.count }.coerceAtLeast(10)
         val gridH = area.height - headerH - 4f
         val rowH = (gridH / maxRows.toFloat()).coerceAtMost(24.5f)
-        val choices = exam.choiceLetters
 
-        return chunks.mapIndexed { colIdx, chunk ->
+        val columns = chunks.mapIndexed { colIdx, chunk ->
             val left = area.left + colIdx * colW
             val right = left + colW
             val rect = RectBox(left, area.top, right, area.bottom)
@@ -542,6 +656,7 @@ object OpticalSheetGeometry {
                 rows = rows
             )
         }
+        return columns to null
     }
 
     /**

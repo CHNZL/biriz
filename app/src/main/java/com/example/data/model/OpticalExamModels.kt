@@ -74,7 +74,8 @@ enum class OpticalExamPreset(
     val choiceCount: Int,
     val bookletCount: Int,
     val subjects: List<OpticalSubjectConfig>,
-    val layoutType: OpticalSheetLayoutType = OpticalSheetLayoutType.FULL_A4
+    val layoutType: OpticalSheetLayoutType = OpticalSheetLayoutType.FULL_A4,
+    val continuousNumbering: Boolean = false
 ) {
     GRADE_4_FULL(
         label = "4. Sınıf Genel Deneme (4 Ders × 20 Soru)",
@@ -163,6 +164,20 @@ enum class OpticalExamPreset(
             OpticalSubjectConfig("sosyal", "SOSYAL BİLGİLER", 10)
         ),
         layoutType = OpticalSheetLayoutType.HALF_A5_TWO_UP
+    ),
+    MINI_CONTINUOUS_MIXED(
+        label = "✂ Mini Sıralı Karma (1-20 Art Arda • 2 Öğr/A4)",
+        gradeBadge = "MİNİ SIRALI",
+        choiceCount = 4,
+        bookletCount = 1,
+        subjects = listOf(
+            OpticalSubjectConfig("turkce", "TÜRKÇE", 5),
+            OpticalSubjectConfig("matematik", "MATEMATİK", 5),
+            OpticalSubjectConfig("sosyal", "SOSYAL BİLGİLER", 5),
+            OpticalSubjectConfig("fen", "FEN BİLİMLERİ", 5)
+        ),
+        layoutType = OpticalSheetLayoutType.HALF_A5_TWO_UP,
+        continuousNumbering = true
     )
 }
 
@@ -239,6 +254,7 @@ data class OpticalExamDefinition(
     val bookletCount: Int = 2,
     val penaltyRule: OpticalPenaltyRule = OpticalPenaltyRule.NONE,
     val layoutType: OpticalSheetLayoutType = OpticalSheetLayoutType.FULL_A4,
+    val continuousNumbering: Boolean = false,
     val answerKeysByBooklet: Map<String, Map<String, List<String>>> = emptyMap(),
     val isPublishedToParents: Boolean = false,
     val previewStudentIds: List<String> = emptyList(),
@@ -259,6 +275,48 @@ data class OpticalExamDefinition(
     val isHalfSheetTwoUp: Boolean
         get() = layoutType == OpticalSheetLayoutType.HALF_A5_TWO_UP
 
+    /**
+     * Yalnızca Mini Yarım Sayfa sınavlarda geçerlidir: dersler ayrı ayrı 1'den başlamak yerine
+     * 1'den toplam soru sayısına kadar art arda numaralanır (ör. 1-5 Türkçe, 6-8 Mat, 9-10 Sosyal, 11-12 Fen).
+     */
+    val isContinuousMiniExam: Boolean
+        get() = isHalfSheetTwoUp && continuousNumbering
+
+    fun subjectStartQuestionNumber(subjectId: String): Int {
+        if (!isContinuousMiniExam) return 1
+        var offset = 1
+        for (s in subjects) {
+            if (s.id == subjectId) return offset
+            offset += s.questionCount.coerceIn(1, 60)
+        }
+        return 1
+    }
+
+    fun displayQuestionNumber(subjectId: String, localIndex: Int): Int =
+        subjectStartQuestionNumber(subjectId) + localIndex.coerceAtLeast(0)
+
+    fun subjectQuestionRangeLabel(subjectId: String): String {
+        val subj = subjects.firstOrNull { it.id == subjectId } ?: return ""
+        val count = subj.questionCount.coerceIn(1, 60)
+        if (!isContinuousMiniExam) return "$count soru"
+        val start = subjectStartQuestionNumber(subjectId)
+        val end = start + count - 1
+        return if (start == end) "$start" else "$start-$end"
+    }
+
+    fun resolveGlobalQuestion(globalIndex: Int): Pair<OpticalSubjectConfig, Int>? {
+        if (globalIndex < 0) return null
+        var cursor = 0
+        for (s in subjects) {
+            val cnt = s.questionCount.coerceIn(1, 60)
+            if (globalIndex < cursor + cnt) {
+                return s to (globalIndex - cursor)
+            }
+            cursor += cnt
+        }
+        return null
+    }
+
     fun requiredA4PageCount(studentCount: Int, printMode: OpticalFormPrintMode): Int {
         if (printMode == OpticalFormPrintMode.BLANK) return 1
         val count = studentCount.coerceAtLeast(1)
@@ -275,7 +333,13 @@ data class OpticalExamDefinition(
 
     val effectiveSubjectsSubtitle: String
         get() = subtitle.trim().ifBlank {
-            subjects.joinToString(" • ") { "${it.name.uppercase(Locale("tr", "TR"))} (${it.questionCount})" }
+            if (isContinuousMiniExam && subjects.size > 1) {
+                subjects.joinToString(" • ") {
+                    "${it.name.uppercase(Locale("tr", "TR"))} (${subjectQuestionRangeLabel(it.id)})"
+                }
+            } else {
+                subjects.joinToString(" • ") { "${it.name.uppercase(Locale("tr", "TR"))} (${it.questionCount})" }
+            }
         }
 
     fun answerKeyFor(booklet: String, subjectId: String): List<String> {
@@ -328,6 +392,7 @@ data class OpticalExamDefinition(
                 bookletCount = preset.bookletCount,
                 penaltyRule = OpticalPenaltyRule.NONE,
                 layoutType = preset.layoutType,
+                continuousNumbering = preset.continuousNumbering,
                 answerKeysByBooklet = emptyMap(),
                 createdAt = now,
                 updatedAt = now
@@ -817,7 +882,7 @@ object OpticalExamAnalyticsEngine {
                     OpticalQuestionItemAnalysis(
                         subjectId = subj.id,
                         subjectName = subj.name,
-                        questionNumber = i + 1,
+                        questionNumber = exam.displayQuestionNumber(subj.id, i),
                         correctChoice = keyA.getOrElse(i) { "" },
                         correctCount = cCnt,
                         wrongCount = wCnt,
@@ -1156,13 +1221,19 @@ object OpticalAnswerKeyShareHelper {
             }
             exam.subjects.forEachIndexed { sIdx, subj ->
                 if (sIdx > 0) sb.appendLine()
-                sb.appendLine(bold("${subj.name} (${subj.questionCount} Soru):"))
+                val headerSuffix = if (exam.isContinuousMiniExam && exam.subjects.size > 1) {
+                    "${exam.subjectQuestionRangeLabel(subj.id)} • ${subj.questionCount} Soru"
+                } else {
+                    "${subj.questionCount} Soru"
+                }
+                sb.appendLine(bold("${subj.name} ($headerSuffix):"))
                 val answers = exam.answerKeyFor(booklet, subj.id)
                 val rows = (0 until subj.questionCount).chunked(5)
                 rows.forEach { chunk ->
                     val line = chunk.joinToString("   ") { idx ->
+                        val qNo = exam.displayQuestionNumber(subj.id, idx)
                         val ans = answers.getOrElse(idx) { "" }.trim().ifBlank { "-" }
-                        "${idx + 1}-$ans"
+                        "$qNo-$ans"
                     }
                     sb.appendLine(line)
                 }

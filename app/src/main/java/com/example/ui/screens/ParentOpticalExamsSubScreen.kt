@@ -115,6 +115,7 @@ private enum class ParentAnswerStatus {
 
 private data class ParentQuestionAnswerRow(
     val questionNumber: Int,
+    val localIndex: Int,
     val expectedChoice: String,
     val givenChoice: String,
     val status: ParentAnswerStatus
@@ -829,7 +830,8 @@ fun ParentOpticalExamsSubScreen(
                         else -> ParentAnswerStatus.WRONG
                     }
                     ParentQuestionAnswerRow(
-                        questionNumber = idx + 1,
+                        questionNumber = exam.displayQuestionNumber(subj.id, idx),
+                        localIndex = idx,
                         expectedChoice = expected,
                         givenChoice = given,
                         status = status
@@ -899,8 +901,13 @@ fun ParentOpticalExamsSubScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             exam.subjects.forEach { subj ->
+                                val chipLabel = if (exam.isContinuousMiniExam && exam.subjects.size > 1) {
+                                    "${subj.name} (${exam.subjectQuestionRangeLabel(subj.id)})"
+                                } else {
+                                    subj.name
+                                }
                                 CommFilterPill(
-                                    label = subj.name,
+                                    label = chipLabel,
                                     selected = subj.id == activeSubjId,
                                     isDark = isDarkTheme,
                                     accentColor = if (isDarkTheme) CommDesignTokens.Turquoise else CommDesignTokens.OceanNavy,
@@ -964,7 +971,7 @@ fun ParentOpticalExamsSubScreen(
                                     ParentAnswerStatus.BLANK -> "○ Boş" to mutedText
                                     ParentAnswerStatus.NO_KEY -> "• —" to mutedText
                                 }
-                                val classPct = classQuestionPercents.getOrNull(qa.questionNumber - 1)
+                                val classPct = classQuestionPercents.getOrNull(qa.localIndex)
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()

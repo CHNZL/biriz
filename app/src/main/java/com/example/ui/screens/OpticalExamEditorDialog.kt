@@ -40,6 +40,9 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.FormatListNumbered
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Save
@@ -94,7 +97,8 @@ internal data class OpticalExamEditorSnapshot(
     val bookletCount: Int,
     val penaltyRule: OpticalPenaltyRule,
     val layoutType: OpticalSheetLayoutType,
-    val subjects: List<OpticalSubjectConfig>
+    val subjects: List<OpticalSubjectConfig>,
+    val continuousNumbering: Boolean = false
 )
 
 internal fun hasOpticalExamEditorChanges(
@@ -108,6 +112,7 @@ internal fun hasOpticalExamEditorChanges(
     if (baseline.bookletCount != current.bookletCount) return true
     if (baseline.penaltyRule != current.penaltyRule) return true
     if (baseline.layoutType != current.layoutType) return true
+    if (baseline.continuousNumbering != current.continuousNumbering) return true
     if (baseline.subjects.size != current.subjects.size) return true
     return baseline.subjects.zip(current.subjects).any { (a, b) ->
         a.id != b.id || a.name.trim() != b.name.trim() || a.questionCount != b.questionCount
@@ -137,7 +142,8 @@ fun OpticalExamEditorDialog(
             bookletCount = initialExam?.bookletCount ?: 2,
             penaltyRule = initialExam?.penaltyRule ?: OpticalPenaltyRule.NONE,
             layoutType = initialExam?.layoutType ?: OpticalSheetLayoutType.FULL_A4,
-            subjects = (initialExam?.subjects ?: OpticalExamPreset.GRADE_4_FULL.subjects).toList()
+            subjects = (initialExam?.subjects ?: OpticalExamPreset.GRADE_4_FULL.subjects).toList(),
+            continuousNumbering = initialExam?.isContinuousMiniExam ?: false
         )
     }
 
@@ -148,6 +154,7 @@ fun OpticalExamEditorDialog(
     var bookletCount by remember(baseline) { mutableIntStateOf(baseline.bookletCount) }
     var penaltyRule by remember(baseline) { mutableStateOf(baseline.penaltyRule) }
     var layoutType by remember(baseline) { mutableStateOf(baseline.layoutType) }
+    var continuousNumbering by remember(baseline) { mutableStateOf(baseline.continuousNumbering) }
     var selectedPreset by remember(baseline) { mutableStateOf<OpticalExamPreset?>(null) }
     var showUnsavedExitDialog by remember { mutableStateOf(false) }
 
@@ -157,6 +164,8 @@ fun OpticalExamEditorDialog(
         }
     }
 
+    val effectiveContinuous = layoutType == OpticalSheetLayoutType.HALF_A5_TWO_UP && continuousNumbering
+
     val currentSnapshot = OpticalExamEditorSnapshot(
         title = title,
         gradeBadge = gradeBadge,
@@ -165,7 +174,8 @@ fun OpticalExamEditorDialog(
         bookletCount = bookletCount,
         penaltyRule = penaltyRule,
         layoutType = layoutType,
-        subjects = subjects.toList()
+        subjects = subjects.toList(),
+        continuousNumbering = effectiveContinuous
     )
     val hasUnsavedChanges = hasOpticalExamEditorChanges(baseline, currentSnapshot)
 
@@ -182,7 +192,7 @@ fun OpticalExamEditorDialog(
             s.copy(
                 id = s.id.ifBlank { "ders_$i" },
                 name = s.name.trim().ifBlank { "DERS ${i + 1}" },
-                questionCount = s.questionCount.coerceIn(5, 40)
+                questionCount = s.questionCount.coerceIn(1, 40)
             )
         }
         val result = (initialExam ?: OpticalExamDefinition(
@@ -199,6 +209,7 @@ fun OpticalExamEditorDialog(
             bookletCount = bookletCount,
             penaltyRule = penaltyRule,
             layoutType = layoutType,
+            continuousNumbering = effectiveContinuous,
             updatedAt = now
         )
         showUnsavedExitDialog = false
@@ -219,6 +230,7 @@ fun OpticalExamEditorDialog(
         choiceCount = preset.choiceCount
         bookletCount = preset.bookletCount
         layoutType = preset.layoutType
+        continuousNumbering = preset.continuousNumbering
         subjects.clear()
         subjects.addAll(preset.subjects)
         if (!isEditing) {
@@ -343,6 +355,9 @@ fun OpticalExamEditorDialog(
                             EditorLiveBadge("$choiceCount Şık")
                             EditorLiveBadge("Kitapçık: $bookletSummary")
                             EditorLiveBadge(layoutType.shortBadge)
+                            if (effectiveContinuous && subjects.size > 1) {
+                                EditorLiveBadge("1→$totalQuestions Sıralı")
+                            }
                         }
                     }
                 }
@@ -407,15 +422,25 @@ fun OpticalExamEditorDialog(
                                                 horizontalArrangement = Arrangement.SpaceBetween,
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
+                                                val presetBadgeText = when {
+                                                    preset.continuousNumbering -> "MİNİ SIRALI"
+                                                    isMini -> "MİNİ 2'Lİ"
+                                                    else -> "TAM A4"
+                                                }
+                                                val presetBadgeColor = when {
+                                                    preset.continuousNumbering -> OpticalDesignTokens.Amber
+                                                    isMini -> OpticalDesignTokens.Emerald
+                                                    else -> OpticalDesignTokens.Turquoise
+                                                }
                                                 Surface(
                                                     shape = RoundedCornerShape(6.dp),
-                                                    color = if (isMini) OpticalDesignTokens.Emerald.copy(alpha = 0.2f) else OpticalDesignTokens.Turquoise.copy(alpha = 0.2f)
+                                                    color = presetBadgeColor.copy(alpha = 0.2f)
                                                 ) {
                                                     Text(
-                                                        text = if (isMini) "MİNİ 2'Lİ" else "TAM A4",
+                                                        text = presetBadgeText,
                                                         fontSize = 9.5.sp,
                                                         fontWeight = FontWeight.Black,
-                                                        color = if (isSel && !isDarkTheme) Color.White else if (isMini) OpticalDesignTokens.Emerald else OpticalDesignTokens.Turquoise,
+                                                        color = if (isSel && !isDarkTheme) Color.White else presetBadgeColor,
                                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                     )
                                                 }
@@ -541,7 +566,12 @@ fun OpticalExamEditorDialog(
                                     val sel = layoutType == lt
                                     val isMini = lt == OpticalSheetLayoutType.HALF_A5_TWO_UP
                                     Surface(
-                                        onClick = { layoutType = lt },
+                                        onClick = {
+                                            layoutType = lt
+                                            if (lt != OpticalSheetLayoutType.HALF_A5_TWO_UP) {
+                                                continuousNumbering = false
+                                            }
+                                        },
                                         shape = RoundedCornerShape(14.dp),
                                         color = if (sel) {
                                             if (isDarkTheme) OpticalDesignTokens.Turquoise.copy(alpha = 0.22f)
@@ -598,6 +628,110 @@ fun OpticalExamEditorDialog(
                                                 fontSize = 10.5.sp,
                                                 lineHeight = 14.sp
                                             )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Yalnızca Mini 2'li sınavda: Ders bazlı ayrı sütun vs 1'den sona art arda sıralı mod
+                            AnimatedVisibility(
+                                visible = layoutType == OpticalSheetLayoutType.HALF_A5_TWO_UP,
+                                enter = fadeIn() + expandVertically(),
+                                exit = fadeOut() + shrinkVertically()
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.FormatListNumbered,
+                                            contentDescription = null,
+                                            tint = OpticalDesignTokens.Amber,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = "Mini Sınav Soru Sıralaması",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        val modes = listOf(
+                                            Triple(
+                                                false,
+                                                "Ders Ders Ayrı",
+                                                "Her ders 1'den başlar\n(Türkçe 1-5, Mat 1-3)"
+                                            ),
+                                            Triple(
+                                                true,
+                                                "Art Arda Sıralı (1→N)",
+                                                "Tek sıra ilerler, analiz ders bazlı kalır\n(1-5 Türkçe, 6-8 Mat...)"
+                                            )
+                                        )
+                                        modes.forEach { (isCont, modeTitle, modeSub) ->
+                                            val sel = continuousNumbering == isCont
+                                            Surface(
+                                                onClick = { continuousNumbering = isCont },
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = if (sel) {
+                                                    if (isDarkTheme) OpticalDesignTokens.Amber.copy(alpha = 0.22f)
+                                                    else OpticalDesignTokens.Navy
+                                                } else {
+                                                    OpticalDesignTokens.subtleFill(isDarkTheme)
+                                                },
+                                                border = BorderStroke(
+                                                    width = if (sel) 1.5.dp else 1.dp,
+                                                    color = if (sel) OpticalDesignTokens.Amber else OpticalDesignTokens.cardBorder(isDarkTheme)
+                                                ),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 78.dp)
+                                                    .testTag(if (isCont) "optical_mini_numbering_continuous" else "optical_mini_numbering_separate")
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier.padding(10.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Text(
+                                                            text = modeTitle,
+                                                            fontSize = 12.sp,
+                                                            fontWeight = FontWeight.ExtraBold,
+                                                            color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.weight(1f)
+                                                        )
+                                                        if (sel) {
+                                                            Icon(
+                                                                Icons.Default.CheckCircle,
+                                                                contentDescription = "Seçili",
+                                                                tint = Color(0xFFFDE68A),
+                                                                modifier = Modifier.size(16.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                    Text(
+                                                        text = modeSub,
+                                                        fontSize = 10.sp,
+                                                        lineHeight = 13.5.sp,
+                                                        color = if (sel) Color.White.copy(alpha = 0.84f) else MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -755,7 +889,11 @@ fun OpticalExamEditorDialog(
                         OpticalStudioCard(isDark = isDarkTheme) {
                             OpticalSectionHeader(
                                 title = "5. Dersler & Soru Sayıları",
-                                subtitle = "En az 1, en fazla 6 ders ekleyebilirsiniz (toplam $totalQuestions soru)",
+                                subtitle = if (effectiveContinuous && subjects.size > 1) {
+                                    "Sıralı mod açık: ders sırası 1'den $totalQuestions'e soru aralıklarını belirler"
+                                } else {
+                                    "En az 1, en fazla 6 ders ekleyebilirsiniz (toplam $totalQuestions soru)"
+                                },
                                 icon = Icons.Default.MenuBook,
                                 iconTint = OpticalDesignTokens.Rose,
                                 trailing = {
@@ -766,8 +904,40 @@ fun OpticalExamEditorDialog(
                                 }
                             )
 
+                            if (effectiveContinuous && subjects.size > 1) {
+                                var previewCursor = 1
+                                val previewRanges = subjects.map { s ->
+                                    val st = previewCursor
+                                    val en = st + s.questionCount.coerceAtLeast(1) - 1
+                                    previewCursor = en + 1
+                                    val rLbl = if (st == en) "$st" else "$st-$en"
+                                    "$rLbl ${s.name.trim().ifBlank { "DERS" }}"
+                                }.joinToString("  •  ")
+
+                                Surface(
+                                    color = OpticalDesignTokens.Amber.copy(alpha = if (isDarkTheme) 0.16f else 0.10f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, OpticalDesignTokens.Amber.copy(alpha = 0.4f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "Form Sırası: $previewRanges",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                    )
+                                }
+                            }
+
+                            var runningStart = 1
                             subjects.forEachIndexed { idx, subj ->
                                 val accent = subjectAccents[idx % subjectAccents.size]
+                                val subjStart = runningStart
+                                val subjEnd = subjStart + subj.questionCount.coerceAtLeast(1) - 1
+                                runningStart = subjEnd + 1
+                                val rangeBadge = if (subjStart == subjEnd) "$subjStart. Soru" else "$subjStart-$subjEnd. Sorular"
+
                                 Surface(
                                     color = OpticalDesignTokens.subtleFill(isDarkTheme),
                                     shape = RoundedCornerShape(14.dp),
@@ -782,7 +952,7 @@ fun OpticalExamEditorDialog(
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
                                             Box(
                                                 modifier = Modifier
@@ -809,6 +979,36 @@ fun OpticalExamEditorDialog(
                                                 modifier = Modifier.weight(1f)
                                             )
                                             if (subjects.size > 1) {
+                                                IconButton(
+                                                    onClick = {
+                                                        if (idx > 0) {
+                                                            val moved = subjects.removeAt(idx)
+                                                            subjects.add(idx - 1, moved)
+                                                        }
+                                                    },
+                                                    enabled = idx > 0
+                                                ) {
+                                                    Icon(
+                                                        Icons.Default.KeyboardArrowUp,
+                                                        contentDescription = "Dersi Yukarı Taşı",
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                }
+                                                IconButton(
+                                                    onClick = {
+                                                        if (idx < subjects.lastIndex) {
+                                                            val moved = subjects.removeAt(idx)
+                                                            subjects.add(idx + 1, moved)
+                                                        }
+                                                    },
+                                                    enabled = idx < subjects.lastIndex
+                                                ) {
+                                                    Icon(
+                                                        Icons.Default.KeyboardArrowDown,
+                                                        contentDescription = "Dersi Aşağı Taşı",
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                }
                                                 IconButton(onClick = { subjects.removeAt(idx) }) {
                                                     Icon(
                                                         Icons.Default.Delete,
@@ -820,18 +1020,29 @@ fun OpticalExamEditorDialog(
                                             }
                                         }
 
-                                        // Soru sayısı seçici çubuğu (48dp hedefli)
+                                        // Soru sayısı seçici çubuğu (48dp hedefli) + sıralı aralık rozeti
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
-                                            Text(
-                                                text = "Soru Sayısı",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                fontWeight = FontWeight.Bold
-                                            )
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Soru Sayısı",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                if (effectiveContinuous && subjects.size > 1) {
+                                                    OpticalStatusPill(
+                                                        text = rangeBadge,
+                                                        accent = accent
+                                                    )
+                                                }
+                                            }
                                             Surface(
                                                 shape = RoundedCornerShape(12.dp),
                                                 color = OpticalDesignTokens.cardSurface(isDarkTheme),
@@ -840,7 +1051,7 @@ fun OpticalExamEditorDialog(
                                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                                     IconButton(
                                                         onClick = {
-                                                            if (subj.questionCount > 5) {
+                                                            if (subj.questionCount > 1) {
                                                                 subjects[idx] = subj.copy(questionCount = subj.questionCount - 1)
                                                             }
                                                         }
@@ -874,11 +1085,12 @@ fun OpticalExamEditorDialog(
                                 OutlinedButton(
                                     onClick = {
                                         val nextIdx = subjects.size + 1
+                                        val defaultQ = if (layoutType == OpticalSheetLayoutType.HALF_A5_TWO_UP) 5 else 15
                                         subjects.add(
                                             OpticalSubjectConfig(
                                                 id = "ders_${System.currentTimeMillis()}_$nextIdx",
                                                 name = "DERS $nextIdx",
-                                                questionCount = 15
+                                                questionCount = defaultQ
                                             )
                                         )
                                     },

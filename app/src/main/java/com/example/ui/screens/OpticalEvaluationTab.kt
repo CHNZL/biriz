@@ -1222,8 +1222,13 @@ fun OpticalEvaluationTab(
                                         contentAlignment = Alignment.Center,
                                         modifier = Modifier.padding(horizontal = 12.dp)
                                     ) {
+                                        val sLabel = if (exam.isContinuousMiniExam && exam.subjects.size > 1) {
+                                            "${s.name} (${exam.subjectQuestionRangeLabel(s.id)})"
+                                        } else {
+                                            "${s.name} (${s.questionCount})"
+                                        }
                                         Text(
-                                            text = "${s.name} (${s.questionCount})",
+                                            text = sLabel,
                                             color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface,
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 11.5.sp
@@ -1915,7 +1920,12 @@ private fun StudentOpticalReportCardDialog(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text(ss.subjectName, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+                                        val subjHeader = if (report.exam.isContinuousMiniExam && report.exam.subjects.size > 1) {
+                                            "${ss.subjectName} (${report.exam.subjectQuestionRangeLabel(ss.subjectId)})"
+                                        } else {
+                                            ss.subjectName
+                                        }
+                                        Text(subjHeader, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
                                         Text(
                                             text = "${ss.correct}D ${ss.wrong}Y ${ss.blank}B • Net: ${OpticalExamAnalyticsEngine.formatDecimalTr(ss.net, 1)} (Snf: ${OpticalExamAnalyticsEngine.formatDecimalTr(classAvg, 1)})",
                                             fontSize = 11.sp,
@@ -1951,7 +1961,7 @@ private fun StudentOpticalReportCardDialog(
                                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                                     horizontalAlignment = Alignment.CenterHorizontally
                                                 ) {
-                                                    Text("${i + 1}", fontSize = 9.sp, color = slate, fontWeight = FontWeight.Bold)
+                                                    Text("${report.exam.displayQuestionNumber(ss.subjectId, i)}", fontSize = 9.sp, color = slate, fontWeight = FontWeight.Bold)
                                                     Text(
                                                         text = buildAnnotatedString {
                                                             when {

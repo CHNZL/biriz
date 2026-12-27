@@ -209,7 +209,11 @@ fun TeacherOpticalExamSubScreen(
 
     // Cevap anahtarı düzenleme durumu
     var keyBooklet by remember(activeExam?.id) { mutableStateOf("A") }
-    var keySubjectIdx by remember(activeExam?.id) { mutableIntStateOf(0) }
+    var keySubjectIdx by remember(activeExam?.id, activeExam?.isContinuousMiniExam) {
+        mutableIntStateOf(
+            if (activeExam?.isContinuousMiniExam == true && activeExam.subjects.size > 1) -1 else 0
+        )
+    }
 
     // Okuma sekmesi filtre & arama
     var scanFilterMode by remember(activeExam?.id) { mutableIntStateOf(0) } // 0=Tümü, 1=Okunan, 2=Bekleyen
@@ -907,6 +911,8 @@ fun TeacherOpticalExamSubScreen(
             // =================================================================
             1 -> {
                 val safeBooklet = if (keyBooklet in activeExam.bookletLetters) keyBooklet else activeExam.bookletLetters.first()
+                val isContinuousMulti = activeExam.isContinuousMiniExam && activeExam.subjects.size > 1
+                val showAllContinuous = isContinuousMulti && keySubjectIdx == -1
                 val safeSubjIdx = keySubjectIdx.coerceIn(0, activeExam.subjects.lastIndex)
                 val curSubj = activeExam.subjects[safeSubjIdx]
                 val curKeyList = activeExam.answerKeyFor(safeBooklet, curSubj.id)
@@ -914,7 +920,7 @@ fun TeacherOpticalExamSubScreen(
                 val totalQ = activeExam.totalQuestions.coerceAtLeast(1)
                 val missingTotal = (activeExam.totalQuestions - answeredCount).coerceAtLeast(0)
                 val progressFraction = (answeredCount.toFloat() / totalQ.toFloat()).coerceIn(0f, 1f)
-                val hasCurSubjectAnswers = curKeyList.any { it.isNotBlank() }
+                val hasCurSubjectAnswers = if (showAllContinuous) answeredCount > 0 else curKeyList.any { it.isNotBlank() }
 
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
@@ -1115,7 +1121,7 @@ fun TeacherOpticalExamSubScreen(
                                         .clip(RoundedCornerShape(999.dp))
                                 )
 
-                                // Sade ders hapları
+                                // Sade ders hapları (sıralı mini sınavda Tümü 1-N seçeneğiyle)
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -1123,10 +1129,67 @@ fun TeacherOpticalExamSubScreen(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
+                                    if (isContinuousMulti) {
+                                        val allSel = showAllContinuous
+                                        val allDone = missingTotal == 0 && activeExam.totalQuestions > 0
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .heightIn(min = 48.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .clickable { keySubjectIdx = -1 }
+                                                .testTag("optical_key_subject_all_continuous")
+                                        ) {
+                                            Surface(
+                                                shape = RoundedCornerShape(9.dp),
+                                                color = if (allSel) {
+                                                    if (isDarkTheme) turquoise else navy
+                                                } else OpticalDesignTokens.subtleFill(isDarkTheme),
+                                                border = BorderStroke(
+                                                    1.dp,
+                                                    when {
+                                                        allSel -> Color.Transparent
+                                                        allDone -> emerald.copy(alpha = 0.45f)
+                                                        else -> borderColor
+                                                    }
+                                                ),
+                                                modifier = Modifier.height(32.dp)
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                                    modifier = Modifier.padding(horizontal = 10.dp)
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(6.dp)
+                                                            .clip(CircleShape)
+                                                            .background(
+                                                                if (allDone) {
+                                                                    if (allSel) Color(0xFF6EE7B7) else emerald
+                                                                } else {
+                                                                    if (allSel) Color(0xFFFDE68A) else amber
+                                                                }
+                                                            )
+                                                    )
+                                                    Text(
+                                                        text = "Tümü (1-${activeExam.totalQuestions})",
+                                                        color = if (allSel) Color.White else MaterialTheme.colorScheme.onSurface,
+                                                        fontWeight = if (allSel) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                                        fontSize = 11.5.sp,
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
                                     activeExam.subjects.forEachIndexed { idx, s ->
-                                        val sel = idx == safeSubjIdx
+                                        val sel = !showAllContinuous && idx == safeSubjIdx
                                         val sFilled = activeExam.answerKeyFor(safeBooklet, s.id).count { it.isNotBlank() }
                                         val sDone = sFilled == s.questionCount
+                                        val rangeTag = if (isContinuousMulti) " (${activeExam.subjectQuestionRangeLabel(s.id)})" else ""
                                         Box(
                                             contentAlignment = Alignment.Center,
                                             modifier = Modifier
@@ -1169,7 +1232,7 @@ fun TeacherOpticalExamSubScreen(
                                                             )
                                                     )
                                                     Text(
-                                                        text = if (sDone) s.name else "${s.name} $sFilled/${s.questionCount}",
+                                                        text = if (sDone) "${s.name}$rangeTag" else "${s.name}$rangeTag $sFilled/${s.questionCount}",
                                                         color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface,
                                                         fontWeight = if (sel) FontWeight.ExtraBold else FontWeight.SemiBold,
                                                         fontSize = 11.5.sp,
@@ -1185,79 +1248,109 @@ fun TeacherOpticalExamSubScreen(
                     }
 
                     // Ferah, yüksek yoğunluklu soru satırları ("1. Soru" / "Cevap: C" tekrarı yok)
-                    items(curSubj.questionCount, key = { "k_${safeBooklet}_${curSubj.id}_$it" }) { qIdx ->
-                        val currentAns = curKeyList.getOrElse(qIdx) { "" }
-                        val hasAns = currentAns.isNotBlank()
-                        Surface(
-                            color = surfaceColor,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(
-                                width = 1.dp,
-                                color = if (hasAns) emerald.copy(alpha = 0.30f) else borderColor
-                            )
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 10.dp, vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(30.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background((if (hasAns) emerald else amber).copy(alpha = 0.13f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = String.format(Locale.US, "%02d", qIdx + 1),
-                                        fontWeight = FontWeight.Black,
-                                        fontSize = 12.sp,
-                                        color = if (hasAns) emerald else amber
-                                    )
-                                }
-
+                    val targetSubjects = if (showAllContinuous) activeExam.subjects else listOf(curSubj)
+                    targetSubjects.forEach { targetSubj ->
+                        val subjKeyList = activeExam.answerKeyFor(safeBooklet, targetSubj.id)
+                        if (showAllContinuous) {
+                            item(key = "k_hdr_${safeBooklet}_${targetSubj.id}") {
+                                val sFilled = subjKeyList.count { it.isNotBlank() }
                                 Row(
-                                    modifier = Modifier.weight(1f),
-                                    horizontalArrangement = Arrangement.SpaceEvenly,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 6.dp, bottom = 2.dp, start = 4.dp, end = 4.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    activeExam.choiceLetters.forEach { letter ->
-                                        val sel = currentAns == letter
-                                        Box(
-                                            contentAlignment = Alignment.Center,
-                                            modifier = Modifier
-                                                .minimumInteractiveComponentSize()
-                                                .size(48.dp)
-                                                .clip(CircleShape)
-                                                .clickable {
-                                                    val nextList = curKeyList.toMutableList()
-                                                    while (nextList.size < curSubj.questionCount) nextList.add("")
-                                                    nextList[qIdx] = if (sel) "" else letter
-                                                    val bMap = activeExam.answerKeysByBooklet[safeBooklet].orEmpty().toMutableMap()
-                                                    bMap[curSubj.id] = nextList
-                                                    val allMap = activeExam.answerKeysByBooklet.toMutableMap()
-                                                    allMap[safeBooklet] = bMap
-                                                    persistExamChange(
-                                                        updated = activeExam.copy(answerKeysByBooklet = allMap),
-                                                        debounceCloud = true
-                                                    )
-                                                }
-                                        ) {
-                                            Surface(
-                                                shape = CircleShape,
-                                                color = if (sel) emerald else OpticalDesignTokens.subtleFill(isDarkTheme),
-                                                border = if (sel) null else BorderStroke(1.dp, borderColor),
-                                                modifier = Modifier.size(38.dp)
+                                    Text(
+                                        text = "${targetSubj.name} (${activeExam.subjectQuestionRangeLabel(targetSubj.id)})",
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 12.sp,
+                                        color = if (isDarkTheme) turquoise else navy
+                                    )
+                                    Text(
+                                        text = "$sFilled / ${targetSubj.questionCount}",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp,
+                                        color = if (sFilled == targetSubj.questionCount) emerald else amber
+                                    )
+                                }
+                            }
+                        }
+                        items(targetSubj.questionCount, key = { "k_${safeBooklet}_${targetSubj.id}_$it" }) { qIdx ->
+                            val currentAns = subjKeyList.getOrElse(qIdx) { "" }
+                            val hasAns = currentAns.isNotBlank()
+                            val displayQNo = activeExam.displayQuestionNumber(targetSubj.id, qIdx)
+                            Surface(
+                                color = surfaceColor,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = if (hasAns) emerald.copy(alpha = 0.30f) else borderColor
+                                )
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(30.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background((if (hasAns) emerald else amber).copy(alpha = 0.13f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = String.format(Locale.US, "%02d", displayQNo),
+                                            fontWeight = FontWeight.Black,
+                                            fontSize = 12.sp,
+                                            color = if (hasAns) emerald else amber
+                                        )
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.weight(1f),
+                                        horizontalArrangement = Arrangement.SpaceEvenly,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        activeExam.choiceLetters.forEach { letter ->
+                                            val sel = currentAns == letter
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .size(48.dp)
+                                                    .clip(CircleShape)
+                                                    .clickable {
+                                                        val nextList = subjKeyList.toMutableList()
+                                                        while (nextList.size < targetSubj.questionCount) nextList.add("")
+                                                        nextList[qIdx] = if (sel) "" else letter
+                                                        val bMap = activeExam.answerKeysByBooklet[safeBooklet].orEmpty().toMutableMap()
+                                                        bMap[targetSubj.id] = nextList
+                                                        val allMap = activeExam.answerKeysByBooklet.toMutableMap()
+                                                        allMap[safeBooklet] = bMap
+                                                        persistExamChange(
+                                                            updated = activeExam.copy(answerKeysByBooklet = allMap),
+                                                            debounceCloud = true
+                                                        )
+                                                    }
                                             ) {
-                                                Box(contentAlignment = Alignment.Center) {
-                                                    Text(
-                                                        text = letter,
-                                                        color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface,
-                                                        fontWeight = if (sel) FontWeight.Black else FontWeight.SemiBold,
-                                                        fontSize = 13.5.sp
-                                                    )
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = if (sel) emerald else OpticalDesignTokens.subtleFill(isDarkTheme),
+                                                    border = if (sel) null else BorderStroke(1.dp, borderColor),
+                                                    modifier = Modifier.size(38.dp)
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Text(
+                                                            text = letter,
+                                                            color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface,
+                                                            fontWeight = if (sel) FontWeight.Black else FontWeight.SemiBold,
+                                                            fontSize = 13.5.sp
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -1913,12 +2006,25 @@ fun TeacherOpticalExamSubScreen(
     // Hızlı Cevap Anahtarı Yapıştır Diyaloğu
     if (showPasteKeyDialog && activeExam != null) {
         val safeBForTitle = if (keyBooklet in activeExam.bookletLetters) keyBooklet else activeExam.bookletLetters.first()
+        val pasteAllContinuous = activeExam.isContinuousMiniExam && activeExam.subjects.size > 1 && keySubjectIdx == -1
         val safeSubj = activeExam.subjects.getOrElse(keySubjectIdx) { activeExam.subjects.first() }
+        val subtitleText = if (pasteAllContinuous) {
+            "$safeBForTitle Kitapçığı • Tüm Dersler (1-${activeExam.totalQuestions})"
+        } else if (activeExam.isContinuousMiniExam && activeExam.subjects.size > 1) {
+            "$safeBForTitle Kitapçığı • ${safeSubj.name} (${activeExam.subjectQuestionRangeLabel(safeSubj.id)})"
+        } else {
+            "$safeBForTitle Kitapçığı • ${safeSubj.name}"
+        }
+        val msgText = if (pasteAllContinuous) {
+            "1'den ${activeExam.totalQuestions}'e kadar tüm cevapları peş peşe yapıştırın (derslere sırasıyla otomatik dağıtılır)."
+        } else {
+            "${safeSubj.questionCount} sorunun cevaplarını peş peşe yapıştırın (ör. ABCDABCD...)."
+        }
         var rawText by remember { mutableStateOf("") }
         OpticalGradientConfirmDialog(
             title = "Hızlı Cevap Anahtarı",
-            subtitle = "$safeBForTitle Kitapçığı • ${safeSubj.name}",
-            message = "${safeSubj.questionCount} sorunun cevaplarını peş peşe yapıştırın (ör. ABCDABCD...).",
+            subtitle = subtitleText,
+            message = msgText,
             icon = Icons.Default.ContentPaste,
             gradient = CommDesignTokens.heroGradient(isDarkTheme),
             confirmText = "Uygula",
@@ -1936,15 +2042,26 @@ fun TeacherOpticalExamSubScreen(
             onConfirm = {
                 val validSet = activeExam.choiceLetters.toSet()
                 val cleaned = rawText.uppercase(Locale.US).map { it.toString() }.filter { it in validSet }
-                val filled = List(safeSubj.questionCount) { idx -> cleaned.getOrElse(idx) { "" } }
                 val safeB = if (keyBooklet in activeExam.bookletLetters) keyBooklet else activeExam.bookletLetters.first()
                 val bMap = activeExam.answerKeysByBooklet[safeB].orEmpty().toMutableMap()
-                bMap[safeSubj.id] = filled
+                val toastMsg = if (pasteAllContinuous) {
+                    var cursor = 0
+                    activeExam.subjects.forEach { subj ->
+                        val filled = List(subj.questionCount) { idx -> cleaned.getOrElse(cursor + idx) { "" } }
+                        bMap[subj.id] = filled
+                        cursor += subj.questionCount
+                    }
+                    "Tüm dersler (${cleaned.take(activeExam.totalQuestions).size}/${activeExam.totalQuestions} soru) işlendi!"
+                } else {
+                    val filled = List(safeSubj.questionCount) { idx -> cleaned.getOrElse(idx) { "" } }
+                    bMap[safeSubj.id] = filled
+                    "${safeSubj.name} (${cleaned.take(safeSubj.questionCount).size} soru) işlendi!"
+                }
                 val allMap = activeExam.answerKeysByBooklet.toMutableMap()
                 allMap[safeB] = bMap
                 persistExamChange(
                     activeExam.copy(answerKeysByBooklet = allMap),
-                    "${safeSubj.name} (${cleaned.take(safeSubj.questionCount).size} soru) işlendi!"
+                    toastMsg
                 )
                 showPasteKeyDialog = false
             }
@@ -1954,11 +2071,16 @@ fun TeacherOpticalExamSubScreen(
     // Dersi Temizle Onay Diyaloğu (Kazara cevap anahtarını sıfırlamayı önler)
     if (showClearSubjectKeyConfirm && activeExam != null) {
         val safeB = if (keyBooklet in activeExam.bookletLetters) keyBooklet else activeExam.bookletLetters.first()
+        val clearAllContinuous = activeExam.isContinuousMiniExam && activeExam.subjects.size > 1 && keySubjectIdx == -1
         val safeSubj = activeExam.subjects.getOrElse(keySubjectIdx) { activeExam.subjects.first() }
         OpticalGradientConfirmDialog(
-            title = "Ders Anahtarını Temizle",
-            subtitle = "$safeB Kitapçığı • ${safeSubj.name}",
-            message = "Bu derse ait tüm cevap anahtarı işaretlemeleri silinecek.",
+            title = if (clearAllContinuous) "Tüm Anahtarı Temizle" else "Ders Anahtarını Temizle",
+            subtitle = if (clearAllContinuous) "$safeB Kitapçığı • Tüm Dersler" else "$safeB Kitapçığı • ${safeSubj.name}",
+            message = if (clearAllContinuous) {
+                "$safeB kitapçığındaki tüm derslerin cevap anahtarı işaretlemeleri silinecek."
+            } else {
+                "Bu derse ait tüm cevap anahtarı işaretlemeleri silinecek."
+            },
             icon = Icons.Default.Delete,
             gradient = CommDesignTokens.crimsonGradient(isDarkTheme),
             confirmText = "Temizle",
@@ -1967,12 +2089,18 @@ fun TeacherOpticalExamSubScreen(
             onConfirm = {
                 showClearSubjectKeyConfirm = false
                 val bMap = activeExam.answerKeysByBooklet[safeB].orEmpty().toMutableMap()
-                bMap[safeSubj.id] = List(safeSubj.questionCount) { "" }
+                if (clearAllContinuous) {
+                    activeExam.subjects.forEach { subj ->
+                        bMap[subj.id] = List(subj.questionCount) { "" }
+                    }
+                } else {
+                    bMap[safeSubj.id] = List(safeSubj.questionCount) { "" }
+                }
                 val allMap = activeExam.answerKeysByBooklet.toMutableMap()
                 allMap[safeB] = bMap
                 persistExamChange(
                     activeExam.copy(answerKeysByBooklet = allMap),
-                    "${safeSubj.name} cevap anahtarı temizlendi."
+                    if (clearAllContinuous) "$safeB kitapçığı cevap anahtarı temizlendi." else "${safeSubj.name} cevap anahtarı temizlendi."
                 )
             }
         )

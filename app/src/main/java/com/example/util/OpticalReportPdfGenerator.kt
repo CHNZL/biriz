@@ -404,7 +404,12 @@ object OpticalReportPdfGenerator {
                         textAlign = Paint.Align.RIGHT
                         typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
                     }
-                    canvas.drawText(subj.name, MARGIN + 10f, y + 13.5f, subjTitlePaint)
+                    val subjTitleText = if (exam.isContinuousMiniExam && exam.subjects.size > 1) {
+                        "${subj.name} (${exam.subjectQuestionRangeLabel(subj.id)})"
+                    } else {
+                        subj.name
+                    }
+                    canvas.drawText(subjTitleText, MARGIN + 10f, y + 13.5f, subjTitlePaint)
                     canvas.drawText(
                         "$filledInSubj / ${subj.questionCount} Soru",
                         PAGE_W - MARGIN - 8f,
@@ -463,7 +468,8 @@ object OpticalReportPdfGenerator {
                                 textAlign = Paint.Align.RIGHT
                                 typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
                             }
-                            canvas.drawText(String.format(Locale.US, "%02d.", qIdx + 1), x + 8f, y + 14f, qNumPaint)
+                            val displayQNo = exam.displayQuestionNumber(subj.id, qIdx)
+                            canvas.drawText(String.format(Locale.US, "%02d.", displayQNo), x + 8f, y + 14f, qNumPaint)
                             canvas.drawText(if (hasAns) ans else "-", x + cellW - 10f, y + 14.5f, ansPaint)
                         }
                         y += rowStep
@@ -674,7 +680,12 @@ object OpticalReportPdfGenerator {
 
         exam.subjects.forEach { subj ->
             if (y > PAGE_H - 72f) return@forEach
-            canvas.drawText(subj.name.uppercase(Locale("tr", "TR")), MARGIN, y + 8f, subjTitlePaint)
+            val subjHeaderText = if (exam.isContinuousMiniExam && exam.subjects.size > 1) {
+                "${subj.name.uppercase(Locale("tr", "TR"))} (${exam.subjectQuestionRangeLabel(subj.id)})"
+            } else {
+                subj.name.uppercase(Locale("tr", "TR"))
+            }
+            canvas.drawText(subjHeaderText, MARGIN, y + 8f, subjTitlePaint)
             y += 12f
             val key = exam.answerKeyFor(eval.result.booklet, subj.id)
             val ans = eval.result.answersBySubject[subj.id].orEmpty()
@@ -711,7 +722,7 @@ object OpticalReportPdfGenerator {
                 canvas.drawRoundRect(r, 4f, 4f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = borderTint; style = Paint.Style.STROKE; strokeWidth = 0.65f
                 })
-                canvas.drawText("${i + 1}", r.centerX(), r.top + 8.8f, chipNumPaint)
+                canvas.drawText("${exam.displayQuestionNumber(subj.id, i)}", r.centerX(), r.top + 8.8f, chipNumPaint)
 
                 val ansBaseline = r.top + 22.0f
                 when {
