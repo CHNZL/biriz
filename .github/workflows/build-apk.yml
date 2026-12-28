@@ -20,10 +20,20 @@ on:
         required: false
         default: ''
       mandatory_update:
-        description: 'Zorunlu Güncelleme (Eski cihazlar devam etmeden önce günceller)'
+        description: 'Zorunlu Güncelleme (Alt sürüm seçilirse o sürümün altı, boşsa tüm eski sürümler zorlanır)'
         required: false
         type: boolean
         default: false
+      min_supported_version:
+        description: 'En Alt Geçerli Sürüm (Örn: 1.02.30 veya 1230 • Bu sürümün altındakiler uygulamaya devam edemez)'
+        required: false
+        type: string
+        default: ''
+      mandatory_reason:
+        description: 'Zorunlu Güncelleme Açıklaması (İsteğe bağlı • Boş bırakılırsa otomatik hazırlanır)'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: write
@@ -162,7 +172,9 @@ jobs:
               --output-dir "release-output" \
               --notes-file "release-notes.md" \
               --manual-notes "${{ github.event.inputs.release_notes }}" \
-              --mandatory "${{ github.event.inputs.mandatory_update }}"
+              --mandatory "${{ github.event.inputs.mandatory_update }}" \
+              --min-version "${{ github.event.inputs.min_supported_version }}" \
+              --mandatory-reason "${{ github.event.inputs.mandatory_reason }}"
             cat release-output/version.json
           else
             cp "${APK_SRC}" "release-output/Biriz-TEST-v${VERSION_NAME}.apk"
@@ -204,6 +216,25 @@ jobs:
               echo ""
               echo "- **Sürüm:** \`v${VERSION_NAME}\` (Yapı \`#${VERSION_CODE}\`)"
               echo "- **Durum:** Tüm öğretmen ve veli cihazlarına yeni sürüm bildirimi açıldı."
+              POLICY_SUMMARY=$(python3 - << 'PYEOF'
+import json
+try:
+    d = json.load(open("release-output/version.json", encoding="utf-8"))
+    min_code = int(d.get("minSupportedVersionCode", 0) or 0)
+    min_name = str(d.get("minSupportedVersionName", "") or "").strip()
+    is_mand = bool(d.get("mandatory", False))
+    if is_mand:
+        print("🔒 Zorunlu Güncelleme (Tüm eski sürümler güncellemeden devam edemez)")
+    elif min_code > 0:
+        label = f"v{min_name} (#{min_code})" if min_name else f"#{min_code}"
+        print(f"🔒 Alt Sürüm Kilidi: {label} altındaki tüm sürümler güncellemek zorundadır (üstündekiler isteğe bağlı)")
+    else:
+        print("ℹ️ İsteğe Bağlı Güncelleme (Kullanıcılar dilerse erteleyebilir)")
+except Exception:
+    print("Standart Yayın")
+PYEOF
+)
+              echo "- **Güncelleme Politikası:** ${POLICY_SUMMARY}"
               echo "- **Release Sayfası:** https://github.com/${{ github.repository }}/releases/tag/v${VERSION_NAME}"
             } >> "$GITHUB_STEP_SUMMARY"
           else

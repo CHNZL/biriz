@@ -259,8 +259,13 @@ class AppUpdateDownloadService : Service() {
             latestVersionName = versionName,
             latestVersionCode = versionCode,
             downloadUrl = url,
+            releaseTitle = intent.getStringExtra(EXTRA_RELEASE_TITLE).orEmpty(),
             releaseNotes = intent.getStringExtra(EXTRA_RELEASE_NOTES).orEmpty(),
-            releaseTag = intent.getStringExtra(EXTRA_RELEASE_TAG).orEmpty()
+            releaseTag = intent.getStringExtra(EXTRA_RELEASE_TAG).orEmpty(),
+            isMandatory = intent.getBooleanExtra(EXTRA_IS_MANDATORY, false),
+            minSupportedVersionCode = intent.getIntExtra(EXTRA_MIN_SUPPORTED_VERSION_CODE, 0).coerceAtLeast(0),
+            minSupportedVersionName = intent.getStringExtra(EXTRA_MIN_SUPPORTED_VERSION_NAME).orEmpty(),
+            mandatoryReason = intent.getStringExtra(EXTRA_MANDATORY_REASON).orEmpty()
         )
     }
 
@@ -278,8 +283,13 @@ class AppUpdateDownloadService : Service() {
         const val EXTRA_CURRENT_VERSION_NAME = "extra_current_version_name"
         const val EXTRA_CURRENT_VERSION_CODE = "extra_current_version_code"
         const val EXTRA_DOWNLOAD_URL = "extra_update_download_url"
+        const val EXTRA_RELEASE_TITLE = "extra_update_release_title"
         const val EXTRA_RELEASE_NOTES = "extra_update_release_notes"
         const val EXTRA_RELEASE_TAG = "extra_update_release_tag"
+        const val EXTRA_IS_MANDATORY = "extra_update_is_mandatory"
+        const val EXTRA_MIN_SUPPORTED_VERSION_CODE = "extra_update_min_supported_version_code"
+        const val EXTRA_MIN_SUPPORTED_VERSION_NAME = "extra_update_min_supported_version_name"
+        const val EXTRA_MANDATORY_REASON = "extra_update_mandatory_reason"
         const val EXTRA_FORCE_FRESH_DOWNLOAD = "extra_force_fresh_download"
     }
 }

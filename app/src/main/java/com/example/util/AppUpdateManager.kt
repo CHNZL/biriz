@@ -74,15 +74,33 @@ data class UpdateInfo(
     val releaseItems: List<UpdateReleaseItem> = emptyList(),
     val isMandatory: Boolean = false,
     val minSupportedVersionCode: Int = 0,
-    val mandatoryReason: String = ""
+    val mandatoryReason: String = "",
+    val minSupportedVersionName: String = ""
 ) {
     fun parsedReleaseItems(): List<UpdateReleaseItem> =
         releaseItems.ifEmpty { AppUpdateManager.parseReleaseNotes(releaseNotes) }
 
+    fun effectiveMinSupportedLabel(): String {
+        val cleanName = minSupportedVersionName.trim().removePrefix("v").removePrefix("V")
+        return when {
+            cleanName.isNotEmpty() -> "v$cleanName"
+            minSupportedVersionCode > 0 -> {
+                val derived = AppUpdateManager.formatVersionNameFromCode(minSupportedVersionCode)
+                if (derived.isNotBlank()) "v$derived" else "#$minSupportedVersionCode"
+            }
+            else -> ""
+        }
+    }
+
     fun isMandatoryUpdate(): Boolean =
         isUpdateAvailable && (
             isMandatory ||
-                (minSupportedVersionCode > 0 && currentVersionCode in 1 until minSupportedVersionCode) ||
+                AppUpdateManager.isBelowMinimumVersion(
+                    currentVersionName = currentVersionName,
+                    currentVersionCode = currentVersionCode,
+                    minSupportedVersionName = minSupportedVersionName,
+                    minSupportedVersionCode = minSupportedVersionCode
+                ) ||
                 AppUpdateManager.detectMandatoryUpdate(releaseTitle, releaseNotes)
             )
 }
@@ -95,8 +113,85 @@ object AppUpdateManager {
     private const val KEY_AUTO_PROMPT_TIME = "auto_prompt_timestamp_ms"
     private const val KEY_BANNER_DISMISSED_VERSION = "banner_dismissed_version_code"
     private const val KEY_BANNER_DISMISSED_TIME = "banner_dismissed_timestamp_ms"
+    private const val KEY_MANDATORY_POLICY_CACHE_JSON = "mandatory_update_policy_cache_json"
     const val UPDATE_AUTO_PROMPT_INTERVAL_MS: Long = 24L * 60L * 60L * 1000L
     const val DEFAULT_REPO = "CHNZL/biriz"
+
+    fun formatVersionNameFromCode(versionCode: Int): String {
+        if (versionCode < 1000) return ""
+        val runNum = versionCode - 1000
+        return if (runNum < 100) {
+            "1.0.$runNum"
+        } else {
+            val minor = runNum / 100
+            val patch = runNum % 100
+            "1.${minor.toString().padStart(2, '0')}.${patch.toString().padStart(2, '0')}"
+        }
+    }
+
+    fun isBelowMinimumVersion(
+        currentVersionName: String,
+        currentVersionCode: Int,
+        minSupportedVersionName: String = "",
+        minSupportedVersionCode: Int = 0
+    ): Boolean {
+        val cleanMinName = minSupportedVersionName.trim().removePrefix("v").removePrefix("V")
+        val resolvedMinCode = when {
+            minSupportedVersionCode > 0 -> minSupportedVersionCode
+            cleanMinName.isNotEmpty() -> extractVersionCode(cleanMinName)
+            else -> 0
+        }
+        if (resolvedMinCode > 0 && currentVersionCode in 1 until resolvedMinCode) {
+            return true
+        }
+        if (minSupportedVersionCode <= 0 && cleanMinName.isNotEmpty()) {
+            return isRemoteNewer(cleanMinName, resolvedMinCode, currentVersionName, currentVersionCode)
+        }
+        return false
+    }
+
+    internal data class ParsedPolicyMetadata(
+        val mandatory: Boolean = false,
+        val minSupportedVersionCode: Int = 0,
+        val minSupportedVersionName: String = "",
+        val mandatoryReason: String = ""
+    )
+
+    internal fun parsePolicyMetadataFromNotes(rawNotes: String): ParsedPolicyMetadata {
+        if (rawNotes.isBlank()) return ParsedPolicyMetadata()
+        val commentMatch = Regex("""<!--\s*biriz-update-policy:(\{.*?\})\s*-->""", RegexOption.DOT_MATCHES_ALL)
+            .find(rawNotes)
+        if (commentMatch != null) {
+            val jsonStr = commentMatch.groupValues.getOrNull(1).orEmpty()
+            try {
+                val obj = JSONObject(jsonStr)
+                val minCode = obj.optInt("minSupportedVersionCode", 0).coerceAtLeast(0)
+                val minName = obj.optString("minSupportedVersionName", "").trim().removePrefix("v").removePrefix("V")
+                val resolvedMinCode = if (minCode > 0) minCode else if (minName.isNotEmpty()) extractVersionCode(minName) else 0
+                return ParsedPolicyMetadata(
+                    mandatory = obj.optBoolean("mandatory", false) || obj.optBoolean("isMandatory", false),
+                    minSupportedVersionCode = resolvedMinCode,
+                    minSupportedVersionName = minName,
+                    mandatoryReason = obj.optString("mandatoryReason", "").trim()
+                )
+            } catch (_: Exception) {
+            }
+        }
+        val minBannerMatch = Regex("""`v?([0-9]+\.[0-9]+\.[0-9]+)`\s+altındaki\s+sürümler""", RegexOption.IGNORE_CASE)
+            .find(rawNotes)
+        if (minBannerMatch != null) {
+            val verName = minBannerMatch.groupValues.getOrNull(1).orEmpty().trim()
+            if (verName.isNotEmpty()) {
+                return ParsedPolicyMetadata(
+                    mandatory = false,
+                    minSupportedVersionCode = extractVersionCode(verName),
+                    minSupportedVersionName = verName,
+                    mandatoryReason = ""
+                )
+            }
+        }
+        return ParsedPolicyMetadata()
+    }
 
     /**
      * GitHub sürüm başlığı veya notlarında `[ZORUNLU]`, `[KRİTİK]`, `ZORUNLU GÜNCELLEME`
@@ -317,6 +412,7 @@ object AppUpdateManager {
         // Bulunan adaylar arasından en güncel (aynı sürümdeyse zengin sürüm notu olan) adayı seç
         var best = candidates.maxWithOrNull(
             compareBy<UpdateInfo> { it.latestVersionCode }
+                .thenBy { if (it.isMandatory || it.minSupportedVersionCode > 0 || it.minSupportedVersionName.isNotBlank()) 1 else 0 }
                 .thenBy { it.releaseItems.size }
                 .thenBy { it.releaseTitle.length }
         )
@@ -324,17 +420,103 @@ object AppUpdateManager {
         // Yönlendirme (redirect) adayı seçildiyse ve sürüm notu boşsa Releases API ile zenginleştir
         if (best != null && best.releaseItems.isEmpty()) {
             fetchFromReleasesApi(repo, currentVersionName, currentVersionCode)?.let { apiInfo ->
-                if (apiInfo.latestVersionCode >= best!!.latestVersionCode && apiInfo.releaseItems.isNotEmpty()) {
-                    best = best!!.copy(
-                        releaseNotes = apiInfo.releaseNotes,
-                        releaseTitle = best!!.releaseTitle.ifBlank { apiInfo.releaseTitle },
-                        releaseItems = apiInfo.releaseItems
+                if (apiInfo.latestVersionCode >= best!!.latestVersionCode) {
+                    val curBest = best!!
+                    best = curBest.copy(
+                        releaseNotes = apiInfo.releaseNotes.ifBlank { curBest.releaseNotes },
+                        releaseTitle = curBest.releaseTitle.ifBlank { apiInfo.releaseTitle },
+                        releaseItems = if (apiInfo.releaseItems.isNotEmpty()) apiInfo.releaseItems else curBest.releaseItems,
+                        isMandatory = curBest.isMandatory || apiInfo.isMandatory,
+                        minSupportedVersionCode = if (curBest.minSupportedVersionCode > 0) curBest.minSupportedVersionCode else apiInfo.minSupportedVersionCode,
+                        minSupportedVersionName = curBest.minSupportedVersionName.ifBlank { apiInfo.minSupportedVersionName },
+                        mandatoryReason = curBest.mandatoryReason.ifBlank { apiInfo.mandatoryReason }
                     )
                 }
             }
         }
 
+        if (best != null) {
+            persistMandatoryPolicyIfNeeded(context, best!!)
+        }
+
         return@withContext best
+    }
+
+    fun persistMandatoryPolicyIfNeeded(context: Context, info: UpdateInfo) {
+        if (isPreviewBuild()) return
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (info.isUpdateAvailable && info.isMandatoryUpdate()) {
+            try {
+                val payload = JSONObject().apply {
+                    put("latestVersionName", info.latestVersionName)
+                    put("latestVersionCode", info.latestVersionCode)
+                    put("downloadUrl", info.downloadUrl)
+                    put("releaseTag", info.releaseTag)
+                    put("releaseTitle", info.releaseTitle)
+                    put("releaseNotes", info.releaseNotes)
+                    put("mandatory", info.isMandatory)
+                    put("minSupportedVersionCode", info.minSupportedVersionCode)
+                    put("minSupportedVersionName", info.minSupportedVersionName)
+                    put("mandatoryReason", info.mandatoryReason)
+                }
+                prefs.edit().putString(KEY_MANDATORY_POLICY_CACHE_JSON, payload.toString()).apply()
+            } catch (_: Exception) {
+            }
+        } else {
+            prefs.edit().remove(KEY_MANDATORY_POLICY_CACHE_JSON).apply()
+        }
+    }
+
+    fun clearMandatoryPolicyCache(context: Context) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_MANDATORY_POLICY_CACHE_JSON)
+            .apply()
+    }
+
+    fun loadCachedMandatoryFallback(context: Context): UpdateInfo? {
+        if (isPreviewBuild()) return null
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_MANDATORY_POLICY_CACHE_JSON, null)?.trim().orEmpty()
+        if (raw.isEmpty()) return null
+        return try {
+            val json = JSONObject(raw)
+            val currentName = BuildConfig.VERSION_NAME
+            val currentCode = BuildConfig.VERSION_CODE
+            val latestName = json.optString("latestVersionName", "").trim()
+            val latestCode = json.optInt("latestVersionCode", 0)
+            if (latestName.isEmpty() || latestCode <= 0) {
+                clearMandatoryPolicyCache(context)
+                return null
+            }
+            val stillHasUpdate = isRemoteNewer(latestName, latestCode, currentName, currentCode)
+            val minCode = json.optInt("minSupportedVersionCode", 0).coerceAtLeast(0)
+            val minName = json.optString("minSupportedVersionName", "").trim()
+            val candidate = UpdateInfo(
+                isUpdateAvailable = stillHasUpdate,
+                currentVersionName = currentName,
+                currentVersionCode = currentCode,
+                latestVersionName = latestName,
+                latestVersionCode = latestCode,
+                downloadUrl = json.optString("downloadUrl", ""),
+                releaseNotes = json.optString("releaseNotes", ""),
+                releaseTag = json.optString("releaseTag", ""),
+                releaseTitle = json.optString("releaseTitle", ""),
+                isMandatory = json.optBoolean("mandatory", false),
+                minSupportedVersionCode = minCode,
+                minSupportedVersionName = minName,
+                mandatoryReason = json.optString("mandatoryReason", "")
+            )
+            if (!candidate.isMandatoryUpdate()) {
+                clearMandatoryPolicyCache(context)
+                null
+            } else {
+                candidate
+            }
+        } catch (_: Exception) {
+            clearMandatoryPolicyCache(context)
+            null
+        }
     }
 
     /**
@@ -364,11 +546,22 @@ object AppUpdateManager {
                 apkUrl = "https://github.com/$repo/releases/download/$tag/Biriz.apk"
             }
 
-            val minSupportedVersionCode = json.optInt("minSupportedVersionCode", 0).coerceAtLeast(0)
+            val minSupportedVersionName = json.optString("minSupportedVersionName", "")
+                .trim()
+                .removePrefix("v")
+                .removePrefix("V")
+            val rawMinCode = json.optInt("minSupportedVersionCode", 0).coerceAtLeast(0)
+            val minSupportedVersionCode = if (rawMinCode > 0) {
+                rawMinCode
+            } else if (minSupportedVersionName.isNotEmpty()) {
+                extractVersionCode(minSupportedVersionName)
+            } else {
+                0
+            }
             val mandatoryReason = json.optString("mandatoryReason", "").trim()
             val isMandatory = json.optBoolean("mandatory", false) ||
                 json.optBoolean("isMandatory", false) ||
-                (minSupportedVersionCode > 0 && currentVersionCode in 1 until minSupportedVersionCode) ||
+                isBelowMinimumVersion(currentVersionName, currentVersionCode, minSupportedVersionName, minSupportedVersionCode) ||
                 detectMandatoryUpdate(releaseTitle, releaseNotes)
             val isUpdate = isRemoteNewer(rawName, latestVersionCode, currentVersionName, currentVersionCode)
             UpdateInfo(
@@ -384,7 +577,8 @@ object AppUpdateManager {
                 releaseItems = releaseItems,
                 isMandatory = isMandatory,
                 minSupportedVersionCode = minSupportedVersionCode,
-                mandatoryReason = mandatoryReason
+                mandatoryReason = mandatoryReason,
+                minSupportedVersionName = minSupportedVersionName
             )
         } catch (_: Exception) {
             null
@@ -530,6 +724,15 @@ object AppUpdateManager {
                 apkUrl = "https://github.com/$repo/releases/download/$tagName/Biriz.apk"
             }
 
+            val policyMeta = parsePolicyMetadataFromNotes(releaseNotes)
+            val isMandatory = policyMeta.mandatory ||
+                isBelowMinimumVersion(
+                    currentVersionName = currentVersionName,
+                    currentVersionCode = currentVersionCode,
+                    minSupportedVersionName = policyMeta.minSupportedVersionName,
+                    minSupportedVersionCode = policyMeta.minSupportedVersionCode
+                ) ||
+                detectMandatoryUpdate("", releaseNotes)
             val isUpdate = isRemoteNewer(rawVersionName, latestVersionCode, currentVersionName, currentVersionCode)
 
             UpdateInfo(
@@ -541,7 +744,11 @@ object AppUpdateManager {
                 downloadUrl = apkUrl,
                 releaseNotes = releaseNotes,
                 releaseTag = tagName,
-                releaseItems = releaseItems
+                releaseItems = releaseItems,
+                isMandatory = isMandatory,
+                minSupportedVersionCode = policyMeta.minSupportedVersionCode,
+                mandatoryReason = policyMeta.mandatoryReason,
+                minSupportedVersionName = policyMeta.minSupportedVersionName
             )
         } catch (e: Exception) {
             null
@@ -579,11 +786,22 @@ object AppUpdateManager {
                 apkUrl = "https://github.com/$repo/releases/download/$tag/Biriz.apk"
             }
 
-            val minSupportedVersionCode = json.optInt("minSupportedVersionCode", 0).coerceAtLeast(0)
+            val minSupportedVersionName = json.optString("minSupportedVersionName", "")
+                .trim()
+                .removePrefix("v")
+                .removePrefix("V")
+            val rawMinCode = json.optInt("minSupportedVersionCode", 0).coerceAtLeast(0)
+            val minSupportedVersionCode = if (rawMinCode > 0) {
+                rawMinCode
+            } else if (minSupportedVersionName.isNotEmpty()) {
+                extractVersionCode(minSupportedVersionName)
+            } else {
+                0
+            }
             val mandatoryReason = json.optString("mandatoryReason", "").trim()
             val isMandatory = json.optBoolean("mandatory", false) ||
                 json.optBoolean("isMandatory", false) ||
-                (minSupportedVersionCode > 0 && currentVersionCode in 1 until minSupportedVersionCode) ||
+                isBelowMinimumVersion(currentVersionName, currentVersionCode, minSupportedVersionName, minSupportedVersionCode) ||
                 detectMandatoryUpdate(releaseTitle, releaseNotes)
             val isUpdate = isRemoteNewer(latestVersionName, latestVersionCode, currentVersionName, currentVersionCode)
 
@@ -600,7 +818,8 @@ object AppUpdateManager {
                 releaseItems = releaseItems,
                 isMandatory = isMandatory,
                 minSupportedVersionCode = minSupportedVersionCode,
-                mandatoryReason = mandatoryReason
+                mandatoryReason = mandatoryReason,
+                minSupportedVersionName = minSupportedVersionName
             )
         } catch (e: Exception) {
             null
@@ -652,13 +871,16 @@ object AppUpdateManager {
             "bu sürümde neler değişti",
             "release notes",
             "full changelog",
-            "merge pull request"
+            "merge pull request",
+            "alt sürüm desteği:",
+            "zorunlu güncelleme:",
+            "biriz-update-policy"
         )
 
         for (rawLine in rawNotes.lines()) {
             val trimmed = rawLine.trim()
             if (trimmed.isBlank()) continue
-            if (trimmed.startsWith("#")) continue
+            if (trimmed.startsWith("#") || trimmed.startsWith("<!--") || trimmed.startsWith(">")) continue
             val lower = trimmed.lowercase()
             if (ignoredFragments.any { lower.contains(it) }) continue
             if (lower.contains("releases/download/") || lower.contains("[biriz")) continue

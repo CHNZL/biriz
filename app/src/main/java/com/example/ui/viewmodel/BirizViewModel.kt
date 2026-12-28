@@ -1956,6 +1956,7 @@ class BirizViewModel(
         val ctx = appContext ?: return
         try {
             val update = AppUpdateManager.checkForUpdates(ctx)
+                ?: AppUpdateManager.loadCachedMandatoryFallback(ctx)
             if (update != null && update.isUpdateAvailable) {
                 val isMandatory = update.isMandatoryUpdate()
                 pruneStaleUpdateNotifications(update)
@@ -1967,9 +1968,8 @@ class BirizViewModel(
                     (bg is BackgroundUpdateState.Installing && bg.info.latestVersionCode == update.latestVersionCode) ||
                     (bg is BackgroundUpdateState.InstallAttention && bg.info.latestVersionCode == update.latestVersionCode)
                 val currentUi = _uiState.value
-                val canAutoPromptOnScreen = currentUi.currentScreen != ScreenState.GOOGLE_SIGN_IN &&
-                    !currentUi.isDeleting &&
-                    !isDownloadingOrReady
+                val canAutoPromptOnScreen = !currentUi.isDeleting &&
+                    (isMandatory || (currentUi.currentScreen != ScreenState.GOOGLE_SIGN_IN && !isDownloadingOrReady))
                 val shouldAutoOpenDialog = canAutoPromptOnScreen &&
                     AppUpdateManager.shouldAutoOpenUpdateDialogNow(ctx, update)
                 if (shouldAutoOpenDialog) {
@@ -2092,7 +2092,12 @@ class BirizViewModel(
     }
 
     fun startDirectUpdate(context: Context, info: UpdateInfo? = _uiState.value.availableUpdateInfo) {
-        dismissGlobalUpdateDialog(force = true)
+        val mandatoryHere = info?.isUpdateAvailable == true && info.isMandatoryUpdate()
+        if (mandatoryHere) {
+            _uiState.value = _uiState.value.copy(isGlobalUpdateDialogOpen = true)
+        } else {
+            dismissGlobalUpdateDialog(force = true)
+        }
         if (info != null && info.isUpdateAvailable) {
             AppUpdateNotificationHelper.cancelUpdateNotification(context)
             AppUpdateDownloadController.startDownload(context, info)
@@ -2101,9 +2106,11 @@ class BirizViewModel(
                 val ctx = appContext ?: context.applicationContext
                 val update = AppUpdateManager.checkForUpdates(ctx)
                 if (update != null && update.isUpdateAvailable) {
+                    val isMandatoryUpdate = update.isMandatoryUpdate()
                     _uiState.value = _uiState.value.copy(
                         availableUpdateInfo = update,
-                        isUpdateBannerDismissed = false
+                        isUpdateBannerDismissed = false,
+                        isGlobalUpdateDialogOpen = _uiState.value.isGlobalUpdateDialogOpen || isMandatoryUpdate
                     )
                     pruneStaleUpdateNotifications(update)
                     syncUpdateNotification(update)

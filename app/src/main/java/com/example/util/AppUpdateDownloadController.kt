@@ -111,8 +111,13 @@ object AppUpdateDownloadController {
             putExtra(AppUpdateDownloadService.EXTRA_CURRENT_VERSION_NAME, info.currentVersionName)
             putExtra(AppUpdateDownloadService.EXTRA_CURRENT_VERSION_CODE, info.currentVersionCode)
             putExtra(AppUpdateDownloadService.EXTRA_DOWNLOAD_URL, info.downloadUrl)
+            putExtra(AppUpdateDownloadService.EXTRA_RELEASE_TITLE, info.releaseTitle)
             putExtra(AppUpdateDownloadService.EXTRA_RELEASE_NOTES, info.releaseNotes)
             putExtra(AppUpdateDownloadService.EXTRA_RELEASE_TAG, info.releaseTag)
+            putExtra(AppUpdateDownloadService.EXTRA_IS_MANDATORY, info.isMandatory)
+            putExtra(AppUpdateDownloadService.EXTRA_MIN_SUPPORTED_VERSION_CODE, info.minSupportedVersionCode)
+            putExtra(AppUpdateDownloadService.EXTRA_MIN_SUPPORTED_VERSION_NAME, info.minSupportedVersionName)
+            putExtra(AppUpdateDownloadService.EXTRA_MANDATORY_REASON, info.mandatoryReason)
             putExtra(AppUpdateDownloadService.EXTRA_FORCE_FRESH_DOWNLOAD, forceFreshDownload)
         }
         ContextCompat.startForegroundService(context.applicationContext, intent)

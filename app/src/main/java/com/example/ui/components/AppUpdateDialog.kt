@@ -191,7 +191,9 @@ fun AppUpdateDialog(
                             info = updatedBg.info,
                             apkFile = updatedBg.apkFile
                         )
-                        onDismiss()
+                        if (!updatedBg.info.isMandatoryUpdate()) {
+                            onDismiss()
+                        }
                     }
                 } else {
                     localState = UpdateDialogState.Available(result)
@@ -228,11 +230,15 @@ fun AppUpdateDialog(
                 )
             }
             is BackgroundUpdateState.Installing -> {
-                onDismiss()
+                if (!(currentBg.info.isUpdateAvailable && currentBg.info.isMandatoryUpdate())) {
+                    onDismiss()
+                }
             }
             else -> {
                 if (autoStartDownload && initialInfo != null && initialInfo.isUpdateAvailable) {
                     startBackgroundDownload(initialInfo)
+                } else if (initialInfo != null && initialInfo.isUpdateAvailable && initialInfo.isMandatoryUpdate()) {
+                    localState = UpdateDialogState.Available(initialInfo)
                 } else {
                     runCheck()
                 }
@@ -491,10 +497,30 @@ fun AppUpdateDialog(
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                         )
                                     }
+                                    val minLabel = info.effectiveMinSupportedLabel()
+                                    if (mandatoryHere && minLabel.isNotBlank()) {
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = if (isDarkTheme) Color(0x33D97706) else Color(0xFFFEF3C7),
+                                            border = BorderStroke(0.8.dp, Color(0xFFF59E0B).copy(alpha = 0.7f))
+                                        ) {
+                                            Text(
+                                                text = "En Alt Geçerli Sürüm: $minLabel (Cihazınız: v${info.currentVersionName})",
+                                                fontSize = 10.8.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (isDarkTheme) Color(0xFFFCD34D) else Color(0xFF92400E),
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
                                     if (mandatoryHere) {
                                         Text(
                                             text = info.mandatoryReason.ifBlank {
-                                                "Sorunsuz kullanım ve güncel iyileştirmeler için devam etmeden önce bu güncellemeyi kurmanız gerekiyor."
+                                                if (minLabel.isNotBlank()) {
+                                                    "BİRİZ $minLabel altındaki sürümler artık desteklenmemektedir. Uygulamayı kullanmaya devam edebilmek için lütfen hemen güncelleyin."
+                                                } else {
+                                                    "Sorunsuz kullanım ve güncel iyileştirmeler için devam etmeden önce bu güncellemeyi kurmanız gerekiyor."
+                                                }
                                             },
                                             fontSize = 11.5.sp,
                                             lineHeight = 15.sp,
@@ -702,7 +728,7 @@ fun AppUpdateDialog(
                                         info = current.info,
                                         apkFile = current.apkFile
                                     )
-                                    if (permitted) {
+                                    if (permitted && !isMandatoryUpdate) {
                                         onDismiss()
                                     }
                                 },
@@ -850,7 +876,9 @@ fun AppUpdateDialog(
                                             info = current.info,
                                             apkFile = current.apkFile
                                         )
-                                        onDismiss()
+                                        if (!isMandatoryUpdate) {
+                                            onDismiss()
+                                        }
                                     },
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -881,7 +909,9 @@ fun AppUpdateDialog(
                                                 apkFile = current.apkFile,
                                                 targetVersionCode = current.info.latestVersionCode
                                             )
-                                            onDismiss()
+                                            if (!isMandatoryUpdate) {
+                                                onDismiss()
+                                            }
                                         },
                                         modifier = Modifier
                                             .weight(1f)

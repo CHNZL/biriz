@@ -732,6 +732,56 @@ def infer_notes_from_git(prev_tag: str) -> tuple[str, list[dict[str, str]]]:
     return headline, items
 
 
+def format_version_name_from_code(version_code: int) -> str:
+    if version_code < 1000:
+        return str(version_code)
+    run_num = version_code - 1000
+    if run_num < 100:
+        return f"1.0.{run_num}"
+    minor = run_num // 100
+    patch = run_num % 100
+    return f"1.{minor:02d}.{patch:02d}"
+
+
+def parse_min_version_input(raw: str, max_version_code: int = 0, max_version_name: str = "") -> tuple[int, str]:
+    """
+    Kullanıcının GitHub Actions'ta girdiği `1.02.30`, `v1.02.30`, `1.0.85` veya `1230`
+    biçimindeki en alt sürüm bilgisini (versionCode, versionName) çiftine çevirir.
+    """
+    cleaned = str(raw or "").strip()
+    if not cleaned:
+        return 0, ""
+    cleaned = re.sub(r"^[vV#]+", "", cleaned).strip()
+    if not cleaned:
+        return 0, ""
+
+    code = 0
+    name = ""
+    if re.fullmatch(r"\d+", cleaned):
+        num = int(cleaned)
+        if num >= 1000:
+            code = num
+            name = format_version_name_from_code(code)
+    else:
+        parts = [int(p) for p in re.findall(r"\d+", cleaned)]
+        if len(parts) >= 3:
+            code = parts[0] * 1000 + parts[1] * 100 + parts[2]
+            name = ".".join(p.strip() for p in cleaned.split(".") if p.strip())
+        elif len(parts) == 2:
+            code = parts[0] * 1000 + parts[1] * 100
+            name = f"{parts[0]}.{parts[1]}.0"
+
+    if code <= 0:
+        return 0, ""
+
+    if max_version_code > 0 and code > max_version_code:
+        code = max_version_code
+        if max_version_name:
+            name = max_version_name.lstrip("vV")
+
+    return code, (name or format_version_name_from_code(code))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--version-name", required=True)
@@ -742,6 +792,8 @@ def main() -> None:
     parser.add_argument("--notes-file", default="release-notes.md")
     parser.add_argument("--manual-notes", default="")
     parser.add_argument("--mandatory", default="false")
+    parser.add_argument("--min-version", default="")
+    parser.add_argument("--mandatory-reason", default="")
     args = parser.parse_args()
 
     prev_tag = get_previous_tag()
@@ -774,22 +826,59 @@ def main() -> None:
     items = deduplicate_items(items, limit=6)
     release_notes_text = "\n".join(f"• {it['title']}: {it['summary']}" for it in items)
 
-    # Zorunlu güncelleme politikasını (workflow bayrağı veya release-notes.json) oku
-    is_mandatory = str(args.mandatory).strip().lower() in ("true", "1", "yes", "evet")
-    min_supported_version_code = 0
-    mandatory_reason = ""
+    # Zorunlu güncelleme politikasını (workflow bayrakları veya release-notes.json) çöz
+    mandatory_flag = str(args.mandatory).strip().lower() in ("true", "1", "yes", "evet")
+    min_supported_version_code, min_supported_version_name = parse_min_version_input(
+        args.min_version,
+        max_version_code=args.version_code,
+        max_version_name=args.version_name,
+    )
+    mandatory_reason = str(args.mandatory_reason or "").strip()
+
     rn_path = Path("release-notes.json")
     if rn_path.exists():
         try:
             rn_data = json.loads(rn_path.read_text(encoding="utf-8"))
             if rn_data.get("mandatory") is True or rn_data.get("isMandatory") is True:
-                is_mandatory = True
-            raw_min_code = rn_data.get("minSupportedVersionCode", 0)
-            if isinstance(raw_min_code, int) and raw_min_code > 0:
-                min_supported_version_code = raw_min_code
-            mandatory_reason = str(rn_data.get("mandatoryReason", "")).strip()
+                mandatory_flag = True
+            if min_supported_version_code <= 0:
+                raw_min_code = rn_data.get("minSupportedVersionCode", 0)
+                if isinstance(raw_min_code, int) and raw_min_code > 0:
+                    min_supported_version_code = min(raw_min_code, args.version_code) if args.version_code > 0 else raw_min_code
+                raw_min_name = str(rn_data.get("minSupportedVersionName", "")).strip()
+                if raw_min_name:
+                    parsed_code, parsed_name = parse_min_version_input(
+                        raw_min_name,
+                        max_version_code=args.version_code,
+                        max_version_name=args.version_name,
+                    )
+                    if min_supported_version_code <= 0:
+                        min_supported_version_code = parsed_code
+                    min_supported_version_name = parsed_name or raw_min_name.lstrip("vV")
+                elif min_supported_version_code > 0:
+                    min_supported_version_name = format_version_name_from_code(min_supported_version_code)
+            if not mandatory_reason:
+                mandatory_reason = str(rn_data.get("mandatoryReason", "")).strip()
         except Exception:
             pass
+
+    # Önemli: Kullanıcı belirli bir en alt sürüm girdiyse (örn. 1.02.30),
+    # yalnızca o sürümün ALTINDAKİLER zorunlu tutulur; üstündekiler isteğe bağlı kalır.
+    is_mandatory = mandatory_flag and min_supported_version_code <= 0
+    if min_supported_version_code > 0 and args.version_code > 0 and min_supported_version_code >= args.version_code:
+        is_mandatory = True
+
+    if not mandatory_reason:
+        if min_supported_version_code > 0 and min_supported_version_name:
+            mandatory_reason = (
+                f"BİRİZ v{min_supported_version_name} altındaki sürümler artık desteklenmemektedir. "
+                f"Uygulamayı kullanmaya devam edebilmek için lütfen v{args.version_name} sürümüne güncelleyin."
+            )
+        elif is_mandatory:
+            mandatory_reason = (
+                f"Sorunsuz kullanım ve güncel iyileştirmeler için v{args.version_name} sürümüne "
+                "güncellemeden uygulamaya devam edilemez."
+            )
 
     out_dir = Path(args.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -802,6 +891,7 @@ def main() -> None:
         "appName": "BİRİZ",
         "mandatory": is_mandatory,
         "minSupportedVersionCode": min_supported_version_code,
+        "minSupportedVersionName": min_supported_version_name,
         "mandatoryReason": mandatory_reason,
         "releaseTitle": title,
         "releaseItems": items,
@@ -813,11 +903,28 @@ def main() -> None:
     )
 
     bullet_md = "\n".join(f"- **{it['title']}:** {it['summary']}" for it in items)
-    mandatory_banner = (
-        "\n> 🔒 **Zorunlu Güncelleme:** Sorunsuz kullanım ve veri verimliliği için bu sürüme geçilmesi önerilir.\n"
-        if is_mandatory
-        else ""
-    )
+    if is_mandatory:
+        mandatory_banner = (
+            "\n> 🔒 **Zorunlu Güncelleme:** Sorunsuz kullanım ve veri verimliliği için devam etmeden önce bu sürüme geçilmesi gereklidir.\n"
+        )
+    elif min_supported_version_code > 0:
+        min_label = f"v{min_supported_version_name}" if min_supported_version_name else f"#{min_supported_version_code}"
+        mandatory_banner = (
+            f"\n> ⚠️ **Alt Sürüm Desteği:** `{min_label}` altındaki sürümleri kullanan cihazların uygulamaya devam edebilmesi için güncellemesi gereklidir.\n"
+        )
+    else:
+        mandatory_banner = ""
+
+    policy_comment = ""
+    if is_mandatory or min_supported_version_code > 0:
+        policy_obj = {
+            "mandatory": is_mandatory,
+            "minSupportedVersionCode": min_supported_version_code,
+            "minSupportedVersionName": min_supported_version_name,
+            "mandatoryReason": mandatory_reason,
+        }
+        policy_comment = f"\n<!-- biriz-update-policy:{json.dumps(policy_obj, ensure_ascii=False, separators=(',', ':'))} -->\n"
+
     notes_md = (
         f"### 🚀 BİRİZ v{args.version_name} — {title}\n"
         f"{mandatory_banner}\n"
@@ -827,6 +934,7 @@ def main() -> None:
         f"- **Doğrudan APK İndir:** [Biriz.apk](https://github.com/{args.repo}/releases/download/v{args.version_name}/Biriz.apk)\n"
         f"- **Sürümlü APK:** [Biriz-v{args.version_name}.apk](https://github.com/{args.repo}/releases/download/v{args.version_name}/Biriz-v{args.version_name}.apk)\n\n"
         f"*Uygulamayı açtığınızda üst çubuktan tek dokunuşla indirip kurabilirsiniz.*\n"
+        f"{policy_comment}"
     )
     Path(args.notes_file).write_text(notes_md, encoding="utf-8")
 

@@ -1105,11 +1105,23 @@ fun BirizApp(viewModel: BirizViewModel) {
                 }
             }
 
-            // Global Güncelleme Yükleme Penceresi (Tam ekran soru çözümünü bölmemek için odak modunda ertelenir)
-            if (uiState.isGlobalUpdateDialogOpen && !effectiveQuizFocus) {
+            val bgMandatoryInfo = when (val st = bgUpdateState) {
+                is BackgroundUpdateState.Downloading -> st.info
+                is BackgroundUpdateState.ReadyToInstall -> st.info
+                is BackgroundUpdateState.Installing -> st.info
+                is BackgroundUpdateState.InstallAttention -> st.info
+                is BackgroundUpdateState.Failed -> st.info
+                else -> null
+            }?.takeIf { it.isUpdateAvailable && it.isMandatoryUpdate() }
+            val mandatoryUpdateInfo = bgMandatoryInfo
+                ?: uiState.availableUpdateInfo?.takeIf { it.isUpdateAvailable && it.isMandatoryUpdate() }
+            val isMandatoryBlockingUpdate = mandatoryUpdateInfo != null && !uiState.isDeleting
+
+            // Global Güncelleme Yükleme Penceresi (İsteğe bağlıysa soru çözümünü bölmemek için odak modunda ertelenir; zorunluysa her durumda engeller)
+            if ((uiState.isGlobalUpdateDialogOpen && !effectiveQuizFocus) || isMandatoryBlockingUpdate) {
                 AppUpdateDialog(
                     isDarkTheme = uiState.isDarkTheme,
-                    initialInfo = uiState.availableUpdateInfo,
+                    initialInfo = mandatoryUpdateInfo ?: uiState.availableUpdateInfo,
                     autoStartDownload = uiState.isAutoDownloadOnOpen,
                     onUpdateDiscovered = { viewModel.onManualUpdateDiscovered(it) },
                     onDismiss = { viewModel.dismissGlobalUpdateDialog() }
