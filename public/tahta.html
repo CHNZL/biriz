@@ -2290,50 +2290,56 @@
     .poll-options-preview-strip {
       display: flex;
       align-items: center;
-      gap: 8px;
+      justify-content: center;
+      gap: clamp(10px, 1.3vw, 16px);
       flex-wrap: wrap;
-      background: rgba(255, 255, 255, 0.92);
-      border: 2px solid #E2E8F0;
-      border-radius: 16px;
-      padding: clamp(6px, 0.9vh, 10px) clamp(10px, 1.2vw, 16px);
+      background: rgba(255, 255, 255, 0.96);
+      border: 2.5px solid #CBD5E1;
+      border-radius: 20px;
+      padding: clamp(10px, 1.5vh, 16px) clamp(14px, 1.6vw, 22px);
+      box-shadow: 0 6px 18px rgba(15, 23, 42, 0.08);
       flex-shrink: 0;
     }
 
     .poll-preview-chip {
       display: inline-flex;
       align-items: center;
-      gap: 7px;
+      gap: 11px;
       background: #F8FAFC;
-      border: 2px solid #E2E8F0;
-      border-radius: 11px;
-      padding: 4px 11px;
-      font-weight: 800;
-      font-size: clamp(0.78rem, 1.5vh, 0.98rem);
+      border: 2.5px solid #CBD5E1;
+      border-bottom: 5px solid #94A3B8;
+      border-radius: 16px;
+      padding: clamp(8px, 1.25vh, 13px) clamp(14px, 1.8vw, 22px);
+      font-family: 'Fredoka', sans-serif;
+      font-weight: 700;
+      font-size: clamp(1.08rem, 2.25vh, 1.52rem);
       color: var(--navy-primary);
+      box-shadow: 0 4px 12px rgba(15, 23, 42, 0.07);
+      line-height: 1.15;
     }
 
     .poll-preview-letter {
-      width: 22px;
-      height: 22px;
-      border-radius: 7px;
+      width: clamp(32px, 4.4vh, 42px);
+      height: clamp(32px, 4.4vh, 42px);
+      border-radius: 11px;
       color: #FFFFFF;
       font-family: 'Fredoka', sans-serif;
       font-weight: 700;
-      font-size: 0.82rem;
+      font-size: clamp(1.02rem, 2.05vh, 1.38rem);
       display: inline-flex;
       align-items: center;
       justify-content: center;
       flex-shrink: 0;
+      box-shadow: 0 3px 8px rgba(15, 23, 42, 0.18);
     }
 
     .poll-secret-hint {
-      margin-left: auto;
-      font-size: clamp(0.74rem, 1.35vh, 0.9rem);
+      font-size: clamp(0.76rem, 1.4vh, 0.94rem);
       font-weight: 800;
       color: #0369A1;
       background: #E0F2FE;
       border: 1.5px solid #7DD3FC;
-      padding: 4px 11px;
+      padding: 5px 12px;
       border-radius: 999px;
       white-space: nowrap;
     }
@@ -2457,7 +2463,7 @@
     }
 
     .poll-modal-card {
-      width: min(980px, 96vw);
+      width: min(1160px, 96vw);
       max-height: 92vh;
       background: #FFFFFF;
       border-radius: 28px;
@@ -2506,70 +2512,71 @@
     }
 
     .poll-modal-body {
-      padding: clamp(16px, 2.5vh, 26px) clamp(18px, 2.5vw, 28px);
+      padding: clamp(18px, 2.6vh, 28px) clamp(20px, 2.6vw, 32px);
       display: flex;
       flex-direction: column;
-      gap: 16px;
+      gap: 18px;
       overflow-y: auto;
     }
 
     .poll-modal-question {
       text-align: center;
       font-family: 'Fredoka', sans-serif;
-      font-size: clamp(1.15rem, 2.5vh, 1.65rem);
+      font-size: clamp(1.38rem, 3vh, 2.05rem);
       font-weight: 700;
       color: var(--navy-primary);
     }
 
     .poll-modal-options-grid {
       display: grid;
-      gap: clamp(10px, 1.6vh, 16px);
+      gap: clamp(12px, 1.8vh, 18px);
     }
 
     .poll-choice-btn {
       position: relative;
       display: flex;
       align-items: center;
-      gap: 14px;
-      padding: clamp(14px, 2.2vh, 22px) clamp(14px, 2vw, 22px);
-      border-radius: 20px;
+      gap: 18px;
+      padding: clamp(18px, 2.8vh, 28px) clamp(18px, 2.4vw, 28px);
+      border-radius: 22px;
       border: 3px solid #CBD5E1;
-      border-bottom: 6px solid #94A3B8;
-      background: #F8FAFC;
+      border-bottom: 7px solid #94A3B8;
+      background: #FFFFFF;
       cursor: pointer;
       text-align: left;
       transition: transform 0.14s ease, box-shadow 0.16s ease, border-color 0.16s ease, background 0.16s ease;
-      min-height: 76px;
+      min-height: clamp(94px, 13vh, 130px);
+      box-shadow: 0 6px 16px rgba(15, 23, 42, 0.08);
     }
 
     .poll-choice-btn:hover {
       transform: translateY(-2px);
-      box-shadow: 0 10px 20px rgba(15, 23, 42, 0.12);
+      box-shadow: 0 12px 24px rgba(15, 23, 42, 0.14);
     }
 
     .poll-choice-btn.selected {
       transform: scale(1.02);
-      box-shadow: 0 12px 28px rgba(14, 165, 233, 0.28);
+      box-shadow: 0 14px 30px rgba(14, 165, 233, 0.30);
     }
 
     .poll-choice-letter {
-      width: clamp(42px, 5.8vh, 56px);
-      height: clamp(42px, 5.8vh, 56px);
-      border-radius: 16px;
+      width: clamp(54px, 7.2vh, 72px);
+      height: clamp(54px, 7.2vh, 72px);
+      border-radius: 18px;
       color: #FFFFFF;
       font-family: 'Fredoka', sans-serif;
-      font-size: clamp(1.3rem, 2.7vh, 1.8rem);
+      font-size: clamp(1.6rem, 3.4vh, 2.3rem);
       font-weight: 700;
       display: flex;
       align-items: center;
       justify-content: center;
       flex-shrink: 0;
-      box-shadow: 0 4px 10px rgba(0, 0, 0, 0.16);
+      box-shadow: 0 5px 12px rgba(0, 0, 0, 0.18);
     }
 
     .poll-choice-label {
       font-family: 'Fredoka', sans-serif;
-      font-size: clamp(1.15rem, 2.4vh, 1.6rem);
+      font-size: clamp(1.42rem, 3.1vh, 2.1rem);
       font-weight: 700;
       color: var(--navy-primary);
       flex: 1;
@@ -2730,7 +2737,7 @@
 
     .poll-result-title {
       font-family: 'Fredoka', sans-serif;
-      font-size: clamp(1.05rem, 2.2vh, 1.48rem);
+      font-size: clamp(1.25rem, 2.65vh, 1.82rem);
       font-weight: 700;
       color: var(--navy-primary);
       overflow: hidden;
@@ -7148,15 +7155,10 @@
         var catEmoji = getPollCategoryEmoji(pollData.category);
         var titleText = String(pollData.title || "Sınıf Oylaması") + (boardPollRunoffOptions ? " (2. Tur)" : "");
 
-        // 1. Üst Oylama Araç Çubuğu
-        var phaseBtnHtml = (phase === "RESULTS")
-          ? '<button class="poll-action-btn amber" onclick="boardPollSetPhase(\'VOTING\')">🗳️ Oylamaya Dön</button>'
-          : '<button class="poll-action-btn primary" onclick="boardPollSetPhase(\'RESULTS\')">🏆 Sonuçları Göster</button>';
-
-        var namesBtnHtml =
-          '<button class="poll-action-btn ' + (showNames ? 'active-toggle' : '') + '" onclick="boardPollToggleNames()">' +
-            (showNames ? '👁️ İsimler: Açık' : '🔒 İsimler: Gizli') +
-          '</button>';
+        // 1. Üst Oylama Araç Çubuğu (Sonuçları Göster & İsimler Gizli/Açık yalnızca öğretmen telefonundan kontrol edilir)
+        var statusHintHtml = (phase === "RESULTS")
+          ? '<span class="poll-secret-hint" style="background:#FEF3C7; border-color:#FCD34D; color:#92400E;">🏆 Sonuçlar Açık</span>'
+          : '<span class="poll-secret-hint">🔒 Adına dokun ve gizlice oyunu kullan</span>';
 
         toolbar.innerHTML =
           '<div class="poll-toolbar-row">' +
@@ -7169,8 +7171,7 @@
               '</div>' +
             '</div>' +
             '<div class="poll-teacher-actions">' +
-              phaseBtnHtml +
-              namesBtnHtml +
+              statusHintHtml +
               '<button class="poll-action-btn" onclick="boardPollResetLocal()">🔄 Sıfırla</button>' +
               '<button class="poll-action-btn danger" onclick="boardPollCloseLocal()">✕ Kapat</button>' +
             '</div>' +
@@ -7198,12 +7199,12 @@
           var col = opt.color || "#2563EB";
           var ltr = opt.emoji || String.fromCharCode(65 + (i % 26));
           optStripHtml +=
-            '<div class="poll-preview-chip" style="border-color:' + escapeHtml(col) + '55;">' +
+            '<div class="poll-preview-chip" style="border-color:' + escapeHtml(col) + '88; border-bottom-color:' + escapeHtml(col) + '; background:' + escapeHtml(col) + '12;">' +
               '<span class="poll-preview-letter" style="background:' + escapeHtml(col) + ';">' + escapeHtml(ltr) + '</span>' +
               '<span>' + escapeHtml(opt.label || "") + '</span>' +
             '</div>';
         }
-        optStripHtml += '<span class="poll-secret-hint">🔒 Adına dokun ve gizlice oyunu kullan</span></div>';
+        optStripHtml += '</div>';
 
         if (!students.length) {
           stage.innerHTML =
@@ -7294,7 +7295,6 @@
                   '<div class="poll-winner-name">Henüz oy kullanılmadı</div>' +
                 '</div>' +
               '</div>' +
-              '<button class="poll-action-btn amber" onclick="boardPollSetPhase(\'VOTING\')">🗳️ Oylamaya Dön</button>' +
             '</div>';
         } else if (leaders.length === 1) {
           var w = leaders[0];
@@ -7451,8 +7451,8 @@
           var ltr = opt.emoji || String.fromCharCode(65 + (i % 26));
           var isSel = boardPollSelectedOptionId === opt.id;
           var selStyle = isSel
-            ? 'border-color:' + escapeHtml(col) + '; border-bottom-color:' + escapeHtml(col) + '; background:' + escapeHtml(col) + '18;'
-            : '';
+            ? 'border-color:' + escapeHtml(col) + '; border-bottom-color:' + escapeHtml(col) + '; background:' + escapeHtml(col) + '22;'
+            : 'border-color:' + escapeHtml(col) + '66; border-bottom-color:' + escapeHtml(col) + 'aa; background:' + escapeHtml(col) + '09;';
           optsHtml +=
             '<button type="button" class="poll-choice-btn ' + (isSel ? 'selected' : '') + '" style="' + selStyle + '" onclick="boardPollPickOption(\'' + escapeHtml(opt.id) + '\')">' +
               '<span class="poll-choice-letter" style="background:' + escapeHtml(col) + ';">' + escapeHtml(ltr) + '</span>' +

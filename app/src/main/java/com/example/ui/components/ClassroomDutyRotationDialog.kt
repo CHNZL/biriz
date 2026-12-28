@@ -6,8 +6,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,21 +26,23 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -85,7 +85,6 @@ import java.util.UUID
  * Öğretmen bu haftanın görevlilerini görebilir, tek tıkla adil rotasyon başlatabilir,
  * görevleri özelleştirebilir, mazeretli öğrenciyi değiştirebilir ve Akıllı Tahta mini kartını açıp kapatabilir.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ClassroomDutyRotationDialog(
     classRoom: ClassRoom,
@@ -106,6 +105,7 @@ fun ClassroomDutyRotationDialog(
         )
     }
     var roleToSwap by remember { mutableStateOf<ClassroomDutyRotationHelper.DutyAssignment?>(null) }
+    var roleToDelete by remember { mutableStateOf<ClassroomDutyRotationHelper.DutyRole?>(null) }
     var showRoleCustomizer by remember { mutableStateOf(false) }
     var newRoleTitle by remember { mutableStateOf("") }
 
@@ -380,51 +380,137 @@ fun ClassroomDutyRotationDialog(
                                     modifier = Modifier.padding(12.dp),
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Text(
-                                        text = "Aktif Görevler",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = primaryText
-                                    )
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = "Görev Tanımları (${dutyState.roles.size})",
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = primaryText
+                                        )
+                                        Text(
+                                            text = "Göreve dokunarak aktif/pasif yapın veya sağdaki simgeden silin.",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = secondaryText
+                                        )
+                                    }
+
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        val canDeleteRole = dutyState.roles.size > 1
                                         dutyState.roles.forEach { role ->
-                                            FilterChip(
-                                                selected = role.enabled,
-                                                onClick = {
-                                                    val activeCount = dutyState.roles.count { it.enabled }
-                                                    if (role.enabled && activeCount <= 1) return@FilterChip
-                                                    val updatedRoles = dutyState.roles.map {
-                                                        if (it.id == role.id) it.copy(enabled = !it.enabled) else it
+                                            val rowBg = if (role.enabled) {
+                                                BirizTurquoise.copy(alpha = if (isDarkTheme) 0.16f else 0.10f)
+                                            } else {
+                                                surfaceBg
+                                            }
+                                            val rowBorder = if (role.enabled) {
+                                                BirizTurquoise.copy(alpha = 0.45f)
+                                            } else {
+                                                borderCol
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(13.dp),
+                                                color = rowBg,
+                                                border = BorderStroke(1.dp, rowBorder),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .heightIn(min = 48.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .heightIn(min = 48.dp)
+                                                            .clip(RoundedCornerShape(topStart = 13.dp, bottomStart = 13.dp))
+                                                            .clickable {
+                                                                val updated = ClassroomDutyRotationHelper.toggleRoleEnabled(
+                                                                    state = dutyState,
+                                                                    roleId = role.id,
+                                                                    students = students
+                                                                )
+                                                                if (updated !== dutyState) {
+                                                                    persistAndNotify(updated)
+                                                                }
+                                                            }
+                                                            .padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 8.dp)
+                                                            .testTag("duty_toggle_role_${role.id}"),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Surface(
+                                                            shape = CircleShape,
+                                                            color = if (role.enabled) BirizTurquoise else Color.Transparent,
+                                                            border = if (role.enabled) null else BorderStroke(1.5.dp, secondaryText.copy(alpha = 0.45f)),
+                                                            modifier = Modifier.size(22.dp)
+                                                        ) {
+                                                            if (role.enabled) {
+                                                                Box(contentAlignment = Alignment.Center) {
+                                                                    Icon(
+                                                                        imageVector = Icons.Default.Check,
+                                                                        contentDescription = null,
+                                                                        tint = Color.White,
+                                                                        modifier = Modifier.size(14.dp)
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                        Spacer(modifier = Modifier.width(8.dp))
+                                                        Text(
+                                                            text = role.emoji,
+                                                            fontSize = 15.sp
+                                                        )
+                                                        Spacer(modifier = Modifier.width(6.dp))
+                                                        Text(
+                                                            text = role.title,
+                                                            fontSize = 13.sp,
+                                                            fontWeight = if (role.enabled) FontWeight.Bold else FontWeight.Medium,
+                                                            color = if (role.enabled) primaryText else secondaryText,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.weight(1f)
+                                                        )
+                                                        Spacer(modifier = Modifier.width(6.dp))
+                                                        Surface(
+                                                            shape = RoundedCornerShape(999.dp),
+                                                            color = if (role.enabled) {
+                                                                BirizTurquoise.copy(alpha = 0.22f)
+                                                            } else {
+                                                                secondaryText.copy(alpha = 0.12f)
+                                                            }
+                                                        ) {
+                                                            Text(
+                                                                text = if (role.enabled) "Aktif" else "Pasif",
+                                                                fontSize = 10.sp,
+                                                                fontWeight = FontWeight.ExtraBold,
+                                                                color = if (role.enabled) {
+                                                                    if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
+                                                                } else {
+                                                                    secondaryText
+                                                                },
+                                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                            )
+                                                        }
                                                     }
-                                                    val rotated = ClassroomDutyRotationHelper.rotateFairly(
-                                                        currentState = dutyState.copy(roles = updatedRoles),
-                                                        students = students
-                                                    )
-                                                    persistAndNotify(rotated)
-                                                },
-                                                label = {
-                                                    Text(
-                                                        text = "${role.emoji} ${role.title}",
-                                                        fontSize = 11.5.sp,
-                                                        fontWeight = FontWeight.SemiBold
-                                                    )
-                                                },
-                                                leadingIcon = if (role.enabled) {
-                                                    {
+                                                    IconButton(
+                                                        onClick = { roleToDelete = role },
+                                                        enabled = canDeleteRole,
+                                                        modifier = Modifier.testTag("duty_delete_role_${role.id}")
+                                                    ) {
                                                         Icon(
-                                                            imageVector = Icons.Default.Check,
-                                                            contentDescription = null,
-                                                            modifier = Modifier.size(14.dp)
+                                                            imageVector = Icons.Default.DeleteOutline,
+                                                            contentDescription = "${role.title} görevini sil",
+                                                            tint = if (canDeleteRole) {
+                                                                Color(0xFFDC2626)
+                                                            } else {
+                                                                secondaryText.copy(alpha = 0.35f)
+                                                            },
+                                                            modifier = Modifier.size(20.dp)
                                                         )
                                                     }
-                                                } else null,
-                                                colors = FilterChipDefaults.filterChipColors(
-                                                    selectedContainerColor = BirizTurquoise.copy(alpha = 0.2f)
-                                                )
-                                            )
+                                                }
+                                            }
                                         }
                                     }
 
@@ -439,7 +525,9 @@ fun ClassroomDutyRotationDialog(
                                             placeholder = { Text("Yeni görev (örn. Beslenme)", fontSize = 12.sp) },
                                             singleLine = true,
                                             shape = RoundedCornerShape(12.dp),
-                                            modifier = Modifier.weight(1f)
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("duty_new_role_input")
                                         )
                                         Button(
                                             onClick = {
@@ -451,8 +539,9 @@ fun ClassroomDutyRotationDialog(
                                                     emoji = "🌟",
                                                     enabled = true
                                                 )
-                                                val updated = ClassroomDutyRotationHelper.rotateFairly(
-                                                    currentState = dutyState.copy(roles = dutyState.roles + newRole),
+                                                val updated = ClassroomDutyRotationHelper.addRole(
+                                                    state = dutyState,
+                                                    role = newRole,
                                                     students = students
                                                 )
                                                 newRoleTitle = ""
@@ -460,7 +549,9 @@ fun ClassroomDutyRotationDialog(
                                             },
                                             shape = RoundedCornerShape(12.dp),
                                             colors = ButtonDefaults.buttonColors(containerColor = BirizNavyPrimary),
-                                            modifier = Modifier.heightIn(min = 48.dp)
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("duty_add_role_button")
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Default.Add,
@@ -580,5 +671,54 @@ fun ClassroomDutyRotationDialog(
                 }
             }
         }
+    }
+
+    // Görev Tanımı Silme Onayı
+    val deleting = roleToDelete
+    if (deleting != null) {
+        AlertDialog(
+            onDismissRequest = { roleToDelete = null },
+            containerColor = surfaceBg,
+            title = {
+                Text(
+                    text = "Görevi Sil",
+                    fontWeight = FontWeight.ExtraBold,
+                    color = primaryText
+                )
+            },
+            text = {
+                Text(
+                    text = "\"${deleting.emoji} ${deleting.title}\" görev tanımını listeden kalıcı olarak silmek istiyor musunuz?",
+                    fontSize = 13.5.sp,
+                    color = secondaryText
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val updated = ClassroomDutyRotationHelper.removeRole(
+                            state = dutyState,
+                            roleId = deleting.id,
+                            students = students
+                        )
+                        persistAndNotify(updated)
+                        roleToDelete = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.testTag("confirm_delete_duty_role_button")
+                ) {
+                    Text("Sil", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { roleToDelete = null },
+                    modifier = Modifier.testTag("cancel_delete_duty_role_button")
+                ) {
+                    Text("Vazgeç", color = secondaryText, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        )
     }
 }

@@ -214,6 +214,173 @@ object ClassroomDutyRotationHelper {
         )
     }
 
+    private fun pickFairStudentForSingleRole(
+        role: DutyRole,
+        students: List<Student>,
+        existingAssignments: List<DutyAssignment>,
+        previousWeekStudentIds: Set<String>,
+        counts: MutableMap<String, Int>
+    ): DutyAssignment? {
+        val cleanStudents = students
+            .filter { it.id.isNotBlank() && it.fullName.isNotBlank() }
+            .distinctBy { it.id }
+            .sortedWith(
+                compareBy<Student>(
+                    { it.studentNumber.trim().toIntOrNull() ?: Int.MAX_VALUE },
+                    { it.fullName.lowercase(Locale.forLanguageTag("tr")) }
+                )
+            )
+        if (cleanStudents.isEmpty()) return null
+
+        val chosenThisWeek = existingAssignments.map { it.studentId }.toSet()
+        val candidatePool = cleanStudents.filterNot { it.id in chosenThisWeek }
+            .ifEmpty { cleanStudents }
+        val nonRepeatingPool = candidatePool.filterNot { it.id in previousWeekStudentIds }
+        val effectivePool = nonRepeatingPool.ifEmpty { candidatePool }
+
+        val selected = effectivePool.minWithOrNull(
+            compareBy<Student>(
+                { counts[it.id] ?: 0 },
+                { it.studentNumber.trim().toIntOrNull() ?: Int.MAX_VALUE },
+                { it.fullName.lowercase(Locale.forLanguageTag("tr")) }
+            )
+        ) ?: return null
+
+        counts[selected.id] = (counts[selected.id] ?: 0) + 1
+        return DutyAssignment(
+            roleId = role.id,
+            roleTitle = role.title,
+            roleEmoji = role.emoji,
+            studentId = selected.id,
+            studentName = selected.fullName.trim(),
+            studentNumber = selected.studentNumber.trim()
+        )
+    }
+
+    /**
+     * Bir görev tanımını kalıcı olarak siler; diğer görevlilerin mevcut atamalarını bozmaz.
+     * En az 1 görev tanımı korunur; silinen görev son aktif görevse kalan ilk görev otomatik aktif edilir.
+     */
+    fun removeRole(
+        state: DutyRotationState,
+        roleId: String,
+        students: List<Student>,
+        nowMs: Long = System.currentTimeMillis()
+    ): DutyRotationState {
+        if (state.roles.size <= 1 || state.roles.none { it.id == roleId }) return state
+
+        val remainingRoles = state.roles.filterNot { it.id == roleId }.toMutableList()
+        val updatedCounts = state.assignmentCounts.toMutableMap()
+        val remainingAssignments = mutableListOf<DutyAssignment>()
+        state.assignments.forEach { assignment ->
+            if (assignment.roleId == roleId) {
+                updatedCounts[assignment.studentId] =
+                    ((updatedCounts[assignment.studentId] ?: 1) - 1).coerceAtLeast(0)
+            } else {
+                remainingAssignments.add(assignment)
+            }
+        }
+
+        if (remainingRoles.none { it.enabled } && remainingRoles.isNotEmpty()) {
+            val fallbackRole = remainingRoles[0].copy(enabled = true)
+            remainingRoles[0] = fallbackRole
+            if (remainingAssignments.none { it.roleId == fallbackRole.id }) {
+                pickFairStudentForSingleRole(
+                    role = fallbackRole,
+                    students = students,
+                    existingAssignments = remainingAssignments,
+                    previousWeekStudentIds = state.previousWeekStudentIds,
+                    counts = updatedCounts
+                )?.let { remainingAssignments.add(it) }
+            }
+        }
+
+        val roleOrder = remainingRoles.mapIndexed { idx, r -> r.id to idx }.toMap()
+        val orderedAssignments = remainingAssignments.sortedBy { roleOrder[it.roleId] ?: Int.MAX_VALUE }
+
+        return state.copy(
+            roles = remainingRoles,
+            assignments = orderedAssignments,
+            assignmentCounts = updatedCounts,
+            updatedAt = nowMs
+        )
+    }
+
+    /**
+     * Bir görevi aktif/pasif yapar; diğer görevlerdeki öğrencileri karıştırmadan yalnızca ilgili görevi günceller.
+     */
+    fun toggleRoleEnabled(
+        state: DutyRotationState,
+        roleId: String,
+        students: List<Student>,
+        nowMs: Long = System.currentTimeMillis()
+    ): DutyRotationState {
+        val target = state.roles.firstOrNull { it.id == roleId } ?: return state
+        val activeCount = state.roles.count { it.enabled }
+        if (target.enabled && activeCount <= 1) return state
+
+        val willEnable = !target.enabled
+        val updatedRoles = state.roles.map {
+            if (it.id == roleId) it.copy(enabled = willEnable) else it
+        }
+        val updatedCounts = state.assignmentCounts.toMutableMap()
+        val updatedAssignments = state.assignments.toMutableList()
+
+        if (!willEnable) {
+            val idx = updatedAssignments.indexOfFirst { it.roleId == roleId }
+            if (idx >= 0) {
+                val removed = updatedAssignments.removeAt(idx)
+                updatedCounts[removed.studentId] =
+                    ((updatedCounts[removed.studentId] ?: 1) - 1).coerceAtLeast(0)
+            }
+        } else if (updatedAssignments.none { it.roleId == roleId }) {
+            pickFairStudentForSingleRole(
+                role = target.copy(enabled = true),
+                students = students,
+                existingAssignments = updatedAssignments,
+                previousWeekStudentIds = state.previousWeekStudentIds,
+                counts = updatedCounts
+            )?.let { updatedAssignments.add(it) }
+        }
+
+        val roleOrder = updatedRoles.mapIndexed { idx, r -> r.id to idx }.toMap()
+        return state.copy(
+            roles = updatedRoles,
+            assignments = updatedAssignments.sortedBy { roleOrder[it.roleId] ?: Int.MAX_VALUE },
+            assignmentCounts = updatedCounts,
+            updatedAt = nowMs
+        )
+    }
+
+    /**
+     * Yeni görev tanımı ekler ve mevcut diğer görevlileri değiştirmeden sadece yeni göreve adil atama yapar.
+     */
+    fun addRole(
+        state: DutyRotationState,
+        role: DutyRole,
+        students: List<Student>,
+        nowMs: Long = System.currentTimeMillis()
+    ): DutyRotationState {
+        val updatedRoles = state.roles + role
+        val updatedCounts = state.assignmentCounts.toMutableMap()
+        val updatedAssignments = state.assignments.toMutableList()
+        if (role.enabled) {
+            pickFairStudentForSingleRole(
+                role = role,
+                students = students,
+                existingAssignments = updatedAssignments,
+                previousWeekStudentIds = state.previousWeekStudentIds,
+                counts = updatedCounts
+            )?.let { updatedAssignments.add(it) }
+        }
+        return state.copy(
+            roles = updatedRoles,
+            assignments = updatedAssignments,
+            assignmentCounts = updatedCounts,
+            updatedAt = nowMs
+        )
+    }
+
     /**
      * Aktif haftayı kontrol eder; yeni haftaya girildiyse veya henüz dağıtım yapılmadıysa
      * otomatik adil rotasyon uygular ve kaydeder.
