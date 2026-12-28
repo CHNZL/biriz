@@ -642,8 +642,10 @@ fun ParentPortalSubScreen(
         }
     }
 
-    LaunchedEffect(classRoomId, activeStudent?.id, activeTab == ParentPortalTab.EXAMS) {
-        if (classRoomId.isNotBlank() && !activeStudent?.id.isNullOrBlank() && activeTab == ParentPortalTab.EXAMS) {
+    LaunchedEffect(classRoomId, activeStudent?.id, activeTab == ParentPortalTab.HOME || activeTab == ParentPortalTab.EXAMS) {
+        if (classRoomId.isNotBlank() && !activeStudent?.id.isNullOrBlank() &&
+            (activeTab == ParentPortalTab.HOME || activeTab == ParentPortalTab.EXAMS)
+        ) {
             refreshParentOpticalExams(force = false)
         }
     }
@@ -1239,6 +1241,8 @@ fun ParentPortalSubScreen(
                                 lastChatMessage = chatMessages.filter { it.studentId == activeStudent.id }.lastOrNull(),
                                 dailyQuizzes = classDailyQuizzes,
                                 dailyQuizSubmissions = classDailyQuizSubmissions,
+                                publishedOpticalExams = parentOpticalExamsBundle.publishedExams,
+                                opticalStudentResultsByExamId = parentOpticalExamsBundle.studentResultsByExamId,
                                 giftEventConfig = giftEventConfig,
                                 giftEventClaim = activeGiftEventClaim,
                                 birthdayGiftConfig = birthdayGiftConfig,

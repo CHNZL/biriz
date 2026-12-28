@@ -88,6 +88,10 @@ import com.example.data.model.DailyQuizSubmission
 import com.example.data.model.GiftEventClaim
 import com.example.data.model.GiftEventConfig
 import com.example.data.model.GiftEventEngine
+import com.example.data.model.OpticalExamAnalyticsEngine
+import com.example.data.model.OpticalExamDefinition
+import com.example.data.model.OpticalLongitudinalAnalyticsEngine
+import com.example.data.model.OpticalStudentScanResult
 import com.example.data.model.ReadingRecord
 import com.example.data.model.ScheduleConfig
 import com.example.data.model.ScheduleLesson
@@ -144,6 +148,8 @@ fun ParentDashboardHomeView(
     lastChatMessage: ChatMessage?,
     dailyQuizzes: List<DailyQuiz> = emptyList(),
     dailyQuizSubmissions: List<DailyQuizSubmission> = emptyList(),
+    publishedOpticalExams: List<OpticalExamDefinition> = emptyList(),
+    opticalStudentResultsByExamId: Map<String, OpticalStudentScanResult> = emptyMap(),
     giftEventConfig: GiftEventConfig? = null,
     giftEventClaim: GiftEventClaim? = null,
     birthdayGiftConfig: BirthdayGiftScheduleConfig? = null,
@@ -191,6 +197,23 @@ fun ParentDashboardHomeView(
     }
     val hasUnsolvedQuiz = unsolvedToday.isNotEmpty()
     val hasSolvedTodayQuiz = activeTodayQuizzes.isNotEmpty() && !hasUnsolvedQuiz
+
+    // Yayınlanmış Optik Sınavlar Genel Başarı Özeti (yalnızca öğretmenin yayınladığı sınavlar, 0 ek okuma)
+    val opticalLongitudinalReport = remember(
+        student.id,
+        student.fullName,
+        student.studentNumber,
+        publishedOpticalExams,
+        opticalStudentResultsByExamId
+    ) {
+        OpticalLongitudinalAnalyticsEngine.buildStudentLongitudinalReport(
+            studentId = student.id,
+            studentName = student.fullName,
+            studentNumber = student.studentNumber,
+            exams = publishedOpticalExams,
+            studentResultsByExamId = opticalStudentResultsByExamId
+        )
+    }
 
     // Gün / Hafta sonu akıllı başlığı (Hafta sonu Pazartesi çanta hazırlığı gösterir)
     val dayOfWeek = remember { Calendar.getInstance().get(Calendar.DAY_OF_WEEK) }
@@ -542,65 +565,125 @@ fun ParentDashboardHomeView(
                             )
                         }
 
-                        // ALT SATIR: 3'LÜ CANLI CAM İSTATİSTİK ŞERİDİ (Yıldız • Okuma • Başarı/Ders)
-                        Row(
+                        // ALT BÖLÜM: 2x2 CANLI CAM İSTATİSTİK IZGARASI (Yıldız • Kitaplık / Günün Soruları • Optik Sınavlar)
+                        Column(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            ParentHeroMetricPill(
-                                emoji = "⭐",
-                                label = "Yıldız",
-                                value = "$totalStars",
-                                subLabel = lastStarRecord?.let { "${if (it.starCount >= 0) "+${it.starCount}" else "${it.starCount}"} son" } ?: "Toplam",
-                                accentColor = Color(0xFFFDE047),
-                                modifier = Modifier.weight(1f),
-                                onClick = { onNavigate(ParentPortalTab.STARS) }
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                ParentHeroMetricPill(
+                                    emoji = "⭐",
+                                    label = "Yıldız",
+                                    value = "$totalStars",
+                                    subLabel = lastStarRecord?.let { "${if (it.starCount >= 0) "+${it.starCount}" else "${it.starCount}"} son" } ?: "Toplam",
+                                    accentColor = Color(0xFFFDE047),
+                                    testTag = "parent_hero_metric_stars",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { onNavigate(ParentPortalTab.STARS) }
+                                )
 
-                            ParentHeroMetricPill(
-                                emoji = if (currentlyReadingBook != null) "📖" else "📚",
-                                label = "Kitaplık",
-                                value = "$totalBooksReadCount",
-                                subLabel = if (currentlyReadingBook != null) "● Okuyor" else "Okunan",
-                                accentColor = if (currentlyReadingBook != null) Color(0xFFFDBA74) else Color(0xFFC4B5FD),
-                                modifier = Modifier.weight(1f),
-                                onClick = { onNavigate(ParentPortalTab.READING) }
-                            )
+                                ParentHeroMetricPill(
+                                    emoji = if (currentlyReadingBook != null) "📖" else "📚",
+                                    label = "Kitaplık",
+                                    value = "$totalBooksReadCount",
+                                    subLabel = if (currentlyReadingBook != null) "● Okuyor" else "Okunan",
+                                    accentColor = if (currentlyReadingBook != null) Color(0xFFFDBA74) else Color(0xFFC4B5FD),
+                                    testTag = "parent_hero_metric_reading",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { onNavigate(ParentPortalTab.READING) }
+                                )
+                            }
 
-                            when {
-                                hasUnsolvedQuiz -> {
-                                    val qCount = unsolvedToday.sumOf { it.questions.size }
-                                    ParentHeroMetricPill(
-                                        emoji = "🌟",
-                                        label = "Günün Sorusu",
-                                        value = "$qCount Soru",
-                                        subLabel = "● Bekliyor",
-                                        accentColor = Color(0xFFFACC15),
-                                        modifier = Modifier.weight(1f),
-                                        onClick = { onOpenDailyQuiz(0) }
-                                    )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                when {
+                                    hasUnsolvedQuiz -> {
+                                        val qCount = unsolvedToday.sumOf { it.questions.size }
+                                        ParentHeroMetricPill(
+                                            emoji = "🌟",
+                                            label = "Günün Soruları",
+                                            value = "$qCount Soru",
+                                            subLabel = "● Bekliyor",
+                                            accentColor = Color(0xFFFACC15),
+                                            testTag = "parent_hero_metric_daily_quiz",
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { onOpenDailyQuiz(0) }
+                                        )
+                                    }
+                                    masterySummary.totalQuestions > 0 -> {
+                                        ParentHeroMetricPill(
+                                            emoji = "🎯",
+                                            label = "Günün Soruları",
+                                            value = "%${masterySummary.accuracyPercent}",
+                                            subLabel = "${masterySummary.correctCount}/${masterySummary.totalQuestions} D",
+                                            accentColor = Color(0xFF6EE7B7),
+                                            testTag = "parent_hero_metric_daily_quiz",
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { onOpenDailyQuiz(1) }
+                                        )
+                                    }
+                                    else -> {
+                                        ParentHeroMetricPill(
+                                            emoji = "🎯",
+                                            label = "Günün Soruları",
+                                            value = "—",
+                                            subLabel = "Henüz yok",
+                                            accentColor = Color(0xFF6EE7B7),
+                                            testTag = "parent_hero_metric_daily_quiz",
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { onOpenDailyQuiz(0) }
+                                        )
+                                    }
                                 }
-                                masterySummary.totalQuestions > 0 -> {
-                                    ParentHeroMetricPill(
-                                        emoji = "🎯",
-                                        label = "Başarı",
-                                        value = "%${masterySummary.accuracyPercent}",
-                                        subLabel = "${masterySummary.correctCount}/${masterySummary.totalQuestions} D",
-                                        accentColor = Color(0xFF6EE7B7),
-                                        modifier = Modifier.weight(1f),
-                                        onClick = { onOpenDailyQuiz(1) }
-                                    )
-                                }
-                                else -> {
-                                    ParentHeroMetricPill(
-                                        emoji = "📅",
-                                        label = if (isWeekend) "Pazartesi" else "Bugün",
-                                        value = "${visibleTodayLessons.size} Ders",
-                                        subLabel = effectiveDaySchedule.firstLessonStartTime,
-                                        accentColor = Color(0xFF7DD3FC),
-                                        modifier = Modifier.weight(1f),
-                                        onClick = { onNavigate(ParentPortalTab.SCHEDULE) }
-                                    )
+
+                                when {
+                                    opticalLongitudinalReport.participatedExamCount > 0 -> {
+                                        val avgScore = opticalLongitudinalReport.overallAvgScore100
+                                        val scoreStr = if (avgScore >= 99.95) {
+                                            "100"
+                                        } else {
+                                            OpticalExamAnalyticsEngine.formatDecimalTr(avgScore, 1)
+                                        }
+                                        ParentHeroMetricPill(
+                                            emoji = "📊",
+                                            label = "Optik Sınavlar",
+                                            value = "$scoreStr Puan",
+                                            subLabel = "${opticalLongitudinalReport.participatedExamCount} Sınav",
+                                            accentColor = Color(0xFF7DD3FC),
+                                            testTag = "parent_hero_metric_optical_exams",
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { onNavigate(ParentPortalTab.EXAMS) }
+                                        )
+                                    }
+                                    publishedOpticalExams.isNotEmpty() -> {
+                                        ParentHeroMetricPill(
+                                            emoji = "📊",
+                                            label = "Optik Sınavlar",
+                                            value = "${publishedOpticalExams.size} Sınav",
+                                            subLabel = "Sonuç yok",
+                                            accentColor = Color(0xFF7DD3FC),
+                                            testTag = "parent_hero_metric_optical_exams",
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { onNavigate(ParentPortalTab.EXAMS) }
+                                        )
+                                    }
+                                    else -> {
+                                        ParentHeroMetricPill(
+                                            emoji = "📊",
+                                            label = "Optik Sınavlar",
+                                            value = "—",
+                                            subLabel = "Henüz yok",
+                                            accentColor = Color(0xFF7DD3FC),
+                                            testTag = "parent_hero_metric_optical_exams",
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { onNavigate(ParentPortalTab.EXAMS) }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -998,7 +1081,7 @@ fun ParentDashboardHomeView(
                                         text = when {
                                             hasSolvedTodayQuiz -> "Bugünün görevleri tamamlandı"
                                             masterySummary.totalQuestions > 0 ->
-                                                "Genel Başarı: %${masterySummary.accuracyPercent} (${masterySummary.correctCount}/${masterySummary.totalQuestions})"
+                                                "Soru Başarısı: %${masterySummary.accuracyPercent} (${masterySummary.correctCount}/${masterySummary.totalQuestions})"
                                             else -> "Günlük sorular ve başarı grafiği"
                                         },
                                         fontSize = 11.5.sp,
@@ -1661,51 +1744,64 @@ private fun ParentHeroMetricPill(
     subLabel: String,
     accentColor: Color,
     modifier: Modifier = Modifier,
+    testTag: String? = null,
     onClick: () -> Unit
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(11.dp),
+        shape = RoundedCornerShape(12.dp),
         color = Color.White.copy(alpha = 0.11f),
         border = BorderStroke(0.9.dp, accentColor.copy(alpha = 0.42f)),
         modifier = modifier
+            .heightIn(min = 48.dp)
+            .let { m -> if (testTag != null) m.testTag(testTag) else m }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(1.dp)
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Text(text = emoji, fontSize = 10.sp)
+                Text(text = emoji, fontSize = 11.sp)
                 Text(
                     text = label,
-                    fontSize = 9.5.sp,
+                    fontSize = 10.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color.White.copy(alpha = 0.78f),
+                    color = Color.White.copy(alpha = 0.82f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Text(
-                text = value,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Black,
-                color = accentColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = subLabel,
-                fontSize = 9.5.sp,
-                fontWeight = FontWeight.Medium,
-                color = Color.White.copy(alpha = 0.80f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = value,
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.Black,
+                    color = accentColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (subLabel.isNotBlank()) {
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = subLabel,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White.copy(alpha = 0.80f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
         }
     }
 }
