@@ -51,8 +51,11 @@ object OpticalExamPersistenceHelper {
     private const val KEY_PARENT_PUB_EXAMS_PREFIX = "parent_pub_exams_"
     private const val KEY_PARENT_PUB_RESULTS_PREFIX = "parent_pub_results_"
     private const val KEY_PARENT_PUB_SYNC_PREFIX = "parent_pub_sync_"
+    private const val KEY_TEACHER_ALL_RESULTS_SYNC_PREFIX = "teacher_all_results_sync_"
     const val PARENT_EXAMS_TTL_MS = 15L * 60_000L
     private const val ALL_RESULTS_COOLDOWN_MS = 15L * 60_000L
+    internal const val ALL_RESULTS_PERSISTED_TTL_MS = 6L * 60L * 60_000L
+    internal const val SELECTIVE_EXAM_FETCH_MAX = 4
 
     private val prefsLock = Any()
     private val lastExamsFetchMs = mutableMapOf<String, Long>()
@@ -586,10 +589,96 @@ object OpticalExamPersistenceHelper {
         return out
     }
 
+    internal enum class TeacherLongitudinalSyncMode {
+        SKIP_CACHE_FRESH,
+        SELECTIVE_EXAMS,
+        FULL_BULK_SYNC
+    }
+
+    internal data class TeacherLongitudinalSyncPlan(
+        val mode: TeacherLongitudinalSyncMode,
+        val targetExamIds: List<String> = emptyList()
+    )
+
+    internal fun selectTeacherLongitudinalSyncPlan(
+        exams: List<OpticalExamDefinition>,
+        localResultsByExamId: Map<String, List<OpticalStudentScanResult>>,
+        lastPersistedSyncMs: Long,
+        nowMs: Long,
+        pulseChanged: Boolean?,
+        force: Boolean,
+        persistedTtlMs: Long = ALL_RESULTS_PERSISTED_TTL_MS,
+        selectiveMaxExams: Int = SELECTIVE_EXAM_FETCH_MAX
+    ): TeacherLongitudinalSyncPlan {
+        if (exams.isEmpty()) {
+            return TeacherLongitudinalSyncPlan(TeacherLongitudinalSyncMode.SKIP_CACHE_FRESH)
+        }
+        if (force) {
+            return TeacherLongitudinalSyncPlan(TeacherLongitudinalSyncMode.FULL_BULK_SYNC)
+        }
+        if (lastPersistedSyncMs <= 0L) {
+            return if (exams.size <= selectiveMaxExams) {
+                TeacherLongitudinalSyncPlan(TeacherLongitudinalSyncMode.SELECTIVE_EXAMS, exams.map { it.id })
+            } else {
+                TeacherLongitudinalSyncPlan(TeacherLongitudinalSyncMode.FULL_BULK_SYNC)
+            }
+        }
+
+        val missingOrUpdatedIds = exams.filter { exam ->
+            val hasLocal = !localResultsByExamId[exam.id].isNullOrEmpty()
+            val examUpdatedAfterSync = exam.updatedAt > lastPersistedSyncMs
+            val examCreatedAfterSync = exam.createdAt > lastPersistedSyncMs
+            val publishedAfterSync = exam.publishedAt > lastPersistedSyncMs
+            (!hasLocal && (examUpdatedAfterSync || examCreatedAfterSync || publishedAfterSync)) ||
+                examUpdatedAfterSync ||
+                publishedAfterSync
+        }.map { it.id }
+
+        val withinPersistedTtl = nowMs >= lastPersistedSyncMs && (nowMs - lastPersistedSyncMs) < persistedTtlMs
+        if (missingOrUpdatedIds.isEmpty() && pulseChanged != true && withinPersistedTtl) {
+            return TeacherLongitudinalSyncPlan(TeacherLongitudinalSyncMode.SKIP_CACHE_FRESH)
+        }
+        if (missingOrUpdatedIds.isNotEmpty() && missingOrUpdatedIds.size <= selectiveMaxExams) {
+            return TeacherLongitudinalSyncPlan(TeacherLongitudinalSyncMode.SELECTIVE_EXAMS, missingOrUpdatedIds)
+        }
+        if (missingOrUpdatedIds.isEmpty() && pulseChanged == false) {
+            return TeacherLongitudinalSyncPlan(TeacherLongitudinalSyncMode.SKIP_CACHE_FRESH)
+        }
+        return TeacherLongitudinalSyncPlan(TeacherLongitudinalSyncMode.FULL_BULK_SYNC)
+    }
+
+    private fun loadTeacherAllResultsLastSyncMs(context: Context, classId: String): Long {
+        if (classId.isBlank()) return 0L
+        return synchronized(prefsLock) {
+            try {
+                context.applicationContext
+                    .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .getLong("$KEY_TEACHER_ALL_RESULTS_SYNC_PREFIX$classId", 0L)
+            } catch (_: Exception) {
+                0L
+            }
+        }
+    }
+
+    private fun saveTeacherAllResultsLastSyncMs(context: Context, classId: String, timestampMs: Long) {
+        if (classId.isBlank() || timestampMs <= 0L) return
+        synchronized(prefsLock) {
+            try {
+                context.applicationContext
+                    .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putLong("$KEY_TEACHER_ALL_RESULTS_SYNC_PREFIX$classId", timestampMs)
+                    .apply()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     /**
-     * Onlarca sınavda öğretmen Genel Gelişim sekmesi için kota dostu tek-sorgu bulut eşitlemesi.
-     * - 15 dk cooldown + FirestoreQuotaGuard koruması ile gereksiz okuma yapmaz.
-     * - N ayrı sınav sorgusu yerine `optical_results` alt koleksiyonunu tek seferde okuyup yerel önbelleğe dağıtır.
+     * Onlarca sınavda öğretmen Genel Gelişim sekmesi için nabız + seçici önbellek korumalı eşitleme.
+     * - Değişiklik yoksa uygulama yeniden açılsa bile 0 okuma ile yerel önbellekten döner.
+     * - Yalnızca 1–4 yeni/güncel sınav varsa tüm koleksiyonu değil yalnızca ilgili sınavları çeker.
+     * - Yeni cihaz kurulumu veya manuel yenilemede tek sorguyla toplu senkronizasyon yapar.
      */
     suspend fun fetchAllClassResultsIfStale(
         context: Context,
@@ -607,15 +696,77 @@ object OpticalExamPersistenceHelper {
         if (FirestoreQuotaGuard.isForegroundCoolingDown()) {
             return@withContext localMap
         }
+
+        val lastPersistedSyncMs = loadTeacherAllResultsLastSyncMs(appCtx, classId)
+        val pulseChanged = if (!force) {
+            val pulse = ClassActivityPulseHelper.fetchActivityPulseCached(appCtx, classId)
+            if (pulse != null && pulse.initialized) {
+                ClassActivityPulseHelper.hasDomainChangedSince(
+                    pulse = pulse,
+                    domain = ActivityPulseDomain.OPTICAL_EXAMS,
+                    lastLocalSyncMs = lastPersistedSyncMs,
+                    requirePositiveDomainStamp = false
+                )
+            } else {
+                null
+            }
+        } else {
+            null
+        }
+
+        val plan = selectTeacherLongitudinalSyncPlan(
+            exams = exams,
+            localResultsByExamId = localMap,
+            lastPersistedSyncMs = lastPersistedSyncMs,
+            nowMs = now,
+            pulseChanged = pulseChanged,
+            force = force
+        )
+        if (plan.mode == TeacherLongitudinalSyncMode.SKIP_CACHE_FRESH) {
+            lastAllResultsFetchMs[classId] = now
+            return@withContext localMap
+        }
+
         val db = getFirestore(appCtx) ?: return@withContext localMap
         val validExamIds = exams.map { it.id }.toSet()
 
         try {
+            if (plan.mode == TeacherLongitudinalSyncMode.SELECTIVE_EXAMS && plan.targetExamIds.isNotEmpty()) {
+                val mergedMap = LinkedHashMap<String, List<OpticalStudentScanResult>>(localMap)
+                val syncedNow = System.currentTimeMillis()
+                for (targetExamId in plan.targetExamIds) {
+                    if (FirestoreQuotaGuard.isForegroundCoolingDown()) break
+                    val snap = db.collection("classrooms").document(classId)
+                        .collection(COLL_RESULTS)
+                        .whereEqualTo("examId", targetExamId)
+                        .get()
+                        .await()
+                    val deletedKey = "$KEY_DELETED_RESULTS_PREFIX${classId}_$targetExamId"
+                    val deletedIds = loadStringSet(appCtx, deletedKey)
+                    val freshLocal = loadResultsLocal(appCtx, classId, targetExamId).filterNot { it.id in deletedIds }
+                    val remoteList = snap.documents.mapNotNull { parseResultFromSnapshot(it, classId, targetExamId) }
+                    val merged = mergeRemoteAndLocalResults(freshLocal, remoteList, deletedIds)
+                    if (merged.isNotEmpty() || remoteList.isNotEmpty()) {
+                        saveResultsLocal(appCtx, classId, targetExamId, merged)
+                    }
+                    lastResultsFetchMs["${classId}_$targetExamId"] = syncedNow
+                    if (merged.isNotEmpty()) {
+                        mergedMap[targetExamId] = merged
+                    } else {
+                        mergedMap.remove(targetExamId)
+                    }
+                }
+                lastAllResultsFetchMs[classId] = syncedNow
+                saveTeacherAllResultsLastSyncMs(appCtx, classId, syncedNow)
+                return@withContext mergedMap
+            }
+
             val snap = db.collection("classrooms").document(classId)
                 .collection(COLL_RESULTS)
                 .get()
                 .await()
-            lastAllResultsFetchMs[classId] = System.currentTimeMillis()
+            val syncedNow = System.currentTimeMillis()
+            lastAllResultsFetchMs[classId] = syncedNow
 
             val remoteByExam = LinkedHashMap<String, MutableList<OpticalStudentScanResult>>()
             snap.documents.forEach { doc ->
@@ -626,7 +777,6 @@ object OpticalExamPersistenceHelper {
             }
 
             val mergedMap = LinkedHashMap<String, List<OpticalStudentScanResult>>()
-            val syncedNow = System.currentTimeMillis()
             exams.forEach { exam ->
                 val deletedKey = "$KEY_DELETED_RESULTS_PREFIX${classId}_${exam.id}"
                 val deletedIds = loadStringSet(appCtx, deletedKey)
@@ -641,6 +791,7 @@ object OpticalExamPersistenceHelper {
                     mergedMap[exam.id] = merged
                 }
             }
+            saveTeacherAllResultsLastSyncMs(appCtx, classId, syncedNow)
             mergedMap
         } catch (e: Exception) {
             if (FirestoreQuotaGuard.isQuotaExceededError(e)) {

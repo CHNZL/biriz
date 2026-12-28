@@ -1,14 +1,17 @@
 package com.example
 
+import com.example.data.model.LinkedParentAccount
 import com.example.data.model.OpticalExamAnalyticsEngine
 import com.example.data.model.OpticalExamDefinition
 import com.example.data.model.OpticalLongitudinalAnalyticsEngine
+import com.example.data.model.OpticalRemediationBridgeHelper
 import com.example.data.model.OpticalSheetLayoutType
 import com.example.data.model.OpticalStudentScanResult
 import com.example.data.model.OpticalSubjectConfig
 import com.example.data.model.Student
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -232,5 +235,174 @@ class OpticalLongitudinalAnalyticsTest {
         assertEquals(50.0, ali.trendDelta ?: 0.0, 0.01)
         val mert = classReport.studentSummaries.first { it.studentId == "stu3" }
         assertEquals(0, mert.participatedCount)
+    }
+
+    @Test
+    fun teacherLongitudinalSyncPlan_skipsWhenFreshAndSelectsOnlyUpdatedExams() {
+        val baseSubjects = listOf(OpticalSubjectConfig("mat", "Matematik", 4))
+        val key = mapOf("mat" to listOf("A", "B", "C", "D"))
+        val syncTs = 10_000_000L
+        val exams = (1..10).map { idx ->
+            makeExam(
+                id = "ex_$idx",
+                title = "Deneme $idx",
+                dateYmd = "2026-10-${idx.toString().padStart(2, '0')}",
+                createdAt = syncTs - 100_000L + idx * 1000L,
+                subjects = baseSubjects,
+                keyMap = key
+            ).copy(updatedAt = syncTs - 50_000L)
+        }
+        val localMap = exams.associate { ex ->
+            ex.id to listOf(makeScan(ex.id, "stu1", "Ali", "101", mapOf("mat" to listOf("A", "B", "C", "D"))))
+        }
+
+        // 1) Değişiklik yok + nabız değişmedi -> 0 okuma (SKIP_CACHE_FRESH)
+        val freshPlan = com.example.data.repository.OpticalExamPersistenceHelper.selectTeacherLongitudinalSyncPlan(
+            exams = exams,
+            localResultsByExamId = localMap,
+            lastPersistedSyncMs = syncTs,
+            nowMs = syncTs + 2L * 60L * 60_000L,
+            pulseChanged = false,
+            force = false
+        )
+        assertEquals(
+            com.example.data.repository.OpticalExamPersistenceHelper.TeacherLongitudinalSyncMode.SKIP_CACHE_FRESH,
+            freshPlan.mode
+        )
+
+        // 2) 6 saat geçmiş olsa bile nabız kesin olarak değişmedi diyorsa -> 0 okuma
+        val quietLongPlan = com.example.data.repository.OpticalExamPersistenceHelper.selectTeacherLongitudinalSyncPlan(
+            exams = exams,
+            localResultsByExamId = localMap,
+            lastPersistedSyncMs = syncTs,
+            nowMs = syncTs + 48L * 60L * 60_000L,
+            pulseChanged = false,
+            force = false
+        )
+        assertEquals(
+            com.example.data.repository.OpticalExamPersistenceHelper.TeacherLongitudinalSyncMode.SKIP_CACHE_FRESH,
+            quietLongPlan.mode
+        )
+
+        // 3) Yalnızca 1 yeni sınav eklendi -> tüm 11 sınav yerine sadece yeni sınav çekilir (SELECTIVE_EXAMS)
+        val newExam = makeExam(
+            id = "ex_11",
+            title = "Deneme 11",
+            dateYmd = "2026-10-20",
+            createdAt = syncTs + 5_000L,
+            subjects = baseSubjects,
+            keyMap = key
+        ).copy(updatedAt = syncTs + 5_000L)
+        val selectivePlan = com.example.data.repository.OpticalExamPersistenceHelper.selectTeacherLongitudinalSyncPlan(
+            exams = listOf(newExam) + exams,
+            localResultsByExamId = localMap,
+            lastPersistedSyncMs = syncTs,
+            nowMs = syncTs + 60_000L,
+            pulseChanged = true,
+            force = false
+        )
+        assertEquals(
+            com.example.data.repository.OpticalExamPersistenceHelper.TeacherLongitudinalSyncMode.SELECTIVE_EXAMS,
+            selectivePlan.mode
+        )
+        assertEquals(listOf("ex_11"), selectivePlan.targetExamIds)
+
+        // 4) Manuel yenileme (force = true) -> tam toplu senkronizasyon
+        val forcedPlan = com.example.data.repository.OpticalExamPersistenceHelper.selectTeacherLongitudinalSyncPlan(
+            exams = exams,
+            localResultsByExamId = localMap,
+            lastPersistedSyncMs = syncTs,
+            nowMs = syncTs + 10_000L,
+            pulseChanged = false,
+            force = true
+        )
+        assertEquals(
+            com.example.data.repository.OpticalExamPersistenceHelper.TeacherLongitudinalSyncMode.FULL_BULK_SYNC,
+            forcedPlan.mode
+        )
+    }
+
+    @Test
+    fun remediationBridge_buildsAnnouncementAndPhotoReadyDailyQuizDraft() {
+        val exam = makeExam(
+            id = "ex_rem_1",
+            title = "3. Deneme Sınavı",
+            dateYmd = "2026-11-20",
+            createdAt = 5000L,
+            subjects = listOf(
+                OpticalSubjectConfig("mat_1", "Matematik", 3),
+                OpticalSubjectConfig("fen_1", "Fen Bilimleri", 2)
+            ),
+            keyMap = mapOf(
+                "mat_1" to listOf("A", "C", "D"),
+                "fen_1" to listOf("B", "A")
+            )
+        )
+        // Mat S2 (C) ve Fen S1 (B) kimse bilememiş (%0), Mat S1 (%100) herkes bilmiş
+        val scans = listOf(
+            makeScan("ex_rem_1", "stu1", "Ali", "101", mapOf("mat_1" to listOf("A", "B", "D"), "fen_1" to listOf("C", "A"))),
+            makeScan("ex_rem_1", "stu2", "Ayşe", "102", mapOf("mat_1" to listOf("A", "A", "B"), "fen_1" to listOf("D", "A")))
+        )
+        val report = OpticalExamAnalyticsEngine.evaluateClass(exam, scans)
+
+        // Seçenek A: Tekrar Ödevi Duyurusu taslağı
+        val annDraft = OpticalRemediationBridgeHelper.buildRemediationAnnouncementDraft(exam, report)
+        assertNotNull(annDraft)
+        assertTrue(annDraft!!.title.contains("3. Deneme Sınavı"))
+        assertTrue(annDraft.body.contains("Matematik"))
+        assertTrue(annDraft.body.contains("2. Soru"))
+        assertTrue(annDraft.body.contains("Fen Bilimleri"))
+
+        // Seçenek B: Kitapçıktan Fotoğrafla Günün Sorusu taslağı
+        val hardest = OpticalRemediationBridgeHelper.selectHardestQuestionsForRemediation(
+            report = report,
+            maxPerSubject = 2,
+            maxTotal = 3
+        )
+        assertTrue(hardest.isNotEmpty())
+        assertEquals(2, hardest.first { it.subjectId == "mat_1" }.questionNumber)
+
+        val quizDraft = OpticalRemediationBridgeHelper.buildDailyQuizDraftFromOpticalQuestions(
+            classId = "cls_1",
+            teacherName = "Cihan Öğretmen",
+            exam = exam,
+            selectedItems = hardest,
+            publishDateKey = "2026-11-21"
+        )
+        assertNotNull(quizDraft)
+        assertTrue(quizDraft!!.id.startsWith("opt_quiz_"))
+        assertEquals(hardest.size, quizDraft.questions.size)
+
+        // İlk matematik sorusunun kategorisi "matematik", 4 şıklı (A-D) ve doğru şıkkı C seçili olmalı
+        val matQ = quizDraft.questions.first { it.categoryId == "matematik" }
+        assertEquals(4, matQ.options.size)
+        assertEquals(listOf("A", "B", "C", "D"), matQ.options.map { it.text })
+        val correctOpt = matQ.options.firstOrNull { it.id == matQ.correctOptionId }
+        assertEquals("C", correctOpt?.text)
+
+        // Ders -> StarCategory ID eşleştirme doğrulaması
+        assertEquals("turkce", OpticalRemediationBridgeHelper.mapSubjectNameToStarCategoryId("TÜRKÇE"))
+        assertEquals("fen_bilimleri", OpticalRemediationBridgeHelper.mapSubjectNameToStarCategoryId("Fen Bilimleri"))
+        assertEquals("sosyal_bilgiler", OpticalRemediationBridgeHelper.mapSubjectNameToStarCategoryId("Sosyal"))
+        assertEquals("hayat_bilgisi", OpticalRemediationBridgeHelper.mapSubjectNameToStarCategoryId("Hayat Bilgisi"))
+        assertEquals("ingilizce", OpticalRemediationBridgeHelper.mapSubjectNameToStarCategoryId("İngilizce"))
+        assertEquals("ogretmen_ozel", OpticalRemediationBridgeHelper.mapSubjectNameToStarCategoryId("Bilinmeyen Ders"))
+    }
+
+    @Test
+    fun studentResolvedParentAppVersion_returnsHighestRecordedVersion() {
+        val noVersion = Student(id = "s1", studentNumber = "1", fullName = "TEST", gender = "KIZ")
+        assertNull(noVersion.resolvedParentAppVersion())
+
+        val singleTop = noVersion.copy(parentAppVersionName = "1.0.210", parentAppVersionCode = 1210)
+        assertEquals("1.0.210" to 1210, singleTop.resolvedParentAppVersion())
+
+        val multiParent = singleTop.copy(
+            linkedParents = listOf(
+                LinkedParentAccount(email = "anne@x.com", name = "Anne", appVersionName = "1.0.205", appVersionCode = 1205),
+                LinkedParentAccount(email = "baba@x.com", name = "Baba", appVersionName = "1.0.220", appVersionCode = 1220)
+            )
+        )
+        assertEquals("1.0.220" to 1220, multiParent.resolvedParentAppVersion())
     }
 }

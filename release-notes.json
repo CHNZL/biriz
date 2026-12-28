@@ -1,21 +1,21 @@
 {
-  "title": "Önemli Hız ve Bağlantı Güncellemesi (Tüm Velilerin Güncellemesi Önerilir)",
+  "title": "Sınav Sonuçları, Genel Gelişim Takibi ve Hız Güncellemesi",
   "items": [
     {
-      "title": "Kesintisiz Bağlantı ve Çok Daha Hızlı Açılış (Önemli Güncelleme)",
-      "summary": "Uygulamanın sunucu ve veri kullanımı büyük ölçüde hafifletildi. Tüm velilerin kesintisiz bildirim, mesaj ve ödev takibi için bu sürüme geçmesi önemle rica olunur."
+      "title": "Sınav Sonuçları, Genel Gelişim ve Tekrar Köprüsü",
+      "summary": "Veli ve öğretmen ekranlarına çoklu sınav arşivi, Genel Gelişim grafikleri, tek dokunuşla Gelişim Karnesi PDF çıktısı ve zorlanılan soruları tekrar duyurusu ya da Günün Sorusu olarak paylaşma desteği eklendi."
     },
     {
-      "title": "Daha Düşük İnternet ve Pil Tüketimi",
-      "summary": "Ekran geçişleri, arka plan bildirimleri ve duyuru okuma işlemleri çok daha verimli hale getirildi; uygulama arka planda gereksiz veri tüketmez."
+      "title": "Akıllı Otomatik Optik Okuma",
+      "summary": "Optik form okuyucu farklı ışık açıları, parlama ve kâğıt kırışıklıklarına karşı güçlendirildi; yüksek doğruluk sağlandığında tuşa basmadan otomatik okuma desteği eklendi."
     },
     {
-      "title": "Kitaplıkta Güncel Okuma Durumları Sekmesi",
-      "summary": "Öğretmen kitaplığına öğrenci numarası sıralı Güncel Okuma Durumları sekmesi eklendi; her öğrencinin son kitabı, kaç gündür okuduğu veya kaç gün önce bitirdiği tek ekranda takip edilebilir."
+      "title": "Daha Hızlı ve Verimli Bulut Bağlantısı",
+      "summary": "Sınav sonuçları, davet kodu eşleştirmesi ve arka plan veri eşitlemeleri optimize edilerek daha hızlı açılış ve daha düşük veri tüketimi sağlandı."
     },
     {
-      "title": "Günün Soruları Günlük Rapor ve Soru Bazlı Analiz",
-      "summary": "Günlük rapora tarih/durum filtreleri eklendi; soru bazlı doğruluk analizinde bir soruya dokunulduğunda o soruyu yanlış yapan öğrenciler ve işaretledikleri şıklar anında görüntülenir."
+      "title": "Güncelleme ve Sürüm Uyumluluğu Koruması",
+      "summary": "Tüm kullanıcıların en kararlı ve uyumlu sürümde kalması için gelişmiş sürüm denetimi ve alt sürüm koruması eklendi."
     }
   ]
 }

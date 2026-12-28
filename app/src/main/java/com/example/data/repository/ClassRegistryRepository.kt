@@ -13,8 +13,11 @@ import com.example.data.model.School
 import com.example.data.model.SchoolDocument
 import com.example.data.model.Student
 import com.example.data.model.UserRole
+import com.example.BuildConfig
 import com.example.util.AppDataWipeHelper
+import com.example.util.AppUpdateManager
 import com.example.util.ChatVisibilityHelper
+import com.example.util.FirestoreQuotaGuard
 import com.example.util.OperationType
 import com.example.util.SmartBoardHelper
 import com.example.util.TurkishTextHelper
@@ -662,26 +665,41 @@ class ClassRegistryRepository(
                     }
                 }
                 observeActiveClassroom(classRoom.id)
-                observeStudents(classRoom.id)
+                val existingParentIdsInClass = observedStudentsClassroomId
+                    ?.takeIf { it.startsWith("parent:${classRoom.id}:") }
+                    ?.substringAfter("parent:${classRoom.id}:")
+                    ?.split(",")
+                    ?.map { it.trim() }
+                    ?.filter { it.isNotBlank() }
+                    .orEmpty()
+                observeStudentsForParent(classRoom.id, (existingParentIdsInClass + student.id).distinct())
                 return Pair(student, classRoom)
             }
 
-            if (!com.example.util.FirestoreQuotaGuard.shouldSkipCollectionGroupQuery(appContext, "students_parentCode")) {
+            var collectionGroupUnavailable =
+                com.example.util.FirestoreQuotaGuard.shouldSkipCollectionGroupQuery(appContext, "students_parentCode")
+            if (!collectionGroupUnavailable) {
                 try {
-                    val cgMatch = withTimeoutOrNull(3500L) {
+                    val byParentCode = withTimeoutOrNull(3500L) {
                         db.collectionGroup("students")
                             .whereEqualTo("parentCode", normTarget)
                             .limit(1)
                             .get()
                             .await()
-                    }?.documents?.firstOrNull()
-                        ?: withTimeoutOrNull(3500L) {
+                    }
+                    val byInviteCode = if (byParentCode?.documents?.isNotEmpty() == true) {
+                        null
+                    } else {
+                        withTimeoutOrNull(3500L) {
                             db.collectionGroup("students")
                                 .whereEqualTo("parentInviteCode", normTarget)
                                 .limit(1)
                                 .get()
                                 .await()
-                        }?.documents?.firstOrNull()
+                        }
+                    }
+                    val cgMatch = byParentCode?.documents?.firstOrNull()
+                        ?: byInviteCode?.documents?.firstOrNull()
 
                     if (cgMatch != null) {
                         val fastResult = linkMatchedStudentDoc(cgMatch)
@@ -690,53 +708,59 @@ class ClassRegistryRepository(
                 } catch (e: Exception) {
                     if (com.example.util.FirestoreQuotaGuard.isMissingIndexError(e)) {
                         com.example.util.FirestoreQuotaGuard.recordMissingCollectionGroupIndex(appContext, "students_parentCode")
+                        collectionGroupUnavailable = true
+                    } else if (com.example.util.FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                        com.example.util.FirestoreQuotaGuard.recordQuotaExceeded(appContext, "ClassRegistry.cgParentCode")
                     }
-                    // Collection group index yoksa yedek sınıf taramasına düş
                 }
             }
 
-            // 3. Yedek: Eski/indekssiz öğrenci kayıtları için sınıfları tara
-            try {
-                val classSnap = withTimeoutOrNull(5000L) {
-                    db.collection("classrooms").get().await()
-                }
-                if (classSnap != null) {
-                    val matchedPair = coroutineScope {
-                        classSnap.documents.map { cDoc ->
-                            async {
-                                val classId = cDoc.id
-                                val studentsSnap = withTimeoutOrNull(4500L) {
-                                    db.collection("classrooms").document(classId)
-                                        .collection("students").get().await()
-                                } ?: return@async null
+            // 3. Yedek: YALNIZCA koleksiyon grubu indeksi eksik/devre dışıysa sınırlı tarama yap.
+            // İndeksler aktifken yanlış davet kodu girildiğinde tüm sınıfların taranıp gereksiz kota
+            // tüketmesini önler.
+            if (collectionGroupUnavailable && !com.example.util.FirestoreQuotaGuard.isForegroundCoolingDown()) {
+                try {
+                    val classSnap = withTimeoutOrNull(4500L) {
+                        db.collection("classrooms").limit(15L).get().await()
+                    }
+                    if (classSnap != null) {
+                        val matchedPair = coroutineScope {
+                            classSnap.documents.map { cDoc ->
+                                async {
+                                    val classId = cDoc.id
+                                    val studentsSnap = withTimeoutOrNull(4000L) {
+                                        db.collection("classrooms").document(classId)
+                                            .collection("students").get().await()
+                                    } ?: return@async null
 
-                                for (sDoc in studentsSnap.documents) {
-                                    val studentNo = (sDoc.getLong("studentNo") ?: 0L).toInt()
-                                    val rawCode = sDoc.getString("parentCode")
-                                        ?: sDoc.getString("parentInviteCode")
-                                        ?: sDoc.getString("veliKodu")
-                                        ?: sDoc.getString("code")
-                                    val normCode = TurkishTextHelper.normalizeVeliKatilimKodu(rawCode ?: "")
-                                    val sNoStr = studentNo.toString()
+                                    for (sDoc in studentsSnap.documents) {
+                                        val studentNo = (sDoc.getLong("studentNo") ?: 0L).toInt()
+                                        val rawCode = sDoc.getString("parentCode")
+                                            ?: sDoc.getString("parentInviteCode")
+                                            ?: sDoc.getString("veliKodu")
+                                            ?: sDoc.getString("code")
+                                        val normCode = TurkishTextHelper.normalizeVeliKatilimKodu(rawCode ?: "")
+                                        val sNoStr = studentNo.toString()
 
-                                    val isMatch = (normCode.isNotBlank() && normCode == normTarget) ||
-                                        (sNoStr == normTarget) ||
-                                        (sDoc.id == normTarget)
+                                        val isMatch = (normCode.isNotBlank() && normCode == normTarget) ||
+                                            (sNoStr == normTarget) ||
+                                            (sDoc.id == normTarget)
 
-                                    if (isMatch) {
-                                        return@async linkMatchedStudentDoc(sDoc)
+                                        if (isMatch) {
+                                            return@async linkMatchedStudentDoc(sDoc)
+                                        }
                                     }
+                                    null
                                 }
-                                null
-                            }
-                        }.awaitAll().firstOrNull { it != null }
-                    }
+                            }.awaitAll().firstOrNull { it != null }
+                        }
 
-                    if (matchedPair != null) {
-                        return matchedPair
+                        if (matchedPair != null) {
+                            return matchedPair
+                        }
                     }
-                }
-            } catch (_: Exception) {}
+                } catch (_: Exception) {}
+            }
         }
 
         // 4. Bulunamazsa örnek öğrenci listesinden kontrol et
@@ -1016,6 +1040,8 @@ class ClassRegistryRepository(
                         val hasTopOnlineField = doc.contains("parentIsOnline")
                         val parentIsOnline = doc.getBoolean("parentIsOnline") ?: false
                         val parentLastActiveMillis = doc.getLong("parentLastActiveMillis")
+                        val parentAppVersionName = doc.getString("parentAppVersionName")
+                        val parentAppVersionCode = (doc.getLong("parentAppVersionCode") ?: 0L).toInt()
                         @Suppress("UNCHECKED_CAST")
                         val rawLinkedParents = doc.get("linkedParents") as? List<Map<String, Any?>>
                         val parsedLinked = rawLinkedParents?.mapNotNull { map ->
@@ -1029,6 +1055,10 @@ class ClassRegistryRepository(
                                     ?: if (singleParent) parentLastActiveMillis else null
                                 val pLastLogin = (map["lastLoginAt"] as? String)
                                     ?: if (singleParent) parentLastLoginAt else null
+                                val pVerName = (map["appVersionName"] as? String)
+                                    ?: if (singleParent) parentAppVersionName else null
+                                val pVerCode = (map["appVersionCode"] as? Number)?.toInt()
+                                    ?: if (singleParent) parentAppVersionCode else 0
                                 LinkedParentAccount(
                                     email = e,
                                     name = n,
@@ -1037,7 +1067,9 @@ class ClassRegistryRepository(
                                     linkedAt = (map["linkedAt"] as? String) ?: "Bağlandı",
                                     lastLoginAt = pLastLogin,
                                     isOnline = pOnline,
-                                    lastActiveMillis = pActiveMillis
+                                    lastActiveMillis = pActiveMillis,
+                                    appVersionName = pVerName,
+                                    appVersionCode = pVerCode
                                 )
                             } else null
                         } ?: emptyList()
@@ -1054,6 +1086,8 @@ class ClassRegistryRepository(
                             parentLastLoginAt = parentLastLoginAt,
                             parentIsOnline = parentIsOnline,
                             parentLastActiveMillis = parentLastActiveMillis,
+                            parentAppVersionName = parentAppVersionName,
+                            parentAppVersionCode = parentAppVersionCode,
                             linkedParents = parsedLinked
                         )
                     }.sortedBy { it.studentNumber.toIntOrNull() ?: 9999 }
@@ -1544,6 +1578,80 @@ class ClassRegistryRepository(
                     linkedParents = emptyList()
                 )
             } else current
+        }
+    }
+
+    /**
+     * Veli cihazının kurulu uygulama sürümünü yalnızca sürüm kodu değiştiğinde öğrenci belgesine yazar.
+     * - 0 ekstra Firestore okuma yapar (yerel SharedPreferences önbelleğiyle kontrol edilir).
+     * - Yalnızca yeni sürüm kurulduğunda tek seferlik .update(...) çalıştırır.
+     */
+    suspend fun recordParentAppVersionIfChanged(
+        context: Context,
+        classroomId: String?,
+        studentIds: List<String>,
+        parentEmail: String
+    ) {
+        if (isAccountDeleting || isGlobalAccountDeleting) return
+        if (!isFirebaseAuthAvailable) return
+        if (AppUpdateManager.isPreviewBuild()) return
+        val cleanClassId = classroomId?.trim().orEmpty()
+        val distinctIds = studentIds.map { it.trim() }.filter { it.isNotBlank() }.distinct().sorted()
+        if (cleanClassId.isBlank() || cleanClassId == "default" || distinctIds.isEmpty()) return
+        if (FirestoreQuotaGuard.isForegroundCoolingDown()) return
+
+        val verCode = BuildConfig.VERSION_CODE
+        val verName = BuildConfig.VERSION_NAME.trim().ifBlank { verCode.toString() }
+        if (verCode <= 0) return
+
+        val prefs = context.getSharedPreferences("biriz_app_settings", Context.MODE_PRIVATE)
+        val cacheKey = "key_synced_parent_app_ver_${cleanClassId}_${distinctIds.joinToString(",")}"
+        if (prefs.getInt(cacheKey, 0) == verCode) {
+            return
+        }
+
+        val cleanEmail = parentEmail.trim()
+        val payload = mapOf(
+            "parentAppVersionName" to verName,
+            "parentAppVersionCode" to verCode
+        )
+        var allSucceeded = true
+        coroutineScope {
+            distinctIds.map { sId ->
+                async {
+                    try {
+                        db.collection("classrooms")
+                            .document(cleanClassId)
+                            .collection("students")
+                            .document(sId)
+                            .update(payload)
+                            .await()
+                    } catch (e: Exception) {
+                        allSucceeded = false
+                        if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                            FirestoreQuotaGuard.recordQuotaExceeded("parent_app_version")
+                        }
+                        Log.w("ClassRegistryRepo", "Parent app version sync failed for $sId: ${e.message}")
+                    }
+                }
+            }.awaitAll()
+        }
+        if (allSucceeded) {
+            prefs.edit().putInt(cacheKey, verCode).apply()
+            _students.value = _students.value.map { current ->
+                if (current.id in distinctIds) {
+                    val updatedLinked = current.linkedParents.map { p ->
+                        if (cleanEmail.isNotBlank() && p.email.trim().equals(cleanEmail, ignoreCase = true)) {
+                            p.copy(appVersionName = verName, appVersionCode = verCode)
+                        } else p
+                    }
+                    current.copy(
+                        parentAppVersionName = verName,
+                        parentAppVersionCode = verCode,
+                        linkedParents = updatedLinked
+                    )
+                } else current
+            }
         }
     }
 
@@ -3938,6 +4046,8 @@ class ClassRegistryRepository(
             val hasTopOnlineField = doc.contains("parentIsOnline")
             val parentIsOnline = doc.getBoolean("parentIsOnline") ?: false
             val parentLastActiveMillis = doc.getLong("parentLastActiveMillis")
+            val parentAppVersionName = doc.getString("parentAppVersionName")
+            val parentAppVersionCode = (doc.getLong("parentAppVersionCode") ?: 0L).toInt()
 
             @Suppress("UNCHECKED_CAST")
             val rawLinkedParents = doc.get("linkedParents") as? List<Map<String, Any?>>
@@ -3952,6 +4062,10 @@ class ClassRegistryRepository(
                         ?: if (singleParent) parentLastActiveMillis else null
                     val pLastLogin = (map["lastLoginAt"] as? String)
                         ?: if (singleParent) parentLastLoginAt else null
+                    val pVerName = (map["appVersionName"] as? String)
+                        ?: if (singleParent) parentAppVersionName else null
+                    val pVerCode = (map["appVersionCode"] as? Number)?.toInt()
+                        ?: if (singleParent) parentAppVersionCode else 0
                     LinkedParentAccount(
                         email = e,
                         name = n,
@@ -3960,7 +4074,9 @@ class ClassRegistryRepository(
                         linkedAt = (map["linkedAt"] as? String) ?: "Bağlandı",
                         lastLoginAt = pLastLogin,
                         isOnline = pOnline,
-                        lastActiveMillis = pActiveMillis
+                        lastActiveMillis = pActiveMillis,
+                        appVersionName = pVerName,
+                        appVersionCode = pVerCode
                     )
                 } else null
             } ?: emptyList()
@@ -3977,7 +4093,9 @@ class ClassRegistryRepository(
                     linkedAt = parentLinkedAt ?: "Bağlandı",
                     lastLoginAt = parentLastLoginAt,
                     isOnline = parentIsOnline,
-                    lastActiveMillis = parentLastActiveMillis
+                    lastActiveMillis = parentLastActiveMillis,
+                    appVersionName = parentAppVersionName,
+                    appVersionCode = parentAppVersionCode
                 )
             )
         }
@@ -4006,6 +4124,8 @@ class ClassRegistryRepository(
                 parentLastLoginAt = doc.getString("parentLastLoginAt"),
                 parentIsOnline = doc.getBoolean("parentIsOnline") ?: false,
                 parentLastActiveMillis = doc.getLong("parentLastActiveMillis"),
+                parentAppVersionName = doc.getString("parentAppVersionName"),
+                parentAppVersionCode = (doc.getLong("parentAppVersionCode") ?: 0L).toInt(),
                 linkedParents = parseLinkedParentsFromDoc(doc, includeLegacyFallback = false)
             )
         }

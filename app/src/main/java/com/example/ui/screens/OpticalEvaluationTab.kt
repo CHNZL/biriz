@@ -86,15 +86,25 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material3.OutlinedTextField
+import com.example.data.model.Announcement
+import com.example.data.model.AnnouncementTargetType
 import com.example.data.model.ClassRoom
+import com.example.data.model.DailyQuiz
 import com.example.data.model.OpticalClassEvaluationReport
 import com.example.data.model.OpticalExamAnalyticsEngine
 import com.example.data.model.OpticalExamDefinition
 import com.example.data.model.OpticalQuestionDifficulty
+import com.example.data.model.OpticalRemediationAnnouncementDraft
+import com.example.data.model.OpticalRemediationBridgeHelper
 import com.example.data.model.OpticalStudentEvaluation
 import com.example.data.model.OpticalStudentScanResult
 import com.example.data.model.Student
 import com.example.data.repository.OpticalExamPersistenceHelper
+import com.example.util.AnnouncementIdentityHelper
+import com.example.util.DailyQuizAnalyticsHelper
 import com.example.util.OpticalReportPdfGenerator
 import com.example.util.OpticalSheetPdfGenerator
 import kotlinx.coroutines.Dispatchers
@@ -103,6 +113,7 @@ import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 
 @Composable
 fun OpticalEvaluationTab(
@@ -113,6 +124,8 @@ fun OpticalEvaluationTab(
     onEditResult: (OpticalStudentScanResult) -> Unit,
     onDeleteResult: (OpticalStudentScanResult) -> Unit,
     onExamUpdated: (OpticalExamDefinition) -> Unit = {},
+    onPublishAnnouncement: (Announcement) -> Unit = {},
+    onSendToDailyQuiz: (DailyQuiz) -> Unit = {},
     isDarkTheme: Boolean = isSystemInDarkTheme(),
     onGoToScan: (() -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -140,6 +153,7 @@ fun OpticalEvaluationTab(
     var showPublishConfirmDialog by remember { mutableStateOf(false) }
     var showUnpublishConfirmDialog by remember { mutableStateOf(false) }
     var inAppPreviewCandidateKey by remember { mutableStateOf<String?>(null) }
+    var remediationAnnouncementDraft by remember(exam.id) { mutableStateOf<OpticalRemediationAnnouncementDraft?>(null) }
 
     val availableSections = remember(results) {
         val secs = results.map { it.gradeSectionLabel.trim().ifBlank { "Sınıf" } }.distinct().sorted()
@@ -1300,6 +1314,112 @@ fun OpticalEvaluationTab(
                     }
                 }
 
+                if (report.itemAnalyses.any { it.totalResponses > 0 }) {
+                    item(key = "optical_remediation_bridge_card") {
+                        val topHardestForQuiz = remember(report) {
+                            OpticalRemediationBridgeHelper.selectHardestQuestionsForRemediation(
+                                report = report,
+                                maxPerSubject = 2,
+                                maxTotal = 3,
+                                difficultyThresholdPct = 70.0
+                            )
+                        }
+                        OpticalStudioCard(
+                            isDark = isDarkTheme,
+                            modifier = Modifier.testTag("optical_remediation_bridge_card")
+                        ) {
+                            OpticalSectionHeader(
+                                title = "Telafi & Tekrar Köprüsü",
+                                subtitle = "Zorlanılan soruları tek dokunuşla veliye ödev duyurusu veya kitapçık fotoğraflı Günün Sorusu yapın",
+                                icon = Icons.Default.AutoAwesome,
+                                iconTint = if (isDarkTheme) OpticalDesignTokens.Turquoise else OpticalDesignTokens.Navy
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        val draft = OpticalRemediationBridgeHelper.buildRemediationAnnouncementDraft(
+                                            exam = exam,
+                                            report = report
+                                        )
+                                        if (draft == null) {
+                                            Toast.makeText(context, "Duyuru için yeterli soru verisi bulunamadı.", Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            remediationAnnouncementDraft = draft
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(11.dp),
+                                    border = BorderStroke(1.dp, borderColor),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("btn_optical_remediation_announcement")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Campaign,
+                                        contentDescription = "Tekrar Ödevi Duyurusu",
+                                        tint = amber,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "Tekrar Duyurusu",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                Button(
+                                    onClick = {
+                                        val draft = OpticalRemediationBridgeHelper.buildDailyQuizDraftFromOpticalQuestions(
+                                            classId = classRoom.id,
+                                            teacherName = classRoom.teacherName,
+                                            exam = exam,
+                                            selectedItems = topHardestForQuiz,
+                                            publishDateKey = DailyQuizAnalyticsHelper.todayDateKey()
+                                        )
+                                        if (draft == null) {
+                                            Toast.makeText(context, "Aktarılacak soru bulunamadı.", Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            onSendToDailyQuiz(draft)
+                                        }
+                                    },
+                                    enabled = topHardestForQuiz.isNotEmpty(),
+                                    shape = RoundedCornerShape(11.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (isDarkTheme) OpticalDesignTokens.Turquoise else OpticalDesignTokens.Navy,
+                                        contentColor = if (isDarkTheme) Color(0xFF042F2E) else Color.White
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                    modifier = Modifier
+                                        .weight(1.1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("btn_optical_hardest_to_daily_quiz")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.CameraAlt,
+                                        contentDescription = "En Zor Soruları Günün Sorusu Yap",
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "En Zor ${topHardestForQuiz.size} → Günün Sorusu",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 val denom = report.participantCount.coerceAtLeast(1).toFloat()
                 visibleSubjectGroups.forEach { (subj, hardestSorted) ->
                     val displayList = if (sortItemsHardestFirst) {
@@ -1486,6 +1606,43 @@ fun OpticalEvaluationTab(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    val draft = OpticalRemediationBridgeHelper.buildDailyQuizDraftFromOpticalQuestions(
+                                        classId = classRoom.id,
+                                        teacherName = classRoom.teacherName,
+                                        exam = exam,
+                                        selectedItems = listOf(q),
+                                        publishDateKey = DailyQuizAnalyticsHelper.todayDateKey()
+                                    )
+                                    if (draft != null) {
+                                        onSendToDailyQuiz(draft)
+                                    }
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, borderColor),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("btn_optical_q_to_daily_quiz_${q.subjectId}_${q.questionNumber}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.CameraAlt,
+                                    contentDescription = "Günün Sorusu Yap",
+                                    tint = if (isDarkTheme) OpticalDesignTokens.Turquoise else OpticalDesignTokens.Navy,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Kitapçıktan Fotoğrafla Günün Sorusu Yap",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }
@@ -1704,6 +1861,154 @@ fun OpticalEvaluationTab(
                 }
             }
         )
+    }
+
+    remediationAnnouncementDraft?.let { draft ->
+        OpticalRemediationAnnouncementDialog(
+            draft = draft,
+            isDarkTheme = isDarkTheme,
+            onDismiss = { remediationAnnouncementDraft = null },
+            onPublish = { finalTitle, finalContent ->
+                val allParentNames = AnnouncementIdentityHelper.formatExpectedRecipientsForAnnouncement(
+                    targetType = AnnouncementTargetType.ALL_CLASS,
+                    targetStudentIds = emptyList(),
+                    allStudents = students
+                )
+                val now = System.currentTimeMillis()
+                val ann = Announcement(
+                    id = UUID.randomUUID().toString(),
+                    classId = classRoom.id,
+                    title = finalTitle.trim(),
+                    content = finalContent.trim(),
+                    targetType = AnnouncementTargetType.ALL_CLASS,
+                    targetStudentIds = emptyList(),
+                    targetStudentNames = emptyList(),
+                    poll = null,
+                    createdAt = now,
+                    updatedAt = now,
+                    isEdited = false,
+                    deliveredToParentNames = allParentNames,
+                    readReceipts = emptyMap()
+                )
+                onPublishAnnouncement(ann)
+                remediationAnnouncementDraft = null
+                Toast.makeText(context, "Tekrar ödevi duyurusu tüm sınıfa yayınlandı!", Toast.LENGTH_LONG).show()
+            }
+        )
+    }
+}
+
+@Composable
+private fun OpticalRemediationAnnouncementDialog(
+    draft: OpticalRemediationAnnouncementDraft,
+    isDarkTheme: Boolean,
+    onDismiss: () -> Unit,
+    onPublish: (title: String, content: String) -> Unit
+) {
+    var title by remember(draft) { mutableStateOf(draft.title) }
+    var content by remember(draft) { mutableStateOf(draft.body) }
+    val surfaceColor = OpticalDesignTokens.cardSurface(isDarkTheme)
+    val borderColor = OpticalDesignTokens.cardBorder(isDarkTheme)
+    val primaryAccent = if (isDarkTheme) OpticalDesignTokens.Turquoise else OpticalDesignTokens.Navy
+    val primaryContentColor = if (isDarkTheme) Color(0xFF042F2E) else Color.White
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = surfaceColor,
+            border = BorderStroke(1.dp, borderColor),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 20.dp)
+                .widthIn(max = 560.dp)
+                .testTag("optical_remediation_announcement_dialog")
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                CommGradientDialogHeader(
+                    title = "Tekrar Ödevi Duyurusu",
+                    subtitle = "${draft.highlightedQuestionCount} zorlanılan soru • Tüm sınıf velilerine",
+                    icon = Icons.Default.Campaign,
+                    gradient = CommDesignTokens.heroGradient(isDarkTheme),
+                    onDismiss = onDismiss
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "Metni göndermeden önce dilediğiniz gibi düzenleyebilirsiniz. Veliler kitapçıktaki bu soru numaralarını çocuklarıyla evde tekrar edecektir.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = { title = it },
+                        label = { Text("Duyuru Başlığı") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("input_remediation_announcement_title")
+                    )
+                    OutlinedTextField(
+                        value = content,
+                        onValueChange = { next -> content = next },
+                        label = { Text("Duyuru İçeriği") },
+                        minLines = 7,
+                        maxLines = 14,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("input_remediation_announcement_content")
+                    )
+                }
+                HorizontalDivider(color = borderColor)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, borderColor),
+                        modifier = Modifier
+                            .weight(0.85f)
+                            .heightIn(min = 48.dp)
+                            .testTag("btn_cancel_remediation_announcement")
+                    ) {
+                        Text("Vazgeç", fontWeight = FontWeight.Bold)
+                    }
+                    Button(
+                        onClick = { onPublish(title, content) },
+                        enabled = title.isNotBlank() && content.isNotBlank(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = primaryAccent,
+                            contentColor = primaryContentColor
+                        ),
+                        modifier = Modifier
+                            .weight(1.35f)
+                            .heightIn(min = 48.dp)
+                            .testTag("btn_publish_remediation_announcement")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Campaign,
+                            contentDescription = "Duyuruyu Yayınla",
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Tüm Sınıfa Yayınla", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
     }
 }
 

@@ -112,6 +112,7 @@ import com.example.data.model.Announcement
 import com.example.data.model.ClassRoom
 import com.example.data.model.OpticalExamAnalyticsEngine
 import com.example.data.model.OpticalExamDefinition
+import com.example.data.model.DailyQuiz
 import com.example.data.model.OpticalExamPreset
 import com.example.data.model.OpticalFormPrintMode
 import com.example.data.model.OpticalLongitudinalAnalyticsEngine
@@ -134,7 +135,8 @@ fun TeacherOpticalExamSubScreen(
     students: List<Student>,
     isDarkTheme: Boolean,
     onBackToHome: () -> Unit,
-    onPublishAnnouncement: (Announcement) -> Unit = {}
+    onPublishAnnouncement: (Announcement) -> Unit = {},
+    onSendToDailyQuiz: (DailyQuiz) -> Unit = {}
 ) {
     BackHandler { onBackToHome() }
 
@@ -2007,6 +2009,8 @@ fun TeacherOpticalExamSubScreen(
                             listOf(updatedExam) + exams.filterNot { it.id == updatedExam.id }
                         )
                     },
+                    onPublishAnnouncement = onPublishAnnouncement,
+                    onSendToDailyQuiz = onSendToDailyQuiz,
                     isDarkTheme = isDarkTheme,
                     onGoToScan = { activeTab = 2 },
                     modifier = Modifier.fillMaxSize()

@@ -5,6 +5,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
 import android.widget.Toast
+import com.example.BuildConfig
+import com.example.util.AppUpdateManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -222,6 +224,21 @@ fun ClassListSubScreen(
     val parentLinkedCount = students.count { it.isParentLinked }
     val parentLinkedPercent = if (totalStudents > 0) (parentLinkedCount * 100) / totalStudents else 0
     val unlinkedCount = totalStudents - parentLinkedCount
+    val isPreviewBuild = remember { AppUpdateManager.isPreviewBuild() }
+    val upToDateParentVersionCount = remember(students, isPreviewBuild) {
+        if (isPreviewBuild) 0
+        else students.count { s ->
+            val ver = s.resolvedParentAppVersion()
+            s.isParentLinked && ver != null && ver.second >= BuildConfig.VERSION_CODE
+        }
+    }
+    val outdatedParentVersionCount = remember(students, isPreviewBuild) {
+        if (isPreviewBuild) 0
+        else students.count { s ->
+            val ver = s.resolvedParentAppVersion()
+            s.isParentLinked && ver != null && ver.second in 1 until BuildConfig.VERSION_CODE
+        }
+    }
 
     val filePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
@@ -517,6 +534,42 @@ fun ClassListSubScreen(
                                         accent = if (unlinkedCount > 0) Color(0xFFFBBF24) else Color(0xFF6EE7B7),
                                         modifier = Modifier.weight(1f)
                                     )
+                                }
+                            }
+
+                            if (!isPreviewBuild && (upToDateParentVersionCount > 0 || outdatedParentVersionCount > 0)) {
+                                val hasOutdated = outdatedParentVersionCount > 0
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (hasOutdated) Color(0x33F59E0B) else Color(0x2810B981),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (hasOutdated) Color(0x66FBBF24) else Color(0x556EE7B7)
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("parent_app_version_summary_banner")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = if (hasOutdated) {
+                                                "Uygulama Sürümü: $upToDateParentVersionCount güncel • $outdatedParentVersionCount eski sürüm"
+                                            } else {
+                                                "✓ $upToDateParentVersionCount veli güncel sürümde (v${BuildConfig.VERSION_NAME})"
+                                            },
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (hasOutdated) Color(0xFFFDE68A) else Color(0xFFA7F3D0),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                             }
 
@@ -1491,6 +1544,42 @@ fun StudentRowItem(
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = if (isDark) Color(0xFF6EE7B7) else Color(0xFF15803D)
+                                            )
+                                        }
+                                    }
+                                    val parentVer = student.resolvedParentAppVersion()
+                                    if (parentVer != null) {
+                                        val isPreview = AppUpdateManager.isPreviewBuild()
+                                        val isUpToDate = !isPreview && parentVer.second >= BuildConfig.VERSION_CODE
+                                        val isOutdated = !isPreview && parentVer.second < BuildConfig.VERSION_CODE
+                                        val pillBg = when {
+                                            isUpToDate -> if (isDark) Color(0x2814B8A6) else Color(0xFFCCFBF1)
+                                            isOutdated -> if (isDark) Color(0x33F59E0B) else Color(0xFFFEF3C7)
+                                            else -> if (isDark) Color(0x2294A3B8) else Color(0xFFF1F5F9)
+                                        }
+                                        val pillFg = when {
+                                            isUpToDate -> if (isDark) Color(0xFF5EEAD4) else Color(0xFF0F766E)
+                                            isOutdated -> if (isDark) BirizAmber else Color(0xFFB45309)
+                                            else -> if (isDark) Color(0xFFCBD5E1) else Color(0xFF475569)
+                                        }
+                                        val pillLabel = when {
+                                            isUpToDate -> "✓ v${parentVer.first}"
+                                            isOutdated -> "⬆ v${parentVer.first}"
+                                            else -> "v${parentVer.first}"
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = pillBg,
+                                            modifier = Modifier.testTag("student_parent_version_badge_${student.id}")
+                                        ) {
+                                            Text(
+                                                text = pillLabel,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = pillFg,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                             )
                                         }
                                     }

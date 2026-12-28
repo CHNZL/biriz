@@ -374,6 +374,8 @@ class BirizViewModel(
     private var isParentCommunicationTabActive: Boolean = false
     @Volatile
     private var isParentChatSubTabActive: Boolean = true
+    @Volatile
+    private var lastRecordedParentAppVersionKey: String = ""
     private var scheduledMessagesDueJob: kotlinx.coroutines.Job? = null
 
     private fun currentViewerKey(state: BirizUiState = _uiState.value): String {
@@ -1610,6 +1612,21 @@ class BirizViewModel(
                     name = state.currentUser.fullName.ifBlank { "Öğrenci Velisi" },
                     studentIds = state.linkedParentStudentIds
                 )
+                val ctx = appContext
+                if (ctx != null) {
+                    val verKey = "$classId|${state.linkedParentStudentIds.sorted().joinToString(",")}|${BuildConfig.VERSION_CODE}"
+                    if (lastRecordedParentAppVersionKey != verKey) {
+                        lastRecordedParentAppVersionKey = verKey
+                        viewModelScope.launch(Dispatchers.IO) {
+                            repository.recordParentAppVersionIfChanged(
+                                context = ctx,
+                                classroomId = classId,
+                                studentIds = state.linkedParentStudentIds,
+                                parentEmail = state.currentUser.email
+                            )
+                        }
+                    }
+                }
             }
             else -> {
                 PresenceSocketManager.disconnect()

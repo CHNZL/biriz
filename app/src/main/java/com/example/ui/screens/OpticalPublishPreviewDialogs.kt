@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -556,6 +557,71 @@ fun OpticalPreviewAndPublishDialog(
                     }
 
                     HorizontalDivider(color = borderColor)
+
+                    if (missingRosterCount > 0) {
+                        val missingNames = remember(candidates) {
+                            candidates
+                                .filter { it.canonicalStudentId.isNotBlank() && it.scanResult == null }
+                                .map { it.student.fullName.trim().ifBlank { "No: ${it.student.studentNumber}" } }
+                        }
+                        val previewNamesText = remember(missingNames) {
+                            val shown = missingNames.take(4)
+                            val extra = (missingNames.size - shown.size).coerceAtLeast(0)
+                            if (extra > 0) "${shown.joinToString(", ")} +$extra kişi" else shown.joinToString(", ")
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = amber.copy(alpha = if (isDarkTheme) 0.16f else 0.11f),
+                            border = BorderStroke(1.dp, amber.copy(alpha = 0.42f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("optical_missing_roster_reminder")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Warning,
+                                    contentDescription = "Eksik kâğıt hatırlatması",
+                                    tint = amber,
+                                    modifier = Modifier
+                                        .padding(top = 1.dp)
+                                        .size(18.dp)
+                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Text(
+                                        text = "$missingRosterCount öğrencinin kâğıdı henüz okunmadı (${results.size}/${students.size})",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (isDarkTheme) Color(0xFFFCD34D) else Color(0xFF92400E)
+                                    )
+                                    if (previewNamesText.isNotBlank()) {
+                                        Text(
+                                            text = "Eksik: $previewNamesText",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Text(
+                                        text = "Kısmi yayın yapabilirsiniz; kalan kâğıtları sonradan okutup güncellediğinizde istatistikler otomatik yenilenir.",
+                                        fontSize = 11.sp,
+                                        lineHeight = 14.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
 
                     // Bölüm B: Tüm Sınıfa Yayınla / Güncelle
                     Surface(

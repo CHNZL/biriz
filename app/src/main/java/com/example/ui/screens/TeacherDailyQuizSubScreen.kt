@@ -76,7 +76,9 @@ fun TeacherDailyQuizSubScreen(
     classId: String,
     teacherName: String,
     students: List<Student>,
-    isDarkTheme: Boolean
+    isDarkTheme: Boolean,
+    initialDraftQuiz: DailyQuiz? = null,
+    onDraftConsumed: () -> Unit = {}
 ) {
     val context = LocalContext.current
 
@@ -128,6 +130,19 @@ fun TeacherDailyQuizSubScreen(
     var isEditorOpen by remember { mutableStateOf(false) }
     var deleteConfirmQuiz by remember { mutableStateOf<DailyQuiz?>(null) }
     var deadlineEditQuiz by remember { mutableStateOf<DailyQuiz?>(null) }
+
+    LaunchedEffect(initialDraftQuiz?.id) {
+        if (initialDraftQuiz != null) {
+            editorQuiz = initialDraftQuiz
+            isEditorOpen = true
+            onDraftConsumed()
+            Toast.makeText(
+                context,
+                "📷 Kitapçıktan sorunun fotoğrafını ekleyip kaydedebilirsiniz!",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
     var selectedReportQuizId by remember { mutableStateOf<String?>(null) }
     var selectedStudentMastery by remember { mutableStateOf<DailyQuizAnalyticsHelper.StudentMasterySummary?>(null) }
     var showMissedStarsRecoveryDialog by remember { mutableStateOf(false) }

@@ -16,6 +16,34 @@ from pathlib import Path
 # Önemli: İnce taneli kurallar (genis_yedek_mi=False) önce değerlendirilir; aynı alan grubunda
 # spesifik bir kural eşleştiyse o alanın genel/yedek kuralı tekrar üretilmez.
 SPECIFIC_DIFF_RULES = [
+    # --- Optik Sınavlar & Genel Gelişim Takibi ---
+    (
+        "optical_exam_longitudinal_and_archive",
+        "optical_exams",
+        False,
+        re.compile(r"(OpticalLongitudinal|TeacherOpticalLongitudinal|ParentOpticalExams|TeacherOpticalExam|OpticalExamPersistence)", re.I),
+        re.compile(r"(OpticalLongitudinal|OpticalExamArchiveDialog|TeacherOpticalLongitudinalTab|OpticalStudentLongitudinalView|Genel Gelişim|fetchAllClassResultsIfStale)", re.I),
+        "Sınav Sonuçları Arşivi ve Genel Gelişim Takibi",
+        "Veli ve öğretmen ekranlarına en güncel sınav en üstte olacak şekilde çoklu sınav arşivi ile bütünsel ve ders bazlı Genel Gelişim grafikleri eklendi.",
+    ),
+    (
+        "optical_auto_scanner_precision",
+        "optical_exams",
+        False,
+        re.compile(r"(OpticalOmrScanner|OpticalCameraScanner|TeacherOpticalExam)", re.I),
+        re.compile(r"(autoCapture|OpticalOmrScanner|glare|parlama|stability|warp|perspective)", re.I),
+        "Akıllı Otomatik Optik Okuma",
+        "Optik form okuyucu farklı ışık açıları, yansıma ve kâğıt kırışıklıklarına karşı güçlendirildi; yüksek doğrulukta otomatik okuma desteği eklendi.",
+    ),
+    (
+        "mandatory_min_version_policy",
+        "app_update",
+        False,
+        re.compile(r"(AppUpdateManager|AppUpdateDialog|generate_release_notes\.py|build-apk\.yml)", re.I),
+        re.compile(r"(minSupportedVersion|min_supported_version|mandatoryReason|isBelowMinimumVersion|biriz-update-policy)", re.I),
+        "Zorunlu Güncelleme ve Alt Sürüm Koruması",
+        "Eski sürümlerin güvenli şekilde güncel sürüme yönlendirilmesi için zorunlu güncelleme ve en alt desteklenen sürüm kontrolü eklendi.",
+    ),
     # --- Günün Yıldızlı Soruları & Birikimli Başarı ---
     (
         "daily_quiz_and_cumulative_mastery",

@@ -215,7 +215,8 @@ fun TeacherDailyQuizEditorScreen(
 
     // Sayfa sayısı = 1 (Ayarlar) + questions.size + 1 (Yeni Soru Ekle Kartı)
     val totalPages = questions.size + 2
-    val pagerState = rememberPagerState(initialPage = 0, pageCount = { totalPages })
+    val initialPagerPage = if (initialQuiz != null && initialQuiz.id.startsWith("opt_quiz_") && questions.isNotEmpty()) 1 else 0
+    val pagerState = rememberPagerState(initialPage = initialPagerPage, pageCount = { totalPages })
 
     fun isQuestionReady(q: DailyQuizQuestion): Boolean {
         val hasPrompt = q.prompt.isNotBlank() || q.imageMediaId != null || q.audioMediaId != null

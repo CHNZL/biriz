@@ -107,6 +107,7 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.model.ArchivedSeatingPlan
 import com.example.data.model.ClassRoom
+import com.example.data.model.DailyQuiz
 import com.example.data.model.GroupColorTheme
 import com.example.data.model.GroupDistributionConfig
 import com.example.data.model.GroupMakerState
@@ -286,6 +287,9 @@ fun TeacherDashboardScreen(
     var showCommunicationInfoBubble by remember { mutableStateOf(false) }
     var communicationFontOffset by remember {
         mutableIntStateOf(CommunicationPersistenceHelper.loadFontOffset(context))
+    }
+    var pendingDailyQuizDraft by remember(classRoom.id) {
+        mutableStateOf<DailyQuiz?>(null)
     }
     val teacherCommBadges = remember(chatMessages, notifications) {
         CommunicationBadgeHelper.computeTeacherBadgeCounts(
@@ -1239,7 +1243,9 @@ fun TeacherDashboardScreen(
                             classId = classRoom.id,
                             teacherName = classRoom.teacherName.ifBlank { currentUser.fullName },
                             students = students,
-                            isDarkTheme = isDarkTheme
+                            isDarkTheme = isDarkTheme,
+                            initialDraftQuiz = pendingDailyQuizDraft,
+                            onDraftConsumed = { pendingDailyQuizDraft = null }
                         )
                     }
 
@@ -1357,7 +1363,11 @@ fun TeacherDashboardScreen(
                             students = students,
                             isDarkTheme = isDarkTheme,
                             onBackToHome = { onSelectSubPage(DashboardSubPage.ANA_SAYFA) },
-                            onPublishAnnouncement = onSaveAnnouncement
+                            onPublishAnnouncement = onSaveAnnouncement,
+                            onSendToDailyQuiz = { draft ->
+                                pendingDailyQuizDraft = draft
+                                onSelectSubPage(DashboardSubPage.GUNUN_SORULARI)
+                            }
                         )
                     }
 

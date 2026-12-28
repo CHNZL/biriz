@@ -80,7 +80,9 @@ data class LinkedParentAccount(
     val linkedAt: String = "Bağlandı",
     val lastLoginAt: String? = null,
     val isOnline: Boolean = false,
-    val lastActiveMillis: Long? = null
+    val lastActiveMillis: Long? = null,
+    val appVersionName: String? = null,
+    val appVersionCode: Int = 0
 ) {
     fun isCurrentlyActive(nowMillis: Long = System.currentTimeMillis()): Boolean {
         return isOnline &&
@@ -104,6 +106,8 @@ data class Student(
     val parentLastLoginAt: String? = null,
     val parentIsOnline: Boolean = false,
     val parentLastActiveMillis: Long? = null,
+    val parentAppVersionName: String? = null,
+    val parentAppVersionCode: Int = 0,
     val linkedParents: List<LinkedParentAccount> = emptyList()
 ) {
     val allLinkedParents: List<LinkedParentAccount> get() {
@@ -118,7 +122,9 @@ data class Student(
                     linkedAt = parentLinkedAt ?: "Bağlandı",
                     lastLoginAt = parentLastLoginAt,
                     isOnline = parentIsOnline,
-                    lastActiveMillis = parentLastActiveMillis
+                    lastActiveMillis = parentLastActiveMillis,
+                    appVersionName = parentAppVersionName,
+                    appVersionCode = parentAppVersionCode
                 )
             )
         }
@@ -126,6 +132,25 @@ data class Student(
     }
 
     val isParentLinked: Boolean get() = allLinkedParents.isNotEmpty()
+
+    /**
+     * Bağlı velinin en güncel kaydedilmiş uygulama sürümünü (versionName, versionCode) döndürür.
+     */
+    fun resolvedParentAppVersion(): Pair<String, Int>? {
+        val candidates = buildList {
+            val topName = parentAppVersionName?.trim().orEmpty()
+            if (topName.isNotBlank() && parentAppVersionCode > 0) {
+                add(topName to parentAppVersionCode)
+            }
+            allLinkedParents.forEach { p ->
+                val pName = p.appVersionName?.trim().orEmpty()
+                if (pName.isNotBlank() && p.appVersionCode > 0) {
+                    add(pName to p.appVersionCode)
+                }
+            }
+        }
+        return candidates.maxByOrNull { it.second }
+    }
 
     /**
      * Velinin şu an sistemde gerçekten aktif olup olmadığını döndürür.
