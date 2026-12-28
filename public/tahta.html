@@ -7155,7 +7155,7 @@
         var catEmoji = getPollCategoryEmoji(pollData.category);
         var titleText = String(pollData.title || "Sınıf Oylaması") + (boardPollRunoffOptions ? " (2. Tur)" : "");
 
-        // 1. Üst Oylama Araç Çubuğu (Sonuçları Göster & İsimler Gizli/Açık yalnızca öğretmen telefonundan kontrol edilir)
+        // 1. Üst Oylama Araç Çubuğu (Tüm yönetim kontrolleri yalnızca öğretmen telefonundan yapılır)
         var statusHintHtml = (phase === "RESULTS")
           ? '<span class="poll-secret-hint" style="background:#FEF3C7; border-color:#FCD34D; color:#92400E;">🏆 Sonuçlar Açık</span>'
           : '<span class="poll-secret-hint">🔒 Adına dokun ve gizlice oyunu kullan</span>';
@@ -7172,8 +7172,6 @@
             '</div>' +
             '<div class="poll-teacher-actions">' +
               statusHintHtml +
-              '<button class="poll-action-btn" onclick="boardPollResetLocal()">🔄 Sıfırla</button>' +
-              '<button class="poll-action-btn danger" onclick="boardPollCloseLocal()">✕ Kapat</button>' +
             '</div>' +
           '</div>';
 
@@ -7420,13 +7418,12 @@
               '<button class="poll-modal-cancel-btn" onclick="boardPollCloseModal()">✕ Kapat</button>' +
             '</div>' +
             '<div class="poll-modal-body" style="text-align:center; padding:28px;">' +
-              '<div style="font-size:3.2rem;">🗳️</div>' +
+              '<div style="font-size:3.2rem;">🔒</div>' +
               '<div style="font-family:Fredoka,sans-serif; font-size:1.35rem; color:var(--navy-primary); font-weight:700;">Oy kaydı güvenli ve gizli olarak alındı.</div>' +
-              '<div style="font-size:0.98rem; color:#64748B; font-weight:700;">Yanlış bir dokunma olduysa öğretmen onayıyla bu öğrencinin oyu yenilenebilir.</div>' +
+              '<div style="font-size:0.98rem; color:#64748B; font-weight:700;">Her öğrenci bu oylamada yalnızca 1 kez oy kullanabilir.</div>' +
             '</div>' +
-            '<div class="poll-modal-footer">' +
-              '<button class="poll-action-btn danger" style="padding:12px 18px; font-size:1rem;" onclick="boardPollRevoteStudent()">🔄 Oyunu Yenile (Öğretmen)</button>' +
-              '<button class="poll-submit-vote-btn" style="flex:0 1 240px;" onclick="boardPollCloseModal()">Tamam</button>' +
+            '<div class="poll-modal-footer" style="justify-content:center;">' +
+              '<button class="poll-submit-vote-btn" style="flex:0 1 280px;" onclick="boardPollCloseModal()">Tamam</button>' +
             '</div>';
           modal.classList.add("open");
           return;
