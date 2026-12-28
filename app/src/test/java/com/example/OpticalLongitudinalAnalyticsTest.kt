@@ -405,4 +405,47 @@ class OpticalLongitudinalAnalyticsTest {
         )
         assertEquals("1.0.220" to 1220, multiParent.resolvedParentAppVersion())
     }
+
+    @Test
+    fun studentReportCardPdfHelper_includesOpticalSummaryInPedagogicalNote() {
+        val exam = makeExam(
+            id = "ex_pdf_1",
+            title = "1. Deneme",
+            dateYmd = "2026-11-10",
+            createdAt = 1000L,
+            subjects = listOf(
+                OpticalSubjectConfig("tr_1", "Türkçe", 4),
+                OpticalSubjectConfig("mat_1", "Matematik", 4)
+            ),
+            keyMap = mapOf(
+                "tr_1" to listOf("A", "B", "C", "D"),
+                "mat_1" to listOf("A", "B", "C", "D")
+            )
+        )
+        val scan = makeScan(
+            "ex_pdf_1", "s1", "ZEYNEP KAYA", "105",
+            mapOf("tr_1" to listOf("A", "B", "C", "D"), "mat_1" to listOf("A", "B", "A", "A"))
+        )
+        val optReport = OpticalLongitudinalAnalyticsEngine.buildStudentLongitudinalReport(
+            studentId = "s1",
+            studentName = "ZEYNEP KAYA",
+            studentNumber = "105",
+            exams = listOf(exam),
+            studentResultsByExamId = mapOf("ex_pdf_1" to scan)
+        )
+        val student = Student(id = "s1", studentNumber = "105", fullName = "ZEYNEP KAYA", gender = "KIZ")
+        val data = com.example.util.StudentReportCardPdfHelper.buildStudentReportData(
+            student = student,
+            starRecords = emptyList(),
+            books = emptyList(),
+            readingRecords = emptyList(),
+            quizSubmissions = emptyList(),
+            opticalSummary = optReport
+        )
+        assertNotNull(data.opticalSummary)
+        assertEquals(1, data.opticalSummary!!.participatedExamCount)
+        assertTrue(data.summaryEvaluationNote.contains("Optik sınavlarda 1 denemede"))
+        assertTrue(data.summaryEvaluationNote.contains("TÜRKÇE"))
+        assertTrue(data.summaryEvaluationNote.contains("MATEMATİK"))
+    }
 }

@@ -142,6 +142,74 @@ fun TeacherOpticalLongitudinalTab(
     var studentSortMode by remember { mutableIntStateOf(0) }
     var inspectedStudent by remember { mutableStateOf<OpticalStudentLongitudinalSummary?>(null) }
 
+    val pdfContext = LocalContext.current
+    val pdfScope = rememberCoroutineScope()
+    var exportingPdfStudentId by remember { mutableStateOf<String?>(null) }
+
+    val classReportsByExamId = remember(examsNewestFirst, allResultsByExamId) {
+        examsNewestFirst.mapNotNull { ex ->
+            val list = allResultsByExamId[ex.id].orEmpty()
+            if (list.isEmpty()) null
+            else ex.id to OpticalExamAnalyticsEngine.evaluateClass(ex, list)
+        }.toMap()
+    }
+
+    fun buildStudentReport(target: OpticalStudentLongitudinalSummary) =
+        OpticalLongitudinalAnalyticsEngine.buildStudentLongitudinalReport(
+            studentId = target.studentId,
+            studentName = target.studentName,
+            studentNumber = target.studentNumber,
+            exams = examsNewestFirst,
+            studentResultsByExamId = OpticalLongitudinalAnalyticsEngine.extractResultsForStudent(
+                studentId = target.studentId,
+                studentNumber = target.studentNumber,
+                resultsByExamId = allResultsByExamId
+            ),
+            classReportsByExamId = classReportsByExamId
+        )
+
+    fun exportLongitudinalPdfForStudent(
+        target: OpticalStudentLongitudinalSummary,
+        shareOnly: Boolean
+    ) {
+        if (exportingPdfStudentId != null) return
+        val stuReport = buildStudentReport(target)
+        if (stuReport.participatedExamCount == 0) {
+            Toast.makeText(pdfContext, "Bu öğrenci için henüz okunmuş sınav bulunmuyor.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        exportingPdfStudentId = target.studentId
+        pdfScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    OpticalLongitudinalPdfGenerator.exportStudentLongitudinalPdf(
+                        context = pdfContext,
+                        classRoom = classRoom,
+                        report = stuReport,
+                        forShareOnly = shareOnly
+                    )
+                }.getOrNull()
+            }
+            exportingPdfStudentId = null
+            if (res == null) {
+                Toast.makeText(pdfContext, "Gelişim karnesi PDF oluşturulamadı.", Toast.LENGTH_SHORT).show()
+            } else if (shareOnly || !res.savedToDownloads) {
+                OpticalSheetPdfGenerator.openSharePdfIntent(
+                    pdfContext,
+                    res.uri,
+                    "${target.studentName} - Genel Gelişim Karnesi"
+                )
+            } else {
+                Toast.makeText(
+                    pdfContext,
+                    "İndirilenler/BIRIZ klasörüne kaydedildi: ${res.fileName}",
+                    Toast.LENGTH_LONG
+                ).show()
+                OpticalSheetPdfGenerator.openViewPdfIntent(pdfContext, res.uri)
+            }
+        }
+    }
+
     val filteredStudents = remember(classLongReport.studentSummaries, studentSearchQuery, studentSortMode) {
         val q = studentSearchQuery.trim().lowercase(Locale("tr", "TR"))
         val base = classLongReport.studentSummaries.filter { st ->
@@ -633,6 +701,8 @@ fun TeacherOpticalLongitudinalTab(
                         blue = blue,
                         amber = amber,
                         rose = rose,
+                        isExportingPdf = exportingPdfStudentId == stu.studentId,
+                        onQuickExportPdf = { exportLongitudinalPdfForStudent(stu, shareOnly = false) },
                         onClick = { inspectedStudent = stu }
                     )
                 }
@@ -642,68 +712,10 @@ fun TeacherOpticalLongitudinalTab(
 
     // Seçilen Öğrencinin Detaylı Bütünsel + Ders Bazlı Gelişim Penceresi
     inspectedStudent?.let { target ->
-        val classReportsByExamId = remember(examsNewestFirst, allResultsByExamId) {
-            examsNewestFirst.mapNotNull { ex ->
-                val list = allResultsByExamId[ex.id].orEmpty()
-                if (list.isEmpty()) null
-                else ex.id to OpticalExamAnalyticsEngine.evaluateClass(ex, list)
-            }.toMap()
+        val studentReport = remember(target, examsNewestFirst, allResultsByExamId, classReportsByExamId) {
+            buildStudentReport(target)
         }
-        val studentResultsByExamId = remember(target.studentId, target.studentNumber, allResultsByExamId) {
-            OpticalLongitudinalAnalyticsEngine.extractResultsForStudent(
-                studentId = target.studentId,
-                studentNumber = target.studentNumber,
-                resultsByExamId = allResultsByExamId
-            )
-        }
-        val studentReport = remember(target, examsNewestFirst, studentResultsByExamId, classReportsByExamId) {
-            OpticalLongitudinalAnalyticsEngine.buildStudentLongitudinalReport(
-                studentId = target.studentId,
-                studentName = target.studentName,
-                studentNumber = target.studentNumber,
-                exams = examsNewestFirst,
-                studentResultsByExamId = studentResultsByExamId,
-                classReportsByExamId = classReportsByExamId
-            )
-        }
-
-        val pdfContext = LocalContext.current
-        val pdfScope = rememberCoroutineScope()
-        var isExportingStudentPdf by remember(target.studentId) { mutableStateOf(false) }
-
-        fun exportStudentLongitudinalPdf(shareOnly: Boolean) {
-            if (isExportingStudentPdf || studentReport.participatedExamCount == 0) return
-            isExportingStudentPdf = true
-            pdfScope.launch {
-                val res = withContext(Dispatchers.IO) {
-                    runCatching {
-                        OpticalLongitudinalPdfGenerator.exportStudentLongitudinalPdf(
-                            context = pdfContext,
-                            classRoom = classRoom,
-                            report = studentReport,
-                            forShareOnly = shareOnly
-                        )
-                    }.getOrNull()
-                }
-                isExportingStudentPdf = false
-                if (res == null) {
-                    Toast.makeText(pdfContext, "Gelişim karnesi PDF oluşturulamadı.", Toast.LENGTH_SHORT).show()
-                } else if (shareOnly || !res.savedToDownloads) {
-                    OpticalSheetPdfGenerator.openSharePdfIntent(
-                        pdfContext,
-                        res.uri,
-                        "${target.studentName} - Genel Gelişim Karnesi"
-                    )
-                } else {
-                    Toast.makeText(
-                        pdfContext,
-                        "İndirilenler/BIRIZ klasörüne kaydedildi: ${res.fileName}",
-                        Toast.LENGTH_LONG
-                    ).show()
-                    OpticalSheetPdfGenerator.openViewPdfIntent(pdfContext, res.uri)
-                }
-            }
-        }
+        val isExportingStudentPdf = exportingPdfStudentId == target.studentId
 
         Dialog(
             onDismissRequest = { inspectedStudent = null },
@@ -730,6 +742,91 @@ fun TeacherOpticalLongitudinalTab(
                         onDismiss = { inspectedStudent = null }
                     )
 
+                    // Üst Hızlı Aksiyon Şeridi: Tek Tıkla Dönemlik Gelişim Karnesi PDF & Paylaş
+                    Surface(
+                        color = OpticalDesignTokens.cardSurface(isDarkTheme),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Button(
+                                onClick = { exportLongitudinalPdfForStudent(target, shareOnly = false) },
+                                enabled = !isExportingStudentPdf && studentReport.participatedExamCount > 0,
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (isDarkTheme) BirizTurquoise else OpticalDesignTokens.Navy,
+                                    contentColor = if (isDarkTheme) Color(0xFF042F2E) else Color.White
+                                ),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .weight(1.35f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("btn_export_student_longitudinal_pdf")
+                            ) {
+                                if (isExportingStudentPdf) {
+                                    CircularProgressIndicator(
+                                        strokeWidth = 2.dp,
+                                        color = if (isDarkTheme) Color(0xFF042F2E) else Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Hazırlanıyor...",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.PictureAsPdf,
+                                        contentDescription = "Gelişim Karnesi PDF",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "Gelişim Karnesi PDF",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = { exportLongitudinalPdfForStudent(target, shareOnly = true) },
+                                enabled = !isExportingStudentPdf && studentReport.participatedExamCount > 0,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, OpticalDesignTokens.cardBorder(isDarkTheme)),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .weight(0.85f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("btn_share_student_longitudinal_pdf")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Share,
+                                    contentDescription = "Gelişim Karnesini Paylaş",
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = "Paylaş",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = OpticalDesignTokens.cardBorder(isDarkTheme))
+
                     OpticalStudentLongitudinalView(
                         report = studentReport,
                         isDarkTheme = isDarkTheme,
@@ -739,92 +836,6 @@ fun TeacherOpticalLongitudinalTab(
                         },
                         modifier = Modifier.weight(1f)
                     )
-
-                    if (studentReport.participatedExamCount > 0) {
-                        HorizontalDivider(color = OpticalDesignTokens.cardBorder(isDarkTheme))
-                        Surface(
-                            color = OpticalDesignTokens.cardSurface(isDarkTheme),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Button(
-                                    onClick = { exportStudentLongitudinalPdf(shareOnly = false) },
-                                    enabled = !isExportingStudentPdf,
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = if (isDarkTheme) BirizTurquoise else OpticalDesignTokens.Navy,
-                                        contentColor = if (isDarkTheme) Color(0xFF042F2E) else Color.White
-                                    ),
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                                    modifier = Modifier
-                                        .weight(1.35f)
-                                        .heightIn(min = 48.dp)
-                                        .testTag("btn_export_student_longitudinal_pdf")
-                                ) {
-                                    if (isExportingStudentPdf) {
-                                        CircularProgressIndicator(
-                                            strokeWidth = 2.dp,
-                                            color = if (isDarkTheme) Color(0xFF042F2E) else Color.White,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(
-                                            text = "Hazırlanıyor...",
-                                            fontSize = 12.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    } else {
-                                        Icon(
-                                            imageVector = Icons.Default.PictureAsPdf,
-                                            contentDescription = "Gelişim Karnesi PDF",
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = "Gelişim Karnesi PDF",
-                                            fontSize = 12.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                                OutlinedButton(
-                                    onClick = { exportStudentLongitudinalPdf(shareOnly = true) },
-                                    enabled = !isExportingStudentPdf,
-                                    shape = RoundedCornerShape(12.dp),
-                                    border = BorderStroke(1.dp, OpticalDesignTokens.cardBorder(isDarkTheme)),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                                    modifier = Modifier
-                                        .weight(0.85f)
-                                        .heightIn(min = 48.dp)
-                                        .testTag("btn_share_student_longitudinal_pdf")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Share,
-                                        contentDescription = "Gelişim Karnesini Paylaş",
-                                        modifier = Modifier.size(17.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(5.dp))
-                                    Text(
-                                        text = "Paylaş",
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-                    }
                 }
             }
         }
@@ -1249,6 +1260,8 @@ private fun TeacherStudentLongitudinalSummaryCard(
     blue: Color,
     amber: Color,
     rose: Color,
+    isExportingPdf: Boolean = false,
+    onQuickExportPdf: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
     val hasExams = summary.participatedCount > 0
@@ -1274,9 +1287,9 @@ private fun TeacherStudentLongitudinalSummaryCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 66.dp)
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Box(
                 modifier = Modifier
@@ -1331,8 +1344,8 @@ private fun TeacherStudentLongitudinalSummaryCard(
                     scores = summary.sparklineScores,
                     lineColor = scoreColor,
                     modifier = Modifier
-                        .width(44.dp)
-                        .height(24.dp)
+                        .width(40.dp)
+                        .height(22.dp)
                 )
             }
 
@@ -1342,7 +1355,7 @@ private fun TeacherStudentLongitudinalSummaryCard(
             ) {
                 Text(
                     text = if (hasExams) OpticalExamAnalyticsEngine.formatDecimalTr(summary.avgScore100, 1) else "—",
-                    fontSize = 15.5.sp,
+                    fontSize = 15.sp,
                     fontWeight = FontWeight.Black,
                     color = scoreColor
                 )
@@ -1358,12 +1371,35 @@ private fun TeacherStudentLongitudinalSummaryCard(
                 }
             }
 
-            Icon(
-                imageVector = Icons.Default.ChevronRight,
-                contentDescription = "Öğrenci Gelişim Detayı",
-                tint = mutedText.copy(alpha = 0.7f),
-                modifier = Modifier.size(18.dp)
-            )
+            if (hasExams && onQuickExportPdf != null) {
+                IconButton(
+                    onClick = onQuickExportPdf,
+                    enabled = !isExportingPdf,
+                    modifier = Modifier.testTag("btn_quick_student_long_pdf_${summary.studentId}")
+                ) {
+                    if (isExportingPdf) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            color = if (isDarkTheme) BirizTurquoise else OpticalDesignTokens.Navy,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.PictureAsPdf,
+                            contentDescription = "Gelişim Karnesi PDF",
+                            tint = if (isDarkTheme) BirizTurquoise else OpticalDesignTokens.Navy,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            } else {
+                Icon(
+                    imageVector = Icons.Default.ChevronRight,
+                    contentDescription = "Öğrenci Gelişim Detayı",
+                    tint = mutedText.copy(alpha = 0.7f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
         }
     }
 }

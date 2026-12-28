@@ -225,6 +225,9 @@ fun ClassListSubScreen(
     val parentLinkedPercent = if (totalStudents > 0) (parentLinkedCount * 100) / totalStudents else 0
     val unlinkedCount = totalStudents - parentLinkedCount
     val isPreviewBuild = remember { AppUpdateManager.isPreviewBuild() }
+    val recordedParentVersionCount = remember(students) {
+        students.count { s -> s.isParentLinked && s.resolvedParentAppVersion() != null }
+    }
     val upToDateParentVersionCount = remember(students, isPreviewBuild) {
         if (isPreviewBuild) 0
         else students.count { s ->
@@ -239,6 +242,7 @@ fun ClassListSubScreen(
             s.isParentLinked && ver != null && ver.second in 1 until BuildConfig.VERSION_CODE
         }
     }
+    val unreportedParentVersionCount = (parentLinkedCount - recordedParentVersionCount).coerceAtLeast(0)
 
     val filePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
@@ -537,14 +541,38 @@ fun ClassListSubScreen(
                                 }
                             }
 
-                            if (!isPreviewBuild && (upToDateParentVersionCount > 0 || outdatedParentVersionCount > 0)) {
-                                val hasOutdated = outdatedParentVersionCount > 0
+                            if (parentLinkedCount > 0) {
+                                val hasOutdated = !isPreviewBuild && outdatedParentVersionCount > 0
+                                val allUpToDate = !isPreviewBuild && recordedParentVersionCount == parentLinkedCount && outdatedParentVersionCount == 0
+                                val bannerText = when {
+                                    isPreviewBuild && recordedParentVersionCount > 0 ->
+                                        "Veli Sürüm Takibi: $recordedParentVersionCount/$parentLinkedCount veli sürüm bildirdi"
+                                    isPreviewBuild ->
+                                        "Veli Sürüm Takibi Aktif • Yeni sürüm yüklendikçe rozetler görünür"
+                                    recordedParentVersionCount == 0 ->
+                                        "Veli Sürüm Takibi Aktif • $parentLinkedCount veli henüz yeni sürümle giriş yapmadı"
+                                    allUpToDate ->
+                                        "✓ $upToDateParentVersionCount/$parentLinkedCount veli güncel sürümde (v${BuildConfig.VERSION_NAME})"
+                                    else -> buildList {
+                                        if (upToDateParentVersionCount > 0) add("$upToDateParentVersionCount güncel")
+                                        if (outdatedParentVersionCount > 0) add("$outdatedParentVersionCount eski sürüm")
+                                        if (unreportedParentVersionCount > 0) add("$unreportedParentVersionCount bekleniyor")
+                                    }.joinToString(" • ", prefix = "Veli Sürümü: ")
+                                }
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
-                                    color = if (hasOutdated) Color(0x33F59E0B) else Color(0x2810B981),
+                                    color = when {
+                                        hasOutdated -> Color(0x33F59E0B)
+                                        allUpToDate -> Color(0x2810B981)
+                                        else -> Color.White.copy(alpha = 0.12f)
+                                    },
                                     border = BorderStroke(
                                         1.dp,
-                                        if (hasOutdated) Color(0x66FBBF24) else Color(0x556EE7B7)
+                                        when {
+                                            hasOutdated -> Color(0x66FBBF24)
+                                            allUpToDate -> Color(0x556EE7B7)
+                                            else -> Color.White.copy(alpha = 0.20f)
+                                        }
                                     ),
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -558,14 +586,14 @@ fun ClassListSubScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
                                         Text(
-                                            text = if (hasOutdated) {
-                                                "Uygulama Sürümü: $upToDateParentVersionCount güncel • $outdatedParentVersionCount eski sürüm"
-                                            } else {
-                                                "✓ $upToDateParentVersionCount veli güncel sürümde (v${BuildConfig.VERSION_NAME})"
-                                            },
+                                            text = bannerText,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = if (hasOutdated) Color(0xFFFDE68A) else Color(0xFFA7F3D0),
+                                            color = when {
+                                                hasOutdated -> Color(0xFFFDE68A)
+                                                allUpToDate -> Color(0xFFA7F3D0)
+                                                else -> Color.White.copy(alpha = 0.92f)
+                                            },
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )

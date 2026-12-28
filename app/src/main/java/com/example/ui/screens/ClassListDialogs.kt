@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -82,6 +83,8 @@ import com.example.ui.theme.BirizTextMuted
 import com.example.ui.theme.BirizTextPrimary
 import com.example.ui.theme.BirizTextSecondary
 import com.example.ui.theme.BirizTurquoise
+import com.example.BuildConfig
+import com.example.util.AppUpdateManager
 import com.example.util.ExcelPdfHelper
 import com.example.util.StudentReportCardPdfHelper
 import com.example.util.TurkishTextHelper
@@ -440,6 +443,26 @@ fun StudentDetailDialog(
                                     value = if (isParentActiveNow) "Şu An Aktif ($displayLastLoginAt)" else displayLastLoginAt,
                                     isDarkTheme = isDarkTheme,
                                     valueHighlight = true
+                                )
+
+                                val recordedParentVer = student.resolvedParentAppVersion()
+                                val parentVersionDisplay = if (recordedParentVer != null) {
+                                    if (AppUpdateManager.isPreviewBuild()) {
+                                        "v${recordedParentVer.first}"
+                                    } else if (recordedParentVer.second >= BuildConfig.VERSION_CODE) {
+                                        "v${recordedParentVer.first} • Güncel ✓"
+                                    } else {
+                                        "v${recordedParentVer.first} • Güncelleme Gerekli ⬆"
+                                    }
+                                } else {
+                                    "Henüz bildirilmedi (yeni sürümle giriş bekleniyor)"
+                                }
+                                ParentDetailRowItem(
+                                    icon = Icons.Default.SystemUpdate,
+                                    label = "Uygulama Sürümü",
+                                    value = parentVersionDisplay,
+                                    isDarkTheme = isDarkTheme,
+                                    valueHighlight = recordedParentVer != null
                                 )
 
                                 // Katılım Kodu Referans Satırı

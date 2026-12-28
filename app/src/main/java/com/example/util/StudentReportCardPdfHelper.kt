@@ -15,10 +15,14 @@ import com.example.R
 import com.example.data.model.Book
 import com.example.data.model.ClassRoom
 import com.example.data.model.DailyQuizSubmission
+import com.example.data.model.OpticalExamAnalyticsEngine
+import com.example.data.model.OpticalLongitudinalAnalyticsEngine
+import com.example.data.model.OpticalStudentLongitudinalReport
 import com.example.data.model.ReadingRecord
 import com.example.data.model.StarCategory
 import com.example.data.model.StarRewardRecord
 import com.example.data.model.Student
+import com.example.data.repository.OpticalExamPersistenceHelper
 import com.example.data.repository.StarRewardPersistenceHelper
 import java.io.File
 import java.io.FileOutputStream
@@ -70,6 +74,7 @@ object StudentReportCardPdfHelper {
         val recentFinishedBooks: List<String>,
         val quizMastery: DailyQuizAnalyticsHelper.StudentMasterySummary,
         val milestoneBadges: List<StudentMilestoneBadgesHelper.MilestoneBadge> = emptyList(),
+        val opticalSummary: OpticalStudentLongitudinalReport? = null,
         val summaryEvaluationNote: String
     )
 
@@ -82,7 +87,8 @@ object StudentReportCardPdfHelper {
         books: List<Book>,
         readingRecords: List<ReadingRecord>,
         quizSubmissions: List<DailyQuizSubmission>,
-        fallbackTotalStars: Int = 0
+        fallbackTotalStars: Int = 0,
+        opticalSummary: OpticalStudentLongitudinalReport? = null
     ): StudentDevelopmentReportData {
         // 1. Yıldız Dağılımı
         val studentStarRecords = starRecords.filter { it.studentId == student.id }
@@ -154,7 +160,8 @@ object StudentReportCardPdfHelper {
             topStarCategory = starDist.firstOrNull()?.categoryName,
             completedBooksCount = completedBooksCount,
             totalPagesRead = totalPagesRead,
-            mastery = mastery
+            mastery = mastery,
+            opticalSummary = opticalSummary
         )
 
         return StudentDevelopmentReportData(
@@ -168,6 +175,7 @@ object StudentReportCardPdfHelper {
             recentFinishedBooks = recentFinished,
             quizMastery = mastery,
             milestoneBadges = milestoneSummary.earnedBadges,
+            opticalSummary = opticalSummary,
             summaryEvaluationNote = evalNote
         )
     }
@@ -178,7 +186,8 @@ object StudentReportCardPdfHelper {
         topStarCategory: String?,
         completedBooksCount: Int,
         totalPagesRead: Int,
-        mastery: DailyQuizAnalyticsHelper.StudentMasterySummary
+        mastery: DailyQuizAnalyticsHelper.StudentMasterySummary,
+        opticalSummary: OpticalStudentLongitudinalReport? = null
     ): String {
         val parts = mutableListOf<String>()
         val firstName = student.fullName.trim().substringBefore(" ").ifBlank { "Öğrencimiz" }
@@ -198,10 +207,50 @@ object StudentReportCardPdfHelper {
             val supportPart = mastery.supportNeededCategory?.let { " ${it.categoryName} alanında kısa tekrarlar faydalı olacaktır." }.orEmpty()
             parts.add("Günün Soruları etkinliklerinde ${mastery.completedQuizCount} paket çözerek %${mastery.accuracyPercent} genel doğruluk sağlamıştır.$strongPart$supportPart")
         }
+        if (opticalSummary != null && opticalSummary.participatedExamCount > 0) {
+            val avgStr = OpticalExamAnalyticsEngine.formatDecimalTr(opticalSummary.overallAvgScore100, 1)
+            val strongPart = opticalSummary.strongestSubject?.let { " Güçlü ders: ${it.displayName} (%${it.avgScorePercent.toInt()})." }.orEmpty()
+            val focusPart = opticalSummary.focusSubject?.let { " Desteklenecek ders: ${it.displayName}." }.orEmpty()
+            parts.add("Optik sınavlarda ${opticalSummary.participatedExamCount} denemede $avgStr/100 ortalama elde etmiştir.$strongPart$focusPart")
+        }
 
         return parts.joinToString(" ").ifBlank {
             "$firstName için dönem içi gelişim verileri BİRİZ üzerinden düzenli olarak takip edilmektedir."
         }
+    }
+
+    private fun buildLocalOpticalReportForStudent(
+        context: Context,
+        classId: String,
+        student: Student,
+        preloadedExams: List<com.example.data.model.OpticalExamDefinition>? = null,
+        preloadedResultsByExamId: Map<String, List<com.example.data.model.OpticalStudentScanResult>>? = null,
+        preloadedClassReportsByExamId: Map<String, com.example.data.model.OpticalClassEvaluationReport>? = null
+    ): OpticalStudentLongitudinalReport? {
+        val exams = preloadedExams ?: OpticalLongitudinalAnalyticsEngine.sortExamsNewestFirst(
+            OpticalExamPersistenceHelper.loadExamsLocal(context, classId)
+        )
+        if (exams.isEmpty()) return null
+        val allResults = preloadedResultsByExamId ?: OpticalExamPersistenceHelper.loadAllResultsLocalByExamId(context, classId, exams)
+        if (allResults.isEmpty()) return null
+        val classReports = preloadedClassReportsByExamId ?: exams.mapNotNull { ex ->
+            val list = allResults[ex.id].orEmpty()
+            if (list.isEmpty()) null else ex.id to OpticalExamAnalyticsEngine.evaluateClass(ex, list)
+        }.toMap()
+        val stuResults = OpticalLongitudinalAnalyticsEngine.extractResultsForStudent(
+            studentId = student.id,
+            studentNumber = student.studentNumber,
+            resultsByExamId = allResults
+        )
+        if (stuResults.isEmpty()) return null
+        return OpticalLongitudinalAnalyticsEngine.buildStudentLongitudinalReport(
+            studentId = student.id,
+            studentName = student.fullName,
+            studentNumber = student.studentNumber,
+            exams = exams,
+            studentResultsByExamId = stuResults,
+            classReportsByExamId = classReports
+        )
     }
 
     /**
@@ -218,6 +267,7 @@ object StudentReportCardPdfHelper {
         val books = LibraryPersistenceHelper.loadBooks(context, classId)
         val readingRecords = LibraryPersistenceHelper.loadReadingRecords(context, classId)
         val quizSubmissions = DailyQuizPersistenceHelper.loadSubmissions(context, classId)
+        val opticalReport = buildLocalOpticalReportForStudent(context, classId, student)
 
         val data = buildStudentReportData(
             student = student,
@@ -225,7 +275,8 @@ object StudentReportCardPdfHelper {
             books = books,
             readingRecords = readingRecords,
             quizSubmissions = quizSubmissions,
-            fallbackTotalStars = starTotals[student.id] ?: 0
+            fallbackTotalStars = starTotals[student.id] ?: 0,
+            opticalSummary = opticalReport
         )
 
         val safeStudent = sanitizeFileName(student.fullName).take(28).ifBlank { "Ogrenci" }
@@ -258,6 +309,16 @@ object StudentReportCardPdfHelper {
         val books = LibraryPersistenceHelper.loadBooks(context, classId)
         val readingRecords = LibraryPersistenceHelper.loadReadingRecords(context, classId)
         val quizSubmissions = DailyQuizPersistenceHelper.loadSubmissions(context, classId)
+        val opticalExams = OpticalLongitudinalAnalyticsEngine.sortExamsNewestFirst(
+            OpticalExamPersistenceHelper.loadExamsLocal(context, classId)
+        )
+        val opticalResultsByExamId = if (opticalExams.isNotEmpty()) {
+            OpticalExamPersistenceHelper.loadAllResultsLocalByExamId(context, classId, opticalExams)
+        } else emptyMap()
+        val opticalClassReportsByExamId = opticalExams.mapNotNull { ex ->
+            val list = opticalResultsByExamId[ex.id].orEmpty()
+            if (list.isEmpty()) null else ex.id to OpticalExamAnalyticsEngine.evaluateClass(ex, list)
+        }.toMap()
 
         val sortedStudents = students.sortedWith(
             compareBy(
@@ -275,13 +336,22 @@ object StudentReportCardPdfHelper {
         try {
             val emblem = renderEmblemBitmap(context, 44)
             sortedStudents.forEachIndexed { idx, student ->
+                val opticalReport = buildLocalOpticalReportForStudent(
+                    context = context,
+                    classId = classId,
+                    student = student,
+                    preloadedExams = opticalExams,
+                    preloadedResultsByExamId = opticalResultsByExamId,
+                    preloadedClassReportsByExamId = opticalClassReportsByExamId
+                )
                 val data = buildStudentReportData(
                     student = student,
                     starRecords = starRecords,
                     books = books,
                     readingRecords = readingRecords,
                     quizSubmissions = quizSubmissions,
-                    fallbackTotalStars = starTotals[student.id] ?: 0
+                    fallbackTotalStars = starTotals[student.id] ?: 0,
+                    opticalSummary = opticalReport
                 )
                 val pageInfo = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, idx + 1).create()
                 val page = pdf.startPage(pageInfo)
@@ -381,11 +451,14 @@ object StudentReportCardPdfHelper {
         val parentLabel = data.student.parentName?.takeIf { it.isNotBlank() }?.let { "Veli: $it" } ?: "Veli Bilgilendirme Raporu"
         canvas.drawText("${classRoom.gradeLevel}/${classRoom.section} Sınıfı  •  $parentLabel", MARGIN + 68f, y + 36f, studentMetaPaint)
 
-        // 3. ÜÇLÜ KPI ÖZET KARTLARI
-        y += 58f
-        val gap = 10f
-        val kpiW = (contentWidth - gap * 2f) / 3f
-        val kpiH = 62f
+        // 3. KPI ÖZET KARTLARI (Optik Sınav verisi varsa 4'lü, yoksa 3'lü)
+        val optical = data.opticalSummary?.takeIf { it.participatedExamCount > 0 }
+        val hasOptical = optical != null
+        y += 56f
+        val gap = if (hasOptical) 7f else 10f
+        val kpiCount = if (hasOptical) 4 else 3
+        val kpiW = (contentWidth - gap * (kpiCount - 1)) / kpiCount
+        val kpiH = 58f
 
         drawKpiTile(
             canvas = canvas,
@@ -411,9 +484,9 @@ object StudentReportCardPdfHelper {
         )
         val quizVal = if (data.quizMastery.totalQuestions > 0) "%${data.quizMastery.accuracyPercent}" else "-"
         val quizDetail = if (data.quizMastery.totalQuestions > 0) {
-            "${data.quizMastery.completedQuizCount} görev • ${data.quizMastery.correctCount}/${data.quizMastery.totalQuestions} doğru"
+            "${data.quizMastery.completedQuizCount} görev • ${data.quizMastery.correctCount}/${data.quizMastery.totalQuestions}"
         } else {
-            "Henüz görev çözülmedi"
+            "Henüz çözülmedi"
         }
         drawKpiTile(
             canvas = canvas,
@@ -426,11 +499,29 @@ object StudentReportCardPdfHelper {
             value = quizVal,
             detail = quizDetail
         )
+        if (optical != null) {
+            val optTrend = optical.recentVsEarlierDelta ?: optical.lastExamDelta
+            val trendPart = optTrend?.let { d ->
+                val arrow = if (d >= 0.0) "▲" else "▼"
+                " • $arrow${OpticalExamAnalyticsEngine.formatDecimalTr(kotlin.math.abs(d), 1)}"
+            }.orEmpty()
+            drawKpiTile(
+                canvas = canvas,
+                left = MARGIN + (kpiW + gap) * 3f,
+                top = y,
+                width = kpiW,
+                height = kpiH,
+                accent = tealColor,
+                label = "OPTİK SINAVLAR",
+                value = OpticalExamAnalyticsEngine.formatDecimalTr(optical.overallAvgScore100, 1),
+                detail = "${optical.participatedExamCount} sınav$trendPart"
+            )
+        }
 
         // 3b. KAZANILAN OKUMA & BAŞARI DÖNÜM NOKTASI ROZETLERİ
-        y += kpiH + 10f
+        y += kpiH + 8f
         if (data.milestoneBadges.isNotEmpty()) {
-            val badgeStripH = 30f
+            val badgeStripH = 28f
             drawCardBox(canvas, MARGIN, y, PAGE_WIDTH - MARGIN, y + badgeStripH, 0xFFFFFBEB.toInt(), 0xFFFDE68A.toInt())
             val badgeHeadPaint = Paint().apply {
                 color = 0xFF92400E.toInt()
@@ -438,7 +529,7 @@ object StudentReportCardPdfHelper {
                 typeface = Typeface.DEFAULT_BOLD
                 isAntiAlias = true
             }
-            canvas.drawText("ROZETLER:", MARGIN + 10f, y + 18.5f, badgeHeadPaint)
+            canvas.drawText("ROZETLER:", MARGIN + 10f, y + 17.5f, badgeHeadPaint)
             var bx = MARGIN + 62f
             val pillTextPaint = Paint().apply {
                 color = Color.WHITE
@@ -455,23 +546,28 @@ object StudentReportCardPdfHelper {
                         style = Paint.Style.FILL
                         isAntiAlias = true
                     }
-                    canvas.drawRoundRect(RectF(bx, y + 7f, bx + pillW, y + 23f), 8f, 8f, pillBg)
-                    canvas.drawText(pillText, bx + 7f, y + 18f, pillTextPaint)
+                    canvas.drawRoundRect(RectF(bx, y + 6f, bx + pillW, y + 22f), 8f, 8f, pillBg)
+                    canvas.drawText(pillText, bx + 7f, y + 17f, pillTextPaint)
                     bx += pillW + 6f
                 }
             }
-            y += badgeStripH + 10f
+            y += badgeStripH + 8f
         } else {
-            y += 6f
+            y += 4f
         }
+
+        val rowStep = if (hasOptical) 18.5f else 22f
+        val maxStarRows = if (hasOptical) 4 else 6
+        val maxQuizRows = if (hasOptical) 4 else 6
+        val footerGuardY = PAGE_HEIGHT - 142f
 
         // 4. BÖLÜM 1: YILDIZ DAĞILIMI
         y = drawSectionHeader(canvas, MARGIN, y, contentWidth, "1. YILDIZ DAĞILIMI (DAVRANIŞ & DERS KATILIMI)", amberColor)
         if (data.starDistribution.isEmpty()) {
-            drawMutedLine(canvas, MARGIN + 8f, y + 14f, "Bu öğrenci için henüz detaylı kategori yıldız kaydı bulunmuyor.")
-            y += 28f
+            drawMutedLine(canvas, MARGIN + 8f, y + 12f, "Bu öğrenci için henüz detaylı kategori yıldız kaydı bulunmuyor.")
+            y += 22f
         } else {
-            val topStars = data.starDistribution.take(6)
+            val topStars = data.starDistribution.take(maxStarRows)
             val maxStarCount = topStars.maxOf { it.starCount }.coerceAtLeast(1)
             topStars.forEach { item ->
                 drawProgressBarRow(
@@ -484,13 +580,13 @@ object StudentReportCardPdfHelper {
                     fraction = item.starCount.toFloat() / maxStarCount.toFloat(),
                     barColor = item.colorInt
                 )
-                y += 22f
+                y += rowStep
             }
-            y += 4f
+            y += 3f
         }
 
         // 5. BÖLÜM 2: KİTAP OKUMA GELİŞİMİ
-        y += 8f
+        y += 5f
         y = drawSectionHeader(canvas, MARGIN, y, contentWidth, "2. KİTAP OKUMA GELİŞİMİ", emeraldColor)
         val readBoxTop = y
         val bookLines = mutableListOf<String>()
@@ -507,23 +603,24 @@ object StudentReportCardPdfHelper {
             bookLines.add("Son Bitirdiği Kitaplar: ${data.recentFinishedBooks.joinToString(" • ")}")
         }
 
-        val bodyPaint = Paint().apply { color = darkText; textSize = 9.5f; isAntiAlias = true }
-        val wrappedBookLines = bookLines.flatMap { wrapText(it, bodyPaint, contentWidth - 20f) }.take(5)
-        val bookBoxHeight = (wrappedBookLines.size * 14f + 16f).coerceAtLeast(42f)
+        val bodyPaint = Paint().apply { color = darkText; textSize = 9.2f; isAntiAlias = true }
+        val maxBookLines = if (hasOptical) 3 else 5
+        val wrappedBookLines = bookLines.flatMap { wrapText(it, bodyPaint, contentWidth - 20f) }.take(maxBookLines)
+        val bookBoxHeight = (wrappedBookLines.size * 13.5f + 14f).coerceAtLeast(36f)
         drawCardBox(canvas, MARGIN, readBoxTop, PAGE_WIDTH - MARGIN, readBoxTop + bookBoxHeight, cardBg, borderColor)
-        var by = readBoxTop + 17f
+        var by = readBoxTop + 15.5f
         wrappedBookLines.forEach { line ->
             canvas.drawText(line, MARGIN + 10f, by, bodyPaint)
-            by += 14f
+            by += 13.5f
         }
-        y = readBoxTop + bookBoxHeight + 12f
+        y = readBoxTop + bookBoxHeight + 8f
 
         // 6. BÖLÜM 3: GÜNÜN SORULARI KATEGORİ BAŞARISI
         y = drawSectionHeader(canvas, MARGIN, y, contentWidth, "3. GÜNÜN SORULARI KATEGORİ BAŞARISI", skyColor)
-        val catStats = data.quizMastery.categoryStats.take(6)
+        val catStats = data.quizMastery.categoryStats.take(maxQuizRows)
         if (catStats.isEmpty()) {
-            drawMutedLine(canvas, MARGIN + 8f, y + 14f, "Günün Soruları modülünde henüz tamamlanmış soru kaydı bulunmuyor.")
-            y += 28f
+            drawMutedLine(canvas, MARGIN + 8f, y + 12f, "Günün Soruları modülünde henüz tamamlanmış soru kaydı bulunmuyor.")
+            y += 22f
         } else {
             catStats.forEach { stat ->
                 val color = when (stat.level) {
@@ -542,13 +639,62 @@ object StudentReportCardPdfHelper {
                     fraction = (stat.accuracyPercent / 100f).coerceIn(0f, 1f),
                     barColor = color
                 )
-                y += 22f
+                y += rowStep
             }
-            y += 4f
+            y += 3f
+        }
+
+        // 6b. BÖLÜM 4: OPTİK SINAVLAR GENEL BAŞARI VE DERS GELİŞİMİ
+        if (optical != null && y + 48f < footerGuardY) {
+            y += 5f
+            y = drawSectionHeader(canvas, MARGIN, y, contentWidth, "4. OPTİK SINAVLAR GENEL GELİŞİMİ", tealColor)
+            val bestScore = optical.bestExamPoint?.evaluation?.score100 ?: 0.0
+            val optSummaryLine = buildString {
+                append("${optical.participatedExamCount} sınav • Ort: ${OpticalExamAnalyticsEngine.formatDecimalTr(optical.overallAvgScore100, 1)}/100")
+                append(" • Ort. Net: ${OpticalExamAnalyticsEngine.formatDecimalTr(optical.overallAvgNet, 2)}")
+                append(" • En Yüksek: ${OpticalExamAnalyticsEngine.formatDecimalTr(bestScore, 1)}")
+                optical.avgDeltaFromClass?.let { diff ->
+                    val sign = if (diff >= 0.0) "+" else ""
+                    append(" • Snf Farkı: $sign${OpticalExamAnalyticsEngine.formatDecimalTr(diff, 1)}")
+                }
+            }
+            val optMetaPaint = Paint().apply {
+                color = navyColor
+                textSize = 8.8f
+                typeface = Typeface.DEFAULT_BOLD
+                isAntiAlias = true
+            }
+            canvas.drawText(ellipsize(optSummaryLine, optMetaPaint, contentWidth - 8f), MARGIN + 4f, y + 9f, optMetaPaint)
+            y += 16f
+
+            optical.subjectProgressList.take(5).forEach { subj ->
+                if (y + rowStep > footerGuardY) return@forEach
+                val barCol = when {
+                    subj.avgScorePercent >= 80.0 -> emeraldColor
+                    subj.avgScorePercent >= 65.0 -> skyColor
+                    subj.avgScorePercent >= 50.0 -> amberColor
+                    else -> roseColor
+                }
+                val deltaSuffix = subj.trendDeltaPercent?.let { d ->
+                    val sign = if (d >= 0.0) "+" else ""
+                    " • $sign${OpticalExamAnalyticsEngine.formatDecimalTr(d, 1)}%"
+                }.orEmpty()
+                drawProgressBarRow(
+                    canvas = canvas,
+                    x = MARGIN,
+                    y = y,
+                    width = contentWidth,
+                    label = subj.displayName,
+                    valueLabel = "%${OpticalExamAnalyticsEngine.formatDecimalTr(subj.avgScorePercent, 1)} (${subj.examCount} sınav)$deltaSuffix",
+                    fraction = (subj.avgScorePercent.toFloat() / 100f).coerceIn(0f, 1f),
+                    barColor = barCol
+                )
+                y += rowStep
+            }
         }
 
         // 7. DÖNEM DEĞERLENDİRME ÖZETİ & ÖĞRETMEN İMZA ALANI (Alt sabit blok)
-        val footerTop = (PAGE_HEIGHT - 138f).coerceAtLeast(y + 8f)
+        val footerTop = (PAGE_HEIGHT - 134f).coerceAtLeast(y + 6f)
         val evalPaint = Paint().apply { color = darkText; textSize = 9.3f; isAntiAlias = true }
         val evalLines = wrapText(data.summaryEvaluationNote, evalPaint, contentWidth - 24f).take(4)
         val evalBoxH = (evalLines.size * 13.5f + 30f).coerceAtMost(84f)
