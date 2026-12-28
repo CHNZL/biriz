@@ -902,6 +902,15 @@ def main() -> None:
         encoding="utf-8",
     )
 
+    if is_mandatory:
+        policy_summary = "🔒 Zorunlu Güncelleme (Tüm eski sürümler güncellemeden devam edemez)"
+    elif min_supported_version_code > 0:
+        min_label = f"v{min_supported_version_name} (#{min_supported_version_code})" if min_supported_version_name else f"#{min_supported_version_code}"
+        policy_summary = f"🔒 Alt Sürüm Kilidi: {min_label} altındaki tüm sürümler güncellemek zorundadır (üstündekiler isteğe bağlı)"
+    else:
+        policy_summary = "ℹ️ İsteğe Bağlı Güncelleme (Kullanıcılar dilerse erteleyebilir)"
+    (out_dir / "policy-summary.txt").write_text(policy_summary + "\n", encoding="utf-8")
+
     bullet_md = "\n".join(f"- **{it['title']}:** {it['summary']}" for it in items)
     if is_mandatory:
         mandatory_banner = (
