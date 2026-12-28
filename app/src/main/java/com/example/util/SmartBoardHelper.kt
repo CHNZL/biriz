@@ -77,6 +77,33 @@ object SmartBoardHelper {
         val updatedAt: Long = 0L
     )
 
+    data class SmartBoardPollOption(
+        val id: String,
+        val label: String,
+        val colorHex: String,
+        val emoji: String = ""
+    )
+
+    data class SmartBoardPollState(
+        val pollId: String,
+        val title: String,
+        val category: String = "OZEL",
+        val options: List<SmartBoardPollOption>,
+        val phase: String = "VOTING",
+        val showVoterNames: Boolean = false,
+        val resetNonce: Long = 0L,
+        val createdAt: Long = System.currentTimeMillis()
+    )
+
+    data class BoardPollProgressEvent(
+        val pollId: String,
+        val votedCount: Int,
+        val totalCount: Int,
+        val phase: String = "",
+        val showVoterNames: Boolean? = null,
+        val closedOnBoard: Boolean = false
+    )
+
     enum class TransportMode {
         NONE,
         CLOUDFLARE,
@@ -124,6 +151,10 @@ object SmartBoardHelper {
     @Volatile
     private var lastBoardCast: Map<String, Any?>? = null
     @Volatile
+    private var activeBoardPollMap: Map<String, Any?>? = null
+    @Volatile
+    private var onBoardPollEventListener: ((BoardPollProgressEvent) -> Unit)? = null
+    @Volatile
     private var quotaCooldownUntilMs: Long = 0L
 
     // Delta senkronizasyon önbelleği: Aynı ağır verilerin her sekme değişiminde tekrar yazılmasını önler
@@ -150,9 +181,20 @@ object SmartBoardHelper {
     @Volatile
     private var sentBoardCastHash: Int = 0
     @Volatile
+    private var sentBoardPollHash: Int = 0
+    @Volatile
     private var sentDailyNoteHash: Int = 0
     @Volatile
     private var sentDutyRosterHash: Int = 0
+
+    fun setBoardPollEventListener(listener: ((BoardPollProgressEvent) -> Unit)?) {
+        onBoardPollEventListener = listener
+    }
+
+    fun clearActiveBoardPollMemory() {
+        activeBoardPollMap = null
+        sentBoardPollHash = 0
+    }
 
     fun isQuotaCooldownActive(): Boolean {
         if (activeTransportMode == TransportMode.CLOUDFLARE) return false
@@ -177,6 +219,7 @@ object SmartBoardHelper {
         sentLibraryHash = 0
         sentTournamentHash = 0
         sentBoardCastHash = 0
+        sentBoardPollHash = 0
         sentDailyNoteHash = 0
         sentDutyRosterHash = 0
     }
@@ -555,6 +598,16 @@ object SmartBoardHelper {
                         val msgType = json.optString("type", "")
                         if (msgType == "rtc_answer" || msgType == "rtc_ice") {
                             SmartBoardRtcManager.onRemoteSignal(json)
+                        } else if (msgType == "board_poll_event") {
+                            val ev = BoardPollProgressEvent(
+                                pollId = json.optString("pollId", ""),
+                                votedCount = json.optInt("votedCount", 0),
+                                totalCount = json.optInt("totalCount", 0),
+                                phase = json.optString("phase", ""),
+                                showVoterNames = if (json.has("showVoterNames")) json.optBoolean("showVoterNames") else null,
+                                closedOnBoard = json.optBoolean("closedOnBoard", false)
+                            )
+                            onBoardPollEventListener?.invoke(ev)
                         }
                     } catch (_: Exception) {}
                 }
@@ -1261,6 +1314,7 @@ object SmartBoardHelper {
         closePhoneWebSocket()
         SmartBoardRtcManager.stopSession()
         lastBoardCast = null
+        activeBoardPollMap = null
         quotaCooldownUntilMs = 0L
         clearDeltaSyncCache()
 
@@ -1683,8 +1737,21 @@ object SmartBoardHelper {
         val activeCast = lastBoardCast
         val boardCastHash = activeCast?.hashCode() ?: 0
         val isCastCurrentlyActive = (activeCast?.get("active") as? Boolean) == true
-        val effectiveBoardSubPage = if (isCastCurrentlyActive) "PAYLASIM" else currentSubPage
-        val effectiveBoardSubPageTitle = if (isCastCurrentlyActive) "📡 Paylaşım" else currentSubPageTitle
+
+        val activePoll = activeBoardPollMap
+        val boardPollHash = activePoll?.hashCode() ?: 0
+        val isPollCurrentlyActive = (activePoll?.get("active") as? Boolean) == true
+
+        val effectiveBoardSubPage = when {
+            isCastCurrentlyActive -> "PAYLASIM"
+            isPollCurrentlyActive -> "OYLAMA"
+            else -> currentSubPage
+        }
+        val effectiveBoardSubPageTitle = when {
+            isCastCurrentlyActive -> "📡 Paylaşım"
+            isPollCurrentlyActive -> "🗳️ Sınıf Oylaması"
+            else -> currentSubPageTitle
+        }
 
         val boardSessionUpdate = hashMapOf<String, Any?>(
             "classId" to classId,
@@ -1735,6 +1802,9 @@ object SmartBoardHelper {
         val includedBoardCast = activeCast != null && (forceFullSync || boardCastHash != sentBoardCastHash)
         if (includedBoardCast) boardSessionUpdate["boardCast"] = activeCast
 
+        val includedBoardPoll = activePoll != null && (forceFullSync || boardPollHash != sentBoardPollHash)
+        if (includedBoardPoll) boardSessionUpdate["boardPoll"] = activePoll
+
         val includedDailyNote = forceFullSync || dailyNoteHash != sentDailyNoteHash
         if (includedDailyNote) boardSessionUpdate["dailyNote"] = dailyNoteData
 
@@ -1774,11 +1844,143 @@ object SmartBoardHelper {
                         if (includedLibrary) sentLibraryHash = libraryHash
                         if (includedTournament) sentTournamentHash = tournamentHash
                         if (includedBoardCast) sentBoardCastHash = boardCastHash
+                        if (includedBoardPoll) sentBoardPollHash = boardPollHash
                         if (includedDailyNote) sentDailyNoteHash = dailyNoteHash
                         if (includedDutyRoster) sentDutyRosterHash = dutyRosterHash
                     }
                 } catch (e: Exception) {
                     Log.w(TAG, "Error updating live board state: ${e.message}")
+                }
+            }
+        }
+    }
+
+    /**
+     * Akıllı Tahtaya yalnızca bu oturum belleğinde yaşayacak canlı oylamayı yansıtır veya günceller.
+     */
+    fun publishBoardPoll(
+        context: Context,
+        classId: String,
+        poll: SmartBoardPollState
+    ) {
+        val cleanCode = activeSessionCode ?: getSavedSessionCode(context)?.let { normalizeCode(it) } ?: return
+        if (cleanCode.isBlank()) return
+        val expectedEpoch = connectionEpoch
+        val mode = resolveTransportMode(context)
+        val now = System.currentTimeMillis()
+        val pollMap = hashMapOf<String, Any?>(
+            "active" to true,
+            "pollId" to poll.pollId,
+            "title" to poll.title.trim(),
+            "category" to poll.category,
+            "phase" to poll.phase,
+            "showVoterNames" to poll.showVoterNames,
+            "resetNonce" to poll.resetNonce,
+            "createdAt" to poll.createdAt,
+            "updatedAt" to now,
+            "options" to poll.options.map { opt ->
+                mapOf(
+                    "id" to opt.id,
+                    "label" to opt.label.trim(),
+                    "color" to opt.colorHex,
+                    "emoji" to opt.emoji
+                )
+            }
+        )
+        activeBoardPollMap = pollMap
+        sentBoardPollHash = 0
+
+        val payload = hashMapOf<String, Any?>(
+            "classId" to classId,
+            "sessionCode" to cleanCode,
+            "status" to "CONNECTED",
+            "isConnected" to true,
+            "isLiveMirrorActive" to true,
+            "isPrivacyMode" to false,
+            "activeModule" to "OYLAMA",
+            "activeModuleTitle" to "🗳️ Sınıf Oylaması",
+            "currentSubPage" to "OYLAMA",
+            "currentSubPageTitle" to "🗳️ Sınıf Oylaması",
+            "boardPoll" to pollMap,
+            "updatedAt" to now
+        )
+        activeConnectionId?.takeIf { it.isNotBlank() }?.let { payload["connectionId"] = it }
+
+        scope.launch {
+            sessionWriteMutex.withLock {
+                if (!isEpochStillActive(cleanCode, expectedEpoch)) return@withLock
+                if (mode != TransportMode.CLOUDFLARE && isQuotaCooldownActive()) return@withLock
+                try {
+                    if (mode == TransportMode.CLOUDFLARE) {
+                        ensureCloudflareWebSocket(cleanCode, expectedEpoch)
+                    }
+                    val res = writeSessionStateUnified(
+                        context = context,
+                        cleanCode = cleanCode,
+                        payload = payload,
+                        merge = true
+                    )
+                    if (res is RestWriteResult.Success && isEpochStillActive(cleanCode, expectedEpoch)) {
+                        sentBoardPollHash = pollMap.hashCode()
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Error publishing board poll: ${e.message}")
+                }
+            }
+        }
+    }
+
+    /**
+     * Canlı sınıf oylamasını tahta belleğinden tamamen temizler ve önceki ekrana döndürür.
+     */
+    fun stopBoardPoll(
+        context: Context,
+        classId: String,
+        returnSubPage: String = lastCurrentSubPage,
+        returnSubPageTitle: String = lastCurrentSubPageTitle
+    ) {
+        activeBoardPollMap = null
+        sentBoardPollHash = 0
+        val cleanCode = activeSessionCode ?: getSavedSessionCode(context)?.let { normalizeCode(it) } ?: return
+        if (cleanCode.isBlank()) return
+        val expectedEpoch = connectionEpoch
+        val mode = resolveTransportMode(context)
+        val now = System.currentTimeMillis()
+        val stopPollMap = mapOf(
+            "active" to false,
+            "pollId" to "",
+            "updatedAt" to now
+        )
+        val payload = hashMapOf<String, Any?>(
+            "classId" to classId,
+            "sessionCode" to cleanCode,
+            "status" to "CONNECTED",
+            "isConnected" to true,
+            "activeModule" to returnSubPage,
+            "activeModuleTitle" to returnSubPageTitle,
+            "currentSubPage" to returnSubPage,
+            "currentSubPageTitle" to returnSubPageTitle,
+            "boardPoll" to stopPollMap,
+            "updatedAt" to now
+        )
+        activeConnectionId?.takeIf { it.isNotBlank() }?.let { payload["connectionId"] = it }
+
+        scope.launch {
+            sessionWriteMutex.withLock {
+                if (!isEpochStillActive(cleanCode, expectedEpoch)) return@withLock
+                if (mode != TransportMode.CLOUDFLARE && isQuotaCooldownActive()) return@withLock
+                try {
+                    if (mode == TransportMode.CLOUDFLARE) {
+                        ensureCloudflareWebSocket(cleanCode, expectedEpoch)
+                    }
+                    writeSessionStateUnified(
+                        context = context,
+                        cleanCode = cleanCode,
+                        payload = payload,
+                        merge = true
+                    )
+                } catch (e: Exception) {
+                    Log.w(TAG, "Error stopping board poll: ${e.message}")
                 }
             }
         }
@@ -1797,6 +1999,7 @@ object SmartBoardHelper {
         activeSessionCode = null
         activeConnectionId = null
         lastBoardCast = null
+        activeBoardPollMap = null
         clearDeltaSyncCache()
         saveConnectionState(context, null, false)
 
@@ -1815,6 +2018,11 @@ object SmartBoardHelper {
                 "castId" to "",
                 "isPaused" to false,
                 "inlineBase64" to "",
+                "updatedAt" to now
+            ),
+            "boardPoll" to mapOf(
+                "active" to false,
+                "pollId" to "",
                 "updatedAt" to now
             ),
             "disconnectedAt" to now,

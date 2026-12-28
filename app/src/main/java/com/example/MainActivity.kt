@@ -666,6 +666,9 @@ fun BirizApp(viewModel: BirizViewModel) {
                             screenMirrorPackageName = uiState.screenMirrorPackageName,
                             smartBoardDailyNote = uiState.smartBoardDailyNote,
                             smartBoardDailyNoteLabel = uiState.smartBoardDailyNoteLabel,
+                            activeSmartBoardPoll = uiState.activeSmartBoardPoll,
+                            smartBoardPollVotedCount = uiState.smartBoardPollVotedCount,
+                            smartBoardPollTotalCount = uiState.smartBoardPollTotalCount,
                             onOpenSmartBoardDialog = { viewModel.openSmartBoardDialog() },
                             onDismissSmartBoardDialog = { viewModel.dismissSmartBoardDialog() },
                             onConnectSmartBoard = { viewModel.connectSmartBoard(it) },
@@ -675,6 +678,13 @@ fun BirizApp(viewModel: BirizViewModel) {
                                 viewModel.saveSmartBoardDailyNote(label, text)
                             },
                             onClearSmartBoardDailyNote = { viewModel.clearSmartBoardDailyNote() },
+                            onStartSmartBoardPoll = { title, category, options, showNames ->
+                                viewModel.startSmartBoardPoll(title, category, options, showNames)
+                            },
+                            onSetSmartBoardPollPhase = { viewModel.setSmartBoardPollPhase(it) },
+                            onSetSmartBoardPollShowVoterNames = { viewModel.setSmartBoardPollShowVoterNames(it) },
+                            onResetSmartBoardPollVotes = { viewModel.resetSmartBoardPollVotes() },
+                            onCloseSmartBoardPoll = { viewModel.closeSmartBoardPoll() },
                             onCastFileToBoard = { viewModel.castFileToSmartBoard(it) },
                             onCastUrlOrProgramToBoard = { url, title, isProgram ->
                                 viewModel.castUrlToSmartBoard(url, title, isProgram)

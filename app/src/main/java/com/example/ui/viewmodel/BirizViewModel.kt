@@ -248,6 +248,9 @@ data class BirizUiState(
     val screenMirrorPackageName: String? = null,
     val smartBoardDailyNote: String = "",
     val smartBoardDailyNoteLabel: String = SmartBoardHelper.DEFAULT_DAILY_NOTE_LABEL,
+    val activeSmartBoardPoll: SmartBoardHelper.SmartBoardPollState? = null,
+    val smartBoardPollVotedCount: Int = 0,
+    val smartBoardPollTotalCount: Int = 0,
 
     // UI Bildirimleri
     val pendingLibraryRequestsCount: Int = 0,
@@ -1301,6 +1304,29 @@ class BirizViewModel(
                         )
                     }
                 }
+            }
+        }
+        SmartBoardHelper.setBoardPollEventListener { ev ->
+            val current = _uiState.value
+            val activePoll = current.activeSmartBoardPoll ?: return@setBoardPollEventListener
+            if (ev.pollId.isNotBlank() && ev.pollId != activePoll.pollId) return@setBoardPollEventListener
+            if (ev.closedOnBoard) {
+                SmartBoardHelper.clearActiveBoardPollMemory()
+                _uiState.value = current.copy(
+                    activeSmartBoardPoll = null,
+                    smartBoardPollVotedCount = 0,
+                    smartBoardPollTotalCount = 0
+                )
+            } else {
+                val updatedPoll = activePoll.copy(
+                    phase = ev.phase.ifBlank { activePoll.phase },
+                    showVoterNames = ev.showVoterNames ?: activePoll.showVoterNames
+                )
+                _uiState.value = current.copy(
+                    activeSmartBoardPoll = updatedPoll,
+                    smartBoardPollVotedCount = ev.votedCount.coerceAtLeast(0),
+                    smartBoardPollTotalCount = ev.totalCount.coerceAtLeast(0)
+                )
             }
         }
         if (appContext != null) {
@@ -6267,6 +6293,9 @@ class BirizViewModel(
                         isLiveBoardMirrorActive = true,
                         isConnectingBoard = false,
                         isSmartBoardDialogOpen = false,
+                        activeSmartBoardPoll = null,
+                        smartBoardPollVotedCount = 0,
+                        smartBoardPollTotalCount = 0,
                         smartBoardMessage = null,
                         snackbarMessage = "Akıllı Tahta Bağlandı: $cleanCode 🖥️"
                     )
@@ -6321,7 +6350,130 @@ class BirizViewModel(
             isScreenMirrorPaused = false,
             screenMirrorPauseReason = null,
             screenMirrorPackageName = null,
+            activeSmartBoardPoll = null,
+            smartBoardPollVotedCount = 0,
+            smartBoardPollTotalCount = 0,
             snackbarMessage = "Akıllı Tahta Bağlantısı Kesildi 🔌"
+        )
+    }
+
+    fun startSmartBoardPoll(
+        title: String,
+        category: String,
+        options: List<SmartBoardHelper.SmartBoardPollOption>,
+        showVoterNames: Boolean
+    ) {
+        val ctx = appContext ?: return
+        val code = _uiState.value.connectedBoardSessionCode
+        val activeClass = _uiState.value.activeClassRoom
+        if (code.isNullOrBlank() || activeClass == null) {
+            _uiState.value = _uiState.value.copy(
+                smartBoardMessage = "Önce Akıllı Tahta bağlantısı kurun."
+            )
+            return
+        }
+        val cleanTitle = title.trim()
+        val cleanOptions = options
+            .map { it.copy(label = it.label.trim()) }
+            .filter { it.label.isNotBlank() }
+        if (cleanTitle.isBlank() || cleanOptions.size < 2) {
+            _uiState.value = _uiState.value.copy(
+                smartBoardMessage = "Lütfen oylama başlığı ve en az 2 seçenek girin."
+            )
+            return
+        }
+
+        // Eğer aktif ekran/dosya paylaşımı varsa önce durdur ki tahta doğrudan oylamayı göstersin
+        if (!_uiState.value.activeBoardCastTitle.isNullOrBlank()) {
+            SmartBoardScreenCastService.stopCast(ctx, activeClass.id, code, skipFirestoreStop = true)
+            SmartBoardHelper.stopBoardCast(ctx, activeClass.id, code)
+        }
+
+        val now = System.currentTimeMillis()
+        val poll = SmartBoardHelper.SmartBoardPollState(
+            pollId = "poll_${now}_${java.util.UUID.randomUUID().toString().replace("-", "").take(6)}",
+            title = cleanTitle,
+            category = category,
+            options = cleanOptions,
+            phase = "VOTING",
+            showVoterNames = showVoterNames,
+            resetNonce = 0L,
+            createdAt = now
+        )
+        SmartBoardHelper.saveConnectionState(ctx, code, true)
+        SmartBoardHelper.publishBoardPoll(ctx, activeClass.id, poll)
+        val studentCount = repository.students.value.size
+        _uiState.value = _uiState.value.copy(
+            isLiveBoardMirrorActive = true,
+            activeBoardCastTitle = null,
+            activeBoardCastType = null,
+            isScreenMirrorPaused = false,
+            screenMirrorPauseReason = null,
+            screenMirrorPackageName = null,
+            activeSmartBoardPoll = poll,
+            smartBoardPollVotedCount = 0,
+            smartBoardPollTotalCount = studentCount,
+            smartBoardMessage = null,
+            snackbarMessage = "🗳️ Sınıf oylaması akıllı tahtada başlatıldı!"
+        )
+    }
+
+    fun setSmartBoardPollPhase(phase: String) {
+        val ctx = appContext ?: return
+        val activeClass = _uiState.value.activeClassRoom ?: return
+        val currentPoll = _uiState.value.activeSmartBoardPoll ?: return
+        val normalized = if (phase.equals("RESULTS", ignoreCase = true)) "RESULTS" else "VOTING"
+        val updated = currentPoll.copy(phase = normalized)
+        SmartBoardHelper.publishBoardPoll(ctx, activeClass.id, updated)
+        _uiState.value = _uiState.value.copy(
+            activeSmartBoardPoll = updated,
+            snackbarMessage = if (normalized == "RESULTS") "🏆 Oylama sonuçları tahtada açıldı!" else "🗳️ Oylama ekranına dönüldü."
+        )
+    }
+
+    fun setSmartBoardPollShowVoterNames(showNames: Boolean) {
+        val ctx = appContext ?: return
+        val activeClass = _uiState.value.activeClassRoom ?: return
+        val currentPoll = _uiState.value.activeSmartBoardPoll ?: return
+        val updated = currentPoll.copy(showVoterNames = showNames)
+        SmartBoardHelper.publishBoardPoll(ctx, activeClass.id, updated)
+        _uiState.value = _uiState.value.copy(
+            activeSmartBoardPoll = updated
+        )
+    }
+
+    fun resetSmartBoardPollVotes() {
+        val ctx = appContext ?: return
+        val activeClass = _uiState.value.activeClassRoom ?: return
+        val currentPoll = _uiState.value.activeSmartBoardPoll ?: return
+        val updated = currentPoll.copy(
+            phase = "VOTING",
+            resetNonce = currentPoll.resetNonce + 1L
+        )
+        SmartBoardHelper.publishBoardPoll(ctx, activeClass.id, updated)
+        _uiState.value = _uiState.value.copy(
+            activeSmartBoardPoll = updated,
+            smartBoardPollVotedCount = 0,
+            snackbarMessage = "🔄 Tüm oylar sıfırlandı, yeniden oylama hazır."
+        )
+    }
+
+    fun closeSmartBoardPoll() {
+        val ctx = appContext ?: return
+        val activeClass = _uiState.value.activeClassRoom
+        val state = _uiState.value
+        SmartBoardHelper.stopBoardPoll(
+            context = ctx,
+            classId = activeClass?.id ?: "default",
+            returnSubPage = state.currentSubPage.name,
+            returnSubPageTitle = state.currentSubPage.title
+        )
+        _uiState.value = state.copy(
+            activeSmartBoardPoll = null,
+            smartBoardPollVotedCount = 0,
+            smartBoardPollTotalCount = 0,
+            smartBoardMessage = null,
+            snackbarMessage = "🗳️ Oylama kapatıldı ve bellekten silindi."
         )
     }
 
@@ -7463,6 +7615,7 @@ class BirizViewModel(
 
     override fun onCleared() {
         super.onCleared()
+        SmartBoardHelper.setBoardPollEventListener(null)
         scheduleListenerRegistration?.remove()
         clearActivityListeners()
         seatingPlanListenerRegistration?.remove()

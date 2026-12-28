@@ -816,6 +816,11 @@ export class BoardRoom extends DurableObject {
       return;
     }
 
+    if (msg.type === "board_poll_event") {
+      this.broadcastToTag("phone", msg);
+      return;
+    }
+
     if (msg.type === "rtc_offer" || msg.type === "rtc_answer" || msg.type === "rtc_ice") {
       this.handleRtcSignalMessage(msg);
     }

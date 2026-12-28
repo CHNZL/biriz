@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.CastConnected
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.HowToVote
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LinkOff
@@ -96,6 +97,7 @@ import com.example.ui.theme.BirizSurface
 import com.example.ui.theme.BirizSurfaceVariant
 import com.example.ui.theme.BirizTextMuted
 import com.example.ui.theme.BirizTextSecondary
+import com.example.data.model.Student
 import com.example.ui.theme.BirizTurquoise
 import com.example.util.SmartBoardHelper
 
@@ -114,6 +116,10 @@ fun SmartBoardDialog(
     screenMirrorPackageName: String? = null,
     dailyNote: String = "",
     dailyNoteLabel: String = SmartBoardHelper.DEFAULT_DAILY_NOTE_LABEL,
+    students: List<Student> = emptyList(),
+    activeBoardPoll: SmartBoardHelper.SmartBoardPollState? = null,
+    boardPollVotedCount: Int = 0,
+    boardPollTotalCount: Int = 0,
     isDarkTheme: Boolean,
     onDismiss: () -> Unit,
     onConnect: (String) -> Unit,
@@ -121,6 +127,11 @@ fun SmartBoardDialog(
     onDisconnect: () -> Unit,
     onSaveDailyNote: (String, String) -> Unit = { _, _ -> },
     onClearDailyNote: () -> Unit = {},
+    onStartBoardPoll: (String, String, List<SmartBoardHelper.SmartBoardPollOption>, Boolean) -> Unit = { _, _, _, _ -> },
+    onSetBoardPollPhase: (String) -> Unit = {},
+    onSetBoardPollShowVoterNames: (Boolean) -> Unit = {},
+    onResetBoardPollVotes: () -> Unit = {},
+    onCloseBoardPoll: () -> Unit = {},
     onCastFile: (Uri) -> Unit,
     onCastUrlOrProgram: (String, String, Boolean) -> Unit,
     onStartAppMirror: (String, String, Int, Intent) -> Unit = { _, _, _, _ -> },
@@ -130,8 +141,10 @@ fun SmartBoardDialog(
     var codeInput by remember { mutableStateOf("") }
     var isScannerOpen by remember { mutableStateOf(false) }
     val isConnected = !connectedBoardSessionCode.isNullOrBlank()
-    // 0: Paylaşım (veya Bağlantı), 1: Günün Notu
-    var workspaceTab by remember(isConnected) { mutableIntStateOf(0) }
+    // 0: Paylaşım (veya Bağlantı), 1: Oylama, 2: Günün Notu
+    var workspaceTab by remember(isConnected) {
+        mutableIntStateOf(if (isConnected && activeBoardPoll != null) 1 else 0)
+    }
 
     val dialogContainerBg = if (isDarkTheme) BirizDarkSurface else BirizSurface
     val dialogBorder = if (isDarkTheme) BirizDarkCardBorder else BirizBorder.copy(alpha = 0.7f)
@@ -407,7 +420,7 @@ fun SmartBoardDialog(
                 ) {
                     WorkspaceSegmentButton(
                         icon = if (isConnected) Icons.Default.Cast else Icons.Default.QrCodeScanner,
-                        label = if (isConnected) "Tahtaya Paylaş" else "Tahtaya Bağlan",
+                        label = if (isConnected) "Paylaş" else "Bağlan",
                         selected = workspaceTab == 0,
                         hasIndicatorDot = isConnected && !activeBoardCastTitle.isNullOrBlank(),
                         indicatorColor = BirizSuccess,
@@ -418,16 +431,28 @@ fun SmartBoardDialog(
                         onClick = { workspaceTab = 0 }
                     )
                     WorkspaceSegmentButton(
-                        icon = Icons.Default.PushPin,
-                        label = "Günün Notu",
+                        icon = Icons.Default.HowToVote,
+                        label = "Oylama",
                         selected = workspaceTab == 1,
+                        hasIndicatorDot = activeBoardPoll != null,
+                        indicatorColor = BirizTurquoise,
+                        isDarkTheme = isDarkTheme,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("smart_board_workspace_tab_poll"),
+                        onClick = { workspaceTab = 1 }
+                    )
+                    WorkspaceSegmentButton(
+                        icon = Icons.Default.PushPin,
+                        label = "Not",
+                        selected = workspaceTab == 2,
                         hasIndicatorDot = dailyNote.isNotBlank(),
                         indicatorColor = BirizAmber,
                         isDarkTheme = isDarkTheme,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("smart_board_workspace_tab_note"),
-                        onClick = { workspaceTab = 1 }
+                        onClick = { workspaceTab = 2 }
                     )
                 }
 
@@ -437,7 +462,7 @@ fun SmartBoardDialog(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 420.dp)
+                        .heightIn(max = 440.dp)
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 14.dp, vertical = 12.dp)
                 ) {
@@ -450,6 +475,22 @@ fun SmartBoardDialog(
                     ) { activeTab ->
                         when {
                             activeTab == 1 -> {
+                                SmartBoardPollSection(
+                                    isConnected = isConnected,
+                                    students = students,
+                                    activePoll = activeBoardPoll,
+                                    votedCount = boardPollVotedCount,
+                                    totalCount = boardPollTotalCount,
+                                    isDarkTheme = isDarkTheme,
+                                    onStartPoll = onStartBoardPoll,
+                                    onSetPhase = onSetBoardPollPhase,
+                                    onSetShowVoterNames = onSetBoardPollShowVoterNames,
+                                    onResetVotes = onResetBoardPollVotes,
+                                    onClosePoll = onCloseBoardPoll
+                                )
+                            }
+
+                            activeTab == 2 -> {
                                 SmartBoardDailyNoteCard(
                                     savedNote = dailyNote,
                                     savedLabel = dailyNoteLabel,

@@ -2155,6 +2155,706 @@
         display: none;
       }
     }
+
+    /* =====================================================================
+       MODÜL 11: CANLI SINIF OYLAMASI (AKILLI TAHTA DOKUNMATİK EKRANI)
+       ===================================================================== */
+    .poll-toolbar-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      width: 100%;
+    }
+
+    .poll-title-cluster {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+      flex: 1;
+    }
+
+    .poll-cat-badge {
+      width: clamp(36px, 5vh, 46px);
+      height: clamp(36px, 5vh, 46px);
+      border-radius: 14px;
+      background: linear-gradient(135deg, #0EA5E9 0%, #2563EB 100%);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: clamp(1.2rem, 2.5vh, 1.7rem);
+      box-shadow: 0 4px 12px rgba(37, 99, 235, 0.28);
+      flex-shrink: 0;
+    }
+
+    .poll-title-text {
+      font-family: 'Fredoka', sans-serif;
+      font-size: clamp(1.05rem, 2.3vh, 1.55rem);
+      font-weight: 700;
+      color: var(--navy-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .poll-progress-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: #F0FDF4;
+      border: 2px solid #86EFAC;
+      color: #166534;
+      border-radius: 999px;
+      padding: 4px 12px;
+      font-weight: 800;
+      font-size: clamp(0.78rem, 1.5vh, 0.96rem);
+      flex-shrink: 0;
+    }
+
+    .poll-progress-bar-mini {
+      width: 72px;
+      height: 8px;
+      border-radius: 999px;
+      background: #DCFCE7;
+      overflow: hidden;
+    }
+
+    .poll-progress-bar-mini-fill {
+      height: 100%;
+      background: linear-gradient(90deg, #10B981, #059669);
+      border-radius: 999px;
+      transition: width 0.35s ease;
+    }
+
+    .poll-teacher-actions {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-wrap: wrap;
+      flex-shrink: 0;
+    }
+
+    .poll-action-btn {
+      border: 2px solid #CBD5E1;
+      background: #FFFFFF;
+      color: var(--navy-primary);
+      font-family: 'Fredoka', sans-serif;
+      font-weight: 700;
+      font-size: clamp(0.76rem, 1.45vh, 0.94rem);
+      padding: clamp(5px, 0.8vh, 8px) clamp(10px, 1.2vw, 15px);
+      border-radius: 12px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: transform 0.12s ease, box-shadow 0.15s ease, background 0.15s ease;
+    }
+
+    .poll-action-btn:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 4px 10px rgba(15, 23, 42, 0.10);
+    }
+
+    .poll-action-btn:active {
+      transform: scale(0.97);
+    }
+
+    .poll-action-btn.primary {
+      background: linear-gradient(135deg, #059669 0%, #10B981 100%);
+      border-color: #047857;
+      color: #FFFFFF;
+      box-shadow: 0 4px 12px rgba(16, 185, 129, 0.32);
+    }
+
+    .poll-action-btn.amber {
+      background: linear-gradient(135deg, #F59E0B 0%, #D97706 100%);
+      border-color: #B45309;
+      color: #FFFFFF;
+      box-shadow: 0 4px 12px rgba(245, 158, 11, 0.30);
+    }
+
+    .poll-action-btn.active-toggle {
+      background: #EFF6FF;
+      border-color: #3B82F6;
+      color: #1D4ED8;
+    }
+
+    .poll-action-btn.danger {
+      background: #FFF1F2;
+      border-color: #FDA4AF;
+      color: #BE123C;
+    }
+
+    .poll-options-preview-strip {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      background: rgba(255, 255, 255, 0.92);
+      border: 2px solid #E2E8F0;
+      border-radius: 16px;
+      padding: clamp(6px, 0.9vh, 10px) clamp(10px, 1.2vw, 16px);
+      flex-shrink: 0;
+    }
+
+    .poll-preview-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      background: #F8FAFC;
+      border: 2px solid #E2E8F0;
+      border-radius: 11px;
+      padding: 4px 11px;
+      font-weight: 800;
+      font-size: clamp(0.78rem, 1.5vh, 0.98rem);
+      color: var(--navy-primary);
+    }
+
+    .poll-preview-letter {
+      width: 22px;
+      height: 22px;
+      border-radius: 7px;
+      color: #FFFFFF;
+      font-family: 'Fredoka', sans-serif;
+      font-weight: 700;
+      font-size: 0.82rem;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .poll-secret-hint {
+      margin-left: auto;
+      font-size: clamp(0.74rem, 1.35vh, 0.9rem);
+      font-weight: 800;
+      color: #0369A1;
+      background: #E0F2FE;
+      border: 1.5px solid #7DD3FC;
+      padding: 4px 11px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+
+    .poll-roster-grid {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      gap: clamp(6px, 1vh, 12px);
+      align-content: stretch;
+      overflow: hidden;
+    }
+
+    .poll-student-card {
+      position: relative;
+      background: rgba(255, 255, 255, 0.97);
+      border: 2.5px solid #CBD5E1;
+      border-bottom: 5px solid #94A3B8;
+      border-radius: 16px;
+      padding: clamp(6px, 1vh, 12px) clamp(8px, 0.9vw, 12px);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: clamp(3px, 0.55vh, 6px);
+      text-align: center;
+      cursor: pointer;
+      transition: transform 0.14s ease, border-color 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
+      user-select: none;
+      overflow: hidden;
+    }
+
+    .poll-student-card:hover {
+      transform: translateY(-2px);
+      border-color: #0EA5E9;
+      border-bottom-color: #0284C7;
+      box-shadow: 0 8px 18px rgba(14, 165, 233, 0.22);
+    }
+
+    .poll-student-card:active {
+      transform: scale(0.97);
+    }
+
+    .poll-student-card.voted {
+      background: linear-gradient(135deg, #ECFDF5 0%, #D1FAE5 100%);
+      border-color: #34D399;
+      border-bottom-color: #059669;
+      opacity: 0.88;
+    }
+
+    .poll-student-no {
+      position: absolute;
+      top: 6px;
+      left: 8px;
+      font-size: clamp(0.66rem, 1.15vh, 0.8rem);
+      font-weight: 900;
+      color: #64748B;
+      background: #F1F5F9;
+      padding: 1px 6px;
+      border-radius: 6px;
+    }
+
+    .poll-student-card.voted .poll-student-no {
+      background: rgba(16, 185, 129, 0.18);
+      color: #065F46;
+    }
+
+    .poll-student-avatar {
+      font-size: clamp(1.3rem, 2.8vh, 2.05rem);
+      line-height: 1;
+    }
+
+    .poll-student-name {
+      font-family: 'Fredoka', sans-serif;
+      font-size: clamp(0.8rem, 1.65vh, 1.12rem);
+      font-weight: 700;
+      color: var(--navy-primary);
+      line-height: 1.15;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      word-break: break-word;
+    }
+
+    .poll-student-status {
+      font-size: clamp(0.68rem, 1.25vh, 0.84rem);
+      font-weight: 800;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: #E0F2FE;
+      color: #0369A1;
+    }
+
+    .poll-student-card.voted .poll-student-status {
+      background: #10B981;
+      color: #FFFFFF;
+    }
+
+    /* DOKUNMATİK OY KULLANMA MODALI */
+    #poll-vote-modal {
+      position: fixed;
+      inset: 0;
+      z-index: 1200;
+      background: rgba(15, 23, 42, 0.72);
+      backdrop-filter: blur(8px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: clamp(14px, 2.5vw, 32px);
+    }
+
+    #poll-vote-modal.open {
+      display: flex;
+      animation: pollModalFadeIn 0.18s ease-out;
+    }
+
+    @keyframes pollModalFadeIn {
+      from { opacity: 0; transform: scale(0.97); }
+      to { opacity: 1; transform: scale(1); }
+    }
+
+    .poll-modal-card {
+      width: min(980px, 96vw);
+      max-height: 92vh;
+      background: #FFFFFF;
+      border-radius: 28px;
+      border: 3px solid #E2E8F0;
+      box-shadow: 0 28px 60px rgba(15, 23, 42, 0.45);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .poll-modal-header {
+      background: linear-gradient(135deg, #0F172A 0%, #1E3A5F 55%, #0E7490 100%);
+      color: #FFFFFF;
+      padding: clamp(14px, 2.2vh, 22px) clamp(18px, 2.5vw, 28px);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+    }
+
+    .poll-modal-student-title {
+      font-family: 'Fredoka', sans-serif;
+      font-size: clamp(1.3rem, 3vh, 2rem);
+      font-weight: 700;
+      color: #FFFFFF;
+    }
+
+    .poll-modal-subtitle {
+      font-size: clamp(0.86rem, 1.65vh, 1.08rem);
+      font-weight: 700;
+      color: #BAE6FD;
+      margin-top: 2px;
+    }
+
+    .poll-modal-cancel-btn {
+      background: rgba(255, 255, 255, 0.16);
+      border: 2px solid rgba(255, 255, 255, 0.35);
+      color: #FFFFFF;
+      font-family: 'Fredoka', sans-serif;
+      font-weight: 700;
+      font-size: clamp(0.9rem, 1.7vh, 1.08rem);
+      padding: 10px 18px;
+      border-radius: 14px;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .poll-modal-body {
+      padding: clamp(16px, 2.5vh, 26px) clamp(18px, 2.5vw, 28px);
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      overflow-y: auto;
+    }
+
+    .poll-modal-question {
+      text-align: center;
+      font-family: 'Fredoka', sans-serif;
+      font-size: clamp(1.15rem, 2.5vh, 1.65rem);
+      font-weight: 700;
+      color: var(--navy-primary);
+    }
+
+    .poll-modal-options-grid {
+      display: grid;
+      gap: clamp(10px, 1.6vh, 16px);
+    }
+
+    .poll-choice-btn {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: clamp(14px, 2.2vh, 22px) clamp(14px, 2vw, 22px);
+      border-radius: 20px;
+      border: 3px solid #CBD5E1;
+      border-bottom: 6px solid #94A3B8;
+      background: #F8FAFC;
+      cursor: pointer;
+      text-align: left;
+      transition: transform 0.14s ease, box-shadow 0.16s ease, border-color 0.16s ease, background 0.16s ease;
+      min-height: 76px;
+    }
+
+    .poll-choice-btn:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 10px 20px rgba(15, 23, 42, 0.12);
+    }
+
+    .poll-choice-btn.selected {
+      transform: scale(1.02);
+      box-shadow: 0 12px 28px rgba(14, 165, 233, 0.28);
+    }
+
+    .poll-choice-letter {
+      width: clamp(42px, 5.8vh, 56px);
+      height: clamp(42px, 5.8vh, 56px);
+      border-radius: 16px;
+      color: #FFFFFF;
+      font-family: 'Fredoka', sans-serif;
+      font-size: clamp(1.3rem, 2.7vh, 1.8rem);
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      box-shadow: 0 4px 10px rgba(0, 0, 0, 0.16);
+    }
+
+    .poll-choice-label {
+      font-family: 'Fredoka', sans-serif;
+      font-size: clamp(1.15rem, 2.4vh, 1.6rem);
+      font-weight: 700;
+      color: var(--navy-primary);
+      flex: 1;
+      line-height: 1.2;
+      word-break: break-word;
+    }
+
+    .poll-choice-check {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      background: #10B981;
+      color: #FFFFFF;
+      font-size: 1.2rem;
+      font-weight: 900;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .poll-choice-btn.selected .poll-choice-check {
+      display: flex;
+    }
+
+    .poll-modal-footer {
+      padding: clamp(12px, 1.8vh, 18px) clamp(18px, 2.5vw, 28px);
+      background: #F8FAFC;
+      border-top: 2px solid #E2E8F0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+    }
+
+    .poll-submit-vote-btn {
+      flex: 1;
+      background: linear-gradient(135deg, #059669 0%, #10B981 100%);
+      border: 2px solid #047857;
+      border-bottom: 5px solid #065F46;
+      color: #FFFFFF;
+      font-family: 'Fredoka', sans-serif;
+      font-size: clamp(1.15rem, 2.4vh, 1.55rem);
+      font-weight: 700;
+      padding: clamp(12px, 1.8vh, 18px) 24px;
+      border-radius: 18px;
+      cursor: pointer;
+      transition: opacity 0.15s ease, transform 0.12s ease;
+    }
+
+    .poll-submit-vote-btn:disabled {
+      opacity: 0.42;
+      cursor: not-allowed;
+    }
+
+    .poll-submit-vote-btn:not(:disabled):active {
+      transform: scale(0.98);
+    }
+
+    /* SONUÇ EKRANI */
+    .poll-results-wrap {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      gap: clamp(8px, 1.3vh, 14px);
+      overflow-y: auto;
+      padding-right: 4px;
+    }
+
+    .poll-winner-banner {
+      background: linear-gradient(135deg, #0F172A 0%, #1E3A8A 55%, #0F766E 100%);
+      border: 3px solid #FBBF24;
+      border-radius: 22px;
+      padding: clamp(12px, 1.8vh, 20px) clamp(16px, 2vw, 26px);
+      color: #FFFFFF;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      box-shadow: 0 12px 28px rgba(15, 23, 42, 0.22);
+      flex-shrink: 0;
+    }
+
+    .poll-winner-trophy {
+      font-size: clamp(2.2rem, 4.6vh, 3.4rem);
+      line-height: 1;
+    }
+
+    .poll-winner-label {
+      font-size: clamp(0.78rem, 1.4vh, 0.96rem);
+      font-weight: 900;
+      letter-spacing: 0.08em;
+      color: #FDE68A;
+      text-transform: uppercase;
+    }
+
+    .poll-winner-name {
+      font-family: 'Fredoka', sans-serif;
+      font-size: clamp(1.35rem, 3.1vh, 2.2rem);
+      font-weight: 700;
+      color: #FFFFFF;
+      line-height: 1.15;
+    }
+
+    .poll-winner-stat {
+      background: rgba(255, 255, 255, 0.16);
+      border: 2px solid rgba(253, 224, 71, 0.65);
+      border-radius: 16px;
+      padding: 8px 18px;
+      text-align: center;
+    }
+
+    .poll-results-list {
+      display: flex;
+      flex-direction: column;
+      gap: clamp(8px, 1.2vh, 13px);
+    }
+
+    .poll-result-card {
+      background: rgba(255, 255, 255, 0.97);
+      border: 2.5px solid #E2E8F0;
+      border-bottom: 5px solid #CBD5E1;
+      border-radius: 18px;
+      padding: clamp(10px, 1.5vh, 16px) clamp(14px, 1.8vw, 20px);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .poll-result-card.is-winner {
+      border-color: #F59E0B;
+      border-bottom-color: #D97706;
+      background: linear-gradient(135deg, #FFFBEB 0%, #FFFFFF 65%);
+    }
+
+    .poll-result-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .poll-result-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+      flex: 1;
+    }
+
+    .poll-result-rank {
+      font-size: clamp(1.25rem, 2.5vh, 1.7rem);
+      min-width: 34px;
+      text-align: center;
+    }
+
+    .poll-result-title {
+      font-family: 'Fredoka', sans-serif;
+      font-size: clamp(1.05rem, 2.2vh, 1.48rem);
+      font-weight: 700;
+      color: var(--navy-primary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .poll-result-metrics {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .poll-result-count {
+      font-family: 'Fredoka', sans-serif;
+      font-size: clamp(1.15rem, 2.4vh, 1.65rem);
+      font-weight: 700;
+      color: var(--navy-primary);
+    }
+
+    .poll-result-pct {
+      font-size: clamp(0.86rem, 1.65vh, 1.1rem);
+      font-weight: 900;
+      padding: 2px 10px;
+      border-radius: 999px;
+      color: #FFFFFF;
+    }
+
+    .poll-bar-track {
+      width: 100%;
+      height: clamp(14px, 2.2vh, 22px);
+      background: #F1F5F9;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .poll-bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      transition: width 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+      min-width: 6px;
+    }
+
+    .poll-voters-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      padding-top: 4px;
+    }
+
+    .poll-voter-chip {
+      font-size: clamp(0.74rem, 1.35vh, 0.9rem);
+      font-weight: 800;
+      padding: 3px 10px;
+      border-radius: 999px;
+      border: 1.5px solid #E2E8F0;
+      background: #F8FAFC;
+      color: #1E293B;
+    }
+
+    .poll-footer-strip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      background: rgba(255, 255, 255, 0.9);
+      border: 2px solid #E2E8F0;
+      border-radius: 14px;
+      padding: 8px 14px;
+      font-size: clamp(0.78rem, 1.45vh, 0.94rem);
+      font-weight: 800;
+      color: #475569;
+      flex-shrink: 0;
+    }
+
+    /* OY KULLANILDI TOAST + KONFETİ */
+    #poll-toast-banner {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%) translateY(20px);
+      z-index: 1300;
+      background: linear-gradient(135deg, #065F46 0%, #059669 100%);
+      color: #FFFFFF;
+      border: 2px solid #6EE7B7;
+      border-radius: 999px;
+      padding: 12px 26px;
+      font-family: 'Fredoka', sans-serif;
+      font-size: clamp(1rem, 2.1vh, 1.35rem);
+      font-weight: 700;
+      box-shadow: 0 14px 32px rgba(6, 95, 70, 0.38);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+    }
+
+    #poll-toast-banner.visible {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    #poll-confetti-layer {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 1250;
+      overflow: hidden;
+    }
+
+    .poll-confetti-piece {
+      position: absolute;
+      top: -20px;
+      width: 11px;
+      height: 18px;
+      border-radius: 3px;
+      animation: pollConfettiFall 2.4s ease-out forwards;
+    }
+
+    @keyframes pollConfettiFall {
+      0% { transform: translateY(0) rotate(0deg); opacity: 1; }
+      100% { transform: translateY(105vh) rotate(720deg); opacity: 0; }
+    }
   </style>
 </head>
 <body>
@@ -2321,7 +3021,20 @@
       <div class="board-toolbar" id="board-cast-toolbar"></div>
       <div id="board-cast-stage" style="flex:1; min-height:0; display:flex; flex-direction:column; overflow:hidden; background:rgba(255,255,255,0.96); border:2.5px solid #CBD5E1; border-bottom:5px solid #94A3B8; border-radius:22px; padding:clamp(8px, 1.2vh, 14px); position:relative;"></div>
     </div>
+
+    <!-- MODÜL 11: CANLI SINIF OYLAMASI (OTURUM BELLEĞİNDE) -->
+    <div id="mod-OYLAMA" class="module-screen">
+      <div class="board-toolbar" id="poll-toolbar"></div>
+      <div id="poll-stage" style="flex:1; min-height:0; display:flex; flex-direction:column; gap:clamp(6px, 1vh, 12px); overflow:hidden;"></div>
+    </div>
   </main>
+
+  <!-- CANLI OYLAMA DOKUNMATİK SEÇİM MODALI -->
+  <div id="poll-vote-modal" role="dialog" aria-modal="true">
+    <div class="poll-modal-card" id="poll-modal-card"></div>
+  </div>
+  <div id="poll-toast-banner"></div>
+  <div id="poll-confetti-layer"></div>
 
   <script>
     (function() {
@@ -2414,6 +3127,22 @@
       var dismissedCastId = "";
       var castImageZoom = 1;
       var castImageRotate = 0;
+
+      // Canlı Sınıf Oylaması (yalnızca bu tahta oturumunun RAM belleğinde tutulur)
+      var boardPollActiveId = "";
+      var boardPollLastResetNonce = 0;
+      var boardPollVotesByStudent = {};
+      var boardPollLocalPhaseOverride = null;
+      var boardPollLocalShowNamesOverride = null;
+      var boardPollLastServerPhase = "";
+      var boardPollLastServerShowNames = null;
+      var boardPollSelectedStudentId = "";
+      var boardPollSelectedOptionId = "";
+      var boardPollRunoffOptions = null;
+      var boardPollDismissedId = "";
+      var boardPollToastTimer = null;
+      var boardPollConfettiTimer = null;
+      var boardPollLastCelebratedKey = "";
 
       // Firebase modular SDK refs
       var fbApi = null;
@@ -3514,6 +4243,7 @@
         if (m === "ANA_SAYFA") return "ANA_SAYFA";
         if (m === "SINIF_LISTESI" || m === "PROFIL_AYARLARI") return "SINIF_LISTESI";
         if (m === "PAYLASIM" || m === "BOARD_CAST") return "PAYLASIM";
+        if (m === "OYLAMA" || m === "SINIF_OYLAMASI" || m === "BOARD_POLL") return "OYLAMA";
         if (m.indexOf("ILETISIM") === 0 || m.indexOf("OGRETMEN_ODASI") === 0) return "SINIF_LISTESI";
         if (m.indexOf("KITAPLIK") === 0) {
           if (m === "KITAPLIK_KAYITLAR") currentLibraryTab = "KAYITLAR";
@@ -3541,7 +4271,8 @@
           "ZAMANLAYICI": "⏱️ Sınıf Zamanlayıcısı",
           "KITAPLIK": "📚 Sınıf Kitaplığı",
           "TURNUVA": "🏆 Sınıf Turnuvası",
-          "PAYLASIM": "📡 Paylaşım"
+          "PAYLASIM": "📡 Paylaşım",
+          "OYLAMA": "🗳️ Sınıf Oylaması"
         };
         return map[key] || "🏠 Sınıf Ana Sayfası";
       }
@@ -3569,6 +4300,7 @@
         activeCastRenderKey = "";
         activeCastMirrorId = "";
         dismissedCastId = "";
+        resetBoardPollMemory();
         cfSessionActive = false;
         closeRtcPeer();
         revokeActiveCastBlob();
@@ -3744,12 +4476,21 @@
         }
         var isCastShowing = Boolean(activeCast && activeCast.active === true && activeCast.castId && activeCast.castId !== dismissedCastId);
 
+        var activePoll = latestStateData.boardPoll;
+        if (!activePoll || activePoll.active !== true) {
+          boardPollDismissedId = "";
+          if (boardPollActiveId) resetBoardPollMemory();
+        }
+        var isPollShowing = Boolean(!isCastShowing && activePoll && activePoll.active === true && activePoll.pollId && activePoll.pollId !== boardPollDismissedId);
+
         var modBadge = document.getElementById("header-module-badge");
         if (modBadge) {
           modBadge.style.display = "inline-flex";
           if (isCastShowing) {
             var isMirrorPaused = String(activeCast.type || "").toUpperCase() === "SCREEN_MIRROR" && activeCast.isPaused === true;
             modBadge.textContent = (isMirrorPaused ? "⏸️ Paylaşım (Sabit) • " : "📡 Paylaşım • ") + String(activeCast.title || "İçerik");
+          } else if (isPollShowing) {
+            modBadge.textContent = "🗳️ Sınıf Oylaması";
           } else {
             modBadge.textContent = isPrivateTeacherModule
               ? "📋 Sınıf Listesi (Gizlilik Korumalı)"
@@ -3759,20 +4500,29 @@
           }
         }
 
+        var mergedStudents = getMergedStudentsList();
+
         if (isCastShowing) {
           switchActiveModuleScreen("PAYLASIM");
           renderBoardCast(activeCast);
+        } else if (isPollShowing) {
+          if (!activeCast || activeCast.active !== true) {
+            revokeActiveCastBlob();
+            activeCastRenderKey = "";
+            activeCastMirrorId = "";
+          }
+          switchActiveModuleScreen("OYLAMA");
+          syncAndRenderBoardPoll(activePoll, mergedStudents);
         } else {
           if (!activeCast || activeCast.active !== true) {
             revokeActiveCastBlob();
             activeCastRenderKey = "";
             activeCastMirrorId = "";
           }
-          var fallbackTarget = (targetKey === "PAYLASIM") ? "ANA_SAYFA" : targetKey;
+          var fallbackTarget = (targetKey === "PAYLASIM" || targetKey === "OYLAMA") ? "ANA_SAYFA" : targetKey;
           switchActiveModuleScreen(fallbackTarget);
         }
 
-        var mergedStudents = getMergedStudentsList();
         renderHomeDashboard(latestStateData, mergedStudents);
         renderStudents(mergedStudents);
         renderSchedule(latestStateData.schedule || [], latestStateData.selectedDay || latestStateData.activeScheduleDay || getTodayScheduleKey(), latestStateData.scheduleConfig);
@@ -3828,6 +4578,9 @@
         renderLuckyStudent(latestStateData, merged);
         renderLibrary(latestStateData, merged);
         renderTournament(latestStateData);
+        if (latestStateData.boardPoll && latestStateData.boardPoll.active === true && latestStateData.boardPoll.pollId !== boardPollDismissedId) {
+          syncAndRenderBoardPoll(latestStateData.boardPoll, merged);
+        }
       }
 
       function showWaitingScreen() {
@@ -6206,6 +6959,661 @@
           '</div>' +
           '<iframe src="' + escapeHtml(targetUrl) + '" style="flex:1; width:100%; height:100%; border:2px solid #E2E8F0; border-radius:16px; background:#FFF;" allow="fullscreen; autoplay; microphone; camera; clipboard-write" referrerpolicy="no-referrer-when-downgrade" allowfullscreen></iframe>';
       }
+
+      /* =========================================================================
+         11. CANLI SINIF OYLAMASI (YALNIZCA BU TAHTA OTURUMUNUN BELLEĞİNDE)
+         ========================================================================= */
+      function resetBoardPollMemory() {
+        boardPollActiveId = "";
+        boardPollLastResetNonce = 0;
+        boardPollVotesByStudent = {};
+        boardPollLocalPhaseOverride = null;
+        boardPollLocalShowNamesOverride = null;
+        boardPollLastServerPhase = "";
+        boardPollLastServerShowNames = null;
+        boardPollSelectedStudentId = "";
+        boardPollSelectedOptionId = "";
+        boardPollRunoffOptions = null;
+        boardPollLastCelebratedKey = "";
+        closePollVoteModalDom();
+        clearPollConfetti();
+        var tb = document.getElementById("poll-toolbar");
+        var st = document.getElementById("poll-stage");
+        if (tb) tb.innerHTML = "";
+        if (st) st.innerHTML = "";
+      }
+
+      function getPollCategoryEmoji(cat) {
+        var c = String(cat || "").toUpperCase();
+        if (c === "FILM") return "🎬";
+        if (c === "OYUN") return "🎮";
+        if (c === "BASKAN") return "👑";
+        return "🗳️";
+      }
+
+      function getEffectivePollOptions(pollData) {
+        if (Array.isArray(boardPollRunoffOptions) && boardPollRunoffOptions.length >= 2) {
+          return boardPollRunoffOptions;
+        }
+        return Array.isArray(pollData && pollData.options) ? pollData.options : [];
+      }
+
+      function getEffectivePollPhase(pollData) {
+        if (boardPollLocalPhaseOverride) return boardPollLocalPhaseOverride;
+        return String((pollData && pollData.phase) || "VOTING").toUpperCase() === "RESULTS" ? "RESULTS" : "VOTING";
+      }
+
+      function getEffectivePollShowNames(pollData) {
+        if (boardPollLocalShowNamesOverride !== null) return Boolean(boardPollLocalShowNamesOverride);
+        return Boolean(pollData && pollData.showVoterNames === true);
+      }
+
+      function getSortedPollStudents(students) {
+        var list = Array.isArray(students) ? students.slice() : [];
+        list.sort(function(a, b) {
+          var na = Number(a.studentNo || a.studentNumber || 9999);
+          var nb = Number(b.studentNo || b.studentNumber || 9999);
+          if (na !== nb) return na - nb;
+          return String(a.fullName || "").localeCompare(String(b.fullName || ""), "tr");
+        });
+        return list;
+      }
+
+      function countPollVotesForStudents(students) {
+        var total = 0;
+        for (var i = 0; i < students.length; i++) {
+          var sid = String(students[i].id || "");
+          if (sid && boardPollVotesByStudent[sid]) total++;
+        }
+        return total;
+      }
+
+      function emitBoardPollEventToPhone(closedOnBoard) {
+        try {
+          if (!cfSocket || cfSocket.readyState !== 1) return;
+          var pollData = latestStateData.boardPoll;
+          var students = getSortedPollStudents(getMergedStudentsList());
+          var msg = {
+            type: "board_poll_event",
+            pollId: String((pollData && pollData.pollId) || boardPollActiveId || ""),
+            votedCount: closedOnBoard ? 0 : countPollVotesForStudents(students),
+            totalCount: students.length,
+            phase: closedOnBoard ? "" : getEffectivePollPhase(pollData),
+            showVoterNames: closedOnBoard ? false : getEffectivePollShowNames(pollData),
+            closedOnBoard: Boolean(closedOnBoard)
+          };
+          cfSocket.send(JSON.stringify(msg));
+        } catch (e) {}
+      }
+
+      function showPollToast(text) {
+        var el = document.getElementById("poll-toast-banner");
+        if (!el) return;
+        el.textContent = text;
+        el.classList.add("visible");
+        if (boardPollToastTimer) clearTimeout(boardPollToastTimer);
+        boardPollToastTimer = setTimeout(function() {
+          el.classList.remove("visible");
+        }, 2100);
+      }
+
+      function clearPollConfetti() {
+        if (boardPollConfettiTimer) {
+          clearTimeout(boardPollConfettiTimer);
+          boardPollConfettiTimer = null;
+        }
+        var layer = document.getElementById("poll-confetti-layer");
+        if (layer) layer.innerHTML = "";
+      }
+
+      function launchPollConfetti() {
+        var layer = document.getElementById("poll-confetti-layer");
+        if (!layer) return;
+        clearPollConfetti();
+        var colors = ["#F59E0B", "#10B981", "#3B82F6", "#EC4899", "#8B5CF6", "#06B6D4", "#F43F5E"];
+        var html = "";
+        for (var i = 0; i < 42; i++) {
+          var left = Math.round(Math.random() * 98);
+          var delay = (Math.random() * 0.55).toFixed(2);
+          var dur = (1.8 + Math.random() * 1.1).toFixed(2);
+          var col = colors[i % colors.length];
+          html += '<div class="poll-confetti-piece" style="left:' + left + '%; background:' + col + '; animation-delay:' + delay + 's; animation-duration:' + dur + 's;"></div>';
+        }
+        layer.innerHTML = html;
+        boardPollConfettiTimer = setTimeout(clearPollConfetti, 3200);
+      }
+
+      function closePollVoteModalDom() {
+        boardPollSelectedStudentId = "";
+        boardPollSelectedOptionId = "";
+        var modal = document.getElementById("poll-vote-modal");
+        var card = document.getElementById("poll-modal-card");
+        if (modal) modal.classList.remove("open");
+        if (card) card.innerHTML = "";
+      }
+
+      function syncAndRenderBoardPoll(pollData, students) {
+        if (!pollData || pollData.active !== true || !pollData.pollId) return;
+        var incomingId = String(pollData.pollId);
+        var incomingReset = Number(pollData.resetNonce || 0);
+        var incomingPhase = String(pollData.phase || "VOTING").toUpperCase() === "RESULTS" ? "RESULTS" : "VOTING";
+        var incomingShowNames = Boolean(pollData.showVoterNames === true);
+
+        if (incomingId !== boardPollActiveId) {
+          boardPollActiveId = incomingId;
+          boardPollLastResetNonce = incomingReset;
+          boardPollVotesByStudent = {};
+          boardPollRunoffOptions = null;
+          boardPollLocalPhaseOverride = null;
+          boardPollLocalShowNamesOverride = null;
+          boardPollLastServerPhase = incomingPhase;
+          boardPollLastServerShowNames = incomingShowNames;
+          boardPollLastCelebratedKey = "";
+          closePollVoteModalDom();
+        } else {
+          if (incomingReset !== boardPollLastResetNonce) {
+            boardPollLastResetNonce = incomingReset;
+            boardPollVotesByStudent = {};
+            boardPollRunoffOptions = null;
+            boardPollLocalPhaseOverride = null;
+            boardPollLastCelebratedKey = "";
+            closePollVoteModalDom();
+            showPollToast("🔄 Oylar sıfırlandı! Yeniden oy kullanılabilir.");
+          }
+          if (incomingPhase !== boardPollLastServerPhase) {
+            boardPollLastServerPhase = incomingPhase;
+            boardPollLocalPhaseOverride = null;
+          }
+          if (incomingShowNames !== boardPollLastServerShowNames) {
+            boardPollLastServerShowNames = incomingShowNames;
+            boardPollLocalShowNamesOverride = null;
+          }
+        }
+
+        renderBoardPollScreen(pollData, students);
+      }
+
+      function renderBoardPollScreen(pollData, studentsRaw) {
+        var toolbar = document.getElementById("poll-toolbar");
+        var stage = document.getElementById("poll-stage");
+        if (!toolbar || !stage || !pollData) return;
+
+        var students = getSortedPollStudents(studentsRaw);
+        var options = getEffectivePollOptions(pollData);
+        var phase = getEffectivePollPhase(pollData);
+        var showNames = getEffectivePollShowNames(pollData);
+        var votedCount = countPollVotesForStudents(students);
+        var totalStudents = students.length;
+        var pct = totalStudents > 0 ? Math.round((votedCount * 100) / totalStudents) : 0;
+        var catEmoji = getPollCategoryEmoji(pollData.category);
+        var titleText = String(pollData.title || "Sınıf Oylaması") + (boardPollRunoffOptions ? " (2. Tur)" : "");
+
+        // 1. Üst Oylama Araç Çubuğu
+        var phaseBtnHtml = (phase === "RESULTS")
+          ? '<button class="poll-action-btn amber" onclick="boardPollSetPhase(\'VOTING\')">🗳️ Oylamaya Dön</button>'
+          : '<button class="poll-action-btn primary" onclick="boardPollSetPhase(\'RESULTS\')">🏆 Sonuçları Göster</button>';
+
+        var namesBtnHtml =
+          '<button class="poll-action-btn ' + (showNames ? 'active-toggle' : '') + '" onclick="boardPollToggleNames()">' +
+            (showNames ? '👁️ İsimler: Açık' : '🔒 İsimler: Gizli') +
+          '</button>';
+
+        toolbar.innerHTML =
+          '<div class="poll-toolbar-row">' +
+            '<div class="poll-title-cluster">' +
+              '<div class="poll-cat-badge">' + catEmoji + '</div>' +
+              '<div class="poll-title-text">' + escapeHtml(titleText) + '</div>' +
+              '<div class="poll-progress-pill">' +
+                '<span>🗳️ ' + votedCount + ' / ' + totalStudents + ' Oy (%' + pct + ')</span>' +
+                '<div class="poll-progress-bar-mini"><div class="poll-progress-bar-mini-fill" style="width:' + pct + '%;"></div></div>' +
+              '</div>' +
+            '</div>' +
+            '<div class="poll-teacher-actions">' +
+              phaseBtnHtml +
+              namesBtnHtml +
+              '<button class="poll-action-btn" onclick="boardPollResetLocal()">🔄 Sıfırla</button>' +
+              '<button class="poll-action-btn danger" onclick="boardPollCloseLocal()">✕ Kapat</button>' +
+            '</div>' +
+          '</div>';
+
+        // 2. Aşamaya Göre Ana Sahne
+        if (phase === "RESULTS") {
+          closePollVoteModalDom();
+          var celebKey = boardPollActiveId + "_" + boardPollLastResetNonce + "_" + (boardPollRunoffOptions ? "runoff" : "main") + "_" + votedCount;
+          if (votedCount > 0 && boardPollLastCelebratedKey !== celebKey) {
+            boardPollLastCelebratedKey = celebKey;
+            playBoardChime("fanfare");
+            launchPollConfetti();
+          }
+          renderBoardPollResultsStage(stage, pollData, students, options, showNames, votedCount);
+        } else {
+          renderBoardPollVotingStage(stage, pollData, students, options);
+        }
+      }
+
+      function renderBoardPollVotingStage(stage, pollData, students, options) {
+        var optStripHtml = '<div class="poll-options-preview-strip">';
+        for (var i = 0; i < options.length; i++) {
+          var opt = options[i];
+          var col = opt.color || "#2563EB";
+          var ltr = opt.emoji || String.fromCharCode(65 + (i % 26));
+          optStripHtml +=
+            '<div class="poll-preview-chip" style="border-color:' + escapeHtml(col) + '55;">' +
+              '<span class="poll-preview-letter" style="background:' + escapeHtml(col) + ';">' + escapeHtml(ltr) + '</span>' +
+              '<span>' + escapeHtml(opt.label || "") + '</span>' +
+            '</div>';
+        }
+        optStripHtml += '<span class="poll-secret-hint">🔒 Adına dokun ve gizlice oyunu kullan</span></div>';
+
+        if (!students.length) {
+          stage.innerHTML =
+            optStripHtml +
+            '<div class="home-empty-box" style="background:rgba(255,255,255,0.92); border-radius:20px; border:2px dashed #CBD5E1;">' +
+              '<div style="font-size:3rem;">📋</div>' +
+              '<div>Sınıf listesi henüz yüklenmedi.</div>' +
+            '</div>';
+          return;
+        }
+
+        var gridSpec = computeOptimalGrid(students.length);
+        var gridStyle =
+          "grid-template-columns:repeat(" + gridSpec.cols + ", minmax(0, 1fr)); " +
+          "grid-template-rows:repeat(" + gridSpec.rows + ", minmax(0, 1fr));";
+
+        var cardsHtml = "";
+        for (var sIdx = 0; sIdx < students.length; sIdx++) {
+          var st = students[sIdx];
+          var sid = String(st.id || "");
+          var hasVoted = Boolean(sid && boardPollVotesByStudent[sid]);
+          var avatar = isGirlStudent(st.gender) ? "👧" : "👦";
+          var stNo = st.studentNo || st.studentNumber || (sIdx + 1);
+          cardsHtml +=
+            '<div class="poll-student-card ' + (hasVoted ? 'voted' : '') + '" onclick="boardPollSelectStudent(\'' + escapeHtml(sid) + '\')">' +
+              '<span class="poll-student-no">#' + escapeHtml(stNo) + '</span>' +
+              '<div class="poll-student-avatar">' + avatar + '</div>' +
+              '<div class="poll-student-name">' + escapeHtml(st.fullName || "") + '</div>' +
+              '<div class="poll-student-status">' + (hasVoted ? '✓ Oy Verdi' : '🗳️ Oy Kullan') + '</div>' +
+            '</div>';
+        }
+
+        stage.innerHTML =
+          optStripHtml +
+          '<div class="poll-roster-grid" style="' + gridStyle + '">' + cardsHtml + '</div>';
+      }
+
+      function renderBoardPollResultsStage(stage, pollData, students, options, showNames, totalVotes) {
+        var studentMap = {};
+        for (var s = 0; s < students.length; s++) {
+          studentMap[String(students[s].id || "")] = students[s];
+        }
+
+        var rows = [];
+        for (var i = 0; i < options.length; i++) {
+          var opt = options[i];
+          var voters = [];
+          for (var j = 0; j < students.length; j++) {
+            var st = students[j];
+            var sid = String(st.id || "");
+            if (sid && boardPollVotesByStudent[sid] === opt.id) {
+              voters.push(String(st.fullName || ""));
+            }
+          }
+          voters.sort(function(a, b) { return a.localeCompare(b, "tr"); });
+          rows.push({
+            id: opt.id,
+            label: opt.label || "",
+            color: opt.color || "#2563EB",
+            emoji: opt.emoji || String.fromCharCode(65 + (i % 26)),
+            count: voters.length,
+            pct: totalVotes > 0 ? Math.round((voters.length * 100) / totalVotes) : 0,
+            voters: voters
+          });
+        }
+
+        rows.sort(function(a, b) {
+          if (b.count !== a.count) return b.count - a.count;
+          return a.label.localeCompare(b.label, "tr");
+        });
+
+        var maxVotes = rows.length > 0 ? rows[0].count : 0;
+        var leaders = [];
+        if (maxVotes > 0) {
+          for (var r = 0; r < rows.length; r++) {
+            if (rows[r].count === maxVotes) leaders.push(rows[r]);
+          }
+        }
+
+        var bannerHtml = "";
+        if (totalVotes === 0) {
+          bannerHtml =
+            '<div class="poll-winner-banner" style="border-color:#94A3B8;">' +
+              '<div style="display:flex; align-items:center; gap:14px;">' +
+                '<div class="poll-winner-trophy">🗳️</div>' +
+                '<div>' +
+                  '<div class="poll-winner-label">SONUÇ EKRANI</div>' +
+                  '<div class="poll-winner-name">Henüz oy kullanılmadı</div>' +
+                '</div>' +
+              '</div>' +
+              '<button class="poll-action-btn amber" onclick="boardPollSetPhase(\'VOTING\')">🗳️ Oylamaya Dön</button>' +
+            '</div>';
+        } else if (leaders.length === 1) {
+          var w = leaders[0];
+          bannerHtml =
+            '<div class="poll-winner-banner">' +
+              '<div style="display:flex; align-items:center; gap:14px; min-width:0; flex:1;">' +
+                '<div class="poll-winner-trophy">🏆</div>' +
+                '<div style="min-width:0;">' +
+                  '<div class="poll-winner-label">OYLAMA KAZANANI</div>' +
+                  '<div class="poll-winner-name">' + escapeHtml(w.label) + '</div>' +
+                '</div>' +
+              '</div>' +
+              '<div class="poll-winner-stat">' +
+                '<div style="font-family:Fredoka,sans-serif; font-size:clamp(1.3rem,2.8vh,2rem); font-weight:700; color:#FDE047;">' + w.count + ' Oy</div>' +
+                '<div style="font-size:0.9rem; font-weight:800; color:#E0F2FE;">%' + w.pct + ' oy oranı</div>' +
+              '</div>' +
+            '</div>';
+        } else {
+          var tieNames = leaders.map(function(l) { return l.label; }).join(" & ");
+          bannerHtml =
+            '<div class="poll-winner-banner" style="border-color:#38BDF8;">' +
+              '<div style="display:flex; align-items:center; gap:14px; min-width:0; flex:1;">' +
+                '<div class="poll-winner-trophy">🤝</div>' +
+                '<div style="min-width:0;">' +
+                  '<div class="poll-winner-label">1. SIRADA BERABERLİK (' + maxVotes + '\'AR OY)</div>' +
+                  '<div class="poll-winner-name">' + escapeHtml(tieNames) + '</div>' +
+                '</div>' +
+              '</div>' +
+              '<button class="poll-action-btn amber" onclick="boardPollStartRunoff()">⚡ Berabere Kalanlarla 2. Tur</button>' +
+            '</div>';
+        }
+
+        var listHtml = '<div class="poll-results-list">';
+        for (var k = 0; k < rows.length; k++) {
+          var item = rows[k];
+          var isTop = maxVotes > 0 && item.count === maxVotes;
+          var rankIcon = (k === 0 && maxVotes > 0) ? "🥇" : (k === 1 && item.count > 0) ? "🥈" : (k === 2 && item.count > 0) ? "🥉" : ("#" + (k + 1));
+          var barWidth = totalVotes > 0 ? Math.max(item.count > 0 ? 4 : 0, Math.round((item.count * 100) / totalVotes)) : 0;
+
+          var votersHtml = "";
+          if (showNames) {
+            if (item.voters.length > 0) {
+              votersHtml = '<div class="poll-voters-chips">';
+              for (var v = 0; v < item.voters.length; v++) {
+                votersHtml +=
+                  '<span class="poll-voter-chip" style="border-color:' + escapeHtml(item.color) + '55; background:' + escapeHtml(item.color) + '12;">' +
+                    escapeHtml(item.voters[v]) +
+                  '</span>';
+              }
+              votersHtml += '</div>';
+            } else {
+              votersHtml = '<div style="font-size:0.84rem; font-weight:700; color:#94A3B8;">Bu seçeneğe oy verilmedi</div>';
+            }
+          }
+
+          listHtml +=
+            '<div class="poll-result-card ' + (isTop ? 'is-winner' : '') + '">' +
+              '<div class="poll-result-top">' +
+                '<div class="poll-result-left">' +
+                  '<span class="poll-result-rank">' + rankIcon + '</span>' +
+                  '<span class="poll-preview-letter" style="background:' + escapeHtml(item.color) + '; width:28px; height:28px; font-size:0.95rem;">' + escapeHtml(item.emoji) + '</span>' +
+                  '<span class="poll-result-title">' + escapeHtml(item.label) + '</span>' +
+                '</div>' +
+                '<div class="poll-result-metrics">' +
+                  '<span class="poll-result-count">' + item.count + ' Oy</span>' +
+                  '<span class="poll-result-pct" style="background:' + escapeHtml(item.color) + ';">%' + item.pct + '</span>' +
+                '</div>' +
+              '</div>' +
+              '<div class="poll-bar-track">' +
+                '<div class="poll-bar-fill" style="width:' + barWidth + '%; background:' + escapeHtml(item.color) + ';"></div>' +
+              '</div>' +
+              votersHtml +
+            '</div>';
+        }
+        listHtml += '</div>';
+
+        var nonVoterCount = Math.max(0, students.length - totalVotes);
+        var footerHtml =
+          '<div class="poll-footer-strip">' +
+            '<span>📊 Toplam Katılım: <strong>' + totalVotes + ' / ' + students.length + '</strong> öğrenci' +
+              (nonVoterCount > 0 ? ' (' + nonVoterCount + ' öğrenci oy kullanmadı)' : ' (Tam Katılım! 🎉)') +
+            '</span>' +
+            '<span>' + (showNames ? '👁️ Öğrenci isimleri açık gösteriliyor' : '🔒 Gizli oylama: Öğrenci isimleri gizli') + '</span>' +
+          '</div>';
+
+        stage.innerHTML =
+          '<div class="poll-results-wrap">' +
+            bannerHtml +
+            listHtml +
+            footerHtml +
+          '</div>';
+      }
+
+      window.boardPollSelectStudent = function(studentId) {
+        var pollData = latestStateData.boardPoll;
+        if (!pollData || pollData.active !== true) return;
+        if (getEffectivePollPhase(pollData) === "RESULTS") return;
+        var students = getSortedPollStudents(getMergedStudentsList());
+        var student = null;
+        for (var i = 0; i < students.length; i++) {
+          if (String(students[i].id || "") === String(studentId)) {
+            student = students[i];
+            break;
+          }
+        }
+        if (!student) return;
+
+        var modal = document.getElementById("poll-vote-modal");
+        var card = document.getElementById("poll-modal-card");
+        if (!modal || !card) return;
+
+        boardPollSelectedStudentId = String(student.id);
+        boardPollSelectedOptionId = "";
+        var alreadyVoted = Boolean(boardPollVotesByStudent[boardPollSelectedStudentId]);
+
+        if (alreadyVoted) {
+          card.innerHTML =
+            '<div class="poll-modal-header">' +
+              '<div>' +
+                '<div class="poll-modal-student-title">✅ ' + escapeHtml(student.fullName || "") + '</div>' +
+                '<div class="poll-modal-subtitle">Bu öğrenci oyunu zaten kullandı.</div>' +
+              '</div>' +
+              '<button class="poll-modal-cancel-btn" onclick="boardPollCloseModal()">✕ Kapat</button>' +
+            '</div>' +
+            '<div class="poll-modal-body" style="text-align:center; padding:28px;">' +
+              '<div style="font-size:3.2rem;">🗳️</div>' +
+              '<div style="font-family:Fredoka,sans-serif; font-size:1.35rem; color:var(--navy-primary); font-weight:700;">Oy kaydı güvenli ve gizli olarak alındı.</div>' +
+              '<div style="font-size:0.98rem; color:#64748B; font-weight:700;">Yanlış bir dokunma olduysa öğretmen onayıyla bu öğrencinin oyu yenilenebilir.</div>' +
+            '</div>' +
+            '<div class="poll-modal-footer">' +
+              '<button class="poll-action-btn danger" style="padding:12px 18px; font-size:1rem;" onclick="boardPollRevoteStudent()">🔄 Oyunu Yenile (Öğretmen)</button>' +
+              '<button class="poll-submit-vote-btn" style="flex:0 1 240px;" onclick="boardPollCloseModal()">Tamam</button>' +
+            '</div>';
+          modal.classList.add("open");
+          return;
+        }
+
+        renderPollChoiceModal(student, pollData);
+        modal.classList.add("open");
+      };
+
+      function renderPollChoiceModal(student, pollData) {
+        var card = document.getElementById("poll-modal-card");
+        if (!card) return;
+        var options = getEffectivePollOptions(pollData);
+        var cols = options.length <= 2 ? 2 : (options.length <= 4 ? 2 : (options.length <= 6 ? 3 : 4));
+        var avatar = isGirlStudent(student.gender) ? "👧" : "👦";
+        var titleText = String(pollData.title || "Sınıf Oylaması") + (boardPollRunoffOptions ? " (2. Tur)" : "");
+
+        var optsHtml = "";
+        for (var i = 0; i < options.length; i++) {
+          var opt = options[i];
+          var col = opt.color || "#2563EB";
+          var ltr = opt.emoji || String.fromCharCode(65 + (i % 26));
+          var isSel = boardPollSelectedOptionId === opt.id;
+          var selStyle = isSel
+            ? 'border-color:' + escapeHtml(col) + '; border-bottom-color:' + escapeHtml(col) + '; background:' + escapeHtml(col) + '18;'
+            : '';
+          optsHtml +=
+            '<button type="button" class="poll-choice-btn ' + (isSel ? 'selected' : '') + '" style="' + selStyle + '" onclick="boardPollPickOption(\'' + escapeHtml(opt.id) + '\')">' +
+              '<span class="poll-choice-letter" style="background:' + escapeHtml(col) + ';">' + escapeHtml(ltr) + '</span>' +
+              '<span class="poll-choice-label">' + escapeHtml(opt.label || "") + '</span>' +
+              '<span class="poll-choice-check">✓</span>' +
+            '</button>';
+        }
+
+        card.innerHTML =
+          '<div class="poll-modal-header">' +
+            '<div>' +
+              '<div class="poll-modal-student-title">' + avatar + ' ' + escapeHtml(student.fullName || "") + '</div>' +
+              '<div class="poll-modal-subtitle">Seçeneğine dokun, ardından "Oyumu Kullan" düğmesine bas!</div>' +
+            '</div>' +
+            '<button class="poll-modal-cancel-btn" onclick="boardPollCloseModal()">✕ İptal</button>' +
+          '</div>' +
+          '<div class="poll-modal-body">' +
+            '<div class="poll-modal-question">' + getPollCategoryEmoji(pollData.category) + ' ' + escapeHtml(titleText) + '</div>' +
+            '<div class="poll-modal-options-grid" style="grid-template-columns:repeat(' + cols + ', minmax(0, 1fr));">' +
+              optsHtml +
+            '</div>' +
+          '</div>' +
+          '<div class="poll-modal-footer">' +
+            '<span style="font-size:0.95rem; font-weight:800; color:#64748B;">🔒 Seçimin gizli tutulur</span>' +
+            '<button id="poll-confirm-vote-btn" class="poll-submit-vote-btn" ' + (boardPollSelectedOptionId ? '' : 'disabled') + ' onclick="boardPollConfirmVote()">✅ OYUMU KULLAN</button>' +
+          '</div>';
+      }
+
+      window.boardPollPickOption = function(optionId) {
+        boardPollSelectedOptionId = String(optionId || "");
+        var pollData = latestStateData.boardPoll;
+        var students = getSortedPollStudents(getMergedStudentsList());
+        var student = null;
+        for (var i = 0; i < students.length; i++) {
+          if (String(students[i].id || "") === boardPollSelectedStudentId) {
+            student = students[i];
+            break;
+          }
+        }
+        if (student && pollData) {
+          renderPollChoiceModal(student, pollData);
+        }
+      };
+
+      window.boardPollConfirmVote = function() {
+        if (!boardPollSelectedStudentId || !boardPollSelectedOptionId) return;
+        var students = getSortedPollStudents(getMergedStudentsList());
+        var studentName = "";
+        for (var i = 0; i < students.length; i++) {
+          if (String(students[i].id || "") === boardPollSelectedStudentId) {
+            studentName = String(students[i].fullName || "");
+            break;
+          }
+        }
+        boardPollVotesByStudent[boardPollSelectedStudentId] = boardPollSelectedOptionId;
+        closePollVoteModalDom();
+        playBoardChime("chime");
+        if (studentName) {
+          showPollToast("🎉 " + studentName + " oyunu kullandı! Sıradaki arkadaşın gelebilir.");
+        }
+        renderBoardPollScreen(latestStateData.boardPoll, students);
+        emitBoardPollEventToPhone(false);
+      };
+
+      window.boardPollRevoteStudent = function() {
+        if (!boardPollSelectedStudentId) return;
+        delete boardPollVotesByStudent[boardPollSelectedStudentId];
+        var pollData = latestStateData.boardPoll;
+        var students = getSortedPollStudents(getMergedStudentsList());
+        var student = null;
+        for (var i = 0; i < students.length; i++) {
+          if (String(students[i].id || "") === boardPollSelectedStudentId) {
+            student = students[i];
+            break;
+          }
+        }
+        if (student && pollData) {
+          boardPollSelectedOptionId = "";
+          renderPollChoiceModal(student, pollData);
+          emitBoardPollEventToPhone(false);
+        }
+      };
+
+      window.boardPollCloseModal = function() {
+        closePollVoteModalDom();
+      };
+
+      window.boardPollSetPhase = function(newPhase) {
+        var pollData = latestStateData.boardPoll;
+        if (!pollData || pollData.active !== true) return;
+        boardPollLocalPhaseOverride = (String(newPhase).toUpperCase() === "RESULTS") ? "RESULTS" : "VOTING";
+        renderBoardPollScreen(pollData, getMergedStudentsList());
+        emitBoardPollEventToPhone(false);
+      };
+
+      window.boardPollToggleNames = function() {
+        var pollData = latestStateData.boardPoll;
+        if (!pollData || pollData.active !== true) return;
+        var current = getEffectivePollShowNames(pollData);
+        boardPollLocalShowNamesOverride = !current;
+        renderBoardPollScreen(pollData, getMergedStudentsList());
+        emitBoardPollEventToPhone(false);
+      };
+
+      window.boardPollResetLocal = function() {
+        var pollData = latestStateData.boardPoll;
+        if (!pollData || pollData.active !== true) return;
+        boardPollVotesByStudent = {};
+        boardPollRunoffOptions = null;
+        boardPollLocalPhaseOverride = "VOTING";
+        boardPollLastCelebratedKey = "";
+        closePollVoteModalDom();
+        showPollToast("🔄 Tüm oylar sıfırlandı!");
+        renderBoardPollScreen(pollData, getMergedStudentsList());
+        emitBoardPollEventToPhone(false);
+      };
+
+      window.boardPollStartRunoff = function() {
+        var pollData = latestStateData.boardPoll;
+        if (!pollData || pollData.active !== true) return;
+        var students = getSortedPollStudents(getMergedStudentsList());
+        var currentOpts = getEffectivePollOptions(pollData);
+        var counts = {};
+        var maxV = 0;
+        for (var i = 0; i < currentOpts.length; i++) counts[currentOpts[i].id] = 0;
+        for (var s = 0; s < students.length; s++) {
+          var sid = String(students[s].id || "");
+          var chosen = boardPollVotesByStudent[sid];
+          if (chosen && counts[chosen] !== undefined) {
+            counts[chosen]++;
+            if (counts[chosen] > maxV) maxV = counts[chosen];
+          }
+        }
+        if (maxV <= 0) return;
+        var tied = [];
+        for (var j = 0; j < currentOpts.length; j++) {
+          if (counts[currentOpts[j].id] === maxV) tied.push(currentOpts[j]);
+        }
+        if (tied.length < 2) return;
+        boardPollRunoffOptions = tied;
+        boardPollVotesByStudent = {};
+        boardPollLocalPhaseOverride = "VOTING";
+        boardPollLastCelebratedKey = "";
+        showPollToast("⚡ 2. Tur başladı! Sadece berabere kalan seçenekler oylanıyor.");
+        renderBoardPollScreen(pollData, students);
+        emitBoardPollEventToPhone(false);
+      };
+
+      window.boardPollCloseLocal = function() {
+        var pollData = latestStateData.boardPoll;
+        if (pollData && pollData.pollId) {
+          boardPollDismissedId = String(pollData.pollId);
+        }
+        emitBoardPollEventToPhone(true);
+        resetBoardPollMemory();
+        var fallbackKey = normalizeModuleKey(latestStateData.activeModule || "ANA_SAYFA");
+        if (fallbackKey === "OYLAMA" || fallbackKey === "PAYLASIM") fallbackKey = "ANA_SAYFA";
+        switchActiveModuleScreen(fallbackKey);
+        var modBadge = document.getElementById("header-module-badge");
+        if (modBadge) modBadge.textContent = getModuleTitle(fallbackKey);
+      };
 
       /* BOOTSTRAP */
       function initBoard() {
