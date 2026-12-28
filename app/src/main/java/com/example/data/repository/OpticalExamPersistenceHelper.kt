@@ -5,6 +5,7 @@ import android.util.Log
 import com.example.data.model.NotificationType
 import com.example.data.model.OpticalExamAnalyticsEngine
 import com.example.data.model.OpticalExamDefinition
+import com.example.data.model.OpticalLongitudinalAnalyticsEngine
 import com.example.data.model.OpticalPenaltyRule
 import com.example.data.model.OpticalSectionSummary
 import com.example.data.model.OpticalSheetLayoutType
@@ -51,10 +52,12 @@ object OpticalExamPersistenceHelper {
     private const val KEY_PARENT_PUB_RESULTS_PREFIX = "parent_pub_results_"
     private const val KEY_PARENT_PUB_SYNC_PREFIX = "parent_pub_sync_"
     const val PARENT_EXAMS_TTL_MS = 15L * 60_000L
+    private const val ALL_RESULTS_COOLDOWN_MS = 15L * 60_000L
 
     private val prefsLock = Any()
     private val lastExamsFetchMs = mutableMapOf<String, Long>()
     private val lastResultsFetchMs = mutableMapOf<String, Long>()
+    private val lastAllResultsFetchMs = ConcurrentHashMap<String, Long>()
     private val lastParentExamsFetchMs = ConcurrentHashMap<String, Long>()
 
     data class ParentOpticalExamsBundle(
@@ -155,7 +158,7 @@ object OpticalExamPersistenceHelper {
                 }
             }
         }
-        return byId.values.sortedByDescending { it.updatedAt }
+        return OpticalLongitudinalAnalyticsEngine.sortExamsNewestFirst(byId.values.toList())
     }
 
     // =========================================================================
@@ -175,7 +178,7 @@ object OpticalExamPersistenceHelper {
                 for (i in 0 until arr.length()) {
                     arr.optJSONObject(i)?.let { parseExamFromJson(it, classId)?.let(out::add) }
                 }
-                out.sortedByDescending { it.updatedAt }
+                OpticalLongitudinalAnalyticsEngine.sortExamsNewestFirst(out)
             } catch (_: Exception) {
                 emptyList()
             }
@@ -563,6 +566,92 @@ object OpticalExamPersistenceHelper {
         }
     }
 
+    /**
+     * Öğretmen Genel Gelişim görünümü için tüm sınavların yerel sonuçlarını 0 ms / 0 okuma ile yükler.
+     */
+    fun loadAllResultsLocalByExamId(
+        context: Context,
+        classId: String,
+        exams: List<OpticalExamDefinition>
+    ): Map<String, List<OpticalStudentScanResult>> {
+        if (classId.isBlank() || classId == "default" || exams.isEmpty()) return emptyMap()
+        val appCtx = context.applicationContext ?: context
+        val out = LinkedHashMap<String, List<OpticalStudentScanResult>>()
+        exams.forEach { exam ->
+            val list = loadResultsLocal(appCtx, classId, exam.id)
+            if (list.isNotEmpty()) {
+                out[exam.id] = list
+            }
+        }
+        return out
+    }
+
+    /**
+     * Onlarca sınavda öğretmen Genel Gelişim sekmesi için kota dostu tek-sorgu bulut eşitlemesi.
+     * - 15 dk cooldown + FirestoreQuotaGuard koruması ile gereksiz okuma yapmaz.
+     * - N ayrı sınav sorgusu yerine `optical_results` alt koleksiyonunu tek seferde okuyup yerel önbelleğe dağıtır.
+     */
+    suspend fun fetchAllClassResultsIfStale(
+        context: Context,
+        classId: String,
+        exams: List<OpticalExamDefinition>,
+        force: Boolean = false
+    ): Map<String, List<OpticalStudentScanResult>> = withContext(Dispatchers.IO) {
+        if (classId.isBlank() || classId == "default" || exams.isEmpty()) return@withContext emptyMap()
+        val appCtx = context.applicationContext ?: context
+        val localMap = loadAllResultsLocalByExamId(appCtx, classId, exams)
+        val now = System.currentTimeMillis()
+        if (!force && now - (lastAllResultsFetchMs[classId] ?: 0L) < ALL_RESULTS_COOLDOWN_MS) {
+            return@withContext localMap
+        }
+        if (FirestoreQuotaGuard.isForegroundCoolingDown()) {
+            return@withContext localMap
+        }
+        val db = getFirestore(appCtx) ?: return@withContext localMap
+        val validExamIds = exams.map { it.id }.toSet()
+
+        try {
+            val snap = db.collection("classrooms").document(classId)
+                .collection(COLL_RESULTS)
+                .get()
+                .await()
+            lastAllResultsFetchMs[classId] = System.currentTimeMillis()
+
+            val remoteByExam = LinkedHashMap<String, MutableList<OpticalStudentScanResult>>()
+            snap.documents.forEach { doc ->
+                val parsed = parseResultFromSnapshot(doc, classId, "")
+                if (parsed != null && parsed.examId in validExamIds) {
+                    remoteByExam.getOrPut(parsed.examId) { mutableListOf() }.add(parsed)
+                }
+            }
+
+            val mergedMap = LinkedHashMap<String, List<OpticalStudentScanResult>>()
+            val syncedNow = System.currentTimeMillis()
+            exams.forEach { exam ->
+                val deletedKey = "$KEY_DELETED_RESULTS_PREFIX${classId}_${exam.id}"
+                val deletedIds = loadStringSet(appCtx, deletedKey)
+                val freshLocal = loadResultsLocal(appCtx, classId, exam.id).filterNot { it.id in deletedIds }
+                val remoteList = remoteByExam[exam.id].orEmpty()
+                val merged = mergeRemoteAndLocalResults(freshLocal, remoteList, deletedIds)
+                if (merged.isNotEmpty() || remoteList.isNotEmpty()) {
+                    saveResultsLocal(appCtx, classId, exam.id, merged)
+                }
+                lastResultsFetchMs["${classId}_${exam.id}"] = syncedNow
+                if (merged.isNotEmpty()) {
+                    mergedMap[exam.id] = merged
+                }
+            }
+            mergedMap
+        } catch (e: Exception) {
+            if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "opt_all_res:$classId", classId, "optical")
+            } else {
+                Log.w(TAG, "fetchAllClassResultsIfStale hatası: ${e.message}")
+            }
+            loadAllResultsLocalByExamId(appCtx, classId, exams)
+        }
+    }
+
     suspend fun saveScanResult(
         context: Context,
         classId: String,
@@ -810,7 +899,7 @@ object OpticalExamPersistenceHelper {
                     }
                 }
                 ParentOpticalExamsBundle(
-                    publishedExams = exams.sortedByDescending { if (it.publishedAt > 0L) it.publishedAt else it.updatedAt },
+                    publishedExams = OpticalLongitudinalAnalyticsEngine.sortExamsNewestFirst(exams),
                     studentResultsByExamId = resultsMap
                 )
             } catch (_: Exception) {
@@ -919,10 +1008,11 @@ object OpticalExamPersistenceHelper {
                 .collection(COLL_EXAMS)
                 .get()
                 .await()
-            val publishedExams = examsSnap.documents
-                .mapNotNull { parseExamFromSnapshot(it, classId) }
-                .filter { it.isVisibleToStudent(studentId) }
-                .sortedByDescending { if (it.publishedAt > 0L) it.publishedAt else it.updatedAt }
+            val publishedExams = OpticalLongitudinalAnalyticsEngine.sortExamsNewestFirst(
+                examsSnap.documents
+                    .mapNotNull { parseExamFromSnapshot(it, classId) }
+                    .filter { it.isVisibleToStudent(studentId) }
+            )
 
             // 2) Yalnızca bu öğrencinin kendi tarama sonuçlarını çek (KVKK + kota koruması)
             val resultsByExam = LinkedHashMap<String, OpticalStudentScanResult>()

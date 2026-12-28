@@ -54,6 +54,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Brightness6
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -64,6 +65,8 @@ import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -120,7 +123,11 @@ import com.example.data.model.OpticalExamDefinition
 import com.example.data.model.OpticalStudentEvaluation
 import com.example.data.model.OpticalStudentScanResult
 import com.example.data.model.Student
+import com.example.util.OpticalFrameDiagnostics
+import com.example.util.OpticalLiveFrameSnapshot
+import com.example.util.OpticalMultiFrameFuser
 import com.example.util.OpticalOmrScannerEngine
+import com.example.util.OpticalScanAudioFeedback
 import com.example.util.OpticalSheetGeometry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -130,7 +137,9 @@ import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 private data class ExpressSavedBannerData(
     val savedResult: OpticalStudentScanResult,
@@ -138,6 +147,13 @@ private data class ExpressSavedBannerData(
     val analysis: OpticalOmrScannerEngine.ScanAnalysisResult,
     val sourceBitmap: Bitmap,
     val matchedByFastPath: Boolean
+)
+
+private data class LiveStuckCandidate(
+    val outcome: OpticalOmrScannerEngine.LiveFrameAnalysisOutcome,
+    val fusedClassification: OpticalOmrScannerEngine.FusedClassificationResult,
+    val confidencePercent: Int,
+    val isIdentified: Boolean
 )
 
 private enum class LowConfidencePendingAction {
@@ -198,9 +214,17 @@ fun OpticalCameraScannerDialog(
     var isProcessing by remember { mutableStateOf(false) }
     var autoCaptureEnabled by remember { mutableStateOf(true) }
     var expressAutoSaveEnabled by remember { mutableStateOf(!isAnswerKeyMode) }
-    var statusText by remember { mutableStateOf("Kağıdın 4 köşesi ekranda görünsün — otomatik okur") }
+    var soundEnabled by remember { mutableStateOf(true) }
+    var antiGlareExposureEnabled by remember { mutableStateOf(false) }
+    var statusText by remember { mutableStateOf("Kağıdı tutun — %95+ doğruluğa ulaşınca otomatik okur") }
     var liveDetectedCorners by remember { mutableStateOf<OpticalOmrScannerEngine.DetectedCorners?>(null) }
     var stableLockSteps by remember { mutableIntStateOf(0) } // 0..2
+    var liveConfidencePct by remember { mutableStateOf<Int?>(null) }
+    var liveFusedFrames by remember { mutableIntStateOf(0) }
+    var liveDiagnostics by remember { mutableStateOf<OpticalFrameDiagnostics?>(null) }
+    var liveIdentifiedLabel by remember { mutableStateOf<String?>(null) }
+    var liveDuplicateBlocked by remember { mutableStateOf(false) }
+    var liveStuckCandidate by remember { mutableStateOf<LiveStuckCandidate?>(null) }
     var flashFeedback by remember { mutableStateOf(false) }
     var focusTapPoint by remember { mutableStateOf<Offset?>(null) }
     var torchEnabled by remember { mutableStateOf(false) }
@@ -245,16 +269,65 @@ fun OpticalCameraScannerDialog(
 
     val autoCaptureBusy = remember { AtomicBoolean(false) }
     val autoCaptureEnabledRef = remember { AtomicBoolean(true) }
+    val expressAutoSaveRef = remember { AtomicBoolean(!isAnswerKeyMode) }
+    val torchEnabledRef = remember { AtomicBoolean(false) }
+    val antiGlareRef = remember { AtomicBoolean(false) }
+    val soundEnabledRef = remember { AtomicBoolean(true) }
+    val activeBookletRef = remember { AtomicReference(activeTargetBooklet) }
+    val latestStudentsRef = remember { AtomicReference(students) }
+    val latestExamRef = remember { AtomicReference(exam) }
+    val liveFuser = remember { OpticalMultiFrameFuser() }
+    val audioFeedback = remember { OpticalScanAudioFeedback() }
     val prevLiveCornersRef = remember { mutableStateOf<OpticalOmrScannerEngine.DetectedCorners?>(null) }
     val consecutiveStableLocks = remember { mutableIntStateOf(0) }
     val expressCooldownRef = remember { mutableLongStateOf(0L) }
+    val huntingStartedAtRef = remember { mutableLongStateOf(0L) }
+    val bestHuntingCandidateRef = remember { AtomicReference<LiveStuckCandidate?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose { audioFeedback.release() }
+    }
+
+    LaunchedEffect(students) { latestStudentsRef.set(students) }
+    LaunchedEffect(exam) { latestExamRef.set(exam) }
+    LaunchedEffect(activeTargetBooklet) { activeBookletRef.set(activeTargetBooklet) }
+    LaunchedEffect(expressAutoSaveEnabled) { expressAutoSaveRef.set(expressAutoSaveEnabled) }
+    LaunchedEffect(torchEnabled) { torchEnabledRef.set(torchEnabled) }
+    LaunchedEffect(soundEnabled) { soundEnabledRef.set(soundEnabled) }
+
+    LaunchedEffect(antiGlareExposureEnabled, boundCamera) {
+        antiGlareRef.set(antiGlareExposureEnabled)
+        val cam = boundCamera ?: return@LaunchedEffect
+        runCatching {
+            val expState = cam.cameraInfo.exposureState
+            if (expState.isExposureCompensationSupported) {
+                val range = expState.exposureCompensationRange
+                val step = expState.exposureCompensationStep.toFloat().coerceAtLeast(0.1f)
+                val targetIndex = if (antiGlareExposureEnabled) {
+                    (-1.0f / step).roundToInt().coerceIn(range.lower, range.upper)
+                } else {
+                    0.coerceIn(range.lower, range.upper)
+                }
+                cam.cameraControl.setExposureCompensationIndex(targetIndex)
+            }
+        }
+    }
 
     LaunchedEffect(autoCaptureEnabled) {
         autoCaptureEnabledRef.set(autoCaptureEnabled)
+        liveFuser.resetWindow()
+        liveConfidencePct = null
+        liveFusedFrames = 0
+        liveDiagnostics = null
+        liveIdentifiedLabel = null
+        liveDuplicateBlocked = false
+        liveStuckCandidate = null
+        huntingStartedAtRef.longValue = 0L
+        bestHuntingCandidateRef.set(null)
         if (!autoCaptureEnabled) {
             statusText = "Manuel mod — alttaki büyük çekim tuşuna dokunarak okuyun"
         } else {
-            statusText = "Kağıdın 4 köşesi ekranda görünsün — otomatik okur"
+            statusText = "Kağıdı tutun — %95+ doğruluğa ulaşınca otomatik okur"
         }
     }
 
@@ -284,14 +357,24 @@ fun OpticalCameraScannerDialog(
         prevLiveCornersRef.value = null
         consecutiveStableLocks.intValue = 0
         stableLockSteps = 0
+        liveConfidencePct = null
+        liveFusedFrames = 0
+        liveDiagnostics = null
+        liveIdentifiedLabel = null
+        liveDuplicateBlocked = false
+        liveStuckCandidate = null
+        huntingStartedAtRef.longValue = 0L
+        bestHuntingCandidateRef.set(null)
+        liveFuser.resetWindow()
         autoSaveBlockedForLowConfidence = false
         pendingLowConfidenceSaveAction = null
         autoCaptureBusy.set(false)
         if (!keepExpressBanner) {
             expressSavedBanner = null
+            liveFuser.resetAll()
         }
         statusText = if (autoCaptureEnabled) {
-            "Sıradaki kağıdı gösterin — 4 köşe yakalanınca otomatik okur"
+            "Sıradaki kağıdı tutun — %95+ doğruluğa ulaşınca otomatik okur"
         } else {
             "Manuel mod — alttaki çekim tuşuna dokunarak okuyun"
         }
@@ -423,6 +506,10 @@ fun OpticalCameraScannerDialog(
             val evaluation = OpticalExamAnalyticsEngine.evaluateStudent(exam, savedRecord)
             onResultSaved(savedRecord, true)
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            if (soundEnabledRef.get()) {
+                audioFeedback.playSuccessChime()
+            }
+            flashFeedback = true
             expressSavedCount += 1
             expressSavedBanner = ExpressSavedBannerData(
                 savedResult = savedRecord,
@@ -431,11 +518,20 @@ fun OpticalCameraScannerDialog(
                 sourceBitmap = sourceBitmap,
                 matchedByFastPath = identity.matchedByFastPath
             )
-            val cooldownTarget = System.currentTimeMillis() + 2100L
+            val savedIdentityKey = when {
+                identity.studentId.isNotBlank() -> "id_${identity.studentId}"
+                identity.studentNumber.isNotBlank() ->
+                    "no_${OpticalOmrScannerEngine.normalizeSchoolNumber(identity.studentNumber)}"
+                identity.studentName.isNotBlank() -> "nm_${identity.studentName.uppercase()}"
+                else -> ""
+            }
+            val nowSave = System.currentTimeMillis()
+            liveFuser.recordSavedSheet(savedIdentityKey, nowSave)
+            val cooldownTarget = nowSave + 700L
             expressCooldownUntilMs = cooldownTarget
             expressCooldownRef.longValue = cooldownTarget
             resetCameraTracking(keepExpressBanner = true)
-            statusText = "✅ ${savedRecord.studentName} (%${autoSaveDecision.confidencePercent}) kaydedildi! Sıradaki kağıdı gösterin"
+            statusText = "✅ ${savedRecord.studentName} (%${autoSaveDecision.confidencePercent}) kaydedildi! Sıradaki kağıdı koyun"
             return
         }
 
@@ -648,6 +744,47 @@ fun OpticalCameraScannerDialog(
                             )
                         }
 
+                        // Parlama Önle (-1 EV pozlama telafisi — kurşun kalem yansımasını keser)
+                        IconButton(
+                            onClick = {
+                                antiGlareExposureEnabled = !antiGlareExposureEnabled
+                                Toast.makeText(
+                                    context,
+                                    if (antiGlareExposureEnabled) {
+                                        "✨ Parlama Önleme AÇIK (-1 EV): Kurşun kalem yansımaları azaltılır."
+                                    } else {
+                                        "Parlama Önleme kapalı (Standart pozlama)."
+                                    },
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            modifier = Modifier.testTag("optical_antiglare_toggle")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Brightness6,
+                                contentDescription = "Parlama Önle",
+                                tint = when {
+                                    antiGlareExposureEnabled -> Color(0xFF38BDF8)
+                                    liveDiagnostics?.hasGlareWarning == true -> Color(0xFFFBBF24)
+                                    else -> Color.White
+                                },
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+
+                        // Sesli Onay (Bip) Anahtarı
+                        IconButton(
+                            onClick = { soundEnabled = !soundEnabled },
+                            modifier = Modifier.testTag("optical_sound_toggle")
+                        ) {
+                            Icon(
+                                imageVector = if (soundEnabled) Icons.Default.VolumeUp else Icons.Default.VolumeOff,
+                                contentDescription = if (soundEnabled) "Sesli Onay Açık" else "Sesli Onay Kapalı",
+                                tint = if (soundEnabled) Color(0xFF34D399) else Color(0xFF94A3B8),
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+
                         // Otomatik / Manuel Yakalama Anahtarı
                         Surface(
                             onClick = {
@@ -685,12 +822,17 @@ fun OpticalCameraScannerDialog(
                             onClick = {
                                 torchEnabled = !torchEnabled
                                 boundCamera?.cameraControl?.enableTorch(torchEnabled)
-                            }
+                            },
+                            modifier = Modifier.testTag("optical_torch_toggle")
                         ) {
                             Icon(
                                 imageVector = if (torchEnabled) Icons.Default.FlashOn else Icons.Default.FlashOff,
                                 contentDescription = "Flaş",
-                                tint = if (torchEnabled) Color(0xFFFBBF24) else Color.White,
+                                tint = when {
+                                    torchEnabled -> Color(0xFFFBBF24)
+                                    liveDiagnostics?.suggestTorch == true -> Color(0xFFF59E0B)
+                                    else -> Color.White
+                                },
                                 modifier = Modifier.size(22.dp)
                             )
                         }
@@ -797,7 +939,7 @@ fun OpticalCameraScannerDialog(
                                         val analysisResSelector = ResolutionSelector.Builder()
                                             .setResolutionStrategy(
                                                 ResolutionStrategy(
-                                                    AndroidSize(1280, 960),
+                                                    AndroidSize(1600, 1200),
                                                     ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
                                                 )
                                             )
@@ -809,75 +951,256 @@ fun OpticalCameraScannerDialog(
 
                                         var lastCheckMs = 0L
                                         analysis.setAnalyzer(analysisExecutor) { proxy: ImageProxy ->
-                                            val now = System.currentTimeMillis()
-                                            if (now - lastCheckMs > 160L &&
-                                                !autoCaptureBusy.get() &&
-                                                scanAnalysis == null &&
-                                                manualAdjustBitmap == null
-                                            ) {
-                                                lastCheckMs = now
-                                                val yPlane = proxy.planes[0]
-                                                val buf = yPlane.buffer
-                                                val bytes = ByteArray(buf.remaining())
-                                                buf.get(bytes)
-                                                val det = OpticalOmrScannerEngine.detectFourFiducialsFromLuma(
-                                                    luma = bytes,
-                                                    width = proxy.width,
-                                                    height = proxy.height,
-                                                    rowStride = yPlane.rowStride,
-                                                    rotationDegrees = proxy.imageInfo.rotationDegrees,
-                                                    expectedAspectRatio = expectedFormAspect
-                                                )
-                                                val locked = det != null && det.confidence >= 0.36f
-                                                val inCooldown = now < expressCooldownRef.longValue
-                                                ContextCompat.getMainExecutor(ctx).execute {
-                                                    liveDetectedCorners = if (locked) det else null
-                                                    if (locked && det != null) {
-                                                        val prev = prevLiveCornersRef.value
-                                                        val isStable = prev != null && OpticalOmrScannerEngine.areCornersStable(
-                                                            prev = prev,
-                                                            curr = det,
-                                                            frameWidth = det.sourceWidth.coerceAtLeast(1),
-                                                            frameHeight = det.sourceHeight.coerceAtLeast(1)
-                                                        )
-                                                        prevLiveCornersRef.value = det
-                                                        if (isStable && !inCooldown) {
-                                                            consecutiveStableLocks.intValue = (consecutiveStableLocks.intValue + 1).coerceAtMost(3)
-                                                        } else {
-                                                            consecutiveStableLocks.intValue = if (inCooldown) 0 else 1
-                                                        }
-                                                        stableLockSteps = consecutiveStableLocks.intValue.coerceIn(0, 2)
+                                            try {
+                                                val now = System.currentTimeMillis()
+                                                if (now - lastCheckMs > 180L &&
+                                                    !autoCaptureBusy.get() &&
+                                                    scanAnalysis == null &&
+                                                    manualAdjustBitmap == null
+                                                ) {
+                                                    lastCheckMs = now
+                                                    val yPlane = proxy.planes[0]
+                                                    val yBuf = yPlane.buffer
+                                                    val yBytes = ByteArray(yBuf.remaining())
+                                                    yBuf.get(yBytes)
 
-                                                        if (autoCaptureEnabledRef.get()) {
-                                                            if (inCooldown) {
-                                                                statusText = "✅ Kaydedildi! Yeni kağıdı yerleştirin..."
-                                                            } else if (consecutiveStableLocks.intValue >= 2 && autoCaptureBusy.compareAndSet(false, true)) {
-                                                                statusText = "✅ 4 köşe kilitlendi — okunuyor!"
-                                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                                triggerShutterCapture()
-                                                            } else {
-                                                                statusText = "🎯 4 köşe yakalandı! Kısa an sabit tutun..."
+                                                    val rotDeg = proxy.imageInfo.rotationDegrees
+                                                    val frameW = proxy.width
+                                                    val frameH = proxy.height
+                                                    val det = OpticalOmrScannerEngine.detectFourFiducialsFromLuma(
+                                                        luma = yBytes,
+                                                        width = frameW,
+                                                        height = frameH,
+                                                        rowStride = yPlane.rowStride,
+                                                        rotationDegrees = rotDeg,
+                                                        expectedAspectRatio = expectedFormAspect
+                                                    )
+                                                    val locked = det != null && det.confidence >= 0.36f
+                                                    val inCooldown = now < expressCooldownRef.longValue
+
+                                                    if (!locked || det == null) {
+                                                        liveFuser.notifyCornersLost(now)
+                                                        huntingStartedAtRef.longValue = 0L
+                                                        bestHuntingCandidateRef.set(null)
+                                                        ContextCompat.getMainExecutor(ctx).execute {
+                                                            liveDetectedCorners = null
+                                                            prevLiveCornersRef.value = null
+                                                            consecutiveStableLocks.intValue = 0
+                                                            stableLockSteps = 0
+                                                            liveConfidencePct = null
+                                                            liveFusedFrames = 0
+                                                            liveDiagnostics = null
+                                                            liveIdentifiedLabel = null
+                                                            liveDuplicateBlocked = false
+                                                            liveStuckCandidate = null
+                                                            if (!inCooldown) {
+                                                                statusText = if (!autoCaptureEnabledRef.get()) {
+                                                                    "Manuel mod — kağıdı gösterip alttaki Çek tuşuna dokunun"
+                                                                } else if (exam.isHalfSheetTwoUp) {
+                                                                    "Yarım formu tutun — %95+ doğruluğa ulaşınca otomatik okur"
+                                                                } else {
+                                                                    "Kağıdı tutun — %95+ doğruluğa ulaşınca otomatik okur"
+                                                                }
                                                             }
-                                                        } else {
+                                                        }
+                                                    } else if (!autoCaptureEnabledRef.get()) {
+                                                        ContextCompat.getMainExecutor(ctx).execute {
+                                                            liveDetectedCorners = det
+                                                            stableLockSteps = 2
+                                                            liveConfidencePct = null
+                                                            liveDiagnostics = null
                                                             statusText = "✅ 4 köşe hazır — alttaki Çek tuşuna dokunun"
                                                         }
+                                                    } else if (inCooldown) {
+                                                        ContextCompat.getMainExecutor(ctx).execute {
+                                                            liveDetectedCorners = det
+                                                            stableLockSteps = 0
+                                                            liveConfidencePct = null
+                                                            statusText = "✅ Kaydedildi! Sıradaki kağıdı yerleştirin..."
+                                                        }
                                                     } else {
-                                                        prevLiveCornersRef.value = null
-                                                        consecutiveStableLocks.intValue = 0
-                                                        stableLockSteps = 0
-                                                        if (!inCooldown) {
-                                                            statusText = if (!autoCaptureEnabledRef.get()) {
-                                                                "Manuel mod — kağıdı gösterip alttaki Çek tuşuna dokunun"
-                                                            } else if (exam.isHalfSheetTwoUp) {
-                                                                "Yarım formun 4 köşesi ekranda görünsün — serbest açı"
+                                                        // ELLER-SERBEST CANLI ÇOKLU-KARE ANALİZİ (Yüksek doğruluğa ulaşana kadar tuşa basmadan sürer!)
+                                                        val uPlane = proxy.planes.getOrNull(1)
+                                                        val vPlane = proxy.planes.getOrNull(2)
+                                                        val uBytes = uPlane?.let { p ->
+                                                            val b = p.buffer
+                                                            ByteArray(b.remaining()).also { b.get(it) }
+                                                        }
+                                                        val vBytes = vPlane?.let { p ->
+                                                            val b = p.buffer
+                                                            ByteArray(b.remaining()).also { b.get(it) }
+                                                        }
+                                                        val currentExam = latestExamRef.get()
+                                                        val currentStudents = latestStudentsRef.get()
+                                                        val liveOutcome = OpticalOmrScannerEngine.analyzeLiveYuvFrame(
+                                                            yBytes = yBytes,
+                                                            uBytes = uBytes,
+                                                            vBytes = vBytes,
+                                                            width = frameW,
+                                                            height = frameH,
+                                                            yRowStride = yPlane.rowStride,
+                                                            uvRowStride = vPlane?.rowStride ?: uPlane?.rowStride ?: 1,
+                                                            uvPixelStride = vPlane?.pixelStride ?: uPlane?.pixelStride ?: 1,
+                                                            rotationDegrees = rotDeg,
+                                                            detectedCorners = det,
+                                                            exam = currentExam,
+                                                            registeredStudents = currentStudents,
+                                                            torchAlreadyEnabled = torchEnabledRef.get(),
+                                                            antiGlareExposureActive = antiGlareRef.get()
+                                                        )
+
+                                                        if (liveOutcome != null && liveOutcome.result.success) {
+                                                            val identity = OpticalOmrScannerEngine.resolveStudentIdentityFromScan(
+                                                                scan = liveOutcome.result,
+                                                                students = currentStudents,
+                                                                defaultGradeSection = defaultGradeSection
+                                                            )
+                                                            val sheetIdentityKey = when {
+                                                                isAnswerKeyMode -> "ak_${activeBookletRef.get()}"
+                                                                identity.studentId.isNotBlank() -> "id_${identity.studentId}"
+                                                                identity.studentNumber.isNotBlank() ->
+                                                                    "no_${OpticalOmrScannerEngine.normalizeSchoolNumber(identity.studentNumber)}"
+                                                                identity.studentName.isNotBlank() ->
+                                                                    "nm_${identity.studentName.uppercase()}"
+                                                                else -> ""
+                                                            }
+
+                                                            // Aynı kağıt masada dururken tekrar kaydetmeyi engelle
+                                                            if (!isAnswerKeyMode && liveFuser.isDuplicateOfLastSaved(sheetIdentityKey, now)) {
+                                                                ContextCompat.getMainExecutor(ctx).execute {
+                                                                    liveDetectedCorners = det
+                                                                    stableLockSteps = 2
+                                                                    liveDuplicateBlocked = true
+                                                                    liveConfidencePct = null
+                                                                    liveDiagnostics = null
+                                                                    liveStuckCandidate = null
+                                                                    val who = identity.studentName.ifBlank { "Bu kağıt" }
+                                                                    statusText = "✅ $who zaten kaydedildi — sıradaki kağıdı koyun"
+                                                                }
                                                             } else {
-                                                                "Kağıdın 4 köşesi ekranda görünsün — serbest açı"
+                                                                val fused = liveFuser.addFrameAndFuse(
+                                                                    OpticalLiveFrameSnapshot(
+                                                                        timestampMs = now,
+                                                                        identityKey = sheetIdentityKey,
+                                                                        booklet = liveOutcome.result.decodedBooklet,
+                                                                        questionScoresBySubject = liveOutcome.rawQuestionScoresBySubject,
+                                                                        singleFrameConfidence = liveOutcome.result.averageConfidence
+                                                                    )
+                                                                )
+                                                                val fusedClass = OpticalOmrScannerEngine.classifyFusedBubbleScores(
+                                                                    exam = currentExam,
+                                                                    layout = liveOutcome.layout,
+                                                                    fusedScoresBySubject = fused.fusedScoresBySubject
+                                                                )
+                                                                val fusedConfPct = OpticalOmrScannerEngine.confidencePercent(
+                                                                    fusedClass.averageConfidence
+                                                                )
+                                                                val isHighAccuracy = fusedConfPct >= OpticalOmrScannerEngine.MIN_AUTO_SAVE_CONFIDENCE_PERCENT
+                                                                val readyForExpressAutoSave = !isAnswerKeyMode &&
+                                                                    expressAutoSaveRef.get() &&
+                                                                    isHighAccuracy &&
+                                                                    identity.isClearlyIdentified &&
+                                                                    (fused.frameCount >= 2 || fusedConfPct >= 98)
+                                                                val readyForReviewAutoOpen = (isAnswerKeyMode || !expressAutoSaveRef.get()) &&
+                                                                    isHighAccuracy &&
+                                                                    fused.frameCount >= 2
+
+                                                                if (huntingStartedAtRef.longValue == 0L) {
+                                                                    huntingStartedAtRef.longValue = now
+                                                                }
+                                                                val prevBest = bestHuntingCandidateRef.get()
+                                                                if (fusedConfPct >= 75 &&
+                                                                    (prevBest == null ||
+                                                                        fusedConfPct > prevBest.confidencePercent ||
+                                                                        (identity.isClearlyIdentified && !prevBest.isIdentified))
+                                                                ) {
+                                                                    bestHuntingCandidateRef.set(
+                                                                        LiveStuckCandidate(
+                                                                            outcome = liveOutcome,
+                                                                            fusedClassification = fusedClass,
+                                                                            confidencePercent = fusedConfPct,
+                                                                            isIdentified = identity.isClearlyIdentified
+                                                                        )
+                                                                    )
+                                                                }
+
+                                                                if ((readyForExpressAutoSave || readyForReviewAutoOpen) &&
+                                                                    autoCaptureBusy.compareAndSet(false, true)
+                                                                ) {
+                                                                    val resolvedBooklet = if (isAnswerKeyMode) {
+                                                                        activeBookletRef.get()
+                                                                    } else if (liveOutcome.result.decodedBooklet in currentExam.bookletLetters) {
+                                                                        liveOutcome.result.decodedBooklet
+                                                                    } else {
+                                                                        currentExam.bookletLetters.firstOrNull() ?: "A"
+                                                                    }
+                                                                    val (previewBmp, sourceBmp) = liveOutcome.renderWinningVisuals(
+                                                                        exam = currentExam,
+                                                                        booklet = resolvedBooklet,
+                                                                        answersBySubject = fusedClass.answersBySubject,
+                                                                        flaggedQuestions = fusedClass.flaggedQuestions
+                                                                    )
+                                                                    val finalResult = liveOutcome.result.copy(
+                                                                        answersBySubject = fusedClass.answersBySubject,
+                                                                        flaggedQuestions = fusedClass.flaggedQuestions,
+                                                                        averageConfidence = fusedClass.averageConfidence,
+                                                                        annotatedPreview = previewBmp
+                                                                    )
+                                                                    ContextCompat.getMainExecutor(ctx).execute {
+                                                                        liveDetectedCorners = det
+                                                                        stableLockSteps = 2
+                                                                        liveConfidencePct = fusedConfPct
+                                                                        liveFusedFrames = fused.frameCount
+                                                                        liveStuckCandidate = null
+                                                                        if (readyForReviewAutoOpen && soundEnabledRef.get()) {
+                                                                            audioFeedback.playSuccessChime()
+                                                                        }
+                                                                        applyScanAnalysis(finalResult, "camera", sourceBmp)
+                                                                    }
+                                                                } else {
+                                                                    val huntingElapsed = now - huntingStartedAtRef.longValue
+                                                                    val stuckToShow = if (huntingElapsed >= 3200L) {
+                                                                        bestHuntingCandidateRef.get()
+                                                                    } else {
+                                                                        null
+                                                                    }
+                                                                    val diag = liveOutcome.result.diagnostics
+                                                                    ContextCompat.getMainExecutor(ctx).execute {
+                                                                        liveDetectedCorners = det
+                                                                        stableLockSteps = if (isHighAccuracy) 2 else 1
+                                                                        liveDuplicateBlocked = false
+                                                                        liveConfidencePct = fusedConfPct
+                                                                        liveFusedFrames = fused.frameCount
+                                                                        liveDiagnostics = diag
+                                                                        liveIdentifiedLabel = if (!isAnswerKeyMode && identity.isClearlyIdentified) {
+                                                                            identity.studentName
+                                                                        } else {
+                                                                            null
+                                                                        }
+                                                                        liveStuckCandidate = stuckToShow
+                                                                        statusText = when {
+                                                                            isHighAccuracy && !isAnswerKeyMode && expressAutoSaveRef.get() && !identity.isClearlyIdentified ->
+                                                                                "✨ Cevaplar %$fusedConfPct — Öğrenci No/QR okunuyor..."
+                                                                            isHighAccuracy ->
+                                                                                "🎯 %$fusedConfPct doğruluk — netleştiriliyor (${fused.frameCount}/2)..."
+                                                                            else ->
+                                                                                "🔍 Doğruluk: %$fusedConfPct → %${OpticalOmrScannerEngine.MIN_AUTO_SAVE_CONFIDENCE_PERCENT} hedefi (${fused.frameCount}/4 kare)"
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        } else {
+                                                            ContextCompat.getMainExecutor(ctx).execute {
+                                                                liveDetectedCorners = det
+                                                                stableLockSteps = 1
+                                                                statusText = "🎯 4 köşe kilitlendi — netleştiriliyor..."
                                                             }
                                                         }
                                                     }
                                                 }
+                                            } finally {
+                                                proxy.close()
                                             }
-                                            proxy.close()
                                         }
 
                                         try {
@@ -915,7 +1238,13 @@ fun OpticalCameraScannerDialog(
                                     val pBl = mapPt(det.bottomLeft)
                                     val pBr = mapPt(det.bottomRight)
 
-                                    val quadColor = if (stableLockSteps >= 2 || !autoCaptureEnabled) Color(0xFF10B981) else Color(0xFF38BDF8)
+                                    val quadColor = when {
+                                        liveDuplicateBlocked -> Color(0xFF10B981)
+                                        (liveConfidencePct ?: 0) >= OpticalOmrScannerEngine.MIN_AUTO_SAVE_CONFIDENCE_PERCENT || !autoCaptureEnabled ->
+                                            Color(0xFF10B981)
+                                        liveConfidencePct != null -> Color(0xFFF59E0B)
+                                        else -> Color(0xFF38BDF8)
+                                    }
                                     val poly = Path().apply {
                                         moveTo(pTl.x, pTl.y)
                                         lineTo(pTr.x, pTr.y)
@@ -966,7 +1295,7 @@ fun OpticalCameraScannerDialog(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .background(Color.White.copy(alpha = 0.35f))
+                                        .background(Color(0xFF10B981).copy(alpha = 0.28f))
                                 )
                             }
                         } else {
@@ -992,115 +1321,231 @@ fun OpticalCameraScannerDialog(
                             }
                         }
 
-                        // Üst Akıllı Durum Rozeti + Sabitlik Kilit Çubuğu
-                        Surface(
-                            color = when {
-                                stableLockSteps >= 2 -> Color(0xE6059669)
-                                liveDetectedCorners != null -> Color(0xE60284C7)
-                                !autoCaptureEnabled -> Color(0xE6B45309)
-                                else -> Color(0xCC0F172A)
-                            },
-                            shape = RoundedCornerShape(16.dp),
+                        // Üst Akıllı Durum Rozeti + Canlı Doğruluk Çubuğu + Işık/Parlama Koçu
+                        Column(
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
-                                .padding(top = 12.dp, start = 16.dp, end = 16.dp)
+                                .padding(top = 12.dp, start = 14.dp, end = 14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            Surface(
+                                color = when {
+                                    liveDuplicateBlocked -> Color(0xE6059669)
+                                    (liveConfidencePct ?: 0) >= OpticalOmrScannerEngine.MIN_AUTO_SAVE_CONFIDENCE_PERCENT ->
+                                        Color(0xE6059669)
+                                    liveConfidencePct != null -> Color(0xE6B45309)
+                                    liveDetectedCorners != null -> Color(0xE60284C7)
+                                    !autoCaptureEnabled -> Color(0xE6B45309)
+                                    else -> Color(0xCC0F172A)
+                                },
+                                shape = RoundedCornerShape(16.dp)
                             ) {
-                                Text(
-                                    text = statusText,
-                                    color = Color.White,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp,
-                                    textAlign = TextAlign.Center
-                                )
-                                if (liveDetectedCorners != null && autoCaptureEnabled) {
-                                    LinearProgressIndicator(
-                                        progress = { (stableLockSteps / 2f).coerceIn(0.35f, 1f) },
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = statusText,
                                         color = Color.White,
-                                        trackColor = Color.White.copy(alpha = 0.25f),
-                                        modifier = Modifier
-                                            .width(150.dp)
-                                            .height(4.dp)
-                                            .clip(RoundedCornerShape(4.dp))
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    liveIdentifiedLabel?.let { label ->
+                                        Text(
+                                            text = "👤 $label",
+                                            color = Color(0xFFD1FAE5),
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 11.5.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (liveDetectedCorners != null && autoCaptureEnabled && !liveDuplicateBlocked) {
+                                        val progressVal = liveConfidencePct?.let { pct ->
+                                            (pct.toFloat() / OpticalOmrScannerEngine.MIN_AUTO_SAVE_CONFIDENCE_PERCENT.toFloat())
+                                                .coerceIn(0.15f, 1f)
+                                        } ?: 0.25f
+                                        LinearProgressIndicator(
+                                            progress = { progressVal },
+                                            color = Color.White,
+                                            trackColor = Color.White.copy(alpha = 0.25f),
+                                            modifier = Modifier
+                                                .width(170.dp)
+                                                .height(5.dp)
+                                                .clip(RoundedCornerShape(4.dp))
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Gerçek zamanlı Işık / Parlama / Gölge Koçu
+                            val coachingHint = liveDiagnostics?.coachingHint
+                            if (coachingHint != null && autoCaptureEnabled && !liveDuplicateBlocked) {
+                                Surface(
+                                    color = Color(0xE61E293B),
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, Color(0xFFF59E0B))
+                                ) {
+                                    Text(
+                                        text = coachingHint,
+                                        color = Color(0xFFFEF3C7),
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.5.sp,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                                     )
                                 }
                             }
                         }
 
-                        // Hızlı Seri Kayıt Sonuç Şeridi (1 tıkla Kontrol / Düzenleme ekranına açılır!)
-                        expressSavedBanner?.let { banner ->
-                            Surface(
-                                color = Color(0xF0064E3B),
-                                shape = RoundedCornerShape(16.dp),
-                                border = BorderStroke(1.5.dp, Color(0xFF10B981)),
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp)
-                                    .testTag("optical_express_saved_banner")
-                            ) {
-                                Row(
+                        // Alt bindirmeler: Zor/hasarlı kağıt hızlı kontrol şeridi + Son kaydedilen öğrenci şeridi
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            // Zor/hasarlı kağıt 3+ sn boyunca %95'e ulaşamadıysa öğretmene isteğe bağlı hızlı inceleme şeridi sun
+                            // (Kamera arka planda %95+ aramaya devam eder; kimseyi zorla kameradan atmaz!)
+                            val stuckCand = liveStuckCandidate
+                            if (stuckCand != null && autoCaptureEnabled && !liveDuplicateBlocked) {
+                                Surface(
+                                    onClick = {
+                                        if (autoCaptureBusy.compareAndSet(false, true)) {
+                                            isProcessing = true
+                                            scope.launch {
+                                                val (previewBmp, sourceBmp) = withContext(Dispatchers.Default) {
+                                                    val resolvedBooklet = if (isAnswerKeyMode) {
+                                                        activeTargetBooklet
+                                                    } else if (stuckCand.outcome.result.decodedBooklet in exam.bookletLetters) {
+                                                        stuckCand.outcome.result.decodedBooklet
+                                                    } else {
+                                                        exam.bookletLetters.firstOrNull() ?: "A"
+                                                    }
+                                                    stuckCand.outcome.renderWinningVisuals(
+                                                        exam = exam,
+                                                        booklet = resolvedBooklet,
+                                                        answersBySubject = stuckCand.fusedClassification.answersBySubject,
+                                                        flaggedQuestions = stuckCand.fusedClassification.flaggedQuestions
+                                                    )
+                                                }
+                                                isProcessing = false
+                                                val finalResult = stuckCand.outcome.result.copy(
+                                                    answersBySubject = stuckCand.fusedClassification.answersBySubject,
+                                                    flaggedQuestions = stuckCand.fusedClassification.flaggedQuestions,
+                                                    averageConfidence = stuckCand.fusedClassification.averageConfidence,
+                                                    annotatedPreview = previewBmp
+                                                )
+                                                applyScanAnalysis(finalResult, "camera", sourceBmp)
+                                            }
+                                        }
+                                    },
+                                    color = Color(0xEE78350F),
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.5.dp, Color(0xFFF59E0B)),
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("optical_live_inspect_stuck_button")
                                 ) {
-                                    Icon(
-                                        Icons.Default.CheckCircle,
-                                        contentDescription = null,
-                                        tint = Color(0xFF34D399),
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Warning,
+                                            contentDescription = null,
+                                            tint = Color(0xFFFDE68A),
+                                            modifier = Modifier.size(18.dp)
+                                        )
                                         Text(
-                                            text = "${banner.savedResult.studentName} (No: ${banner.savedResult.studentNumber.ifBlank { "-" }})",
+                                            text = if (!stuckCand.isIdentified && !isAnswerKeyMode) {
+                                                "Öğrenci tanınamadı (%${stuckCand.confidencePercent}) — Dokunup elle seçin"
+                                            } else {
+                                                "Doğruluk %${stuckCand.confidencePercent} — Dokunup hemen kontrol edin"
+                                            },
                                             color = Color.White,
                                             fontWeight = FontWeight.ExtraBold,
-                                            fontSize = 13.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        val bannerConfPct = OpticalOmrScannerEngine.confidencePercent(banner.analysis.averageConfidence)
-                                        Text(
-                                            text = "Analize Kaydedildi • %$bannerConfPct Doğruluk • ${banner.evaluation.totalCorrect}D ${banner.evaluation.totalWrong}Y ${banner.evaluation.totalBlank}B • ${OpticalExamAnalyticsEngine.formatDecimalTr(banner.evaluation.score100, 1)} Puan",
-                                            color = Color(0xFFA7F3D0),
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            fontSize = 12.sp
                                         )
                                     }
-                                    Surface(
-                                        onClick = {
-                                            val identity = OpticalOmrScannerEngine.resolveStudentIdentityFromScan(
-                                                scan = banner.analysis,
-                                                students = students,
-                                                defaultGradeSection = defaultGradeSection
-                                            )
-                                            lastAnalyzedBitmap = banner.sourceBitmap
-                                            populateReviewFieldsFromAnalysis(banner.analysis, identity, fromSavedBanner = true)
-                                            editableAnswers = banner.savedResult.answersBySubject.mapValues { it.value.toList() }
-                                            editableFlagged = banner.savedResult.flaggedQuestions.mapValues { it.value.toSet() }
-                                            scanAnalysis = banner.analysis
-                                        },
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = Color(0xFF10B981),
+                                }
+                            }
+
+                            // Hızlı Seri Kayıt Sonuç Şeridi (1 tıkla Kontrol / Düzenleme ekranına açılır!)
+                            expressSavedBanner?.let { banner ->
+                                Surface(
+                                    color = Color(0xF0064E3B),
+                                    shape = RoundedCornerShape(16.dp),
+                                    border = BorderStroke(1.5.dp, Color(0xFF10B981)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("optical_express_saved_banner")
+                                ) {
+                                    Row(
                                         modifier = Modifier
-                                            .heightIn(min = 48.dp)
-                                            .testTag("optical_express_edit_last_button")
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        Icon(
+                                            Icons.Default.CheckCircle,
+                                            contentDescription = null,
+                                            tint = Color(0xFF34D399),
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "${banner.savedResult.studentName} (No: ${banner.savedResult.studentNumber.ifBlank { "-" }})",
+                                                color = Color.White,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                fontSize = 13.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            val bannerConfPct = OpticalOmrScannerEngine.confidencePercent(banner.analysis.averageConfidence)
+                                            Text(
+                                                text = "Analize Kaydedildi • %$bannerConfPct Doğruluk • ${banner.evaluation.totalCorrect}D ${banner.evaluation.totalWrong}Y ${banner.evaluation.totalBlank}B • ${OpticalExamAnalyticsEngine.formatDecimalTr(banner.evaluation.score100, 1)} Puan",
+                                                color = Color(0xFFA7F3D0),
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Surface(
+                                            onClick = {
+                                                val identity = OpticalOmrScannerEngine.resolveStudentIdentityFromScan(
+                                                    scan = banner.analysis,
+                                                    students = students,
+                                                    defaultGradeSection = defaultGradeSection
+                                                )
+                                                lastAnalyzedBitmap = banner.sourceBitmap
+                                                populateReviewFieldsFromAnalysis(banner.analysis, identity, fromSavedBanner = true)
+                                                editableAnswers = banner.savedResult.answersBySubject.mapValues { it.value.toList() }
+                                                editableFlagged = banner.savedResult.flaggedQuestions.mapValues { it.value.toSet() }
+                                                scanAnalysis = banner.analysis
+                                            },
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = Color(0xFF10B981),
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("optical_express_edit_last_button")
                                         ) {
-                                            Icon(Icons.Default.Edit, contentDescription = "Kontrol Et", tint = Color.White, modifier = Modifier.size(15.dp))
-                                            Text("Kontrol", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 11.5.sp)
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(Icons.Default.Edit, contentDescription = "Kontrol Et", tint = Color.White, modifier = Modifier.size(15.dp))
+                                                Text("Kontrol", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 11.5.sp)
+                                            }
                                         }
                                     }
                                 }

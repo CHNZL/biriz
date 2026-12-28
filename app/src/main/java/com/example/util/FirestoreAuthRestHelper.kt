@@ -175,7 +175,7 @@ object FirestoreAuthRestHelper {
             FirestoreQuotaGuard.recordQuotaExceeded("REST-POST-${first.first}")
             return first
         }
-        if (first.first == 401 && !bearerToken.isNullOrBlank()) {
+        if (first.first == 401 && !bearerToken.isNullOrBlank() && !url.contains(":runQuery")) {
             val retry = doRequest(null)
             if (FirestoreQuotaGuard.isQuotaRestError(retry.first, retry.second)) {
                 FirestoreQuotaGuard.recordQuotaExceeded("REST-POST-401-${retry.first}")
@@ -685,6 +685,12 @@ object FirestoreAuthRestHelper {
         val cleanEmail = userEmail.trim()
         val lowerEmail = cleanEmail.lowercase(Locale.ROOT)
         if (cleanEmail.isBlank()) return@withContext RestFetchResult.NotFound
+        if (bearerToken.isNullOrBlank()) {
+            return@withContext RestFetchResult.Error(401, "missing_bearer_token")
+        }
+        if (FirestoreQuotaGuard.isForegroundCoolingDown()) {
+            return@withContext RestFetchResult.Error(429, "quota_cooldown")
+        }
         if (FirestoreQuotaGuard.shouldSkipCollectionGroupQuery(context, "students_parentEmail")) {
             return@withContext RestFetchResult.NotFound
         }

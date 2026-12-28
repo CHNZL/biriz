@@ -40,6 +40,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Analytics
+import androidx.compose.material.icons.filled.AutoGraph
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -50,7 +51,9 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Search
@@ -111,6 +114,7 @@ import com.example.data.model.OpticalExamAnalyticsEngine
 import com.example.data.model.OpticalExamDefinition
 import com.example.data.model.OpticalExamPreset
 import com.example.data.model.OpticalFormPrintMode
+import com.example.data.model.OpticalLongitudinalAnalyticsEngine
 import com.example.data.model.OpticalStudentScanResult
 import com.example.data.model.Student
 import com.example.data.repository.OpticalExamPersistenceHelper
@@ -188,6 +192,17 @@ fun TeacherOpticalExamSubScreen(
         )
     }
 
+    // 0 = Sınavlar (mevcut 4 aşamalı iş akışı + Analiz), 1 = Genel Gelişim (sınıf & öğrenci uzunlamasına takip)
+    var teacherViewMode by remember(classRoom.id) { mutableIntStateOf(0) }
+    var showExamArchiveDialog by remember(classRoom.id) { mutableStateOf(false) }
+    var isSyncingAllLongitudinal by remember(classRoom.id) { mutableStateOf(false) }
+    var allResultsByExamId by remember(classRoom.id) {
+        mutableStateOf(
+            OpticalExamPersistenceHelper.loadAllResultsLocalByExamId(context, classRoom.id, exams)
+                .mapValues { (_, list) -> enrichListWithRoster(list) }
+        )
+    }
+
     var activeTab by remember { mutableIntStateOf(0) } // 0=Form, 1=Anahtar, 2=Oku, 3=Analiz
     var printMode by remember { mutableStateOf(OpticalFormPrintMode.PREFILLED_BUBBLED) }
     var isExportingPdf by remember { mutableStateOf(false) }
@@ -245,7 +260,33 @@ fun TeacherOpticalExamSubScreen(
     LaunchedEffect(classRoom.id, activeExam?.id) {
         val eid = activeExam?.id ?: return@LaunchedEffect
         val fetched = OpticalExamPersistenceHelper.fetchResultsForExamIfStale(context, classRoom.id, eid, force = false)
-        results = enrichListWithRoster(fetched)
+        val enriched = enrichListWithRoster(fetched)
+        results = enriched
+        allResultsByExamId = allResultsByExamId + (eid to enriched)
+    }
+
+    // Aktif sınavda okuma/düzenleme yapıldıkça uzunlamasına haritayı da canlı tut (0 ek okuma)
+    LaunchedEffect(activeExam?.id, results) {
+        val eid = activeExam?.id ?: return@LaunchedEffect
+        allResultsByExamId = allResultsByExamId + (eid to results)
+    }
+
+    // Genel Gelişim sekmesine girildiğinde yerel önbelleği anında yükle, gerekirse tek sorguyla buluttan tamamla
+    LaunchedEffect(teacherViewMode, classRoom.id, exams.size) {
+        if (teacherViewMode == 1 && exams.isNotEmpty()) {
+            val localAll = OpticalExamPersistenceHelper.loadAllResultsLocalByExamId(context, classRoom.id, exams)
+                .mapValues { (_, list) -> enrichListWithRoster(list) }
+            if (localAll.isNotEmpty()) {
+                allResultsByExamId = localAll
+            }
+            isSyncingAllLongitudinal = true
+            val synced = OpticalExamPersistenceHelper.fetchAllClassResultsIfStale(context, classRoom.id, exams, force = false)
+                .mapValues { (_, list) -> enrichListWithRoster(list) }
+            if (synced.isNotEmpty()) {
+                allResultsByExamId = synced
+            }
+            isSyncingAllLongitudinal = false
+        }
     }
 
     // Sınıf listesi yüklendiğinde okul numarası kayıtlı kağıtların bilgilerini otomatik tamamla
@@ -339,7 +380,9 @@ fun TeacherOpticalExamSubScreen(
         debounceCloud: Boolean = false
     ) {
         val stamped = OpticalExamPersistenceHelper.saveExamLocalOnly(context, classRoom.id, updated)
-        exams = (listOf(stamped) + exams.filterNot { it.id == stamped.id }).sortedByDescending { it.updatedAt }
+        exams = OpticalLongitudinalAnalyticsEngine.sortExamsNewestFirst(
+            listOf(stamped) + exams.filterNot { it.id == stamped.id }
+        )
         selectedExamId = stamped.id
         if (!toastMsg.isNullOrBlank()) {
             Toast.makeText(context, toastMsg, Toast.LENGTH_SHORT).show()
@@ -407,7 +450,97 @@ fun TeacherOpticalExamSubScreen(
             .padding(horizontal = 10.dp, vertical = 2.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        // 1. Minimalist Sınav Seçici Şeridi (+ İkon + Sınav Hapları)
+        // 0. Üst Mod Seçici: Sınavlar (Tek-sınav 4 aşamalı akış) | Genel Gelişim (Sınıf & Öğrenci Uzunlamasına Takip)
+        Surface(
+            shape = RoundedCornerShape(13.dp),
+            color = OpticalDesignTokens.subtleFill(isDarkTheme),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 2.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                val activeAccent = if (isDarkTheme) turquoise else navy
+                listOf(
+                    Triple(0, "Sınavlar (${exams.size})", Icons.Default.FactCheck),
+                    Triple(1, "Genel Gelişim", Icons.Default.AutoGraph)
+                ).forEach { (idx, label, icon) ->
+                    val selected = teacherViewMode == idx
+                    Surface(
+                        onClick = { teacherViewMode = idx },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (selected) activeAccent else Color.Transparent,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("teacher_optical_mode_$idx")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                tint = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = label,
+                                fontSize = 11.5.sp,
+                                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (teacherViewMode == 1) {
+            TeacherOpticalLongitudinalTab(
+                classRoom = classRoom,
+                examsNewestFirst = exams,
+                allResultsByExamId = allResultsByExamId,
+                rosterStudents = sortedStudents,
+                isSyncingAll = isSyncingAllLongitudinal,
+                isDarkTheme = isDarkTheme,
+                onRefreshAll = {
+                    scope.launch {
+                        isSyncingAllLongitudinal = true
+                        val remoteExams = OpticalExamPersistenceHelper.fetchExamsIfStale(context, classRoom.id, force = true)
+                        if (remoteExams.isNotEmpty()) {
+                            exams = remoteExams
+                        }
+                        val synced = OpticalExamPersistenceHelper.fetchAllClassResultsIfStale(
+                            context = context,
+                            classId = classRoom.id,
+                            exams = exams,
+                            force = true
+                        ).mapValues { (_, list) -> enrichListWithRoster(list) }
+                        allResultsByExamId = synced
+                        isSyncingAllLongitudinal = false
+                    }
+                },
+                onOpenExamAnalysis = { clickedExam ->
+                    selectedExamId = clickedExam.id
+                    activeTab = 3
+                    teacherViewMode = 0
+                },
+                modifier = Modifier.weight(1f)
+            )
+            return@Column
+        }
+
+        // 1. Minimalist Sınav Seçici Şeridi (+ İkon + Tümü Arşivi + En Güncel En Başta Sınav Hapları)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -424,6 +557,45 @@ fun TeacherOpticalExamSubScreen(
                 visualSizeDp = 32,
                 modifier = Modifier.testTag("optical_new_exam_button")
             )
+
+            if (exams.size >= 4) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { showExamArchiveDialog = true }
+                        .testTag("btn_teacher_exam_archive")
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = OpticalDesignTokens.subtleFill(isDarkTheme),
+                        border = BorderStroke(1.dp, borderColor),
+                        modifier = Modifier.height(32.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.History,
+                                contentDescription = "Tüm Sınavları Listele",
+                                tint = if (isDarkTheme) turquoise else navy,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Tümü (${exams.size})",
+                                color = if (isDarkTheme) turquoise else navy,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 11.sp,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
 
             exams.forEach { ex ->
                 val sel = ex.id == activeExam?.id
@@ -1831,7 +2003,9 @@ fun TeacherOpticalExamSubScreen(
                     onEditResult = { manualEntryTarget = it },
                     onDeleteResult = { target -> studentResultPendingDelete = target },
                     onExamUpdated = { updatedExam ->
-                        exams = listOf(updatedExam) + exams.filterNot { it.id == updatedExam.id }
+                        exams = OpticalLongitudinalAnalyticsEngine.sortExamsNewestFirst(
+                            listOf(updatedExam) + exams.filterNot { it.id == updatedExam.id }
+                        )
                     },
                     isDarkTheme = isDarkTheme,
                     onGoToScan = { activeTab = 2 },
@@ -1842,6 +2016,46 @@ fun TeacherOpticalExamSubScreen(
     }
 
     // --- DİYALOGLAR ---
+
+    if (showExamArchiveDialog) {
+        OpticalExamArchiveDialog(
+            title = "Tüm Optik Sınavlar",
+            examsNewestFirst = exams,
+            selectedExamId = activeExam?.id.orEmpty(),
+            isDarkTheme = isDarkTheme,
+            showPublishFilter = true,
+            badgeProvider = { ex ->
+                val localRes = allResultsByExamId[ex.id].orEmpty()
+                val participantCnt = localRes.size.takeIf { it > 0 } ?: (ex.publishedClassStats?.participantCount ?: 0)
+                val avg = when {
+                    localRes.isNotEmpty() -> OpticalExamAnalyticsEngine.evaluateClass(ex, localRes).avgScore100
+                    (ex.publishedClassStats?.participantCount ?: 0) > 0 -> ex.publishedClassStats?.avgScore100
+                    else -> null
+                }
+                when {
+                    avg != null -> OpticalArchiveExamBadge(
+                        primaryText = "Ort. ${OpticalExamAnalyticsEngine.formatDecimalTr(avg, 1)}",
+                        secondaryText = "$participantCnt Öğr. • ${if (ex.isPublishedToParents) "Yayında" else "Taslak"}",
+                        accentColor = if (ex.isPublishedToParents) emerald else blue
+                    )
+                    ex.isPublishedToParents -> OpticalArchiveExamBadge(
+                        primaryText = "Yayında",
+                        secondaryText = ex.gradeBadge,
+                        accentColor = emerald
+                    )
+                    else -> OpticalArchiveExamBadge(
+                        primaryText = "Taslak",
+                        secondaryText = "0 Okunan",
+                        accentColor = amber
+                    )
+                }
+            },
+            onSelectExam = { picked ->
+                selectedExamId = picked.id
+            },
+            onDismiss = { showExamArchiveDialog = false }
+        )
+    }
 
     if (showCreateExamDialog || examToEdit != null) {
         OpticalExamEditorDialog(

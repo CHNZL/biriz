@@ -28,11 +28,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Analytics
+import androidx.compose.material.icons.filled.AutoGraph
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Refresh
@@ -54,6 +56,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -84,6 +87,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.ClassRoom
 import com.example.data.model.OpticalExamAnalyticsEngine
 import com.example.data.model.OpticalExamDefinition
+import com.example.data.model.OpticalLongitudinalAnalyticsEngine
 import com.example.data.model.OpticalStudentEvaluation
 import com.example.data.model.OpticalStudentScanResult
 import com.example.data.model.PublishedOpticalExamStats
@@ -153,17 +157,25 @@ fun ParentOpticalExamsSubScreen(
     val blue = Color(0xFF2563EB)
     val rose = Color(0xFFE11D48)
 
-    var selectedExamId by remember(student.id, publishedExams.firstOrNull()?.id) {
-        mutableStateOf(publishedExams.firstOrNull()?.id.orEmpty())
+    val orderedExams = remember(publishedExams) {
+        OpticalLongitudinalAnalyticsEngine.sortExamsNewestFirst(publishedExams)
     }
-    LaunchedEffect(publishedExams) {
-        if (publishedExams.isNotEmpty() && publishedExams.none { it.id == selectedExamId }) {
-            selectedExamId = publishedExams.first().id
+
+    // 0 = Sınav Analizi (mevcut tek-sınav karnesi), 1 = Genel Gelişim (çoklu sınav bütünsel + ders takibi)
+    var parentViewMode by remember(student.id) { mutableIntStateOf(0) }
+    var showExamArchiveDialog by remember(student.id) { mutableStateOf(false) }
+
+    var selectedExamId by remember(student.id, orderedExams.firstOrNull()?.id) {
+        mutableStateOf(orderedExams.firstOrNull()?.id.orEmpty())
+    }
+    LaunchedEffect(orderedExams) {
+        if (orderedExams.isNotEmpty() && orderedExams.none { it.id == selectedExamId }) {
+            selectedExamId = orderedExams.first().id
         }
     }
 
-    val selectedExam = remember(publishedExams, selectedExamId) {
-        publishedExams.firstOrNull { it.id == selectedExamId } ?: publishedExams.firstOrNull()
+    val selectedExam = remember(orderedExams, selectedExamId) {
+        orderedExams.firstOrNull { it.id == selectedExamId } ?: orderedExams.firstOrNull()
     }
     val selectedResult = remember(selectedExam, studentResultsByExamId) {
         selectedExam?.let { studentResultsByExamId[it.id] }
@@ -176,6 +188,16 @@ fun ParentOpticalExamsSubScreen(
         } else null
     }
 
+    val longitudinalReport = remember(student.id, student.fullName, student.studentNumber, orderedExams, studentResultsByExamId) {
+        OpticalLongitudinalAnalyticsEngine.buildStudentLongitudinalReport(
+            studentId = student.id,
+            studentName = student.fullName,
+            studentNumber = student.studentNumber,
+            exams = orderedExams,
+            studentResultsByExamId = studentResultsByExamId
+        )
+    }
+
     var selectedAnswerSubjectId by remember(selectedExam?.id) {
         mutableStateOf(selectedExam?.subjects?.firstOrNull()?.id.orEmpty())
     }
@@ -183,9 +205,8 @@ fun ParentOpticalExamsSubScreen(
     var isExportingPdf by remember { mutableStateOf(false) }
 
     // Çoklu sınav gelişim trendi (kronolojik sıra: eski -> yeni)
-    val trendPoints = remember(publishedExams, studentResultsByExamId) {
-        publishedExams
-            .sortedBy { if (it.publishedAt > 0L) it.publishedAt else it.createdAt }
+    val trendPoints = remember(orderedExams, studentResultsByExamId) {
+        OpticalLongitudinalAnalyticsEngine.sortExamsChronological(orderedExams)
             .mapNotNull { exam ->
                 val res = studentResultsByExamId[exam.id] ?: return@mapNotNull null
                 val ev = OpticalExamAnalyticsEngine.evaluateStudent(exam, res)
@@ -234,16 +255,19 @@ fun ParentOpticalExamsSubScreen(
         }
     }
 
-    LazyColumn(
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(canvasBg)
-            .testTag("screen_parent_optical_exams"),
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .testTag("screen_parent_optical_exams")
     ) {
-        // 1. ÜST OCEAN-TEAL STUDIO BAŞLIK KARTI
-        item(key = "parent_exams_header") {
+        // 1. ÜST OCEAN-TEAL STUDIO BAŞLIK KARTI + MOD SEÇİCİ
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             Surface(
                 shape = RoundedCornerShape(22.dp),
                 color = Color.Transparent,
@@ -295,7 +319,7 @@ fun ParentOpticalExamsSubScreen(
                                     color = Color.White
                                 )
                                 Text(
-                                    text = "${student.fullName} • ${publishedExams.size} Sınav",
+                                    text = "${student.fullName} • ${orderedExams.size} Sınav",
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = Color.White.copy(alpha = 0.82f),
@@ -333,82 +357,185 @@ fun ParentOpticalExamsSubScreen(
                     }
                 }
             }
-        }
 
-        // BOŞ DURUM: Henüz yayınlanmış sınav yok
-        if (publishedExams.isEmpty()) {
-            item(key = "parent_exams_empty") {
+            if (orderedExams.isNotEmpty()) {
+                val activeAccent = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
                 Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = cardBg,
-                    border = BorderStroke(1.dp, cardBorder),
-                    shadowElevation = if (isDarkTheme) 0.dp else 2.dp,
+                    shape = RoundedCornerShape(14.dp),
+                    color = OpticalDesignTokens.subtleFill(isDarkTheme),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(60.dp)
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(CommDesignTokens.heroGradient(isDarkTheme)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Analytics,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(30.dp)
-                            )
-                        }
-                        Text(
-                            text = "Yayınlanmış sınav yok",
-                            fontSize = 15.5.sp,
-                            fontWeight = FontWeight.Black,
-                            color = primaryText,
-                            textAlign = TextAlign.Center
-                        )
-                        OutlinedButton(
-                            onClick = onRefresh,
-                            enabled = !isSyncing,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.heightIn(min = 48.dp)
-                        ) {
-                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Yenile", fontWeight = FontWeight.ExtraBold)
+                        listOf(
+                            Triple(0, "Sınav Analizi", Icons.Default.FactCheck),
+                            Triple(1, "Genel Gelişim", Icons.Default.AutoGraph)
+                        ).forEach { (idx, label, icon) ->
+                            val selected = parentViewMode == idx
+                            Surface(
+                                onClick = { parentViewMode = idx },
+                                shape = RoundedCornerShape(11.dp),
+                                color = if (selected) activeAccent else Color.Transparent,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("parent_exams_mode_$idx")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = null,
+                                        tint = if (selected) Color.White else mutedText,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = label,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                        color = if (selected) Color.White else mutedText,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
-            return@LazyColumn
         }
 
-        // 2. SINAV SEÇİCİ ŞERİDİ
-        item(key = "parent_exams_selector") {
-            Row(
+        if (parentViewMode == 1 && orderedExams.isNotEmpty()) {
+            OpticalStudentLongitudinalView(
+                report = longitudinalReport,
+                isDarkTheme = isDarkTheme,
+                onOpenExamAnalysis = { clickedExam ->
+                    selectedExamId = clickedExam.id
+                    parentViewMode = 0
+                },
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+            )
+        } else {
+            LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .weight(1f),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                publishedExams.forEach { ex ->
-                    val isSelected = ex.id == selectedExam?.id
-                    val childRes = studentResultsByExamId[ex.id]
-                    val quickScore = remember(ex, childRes) {
-                        childRes?.let { OpticalExamAnalyticsEngine.evaluateStudent(ex, it).score100 }
+                // BOŞ DURUM: Henüz yayınlanmış sınav yok
+                if (orderedExams.isEmpty()) {
+                    item(key = "parent_exams_empty") {
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = cardBg,
+                            border = BorderStroke(1.dp, cardBorder),
+                            shadowElevation = if (isDarkTheme) 0.dp else 2.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(60.dp)
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(CommDesignTokens.heroGradient(isDarkTheme)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Analytics,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(30.dp)
+                                    )
+                                }
+                                Text(
+                                    text = "Yayınlanmış sınav yok",
+                                    fontSize = 15.5.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = primaryText,
+                                    textAlign = TextAlign.Center
+                                )
+                                OutlinedButton(
+                                    onClick = onRefresh,
+                                    enabled = !isSyncing,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Yenile", fontWeight = FontWeight.ExtraBold)
+                                }
+                            }
+                        }
                     }
-                    Surface(
-                        onClick = { selectedExamId = ex.id },
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (isSelected) {
-                            if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
-                        } else cardBg,
+                    return@LazyColumn
+                }
+
+                // 2. SINAV SEÇİCİ ŞERİDİ (En güncel en başta + Onlarca sınav için Tümü arşivi)
+                item(key = "parent_exams_selector") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (orderedExams.size >= 4) {
+                            Surface(
+                                onClick = { showExamArchiveDialog = true },
+                                shape = RoundedCornerShape(14.dp),
+                                color = OpticalDesignTokens.subtleFill(isDarkTheme),
+                                border = BorderStroke(1.dp, cardBorder),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("btn_parent_exam_archive")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.History,
+                                        contentDescription = "Tüm Sınavları Listele",
+                                        tint = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "Tümü (${orderedExams.size})",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
+                                    )
+                                }
+                            }
+                        }
+                        orderedExams.forEach { ex ->
+                            val isSelected = ex.id == selectedExam?.id
+                            val childRes = studentResultsByExamId[ex.id]
+                            val quickScore = remember(ex, childRes) {
+                                childRes?.let { OpticalExamAnalyticsEngine.evaluateStudent(ex, it).score100 }
+                            }
+                            Surface(
+                                onClick = { selectedExamId = ex.id },
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isSelected) {
+                                    if (isDarkTheme) BirizTurquoise else BirizNavyPrimary
+                                } else cardBg,
                         border = BorderStroke(
                             width = if (isSelected) 1.5.dp else 1.dp,
                             color = if (isSelected) Color.Transparent else cardBorder
@@ -1094,6 +1221,47 @@ fun ParentOpticalExamsSubScreen(
         }
 
         item { Spacer(modifier = Modifier.height(36.dp)) }
+            }
+        }
+    }
+
+    if (showExamArchiveDialog) {
+        OpticalExamArchiveDialog(
+            title = "Tüm Sınavlar (${student.fullName})",
+            examsNewestFirst = orderedExams,
+            selectedExamId = selectedExam?.id.orEmpty(),
+            isDarkTheme = isDarkTheme,
+            showPublishFilter = false,
+            badgeProvider = { ex ->
+                val res = studentResultsByExamId[ex.id]
+                val ev = res?.let { OpticalExamAnalyticsEngine.evaluateStudent(ex, it) }
+                val classAvg = ex.publishedClassStats?.avgScore100
+                if (ev != null) {
+                    val c = when {
+                        ev.score100 >= 85.0 -> emerald
+                        ev.score100 >= 70.0 -> blue
+                        ev.score100 >= 50.0 -> amber
+                        else -> rose
+                    }
+                    OpticalArchiveExamBadge(
+                        primaryText = OpticalExamAnalyticsEngine.formatDecimalTr(ev.score100, 1),
+                        secondaryText = classAvg?.let { "Sınıf ${OpticalExamAnalyticsEngine.formatDecimalTr(it, 1)}" },
+                        accentColor = c
+                    )
+                } else {
+                    OpticalArchiveExamBadge(
+                        primaryText = "Katılmadı",
+                        secondaryText = classAvg?.let { "Sınıf ${OpticalExamAnalyticsEngine.formatDecimalTr(it, 1)}" },
+                        accentColor = mutedText
+                    )
+                }
+            },
+            onSelectExam = { picked ->
+                selectedExamId = picked.id
+                parentViewMode = 0
+            },
+            onDismiss = { showExamArchiveDialog = false }
+        )
     }
 }
 
