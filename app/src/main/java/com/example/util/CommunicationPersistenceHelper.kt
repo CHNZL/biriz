@@ -60,9 +60,10 @@ object CommunicationPersistenceHelper {
     private val lastNotifReadStateFetchAtMs = ConcurrentHashMap<String, Long>()
     private const val NOTIFICATION_READ_SYNC_DEBOUNCE_MS = 2_500L
     const val CHAT_CLEAR_SYNC_TTL_MS = 15L * 60_000L
-    const val NOTIF_READ_SYNC_TTL_MS = 5L * 60_000L
+    const val NOTIF_READ_SYNC_TTL_MS = 15L * 60_000L
     private const val LIVE_CHAT_WINDOW_LIMIT = 40L
-    const val LIVE_PARENT_CHAT_WINDOW_LIMIT = 40L
+    const val LIVE_PARENT_CHAT_WINDOW_LIMIT = 15L
+    const val OLDER_PARENT_CHAT_PAGE_SIZE = 30L
     const val LIVE_ANNOUNCEMENTS_WINDOW_LIMIT = 5L
     const val OLDER_ANNOUNCEMENTS_PAGE_SIZE = 5L
     const val EXPIRED_CHAT_CLEANUP_INTERVAL_MS = 6L * 60L * 60_000L
@@ -1607,7 +1608,7 @@ object CommunicationPersistenceHelper {
                 fun attachUnorderedFallback() {
                     if (disposed) return
                     activeReg?.remove()
-                    val fallbackLimit = (safeLimit * 2L).coerceIn(40L, 80L)
+                    val fallbackLimit = (safeLimit * 2L).coerceIn(25L, 40L)
                     activeReg = try {
                         db.collection("classrooms").document(classId)
                             .collection("messages")
@@ -1693,7 +1694,7 @@ object CommunicationPersistenceHelper {
         classId: String,
         studentIds: Collection<String>,
         beforeTimestamp: Long,
-        pageSize: Long = LIVE_PARENT_CHAT_WINDOW_LIMIT,
+        pageSize: Long = OLDER_PARENT_CHAT_PAGE_SIZE,
         onResult: (olderMessages: List<ChatMessage>, hasMore: Boolean) -> Unit
     ) {
         if (classId.isBlank() || classId == "default" || beforeTimestamp <= 0L) {

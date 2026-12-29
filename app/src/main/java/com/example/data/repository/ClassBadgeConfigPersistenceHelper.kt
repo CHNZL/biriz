@@ -108,6 +108,13 @@ object ClassBadgeConfigPersistenceHelper {
                     .await()
             }
             ClassActivityPulseHelper.markActivity(appCtx, classId, ActivityPulseDomain.BADGE_CONFIG)
+            ClassActivityPulseHelper.recordDomainSynced(
+                appCtx,
+                classId,
+                ActivityPulseDomain.BADGE_CONFIG,
+                0L,
+                stamped.updatedAt
+            )
             Result.success(stamped)
         } catch (e: Exception) {
             if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
@@ -130,34 +137,50 @@ object ClassBadgeConfigPersistenceHelper {
         val local = loadLocal(appCtx, classId)
         val now = System.currentTimeMillis()
         val lastMem = lastMemFetchAtMs[classId] ?: 0L
-        if (!force && lastMem > 0L && (now - lastMem) < ttlMs) {
-            return@withContext local
-        }
         if (FirestoreQuotaGuard.isForegroundCoolingDown()) {
             return@withContext local
         }
 
-        // Nabız kontrolü: Öğretmen rozet ayarı veya özel rozet değiştirmediyse 0 ek okuma!
+        // Saat kaymasına dayanıklı nabız + kalıcı TTL kontrolü:
+        // Öğretmen rozet ayarı veya özel rozet değiştirmediyse 0 ek okuma!
+        val pulse = if (!force) {
+            ClassActivityPulseHelper.fetchActivityPulseCached(appCtx, classId)
+        } else {
+            null
+        }
+        val pulseBadgeTs = pulse?.timestampFor(ActivityPulseDomain.BADGE_CONFIG) ?: 0L
         if (!force) {
-            val lastSyncMs = loadLastSyncMs(appCtx, classId)
-            val pulse = ClassActivityPulseHelper.fetchActivityPulseCached(appCtx, classId)
-            if (pulse != null && pulse.initialized) {
-                val badgeTs = pulse.timestampFor(ActivityPulseDomain.BADGE_CONFIG)
-                if (badgeTs <= 0L) {
-                    // Öğretmen hiç özel rozet ayarı kaydetmedi -> varsayılan config geçerli, 0 okuma!
-                    lastMemFetchAtMs[classId] = now
-                    return@withContext local
-                }
-                val changed = ClassActivityPulseHelper.hasDomainChangedSince(
-                    pulse = pulse,
-                    domain = ActivityPulseDomain.BADGE_CONFIG,
-                    lastLocalSyncMs = lastSyncMs,
-                    requirePositiveDomainStamp = true
+            if (pulse != null && pulse.initialized && pulseBadgeTs <= 0L) {
+                // Öğretmen hiç özel rozet ayarı kaydetmedi -> varsayılan config geçerli, 0 okuma!
+                lastMemFetchAtMs[classId] = now
+                ClassActivityPulseHelper.recordDomainSynced(
+                    appCtx,
+                    classId,
+                    ActivityPulseDomain.BADGE_CONFIG,
+                    0L,
+                    now
                 )
-                if (changed == false) {
-                    lastMemFetchAtMs[classId] = now
-                    return@withContext local
-                }
+                return@withContext local
+            }
+            val (lastDomainTs, persistedSyncAt) = ClassActivityPulseHelper.getDomainSyncState(
+                appCtx,
+                classId,
+                ActivityPulseDomain.BADGE_CONFIG
+            )
+            val effectiveLastSyncAt = maxOf(lastMem, persistedSyncAt, loadLastSyncMs(appCtx, classId))
+            val shouldFetch = ClassActivityPulseHelper.shouldFetchWithPulseAndTtl(
+                pulse = pulse,
+                domain = ActivityPulseDomain.BADGE_CONFIG,
+                lastSyncedDomainTs = lastDomainTs,
+                lastLocalSyncAtMs = effectiveLastSyncAt,
+                hasLocalData = true,
+                nowMs = now,
+                fallbackTtlMs = ttlMs,
+                force = false
+            )
+            if (!shouldFetch) {
+                lastMemFetchAtMs[classId] = now
+                return@withContext local
             }
         }
 
@@ -167,7 +190,15 @@ object ClassBadgeConfigPersistenceHelper {
                 .collection(COLL_META).document(DOC_BADGE_CONFIG)
                 .get()
                 .await()
-            lastMemFetchAtMs[classId] = System.currentTimeMillis()
+            val syncedNow = System.currentTimeMillis()
+            lastMemFetchAtMs[classId] = syncedNow
+            ClassActivityPulseHelper.recordDomainSynced(
+                appCtx,
+                classId,
+                ActivityPulseDomain.BADGE_CONFIG,
+                pulseBadgeTs,
+                syncedNow
+            )
             if (!snap.exists()) {
                 return@withContext local
             }

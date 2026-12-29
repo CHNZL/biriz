@@ -857,6 +857,7 @@ object TournamentPersistenceHelper {
                     chunk.forEach { tid -> batch.delete(col.document(tid)) }
                     batch.commit()
                 }
+                ClassActivityPulseHelper.markActivity(context, classId, ActivityPulseDomain.TOURNAMENTS)
 
                 // Bağlı maç alt koleksiyonunu da temizle
                 tournamentIds.filter { it.isNotBlank() }.forEach { tid ->
@@ -1009,7 +1010,7 @@ object TournamentPersistenceHelper {
             }
             .addOnFailureListener { error ->
                 if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
-                    FirestoreQuotaGuard.recordQuotaExceeded("tournaments_home:$classId")
+                    FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "tournaments_home:$classId")
                 }
             }
     }
@@ -1033,7 +1034,7 @@ object TournamentPersistenceHelper {
                         .addSnapshotListener { snapshot, error ->
                             if (error != null || snapshot == null) {
                                 if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
-                                    FirestoreQuotaGuard.recordQuotaExceeded("tournaments:$classId")
+                                    FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "tournaments:$classId")
                                 }
                                 return@addSnapshotListener
                             }
@@ -1124,7 +1125,7 @@ object TournamentPersistenceHelper {
                         .addSnapshotListener { snapshot, error ->
                             if (error != null || snapshot == null) {
                                 if (FirestoreQuotaGuard.isQuotaExceededError(error)) {
-                                    FirestoreQuotaGuard.recordQuotaExceeded("matches:$tournamentId")
+                                    FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "matches:$tournamentId")
                                 }
                                 return@addSnapshotListener
                             }

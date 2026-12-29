@@ -52,11 +52,13 @@ object BirthdayGiftPersistenceHelper {
     private const val KEY_BDAY_CFG_PREFIX = "bday_cfg_"
     private const val KEY_BDAY_PENDING_SYNC_PREFIX = "bday_pending_sync_"
     private const val KEY_BDAY_CLAIM_PREFIX = "bday_claim_"
+    private const val KEY_BDAY_CLAIM_SYNC_AT_PREFIX = "bday_claim_sync_at_"
     private const val KEY_BDAY_ALL_CLAIMS_PREFIX = "bday_all_claims_"
     private const val KEY_RECEIVED_GIFTS_PREFIX = "recv_gifts_"
     private const val KEY_SENT_CLAIMS_PREFIX = "sent_claims_"
     private const val KEY_BDAY_NOTIFIED_PREFIX = "bday_notified_"
     private const val KEY_SENT_BDAY_PEERS_PREFIX = "sent_bday_peers_"
+    private const val KEY_SENT_BDAY_PEERS_SYNC_AT_PREFIX = "sent_bday_peers_sync_at_"
     private const val KEY_UNIFIED_TRACKING_PREFIX = "unified_track_"
     private const val KEY_VERIFIED_BDAY_STAR_IDS_PREFIX = "verified_bday_star_ids_"
     private const val KEY_LAST_BDAY_RECONCILE_AT_PREFIX = "last_bday_reconcile_at_"
@@ -440,6 +442,33 @@ object BirthdayGiftPersistenceHelper {
         }
     }
 
+    private fun loadBdayClaimLastSyncAtMs(context: Context, cacheKey: String): Long {
+        if (cacheKey.isBlank()) return 0L
+        return synchronized(prefsLock) {
+            try {
+                context.applicationContext
+                    .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .getLong("$KEY_BDAY_CLAIM_SYNC_AT_PREFIX$cacheKey", 0L)
+            } catch (_: Exception) {
+                0L
+            }
+        }
+    }
+
+    private fun saveBdayClaimLastSyncAtMs(context: Context, cacheKey: String, syncedAtMs: Long) {
+        if (cacheKey.isBlank()) return
+        synchronized(prefsLock) {
+            try {
+                context.applicationContext
+                    .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putLong("$KEY_BDAY_CLAIM_SYNC_AT_PREFIX$cacheKey", syncedAtMs)
+                    .apply()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     suspend fun fetchBirthdayClaimIfStale(
         context: Context,
         classId: String,
@@ -453,7 +482,12 @@ object BirthdayGiftPersistenceHelper {
         if (local?.isOpened == true && !force) return local
         val cacheKey = "${classId}_${studentId}_$scheduledDateYmd"
         val nowMs = System.currentTimeMillis()
-        if (!force && !shouldFetch(lastBdayClaimFetchMs[cacheKey] ?: 0L, nowMs, HISTORY_TTL_MS)) {
+        val lastSyncMs = maxOf(
+            lastBdayClaimFetchMs[cacheKey] ?: 0L,
+            loadBdayClaimLastSyncAtMs(appCtx, cacheKey)
+        )
+        if (!force && !shouldFetch(lastSyncMs, nowMs, HISTORY_TTL_MS)) {
+            lastBdayClaimFetchMs[cacheKey] = lastSyncMs
             return local
         }
         if (FirestoreQuotaGuard.isForegroundCoolingDown()) return local
@@ -474,7 +508,9 @@ object BirthdayGiftPersistenceHelper {
             } else {
                 docRef.get().await()
             }
-            lastBdayClaimFetchMs[cacheKey] = System.currentTimeMillis()
+            val syncedNow = System.currentTimeMillis()
+            lastBdayClaimFetchMs[cacheKey] = syncedNow
+            saveBdayClaimLastSyncAtMs(appCtx, cacheKey, syncedNow)
             if (!snap.exists()) return local
             val parsed = parseBirthdayClaimFromSnapshot(snap)
             if (parsed != null) {
@@ -952,6 +988,38 @@ object BirthdayGiftPersistenceHelper {
         }
     }
 
+    private fun loadSentBdayPeersLastSyncAtMs(context: Context, classId: String, senderId: String): Long {
+        if (classId.isBlank() || senderId.isBlank()) return 0L
+        return synchronized(prefsLock) {
+            try {
+                context.applicationContext
+                    .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .getLong("$KEY_SENT_BDAY_PEERS_SYNC_AT_PREFIX${classId}_$senderId", 0L)
+            } catch (_: Exception) {
+                0L
+            }
+        }
+    }
+
+    private fun saveSentBdayPeersLastSyncAtMs(
+        context: Context,
+        classId: String,
+        senderId: String,
+        syncedAtMs: Long = System.currentTimeMillis()
+    ) {
+        if (classId.isBlank() || senderId.isBlank()) return
+        synchronized(prefsLock) {
+            try {
+                context.applicationContext
+                    .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putLong("$KEY_SENT_BDAY_PEERS_SYNC_AT_PREFIX${classId}_$senderId", syncedAtMs)
+                    .apply()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     suspend fun fetchSentBirthdayPeerGiftsIfStale(
         context: Context,
         classId: String,
@@ -963,7 +1031,12 @@ object BirthdayGiftPersistenceHelper {
         val local = loadCachedSentBirthdayPeerGifts(appCtx, classId, senderId)
         val cacheKey = "${classId}_$senderId"
         val nowMs = System.currentTimeMillis()
-        if (!force && !shouldFetch(lastSentBdayPeersFetchMs[cacheKey] ?: 0L, nowMs, HISTORY_TTL_MS)) {
+        val lastSyncedAt = maxOf(
+            lastSentBdayPeersFetchMs[cacheKey] ?: 0L,
+            loadSentBdayPeersLastSyncAtMs(appCtx, classId, senderId)
+        )
+        if (!force && !shouldFetch(lastSyncedAt, nowMs, HISTORY_TTL_MS)) {
+            lastSentBdayPeersFetchMs[cacheKey] = lastSyncedAt
             return local
         }
         if (FirestoreQuotaGuard.isForegroundCoolingDown()) return local
@@ -975,7 +1048,9 @@ object BirthdayGiftPersistenceHelper {
                 .whereEqualTo("senderId", senderId)
                 .get()
                 .await()
-            lastSentBdayPeersFetchMs[cacheKey] = System.currentTimeMillis()
+            val syncedNow = System.currentTimeMillis()
+            lastSentBdayPeersFetchMs[cacheKey] = syncedNow
+            saveSentBdayPeersLastSyncAtMs(appCtx, classId, senderId, syncedNow)
             val list = snap.documents.mapNotNull { doc ->
                 if (doc.getString("claimType") != "birthday_peer") return@mapNotNull null
                 parseBirthdayPeerGiftFromSnapshot(doc)
@@ -1235,7 +1310,9 @@ object BirthdayGiftPersistenceHelper {
                 .distinctBy { it.id }
                 .sortedByDescending { it.sentAt }
             saveCachedSentBirthdayPeerGifts(appCtx, classId, sender.id, updatedCached)
-            lastSentBdayPeersFetchMs["${classId}_${sender.id}"] = System.currentTimeMillis()
+            val sentSyncNow = System.currentTimeMillis()
+            lastSentBdayPeersFetchMs["${classId}_${sender.id}"] = sentSyncNow
+            saveSentBdayPeersLastSyncAtMs(appCtx, classId, sender.id, sentSyncNow)
             txResult.updatedSenderSummary?.let {
                 StarRewardPersistenceHelper.saveStudentStarSummaryLocal(appCtx, classId, it)
             }

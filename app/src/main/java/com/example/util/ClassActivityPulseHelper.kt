@@ -215,7 +215,8 @@ object ClassActivityPulseHelper {
      */
     suspend fun fetchActivityPulse(
         db: FirebaseFirestore,
-        classId: String
+        classId: String,
+        context: Context? = null
     ): ClassActivityPulse? {
         if (classId.isBlank() || classId == "default") return null
         return try {
@@ -228,7 +229,7 @@ object ClassActivityPulseHelper {
             parsed
         } catch (e: Exception) {
             if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
-                FirestoreQuotaGuard.recordQuotaExceeded("BgSync.activityPulse")
+                FirestoreQuotaGuard.recordQuotaExceeded(context, "BgSync.activityPulse")
             }
             null
         }
@@ -282,7 +283,7 @@ object ClassActivityPulseHelper {
             inFlightPulseJobs[classId] = deferred
         }
         return try {
-            val result = fetchActivityPulse(db, classId)
+            val result = fetchActivityPulse(db, classId, appCtx)
             deferred.complete(result)
             result
         } catch (e: Exception) {

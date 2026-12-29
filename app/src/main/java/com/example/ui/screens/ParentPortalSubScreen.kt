@@ -642,7 +642,12 @@ fun ParentPortalSubScreen(
         }
     }
 
-    LaunchedEffect(classRoomId, activeStudent?.id, activeTab == ParentPortalTab.HOME || activeTab == ParentPortalTab.EXAMS) {
+    LaunchedEffect(
+        classRoomId,
+        activeStudent?.id,
+        activeTab == ParentPortalTab.HOME || activeTab == ParentPortalTab.EXAMS,
+        foregroundResumeTick
+    ) {
         if (classRoomId.isNotBlank() && !activeStudent?.id.isNullOrBlank() &&
             (activeTab == ParentPortalTab.HOME || activeTab == ParentPortalTab.EXAMS)
         ) {
@@ -845,15 +850,15 @@ fun ParentPortalSubScreen(
         }
     }
 
-    // 2) Tembel Yükleme (Lazy Loading): Kitaplık canlı dinleyicileri yalnızca Kitaplık sekmesine girilince açılır.
-    // Okuma geçmişi için 60-150 belge yerine öğrenci başına TEK BELGELİK özet (`student_reading_summaries/{sid}`)
+    // 2) Tembel Yükleme + Nabız Senkronizasyonu: Kitaplık sekmesinde 40-60 KB katalog ve talepler
+    // için kalıcı canlı dinleyici açmak yerine saat kaymasına dayanıklı nabız + TTL tek seferlik
+    // okuma kullanılır (değişiklik yoksa 0 RU); yeni veli talepleri anında yerel dinleyiciden yansır.
+    // Okuma geçmişi için öğrenci başına TEK BELGELİK özet (`student_reading_summaries/{sid}`)
     // dinlenir (1 okuma); toplamlar ve "Okundu" rozetleri %100 doğru kalırken açılışta son 5 kitap gösterilir.
     DisposableEffect(classRoom?.id, linkedStudentIdsKey, activeTab == ParentPortalTab.READING) {
         val cid = classRoom?.id
         if (!cid.isNullOrBlank() && activeTab == ParentPortalTab.READING) {
-            val booksListener = LibraryPersistenceHelper.observeFirestoreBooksSummaryForParent(context, cid) { updated ->
-                classBooks = updated
-            }
+            val linkedSet = linkedStudentIds.toSet()
             val readingSummaryListener = LibraryPersistenceHelper.observeStudentReadingSummariesForParent(
                 context = context,
                 classId = cid,
@@ -861,20 +866,45 @@ fun ParentPortalSubScreen(
             ) { summaryMap ->
                 studentReadingSummaries = summaryMap
             }
-            val requestsListener = com.example.util.LibraryRequestPersistenceHelper.observeFirestoreRequestsForStudents(
+            val localRequestsListener = com.example.util.LibraryRequestPersistenceHelper.observeLocalRequests(
                 context = context,
-                classId = cid,
-                studentIds = linkedStudentIds
-            ) { updated ->
-                classLibraryRequests = updated
+                classId = cid
+            ) { allLocal ->
+                classLibraryRequests = if (linkedSet.isEmpty()) {
+                    allLocal
+                } else {
+                    allLocal.filter { it.studentId in linkedSet }
+                }
             }
             onDispose {
-                booksListener?.remove()
                 readingSummaryListener?.remove()
-                requestsListener?.remove()
+                localRequestsListener.remove()
             }
         } else {
             onDispose {}
+        }
+    }
+
+    LaunchedEffect(
+        classRoom?.id,
+        linkedStudentIdsKey,
+        activeTab == ParentPortalTab.READING,
+        foregroundResumeTick
+    ) {
+        val cid = classRoom?.id
+        if (cid.isNullOrBlank() || activeTab != ParentPortalTab.READING) return@LaunchedEffect
+        classBooks = LibraryPersistenceHelper.fetchBooksSummaryForParentIfStale(
+            context = context,
+            classId = cid,
+            force = false
+        )
+        if (linkedStudentIds.isNotEmpty()) {
+            classLibraryRequests = com.example.util.LibraryRequestPersistenceHelper.fetchRequestsForStudentsIfStale(
+                context = context,
+                classId = cid,
+                studentIds = linkedStudentIds,
+                force = false
+            )
         }
     }
 
@@ -946,12 +976,15 @@ fun ParentPortalSubScreen(
         selectedTournamentId?.let { id -> classTournaments.find { it.id == id } } ?: activeTournament
     }
 
-    // Turnuva maçları da yalnızca Turnuva sekmesi açıkken Firestore'dan canlı dinlenir; Ana Sayfa'da yerel önbellekten okunur
-    DisposableEffect(selectedPortalTournament?.id, activeTab == ParentPortalTab.TOURNAMENT) {
+    // Turnuva maçları yalnızca Turnuva sekmesi açıkken ve turnuva henüz tamamlanmamışsa (veya yerelde maç önbelleği yoksa) canlı dinlenir
+    DisposableEffect(selectedPortalTournament?.id, selectedPortalTournament?.status, activeTab == ParentPortalTab.TOURNAMENT) {
         val tid = selectedPortalTournament?.id
         if (!tid.isNullOrBlank()) {
-            tournamentMatches = TournamentPersistenceHelper.loadMatches(context, tid)
-            val matchesListener = if (activeTab == ParentPortalTab.TOURNAMENT) {
+            val localMatches = TournamentPersistenceHelper.loadMatches(context, tid)
+            tournamentMatches = localMatches
+            val needsLiveMatches = activeTab == ParentPortalTab.TOURNAMENT &&
+                (selectedPortalTournament?.status != TournamentStatus.TAMAMLANDI || localMatches.isEmpty())
+            val matchesListener = if (needsLiveMatches) {
                 TournamentPersistenceHelper.observeFirestoreMatches(context, tid) { updated ->
                     tournamentMatches = updated
                 }

@@ -51,6 +51,9 @@ object OpticalExamPersistenceHelper {
     private const val KEY_PARENT_PUB_EXAMS_PREFIX = "parent_pub_exams_"
     private const val KEY_PARENT_PUB_RESULTS_PREFIX = "parent_pub_results_"
     private const val KEY_PARENT_PUB_SYNC_PREFIX = "parent_pub_sync_"
+    private const val KEY_PARENT_PUB_PULSE_TS_PREFIX = "parent_pub_pulse_ts_"
+    private const val KEY_PARENT_NUM_CHECKED_EXAMS_PREFIX = "parent_num_checked_exams_"
+    private const val KEY_CLOUD_SYNCED_RESULT_SIGS_PREFIX = "cloud_synced_res_sigs_"
     private const val KEY_TEACHER_ALL_RESULTS_SYNC_PREFIX = "teacher_all_results_sync_"
     const val PARENT_EXAMS_TTL_MS = 15L * 60_000L
     private const val ALL_RESULTS_COOLDOWN_MS = 15L * 60_000L
@@ -127,6 +130,50 @@ object OpticalExamPersistenceHelper {
                     .apply()
             } catch (_: Exception) {
             }
+        }
+    }
+
+    private fun resultSyncSignature(res: OpticalStudentScanResult): String {
+        val answersDigest = res.answersBySubject.entries
+            .sortedBy { it.key }
+            .joinToString(";") { (subjId, ans) -> "$subjId:${ans.joinToString("")}" }
+            .hashCode()
+        return "${res.id}|${res.scannedAt}|${res.studentId.trim()}|${res.studentNumber.trim()}|${res.booklet}|$answersDigest"
+    }
+
+    private fun cloudSyncedSigsKey(classId: String, examId: String): String =
+        "$KEY_CLOUD_SYNCED_RESULT_SIGS_PREFIX${classId}_$examId"
+
+    private fun loadCloudSyncedResultSigs(context: Context, classId: String, examId: String): Set<String> {
+        if (classId.isBlank() || examId.isBlank()) return emptySet()
+        return loadStringSet(context, cloudSyncedSigsKey(classId, examId))
+    }
+
+    private fun recordCloudSyncedResults(
+        context: Context,
+        classId: String,
+        examId: String,
+        results: List<OpticalStudentScanResult>
+    ) {
+        if (classId.isBlank() || examId.isBlank() || results.isEmpty()) return
+        val key = cloudSyncedSigsKey(classId, examId)
+        val updatedIds = results.map { it.id }.toSet()
+        val kept = loadStringSet(context, key).filterNot { sig ->
+            val idPart = sig.substringBefore('|')
+            idPart in updatedIds
+        }
+        val newSigs = results.map { resultSyncSignature(it) }
+        saveStringSet(context, key, (kept + newSigs).toSet())
+    }
+
+    private fun removeCloudSyncedResultId(context: Context, classId: String, examId: String, resultId: String) {
+        if (classId.isBlank() || examId.isBlank() || resultId.isBlank()) return
+        val key = cloudSyncedSigsKey(classId, examId)
+        val current = loadStringSet(context, key)
+        if (current.isEmpty()) return
+        val filtered = current.filterNot { it.substringBefore('|') == resultId }.toSet()
+        if (filtered.size != current.size) {
+            saveStringSet(context, key, filtered)
         }
     }
 
@@ -745,6 +792,9 @@ object OpticalExamPersistenceHelper {
                     val deletedIds = loadStringSet(appCtx, deletedKey)
                     val freshLocal = loadResultsLocal(appCtx, classId, targetExamId).filterNot { it.id in deletedIds }
                     val remoteList = snap.documents.mapNotNull { parseResultFromSnapshot(it, classId, targetExamId) }
+                    if (remoteList.isNotEmpty()) {
+                        recordCloudSyncedResults(appCtx, classId, targetExamId, remoteList)
+                    }
                     val merged = mergeRemoteAndLocalResults(freshLocal, remoteList, deletedIds)
                     if (merged.isNotEmpty() || remoteList.isNotEmpty()) {
                         saveResultsLocal(appCtx, classId, targetExamId, merged)
@@ -782,6 +832,9 @@ object OpticalExamPersistenceHelper {
                 val deletedIds = loadStringSet(appCtx, deletedKey)
                 val freshLocal = loadResultsLocal(appCtx, classId, exam.id).filterNot { it.id in deletedIds }
                 val remoteList = remoteByExam[exam.id].orEmpty()
+                if (remoteList.isNotEmpty()) {
+                    recordCloudSyncedResults(appCtx, classId, exam.id, remoteList)
+                }
                 val merged = mergeRemoteAndLocalResults(freshLocal, remoteList, deletedIds)
                 if (merged.isNotEmpty() || remoteList.isNotEmpty()) {
                     saveResultsLocal(appCtx, classId, exam.id, merged)
@@ -830,6 +883,10 @@ object OpticalExamPersistenceHelper {
                     .set(resultToFirestoreMap(stamped))
                     .await()
             }
+            if (!replacedOldId.isNullOrBlank() && replacedOldId != stamped.id) {
+                removeCloudSyncedResultId(appCtx, classId, stamped.examId, replacedOldId)
+            }
+            recordCloudSyncedResults(appCtx, classId, stamped.examId, listOf(stamped))
             true
         } catch (e: Exception) {
             if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
@@ -867,6 +924,7 @@ object OpticalExamPersistenceHelper {
                     .await()
             }
             saveStringSet(appCtx, pendingDelKey, loadStringSet(appCtx, pendingDelKey) - resultId)
+            removeCloudSyncedResultId(appCtx, classId, examId, resultId)
             true
         } catch (e: Exception) {
             if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
@@ -921,18 +979,25 @@ object OpticalExamPersistenceHelper {
             results
         }
 
+        val alreadySyncedSigs = loadCloudSyncedResultSigs(appCtx, classId, stampedLocal.id)
+        val dirtyResultsToSync = resultsToSync
+            .distinctBy { it.id }
+            .filter { resultSyncSignature(it.copy(classId = classId)) !in alreadySyncedSigs }
+
         try {
             withContext(NonCancellable) {
-                // 1) İlgili öğrenci taramalarını toplu (batch) olarak buluta senkronize et
-                if (resultsToSync.isNotEmpty()) {
-                    resultsToSync.distinctBy { it.id }.chunked(400).forEach { chunk ->
+                // 1) Yalnızca henüz buluta yazılmamış / değişmiş öğrenci taramalarını batch ile senkronize et
+                if (dirtyResultsToSync.isNotEmpty()) {
+                    dirtyResultsToSync.chunked(400).forEach { chunk ->
                         val batch = db.batch()
                         chunk.forEach { res ->
+                            val normalized = res.copy(classId = classId)
                             val ref = db.collection("classrooms").document(classId)
-                                .collection(COLL_RESULTS).document(res.id)
-                            batch.set(ref, resultToFirestoreMap(res.copy(classId = classId)))
+                                .collection(COLL_RESULTS).document(normalized.id)
+                            batch.set(ref, resultToFirestoreMap(normalized))
                         }
                         batch.commit().await()
+                        recordCloudSyncedResults(appCtx, classId, stampedLocal.id, chunk.map { it.copy(classId = classId) })
                     }
                 }
                 // 2) Sınav tanımını + önceden hesaplanmış KVKK uyumlu sınıf özetini yayınla
@@ -1063,7 +1128,8 @@ object OpticalExamPersistenceHelper {
         context: Context,
         classId: String,
         studentId: String,
-        bundle: ParentOpticalExamsBundle
+        bundle: ParentOpticalExamsBundle,
+        pulseDomainTs: Long = 0L
     ) {
         if (classId.isBlank() || studentId.isBlank()) return
         synchronized(prefsLock) {
@@ -1072,13 +1138,41 @@ object OpticalExamPersistenceHelper {
                 bundle.publishedExams.distinctBy { it.id }.forEach { examsArr.put(examToJson(it)) }
                 val resArr = JSONArray()
                 bundle.studentResultsByExamId.values.distinctBy { it.examId }.forEach { resArr.put(resultToJson(it)) }
-                context.applicationContext
+                val cacheKey = parentCacheKey(classId, studentId)
+                val editor = context.applicationContext
                     .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                     .edit()
                     .putString("$KEY_PARENT_PUB_EXAMS_PREFIX$classId", examsArr.toString())
-                    .putString("$KEY_PARENT_PUB_RESULTS_PREFIX${parentCacheKey(classId, studentId)}", resArr.toString())
-                    .putLong("$KEY_PARENT_PUB_SYNC_PREFIX${parentCacheKey(classId, studentId)}", System.currentTimeMillis())
-                    .apply()
+                    .putString("$KEY_PARENT_PUB_RESULTS_PREFIX$cacheKey", resArr.toString())
+                    .putLong("$KEY_PARENT_PUB_SYNC_PREFIX$cacheKey", System.currentTimeMillis())
+                if (pulseDomainTs > 0L) {
+                    editor.putLong("$KEY_PARENT_PUB_PULSE_TS_PREFIX$cacheKey", pulseDomainTs)
+                }
+                editor.apply()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun saveParentSyncTimestampsOnly(
+        context: Context,
+        classId: String,
+        studentId: String,
+        syncedAtMs: Long,
+        pulseDomainTs: Long = 0L
+    ) {
+        if (classId.isBlank() || studentId.isBlank()) return
+        synchronized(prefsLock) {
+            try {
+                val cacheKey = parentCacheKey(classId, studentId)
+                val editor = context.applicationContext
+                    .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putLong("$KEY_PARENT_PUB_SYNC_PREFIX$cacheKey", syncedAtMs)
+                if (pulseDomainTs > 0L) {
+                    editor.putLong("$KEY_PARENT_PUB_PULSE_TS_PREFIX$cacheKey", pulseDomainTs)
+                }
+                editor.apply()
             } catch (_: Exception) {
             }
         }
@@ -1097,11 +1191,25 @@ object OpticalExamPersistenceHelper {
         }
     }
 
+    private fun loadParentLastPulseTs(context: Context, classId: String, studentId: String): Long {
+        if (classId.isBlank() || studentId.isBlank()) return 0L
+        return synchronized(prefsLock) {
+            try {
+                context.applicationContext
+                    .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .getLong("$KEY_PARENT_PUB_PULSE_TS_PREFIX${parentCacheKey(classId, studentId)}", 0L)
+            } catch (_: Exception) {
+                0L
+            }
+        }
+    }
+
     /**
      * Veli Sınavlar sekmesi için ultra kota dostu veri çekici:
-     * - Nabız (`ActivityPulseDomain.OPTICAL_EXAMS`) + 15 dk TTL kontrolü ile değişiklik yoksa 0 okuma!
-     * - Okuma gerektiğinde yalnızca yayınlanmış sınavları ve YALNIZCA bu öğrencinin kendi sonuçlarını
-     *   (`whereEqualTo("studentId", studentId)`) çeker; diğer öğrencilerin sonuçlarına ASLA dokunmaz.
+     * - Saat kaymasına dayanıklı nabız (`pulseDomainTs` eşitlik kontrolü) + kalıcı 15 dk TTL ile
+     *   değişiklik yoksa soğuk başlangıçta dahi 0 ek okuma yapar!
+     * - Okuma gerektiğinde taslak sınavları taramadan yalnızca yayınlanmış/önizleme sınavları ve
+     *   YALNIZCA bu öğrencinin kendi sonuçlarını (`whereEqualTo("studentId", studentId)`) çeker.
      */
     suspend fun fetchPublishedExamsAndStudentResultsForParent(
         context: Context,
@@ -1118,49 +1226,69 @@ object OpticalExamPersistenceHelper {
         val local = loadParentPublishedBundleLocal(appCtx, classId, studentId, studentNumber)
         val cacheKey = parentCacheKey(classId, studentId)
         val now = System.currentTimeMillis()
-
-        if (!force) {
-            val lastMem = lastParentExamsFetchMs[cacheKey] ?: 0L
-            if (lastMem > 0L && (now - lastMem) < ttlMs) {
-                return@withContext local
-            }
-        }
         if (FirestoreQuotaGuard.isForegroundCoolingDown()) {
             return@withContext local
         }
 
+        val pulse = ClassActivityPulseHelper.fetchActivityPulseCached(
+            context = appCtx,
+            classId = classId,
+            ttlMs = ClassActivityPulseHelper.FOREGROUND_PULSE_CACHE_TTL_MS,
+            force = false
+        )
+        val pulseExamTs = pulse?.timestampFor(ActivityPulseDomain.OPTICAL_EXAMS) ?: 0L
+
         if (!force) {
-            val lastSyncMs = loadParentLastSyncMs(appCtx, classId, studentId)
-            val pulse = ClassActivityPulseHelper.fetchActivityPulseCached(appCtx, classId)
-            if (pulse != null && pulse.initialized) {
-                val examTs = pulse.timestampFor(ActivityPulseDomain.OPTICAL_EXAMS)
-                if (examTs <= 0L) {
-                    // Öğretmen hiç sınav yayınlamadı -> 0 ek okuma!
-                    lastParentExamsFetchMs[cacheKey] = now
-                    return@withContext local
-                }
-                val changed = ClassActivityPulseHelper.hasDomainChangedSince(
-                    pulse = pulse,
-                    domain = ActivityPulseDomain.OPTICAL_EXAMS,
-                    lastLocalSyncMs = lastSyncMs,
-                    requirePositiveDomainStamp = true
-                )
-                if (changed == false) {
-                    lastParentExamsFetchMs[cacheKey] = now
-                    return@withContext local
-                }
+            if (pulse != null && pulse.initialized && pulseExamTs <= 0L) {
+                // Öğretmen hiç optik sınav yayınlamadı -> 0 ek okuma!
+                lastParentExamsFetchMs[cacheKey] = now
+                saveParentSyncTimestampsOnly(appCtx, classId, studentId, now, 0L)
+                return@withContext local
+            }
+            val lastSyncedPulseTs = loadParentLastPulseTs(appCtx, classId, studentId)
+            val lastLocalSyncMs = maxOf(
+                lastParentExamsFetchMs[cacheKey] ?: 0L,
+                loadParentLastSyncMs(appCtx, classId, studentId)
+            )
+            val shouldFetch = ClassActivityPulseHelper.shouldFetchWithPulseAndTtl(
+                pulse = pulse,
+                domain = ActivityPulseDomain.OPTICAL_EXAMS,
+                lastSyncedDomainTs = lastSyncedPulseTs,
+                lastLocalSyncAtMs = lastLocalSyncMs,
+                hasLocalData = local.publishedExams.isNotEmpty() || lastSyncedPulseTs > 0L,
+                nowMs = now,
+                fallbackTtlMs = ttlMs,
+                force = false
+            )
+            if (!shouldFetch) {
+                lastParentExamsFetchMs[cacheKey] = now
+                saveParentSyncTimestampsOnly(appCtx, classId, studentId, now, pulseExamTs)
+                return@withContext local
             }
         }
 
         val db = getFirestore(appCtx) ?: return@withContext local
         try {
-            // 1) Yayınlanmış sınavları çek (sınıf başına az sayıda belge, ek bileşik indeks gerektirmez)
-            val examsSnap = db.collection("classrooms").document(classId)
-                .collection(COLL_EXAMS)
+            val examsCol = db.collection("classrooms").document(classId).collection(COLL_EXAMS)
+            // 1) Taslak sınavları okumadan yalnızca velilere yayınlanmış + bu öğrenciye özel önizleme sınavlarını çek
+            //    (her ikisi tek alanlı standart indeks kullanır, sıfır bileşik indeks gerektirir)
+            val publishedSnap = examsCol
+                .whereEqualTo("isPublishedToParents", true)
                 .get()
                 .await()
+            val previewSnap = runCatching {
+                examsCol
+                    .whereArrayContains("previewStudentIds", studentId)
+                    .get()
+                    .await()
+            }.getOrNull()
+
+            val combinedExamDocs = LinkedHashMap<String, DocumentSnapshot>()
+            publishedSnap.documents.forEach { combinedExamDocs[it.id] = it }
+            previewSnap?.documents?.forEach { combinedExamDocs[it.id] = it }
+
             val publishedExams = OpticalLongitudinalAnalyticsEngine.sortExamsNewestFirst(
-                examsSnap.documents
+                combinedExamDocs.values
                     .mapNotNull { parseExamFromSnapshot(it, classId) }
                     .filter { it.isVisibleToStudent(studentId) }
             )
@@ -1184,23 +1312,37 @@ object OpticalExamPersistenceHelper {
                         }
                     }
 
-                // Bazı taramalar yalnızca okul numarasıyla eşleşmiş olabilir -> eksik sınav varsa kendi numarasıyla kontrol et
+                // Bazı eski taramalar yalnızca okul numarasıyla eşleşmiş olabilir ->
+                // ancak sınava girmemiş öğrenciler için her senkronizasyonda tekrar sorgu atmamak için
+                // yalnızca daha önce numara kontrolü yapılmamış / güncellenmiş eksik sınav varsa sorgula
                 val cleanNum = studentNumber.trim()
-                if (cleanNum.isNotBlank() && resultsByExam.size < publishedExams.size) {
-                    val resByNumSnap = db.collection("classrooms").document(classId)
-                        .collection(COLL_RESULTS)
-                        .whereEqualTo("studentNumber", cleanNum)
-                        .get()
-                        .await()
-                    resByNumSnap.documents
-                        .mapNotNull { parseResultFromSnapshot(it, classId, "") }
-                        .filter { it.examId in publishedIds && (it.studentId.isBlank() || it.studentId == studentId) }
-                        .sortedByDescending { it.scannedAt }
-                        .forEach { res ->
-                            if (res.examId !in resultsByExam) {
-                                resultsByExam[res.examId] = res
+                val missingExams = publishedExams.filter { it.id !in resultsByExam }
+                if (cleanNum.isNotBlank() && missingExams.isNotEmpty()) {
+                    val checkedKey = "$KEY_PARENT_NUM_CHECKED_EXAMS_PREFIX$cacheKey"
+                    val checkedSigs = loadStringSet(appCtx, checkedKey)
+                    val uncheckedMissing = missingExams.filter { ex ->
+                        "${ex.id}|${ex.updatedAt}" !in checkedSigs
+                    }
+                    if (force || uncheckedMissing.isNotEmpty()) {
+                        val resByNumSnap = db.collection("classrooms").document(classId)
+                            .collection(COLL_RESULTS)
+                            .whereEqualTo("studentNumber", cleanNum)
+                            .get()
+                            .await()
+                        resByNumSnap.documents
+                            .mapNotNull { parseResultFromSnapshot(it, classId, "") }
+                            .filter { it.examId in publishedIds && (it.studentId.isBlank() || it.studentId == studentId) }
+                            .sortedByDescending { it.scannedAt }
+                            .forEach { res ->
+                                if (res.examId !in resultsByExam) {
+                                    resultsByExam[res.examId] = res
+                                }
                             }
-                        }
+                        val updatedChecked = (checkedSigs + missingExams.map { "${it.id}|${it.updatedAt}" })
+                            .filter { sig -> sig.substringBefore('|') in publishedIds }
+                            .toSet()
+                        saveStringSet(appCtx, checkedKey, updatedChecked)
+                    }
                 }
             }
 
@@ -1209,7 +1351,13 @@ object OpticalExamPersistenceHelper {
                 studentResultsByExamId = resultsByExam
             )
             lastParentExamsFetchMs[cacheKey] = System.currentTimeMillis()
-            saveParentPublishedBundleLocal(appCtx, classId, studentId, bundle)
+            saveParentPublishedBundleLocal(
+                context = appCtx,
+                classId = classId,
+                studentId = studentId,
+                bundle = bundle,
+                pulseDomainTs = pulseExamTs
+            )
             bundle
         } catch (e: Exception) {
             if (FirestoreQuotaGuard.isQuotaExceededError(e)) {

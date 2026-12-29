@@ -184,11 +184,15 @@ object FirestoreQuotaGuard {
         return quotaResetDayKey(previousHitMs) != quotaResetDayKey(nowMs)
     }
 
+    @Volatile
+    private var cachedAppContext: Context? = null
+
     fun hydrateFromPrefs(context: Context?) {
         if (context == null) return
+        val appCtx = context.applicationContext ?: context
+        cachedAppContext = appCtx
         if (hydratedFromPrefs.get()) return
         try {
-            val appCtx = context.applicationContext ?: context
             val persisted = synchronized(prefsLock) {
                 appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                     .getLong(KEY_LAST_QUOTA_HIT_MS, 0L)
@@ -212,6 +216,17 @@ object FirestoreQuotaGuard {
             } catch (_: Throwable) {
             }
         }
+        val appCtx = cachedAppContext ?: return
+        try {
+            synchronized(prefsLock) {
+                appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putLong(KEY_LAST_QUOTA_HIT_MS, nowMs)
+                    .apply()
+            }
+            hydratedFromPrefs.set(true)
+        } catch (_: Throwable) {
+        }
     }
 
     fun recordQuotaExceeded(
@@ -221,8 +236,18 @@ object FirestoreQuotaGuard {
         domain: String = "",
         nowMs: Long = System.currentTimeMillis()
     ) {
-        recordQuotaExceeded(source = source, nowMs = nowMs)
-        val appCtx = context?.applicationContext ?: context ?: return
+        val appCtx = context?.applicationContext ?: context ?: cachedAppContext
+        if (appCtx != null) {
+            cachedAppContext = appCtx
+        }
+        val prev = lastQuotaHitAtMs.getAndSet(nowMs)
+        if (nowMs - prev > 15_000L) {
+            try {
+                Log.w(TAG, "Firestore quota exceeded detected at [$source]; activating cooldown guard.")
+            } catch (_: Throwable) {
+            }
+        }
+        if (appCtx == null) return
         try {
             synchronized(prefsLock) {
                 val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

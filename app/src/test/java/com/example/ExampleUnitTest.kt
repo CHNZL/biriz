@@ -8233,7 +8233,7 @@ class ExampleUnitTest {
     assertEquals(listOf("m_fresh", "m_sched_future", "m_sched_recent"), filtered.map { it.id })
 
     // Parent window limit & 6h teacher expired-cleanup throttle
-    assertEquals(40L, com.example.util.CommunicationPersistenceHelper.LIVE_PARENT_CHAT_WINDOW_LIMIT)
+    assertEquals(15L, com.example.util.CommunicationPersistenceHelper.LIVE_PARENT_CHAT_WINDOW_LIMIT)
     assertTrue(com.example.util.CommunicationPersistenceHelper.shouldRunExpiredChatCleanup(0L, now))
     assertFalse(com.example.util.CommunicationPersistenceHelper.shouldRunExpiredChatCleanup(now - hourMs, now))
     assertTrue(

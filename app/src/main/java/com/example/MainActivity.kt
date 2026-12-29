@@ -164,7 +164,6 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         AppUpdateDownloadController.isAppInForeground = true
         AppUpdateManager.registerInstallerHost(this, apkInstallLauncher)
-        viewModel.onAppForegrounded()
         viewModel.triggerLiveUpdateCheck()
         AppUpdateDownloadController.restoreCachedUpdateIfReady(
             applicationContext,
@@ -237,11 +236,6 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
-    }
-
-    override fun onPause() {
-        viewModel.onAppBackgrounded()
-        super.onPause()
     }
 
     override fun onStop() {

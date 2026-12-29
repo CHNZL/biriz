@@ -23,6 +23,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -55,6 +56,7 @@ object LibraryPersistenceHelper {
     const val READING_DELTA_OVERLAP_MS = 60_000L
     const val MAX_CATALOG_SUMMARY_BYTES = 750_000
     const val MAX_RECENT_PARENT_READING_RECORDS = 5
+    const val PARENT_BOOKS_CATALOG_TTL_MS = 30L * 60_000L
     private val syncScope = CoroutineScope(Dispatchers.IO)
     private val prefsLock = Any()
     private val migratedBooksReuploadAttemptedClasses: MutableSet<String> =
@@ -70,6 +72,7 @@ object LibraryPersistenceHelper {
     private val lastSyncedStudentReadingSummarySignature = ConcurrentHashMap<String, String>()
     private val liveCloudBooksSyncedClasses = ConcurrentHashMap<String, Boolean>()
     private val liveCloudReadingSyncedClasses = ConcurrentHashMap<String, Boolean>()
+    private val lastParentBooksCatalogFetchAtMs = ConcurrentHashMap<String, Long>()
 
     fun isLiveCloudBooksSynced(classId: String): Boolean {
         return classId.isNotBlank() && liveCloudBooksSyncedClasses[classId] == true
@@ -2703,6 +2706,7 @@ object LibraryPersistenceHelper {
                     }
                     batch.commit()
                 }
+                ClassActivityPulseHelper.markActivity(context, classId, ActivityPulseDomain.BOOKS)
             } catch (e: Exception) {
                 Log.e(TAG, "Failed deleting books from Firestore", e)
             }
@@ -3366,6 +3370,163 @@ object LibraryPersistenceHelper {
             },
             onUpdate = onUpdate
         )
+    }
+
+    /**
+     * Veli Kitaplık sekmesi için kalıcı snapshot listener açmadan tek seferlik, saat kaymasına
+     * dayanıklı nabız + kalıcı TTL kontrollü kitap kataloğu okuyucusu (`meta/library_catalog`).
+     * Öğretmen kitap ekleme/düzenleme/silme yapmadıysa (`booksAt` değişmediyse) 0 ek RU ile
+     * yerel önbelleği döner.
+     */
+    suspend fun fetchBooksSummaryForParentIfStale(
+        context: Context,
+        classId: String,
+        ttlMs: Long = PARENT_BOOKS_CATALOG_TTL_MS,
+        force: Boolean = false
+    ): List<Book> = withContext(Dispatchers.IO) {
+        if (classId.isBlank() || classId == "default") return@withContext emptyList()
+        val appCtx = context.applicationContext ?: context
+        val local = loadBooks(appCtx, classId)
+        val now = System.currentTimeMillis()
+        val pulse = if (!force) {
+            ClassActivityPulseHelper.fetchActivityPulseCached(appCtx, classId)
+        } else {
+            null
+        }
+        val (lastDomainTs, persistedSyncAt) = ClassActivityPulseHelper.getDomainSyncState(
+            appCtx,
+            classId,
+            ActivityPulseDomain.BOOKS
+        )
+        val lastMem = lastParentBooksCatalogFetchAtMs[classId] ?: 0L
+        val effectiveLastSyncAt = maxOf(lastMem, persistedSyncAt)
+        val shouldFetch = ClassActivityPulseHelper.shouldFetchWithPulseAndTtl(
+            pulse = pulse,
+            domain = ActivityPulseDomain.BOOKS,
+            lastSyncedDomainTs = lastDomainTs,
+            lastLocalSyncAtMs = effectiveLastSyncAt,
+            hasLocalData = local.isNotEmpty(),
+            nowMs = now,
+            fallbackTtlMs = ttlMs,
+            force = force
+        )
+        if (!shouldFetch) {
+            lastParentBooksCatalogFetchAtMs[classId] = now
+            return@withContext local
+        }
+        if (FirestoreQuotaGuard.isForegroundCoolingDown()) return@withContext local
+        val db = getFirestore(appCtx) ?: return@withContext local
+
+        fun mergeWithPendingLocal(cloudBooks: List<Book>): List<Book> {
+            val pendingBookIds = getPendingSyncIds(appCtx, KEY_PENDING_BOOK_SYNC_PREFIX, classId)
+            return if (pendingBookIds.isNotEmpty()) {
+                val localPendingById = local
+                    .filter { it.id in pendingBookIds }
+                    .associateBy { it.id }
+                val merged = cloudBooks.map { cloudBook ->
+                    localPendingById[cloudBook.id] ?: cloudBook
+                }.toMutableList()
+                val existingIds = merged.map { it.id }.toSet()
+                localPendingById.values.forEach { pendingBook ->
+                    if (pendingBook.id !in existingIds) {
+                        merged.add(pendingBook)
+                    }
+                }
+                merged.distinctBy { it.id }.sortedBy { it.registrationNo }
+            } else {
+                cloudBooks.distinctBy { it.id }.sortedBy { it.registrationNo }
+            }
+        }
+
+        try {
+            val snap = db.collection("classrooms").document(classId)
+                .collection(META_COLLECTION).document(META_LIBRARY_CATALOG_DOC)
+                .get()
+                .await()
+            val initialized = snap.exists() &&
+                safeDocBoolean(snap, "initializedByTeacher", false) &&
+                !safeDocBoolean(snap, "overflow", false)
+            val effectiveBooks = if (initialized) {
+                val parsed = parseBooksCatalogSummaryJson(safeDocString(snap, "booksJson", ""))
+                mergeWithPendingLocal(parsed)
+            } else {
+                // Eski sürüm öğretmen henüz meta/library_catalog oluşturmadıysa tek seferlik yedek okuma
+                val colSnap = db.collection("classrooms").document(classId)
+                    .collection("library_books")
+                    .get()
+                    .await()
+                val knownUserIds = getUserAddedBookIds(appCtx, classId)
+                val parsedFallback = mutableListOf<Book>()
+                val seenNames = mutableSetOf<String>()
+                val seenIds = mutableSetOf<String>()
+                val rawDocs = mutableListOf<Pair<Book, Boolean>>()
+                for (doc in colSnap.documents) {
+                    try {
+                        val docExplicitlyAdded = safeDocBoolean(doc, "explicitlyAddedByTeacher", false)
+                        val jsonStr = safeDocString(doc, "json", "")
+                        if (jsonStr.isNotBlank()) {
+                            val book = deserializeBook(JSONObject(jsonStr), fallbackId = doc.id)
+                            rawDocs.add(book to (docExplicitlyAdded || knownUserIds.contains(book.id)))
+                        } else {
+                            val sId = safeDocString(doc, "currentStudentId", "").trim().takeIf { it.isNotEmpty() }
+                            val sName = safeDocString(doc, "currentStudentName", "").trim().takeIf { it.isNotEmpty() }
+                            val assignments = if (sId != null && sName != null) {
+                                listOf(ActiveAssignment(sId, sName, now))
+                            } else emptyList()
+                            val book = normalizeBookState(
+                                Book(
+                                    id = doc.id,
+                                    registrationNo = safeDocLong(doc, "registrationNo", 1L).toInt(),
+                                    name = safeDocString(doc, "name", "Kitap"),
+                                    author = safeDocString(doc, "author", ""),
+                                    pageCount = safeDocLong(doc, "pageCount", 0L).toInt(),
+                                    status = safeDocString(doc, "status", "Rafta"),
+                                    activeAssignments = assignments,
+                                    currentStudentId = sId,
+                                    currentStudentName = sName
+                                )
+                            )
+                            rawDocs.add(book to (docExplicitlyAdded || knownUserIds.contains(book.id)))
+                        }
+                    } catch (_: Exception) {
+                    }
+                }
+                rawDocs.sortedWith(
+                    compareByDescending<Pair<Book, Boolean>> { it.second || knownUserIds.contains(it.first.id) }
+                        .thenByDescending { it.first.activeAssignments.isNotEmpty() }
+                        .thenByDescending { it.first.updatedAt }
+                ).forEach { (book, isUserCreated) ->
+                    if (!isVirtualOrCorruptBook(book, isUserCreated, knownUserIds)) {
+                        val normName = TurkishTextHelper.toTurkishUpperCase(book.name.trim())
+                        if (seenIds.add(book.id) && seenNames.add(normName)) {
+                            parsedFallback.add(normalizeBookState(book))
+                        }
+                    }
+                }
+                mergeWithPendingLocal(parsedFallback)
+            }
+            if (effectiveBooks.isNotEmpty() || initialized) {
+                saveBooksToLocalPrefsOnly(appCtx, classId, effectiveBooks)
+            }
+            val syncedNow = System.currentTimeMillis()
+            lastParentBooksCatalogFetchAtMs[classId] = syncedNow
+            val pulseDomainTs = pulse?.timestampFor(ActivityPulseDomain.BOOKS) ?: 0L
+            ClassActivityPulseHelper.recordDomainSynced(
+                appCtx,
+                classId,
+                ActivityPulseDomain.BOOKS,
+                pulseDomainTs,
+                syncedNow
+            )
+            effectiveBooks
+        } catch (e: Exception) {
+            if (FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                FirestoreQuotaGuard.recordQuotaExceeded(appCtx, "books_catalog_once:$classId", classId, "library_books")
+            } else {
+                Log.w(TAG, "Error in fetchBooksSummaryForParentIfStale for $classId: ${e.message}")
+            }
+            local
+        }
     }
 
     fun computeDeltaReadingSinceMs(

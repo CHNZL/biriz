@@ -374,6 +374,8 @@ class BirizViewModel(
     @Volatile
     private var isAppInForeground: Boolean = true
     @Volatile
+    private var lastForegroundHandledAtMs: Long = 0L
+    @Volatile
     private var isParentCommunicationTabActive: Boolean = false
     @Volatile
     private var isParentChatSubTabActive: Boolean = true
@@ -766,7 +768,9 @@ class BirizViewModel(
         }
         loadScheduleFromStorage(activeClassId, resetDayToToday = false)
         loadSeatingPlanFromStorage(activeClassId)
-        loadGroupMakerFromStorage(activeClassId)
+        if (state.currentRole != UserRole.PARENT) {
+            loadGroupMakerFromStorage(activeClassId)
+        }
         loadCommunicationFromStorage(activeClassId)
     }
 
@@ -1661,6 +1665,8 @@ class BirizViewModel(
     }
 
     fun onAppForegrounded() {
+        val now = System.currentTimeMillis()
+        val wasAlreadyForeground = isAppInForeground
         isAppInForeground = true
         backgroundPresenceOfflineJob?.cancel()
         backgroundPresenceOfflineJob = null
@@ -1669,8 +1675,11 @@ class BirizViewModel(
         com.example.util.FirestoreListenerHub.onAppForegroundChanged(true)
         val state = _uiState.value
         if (state.isDeleting || repository.isAccountDeleting) return
+        if (wasAlreadyForeground && (now - lastForegroundHandledAtMs) < 1500L) {
+            return
+        }
+        lastForegroundHandledAtMs = now
         resumeHibernatedListenersIfNeeded()
-        val now = System.currentTimeMillis()
         syncLivePresenceSocket(state)
 
         appContext?.let { ctx ->
@@ -1683,9 +1692,14 @@ class BirizViewModel(
                     state.currentRole == UserRole.TEACHER,
                     state.currentUser.email
                 )
+                val isParent = state.currentRole == UserRole.PARENT
                 viewModelScope.launch {
-                    LibraryRequestPersistenceHelper.syncPendingAndRecoverIfNeeded(ctx, fgClassId, force = false)
-                    StarRewardPersistenceHelper.flushPendingSyncToFirestore(ctx, fgClassId, force = false)
+                    if (!isParent || LibraryRequestPersistenceHelper.hasPendingOutbox(ctx, fgClassId)) {
+                        LibraryRequestPersistenceHelper.syncPendingAndRecoverIfNeeded(ctx, fgClassId, force = false)
+                    }
+                    if (!isParent) {
+                        StarRewardPersistenceHelper.flushPendingSyncToFirestore(ctx, fgClassId, force = false)
+                    }
                     val (fetched, existsInCloud, mergedReadState) =
                         CommunicationPersistenceHelper.fetchNotificationReadSyncStateIfStale(
                             context = ctx,
@@ -1699,7 +1713,7 @@ class BirizViewModel(
                     // Nabız tabanlı tek seferlik tazeleme (meta/activity_pulse paylaşımlı 1 okuma; değişiklik yoksa 0 ek okuma)
                     loadScheduleFromStorage(fgClassId)
                     loadSeatingPlanFromStorage(fgClassId)
-                    if (state.currentRole != UserRole.PARENT) {
+                    if (!isParent) {
                         loadGroupMakerFromStorage(fgClassId)
                     }
                 }
@@ -4476,7 +4490,7 @@ class BirizViewModel(
             classId = classId,
             studentIds = scopedIds,
             beforeTimestamp = oldestTs,
-            pageSize = CommunicationPersistenceHelper.LIVE_PARENT_CHAT_WINDOW_LIMIT
+            pageSize = CommunicationPersistenceHelper.OLDER_PARENT_CHAT_PAGE_SIZE
         ) { olderPage, hasMore ->
             viewModelScope.launch {
                 val now = System.currentTimeMillis()
