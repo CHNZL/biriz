@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.CheckCircle
@@ -37,17 +38,22 @@ import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -85,6 +91,7 @@ import com.example.ui.theme.BirizTextSecondary
 import com.example.ui.theme.BirizTurquoise
 import com.example.BuildConfig
 import com.example.util.AppUpdateManager
+import com.example.util.DirectWhatsAppHelper
 import com.example.util.ExcelPdfHelper
 import com.example.util.StudentReportCardPdfHelper
 import com.example.util.TurkishTextHelper
@@ -175,12 +182,20 @@ fun StudentDetailDialog(
     onCopyCode: () -> Unit,
     onTogglePriority: (() -> Unit)? = null,
     onSimulateOrUpdateParent: ((String, String) -> Unit)? = null,
-    onDisconnectParent: (() -> Unit)? = null
+    onDisconnectParent: (() -> Unit)? = null,
+    onSaveParentPhone: ((targetParentEmail: String?, rawPhone: String, relationship: String?) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val isKiz = student.gender.equals("Kız", ignoreCase = true)
     val surfaceBg = if (isDarkTheme) BirizDarkSurfaceGlass else Color.White
     val borderCol = if (isDarkTheme) BirizDarkCardBorder else BirizBorder
+    val parentContacts = remember(student) { DirectWhatsAppHelper.resolveParentContacts(student) }
+    var showPhoneEditor by remember(student.id) { mutableStateOf(false) }
+    var editingTargetEmail by remember(student.id) { mutableStateOf<String?>(null) }
+    var editingPhoneDraft by remember(student.id) { mutableStateOf("") }
+    var editingRelDraft by remember(student.id) { mutableStateOf("Veli") }
+    var editingPhoneError by remember(student.id) { mutableStateOf<String?>(null) }
+    var showMultiParentPdfPicker by remember(student.id) { mutableStateOf(false) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -617,47 +632,480 @@ fun StudentDetailDialog(
                         }
                     }
 
-                    // Tek Sayfalık Veli Gelişim Karnesi (PDF)
-                    OutlinedButton(
-                        onClick = {
-                            try {
-                                val pdfUri = StudentReportCardPdfHelper.exportStudentReportCardPdf(
-                                    context = context,
-                                    classRoom = classRoom,
-                                    student = student
-                                )
-                                ExcelPdfHelper.shareFile(
-                                    context = context,
-                                    uri = pdfUri,
-                                    mimeType = "application/pdf",
-                                    chooserTitle = "${student.fullName} — Gelişim Karnesi (PDF)"
-                                )
-                            } catch (e: Exception) {
-                                Toast.makeText(context, "Karne PDF oluşturulamadı: ${e.message}", Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.2.dp, BirizTurquoise),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = if (isDarkTheme) BirizTurquoise.copy(alpha = 0.14f) else Color(0xFFF0FDFA)
+                    // Veli İletişim Telefonu & Doğrudan WhatsApp Kartı (0 Ekstra Firestore Okuması)
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = if (isDarkTheme) Color(0xFF0E221D) else Color(0xFFECFDF5),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isDarkTheme) Color(0xFF10B981).copy(alpha = 0.45f) else Color(0xFFA7F3D0)
                         ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("btn_detail_student_report_card_pdf")
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.PictureAsPdf,
-                            contentDescription = "Öğrenci Gelişim Karnesi PDF",
-                            tint = if (isDarkTheme) BirizTurquoise else Color(0xFF0F766E),
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Gelişim Karnesi (PDF)",
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 13.sp,
-                            color = if (isDarkTheme) BirizTurquoise else Color(0xFF0F766E)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Phone,
+                                        contentDescription = null,
+                                        tint = if (isDarkTheme) Color(0xFF34D399) else Color(0xFF059669),
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                    Text(
+                                        text = "Veli WhatsApp İletişim",
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (isDarkTheme) Color(0xFF6EE7B7) else Color(0xFF065F46)
+                                    )
+                                }
+
+                                if (onSaveParentPhone != null) {
+                                    TextButton(
+                                        onClick = {
+                                            val defaultParent = student.allLinkedParents.firstOrNull()
+                                            editingTargetEmail = defaultParent?.email
+                                            editingPhoneDraft = defaultParent?.phone?.takeIf { it.isNotBlank() }
+                                                ?: student.parentPhone.orEmpty()
+                                            editingRelDraft = defaultParent?.relationship?.takeIf { it.isNotBlank() } ?: "Veli"
+                                            editingPhoneError = null
+                                            showPhoneEditor = !showPhoneEditor
+                                        },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("btn_detail_toggle_phone_editor")
+                                    ) {
+                                        Text(
+                                            text = if (showPhoneEditor) "Kapat" else if (parentContacts.isEmpty()) "+ Telefon Ekle" else "Düzenle",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = if (isDarkTheme) Color(0xFF34D399) else Color(0xFF059669)
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (parentContacts.isEmpty() && !showPhoneEditor) {
+                                Text(
+                                    text = "Henüz veli telefon numarası girilmedi. Numara eklerseniz karne/sınav PDF'lerini tek dokunuşla doğrudan velinin WhatsApp hesabına gönderebilirsiniz.",
+                                    fontSize = 11.sp,
+                                    lineHeight = 15.sp,
+                                    color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
+                                )
+                            } else {
+                                parentContacts.forEach { contact ->
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (isDarkTheme) Color(0xFF0B1624) else Color.White,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (isDarkTheme) Color(0xFF1F3A32) else Color(0xFFD1FAE5)
+                                        ),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = contact.label,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (isDarkTheme) BirizDarkTextPrimary else BirizTextPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = contact.displayPhone,
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    color = if (isDarkTheme) Color(0xFF34D399) else Color(0xFF047857)
+                                                )
+                                            }
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                if (onSaveParentPhone != null) {
+                                                    IconButton(
+                                                        onClick = {
+                                                            editingTargetEmail = contact.email
+                                                            editingPhoneDraft = contact.displayPhone
+                                                            editingRelDraft = contact.relationship
+                                                            editingPhoneError = null
+                                                            showPhoneEditor = true
+                                                        },
+                                                        modifier = Modifier.testTag("btn_detail_edit_parent_phone")
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.Edit,
+                                                            contentDescription = "Telefonu Düzenle",
+                                                            tint = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    }
+                                                }
+                                                IconButton(
+                                                    onClick = {
+                                                        val launched = DirectWhatsAppHelper.sendTextToWhatsApp(
+                                                            context = context,
+                                                            phone = contact.rawPhone,
+                                                            message = "Merhaba ${contact.name}, ${student.fullName} hakkında bilgilendirme yapmak istedim."
+                                                        )
+                                                        if (!launched) {
+                                                            Toast.makeText(context, "WhatsApp açılamadı.", Toast.LENGTH_SHORT).show()
+                                                        }
+                                                    },
+                                                    modifier = Modifier.testTag("btn_detail_whatsapp_chat")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.AutoMirrored.Filled.Send,
+                                                        contentDescription = "WhatsApp Mesaj Gönder",
+                                                        tint = Color(0xFF10B981),
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (!student.isParentLinked && parentContacts.isNotEmpty()) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            val firstContact = parentContacts.first()
+                                            val inviteMsg = DirectWhatsAppHelper.buildStudentInviteWhatsAppText(classRoom, student)
+                                            DirectWhatsAppHelper.sendTextToWhatsApp(
+                                                context = context,
+                                                phone = firstContact.rawPhone,
+                                                message = inviteMsg
+                                            )
+                                        },
+                                        shape = RoundedCornerShape(11.dp),
+                                        border = BorderStroke(1.dp, Color(0xFF10B981)),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("btn_detail_send_invite_whatsapp")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.Send,
+                                            contentDescription = null,
+                                            tint = Color(0xFF059669),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "Katılım Kodunu WhatsApp'tan Gönder",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = if (isDarkTheme) Color(0xFF34D399) else Color(0xFF047857)
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (showPhoneEditor && onSaveParentPhone != null) {
+                                if (student.allLinkedParents.size > 1) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        student.allLinkedParents.forEach { acc ->
+                                            val isPicked = editingTargetEmail.equals(acc.email, ignoreCase = true)
+                                            Surface(
+                                                onClick = {
+                                                    editingTargetEmail = acc.email
+                                                    editingPhoneDraft = acc.phone
+                                                    editingRelDraft = acc.relationship.ifBlank { "Veli" }
+                                                    editingPhoneError = null
+                                                },
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = if (isPicked) Color(0xFF10B981).copy(alpha = 0.2f) else surfaceBg,
+                                                border = BorderStroke(1.dp, if (isPicked) Color(0xFF10B981) else borderCol),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 48.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier.padding(horizontal = 6.dp),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text(
+                                                        text = acc.name,
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        color = if (isDarkTheme) BirizDarkTextPrimary else BirizTextPrimary
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    listOf("Anne", "Baba", "Veli").forEach { rel ->
+                                        val selectedRel = editingRelDraft.equals(rel, ignoreCase = true)
+                                        Surface(
+                                            onClick = { editingRelDraft = rel },
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (selectedRel) Color(0xFF10B981).copy(alpha = 0.2f) else surfaceBg,
+                                            border = BorderStroke(1.dp, if (selectedRel) Color(0xFF10B981) else borderCol),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text(
+                                                    text = rel,
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = if (selectedRel) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                                    color = if (selectedRel) {
+                                                        if (isDarkTheme) Color(0xFF34D399) else Color(0xFF047857)
+                                                    } else {
+                                                        if (isDarkTheme) BirizDarkTextPrimary else BirizTextPrimary
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                OutlinedTextField(
+                                    value = editingPhoneDraft,
+                                    onValueChange = {
+                                        editingPhoneDraft = it
+                                        editingPhoneError = null
+                                    },
+                                    label = { Text("Veli Telefonu (05XX XXX XX XX)", fontSize = 12.sp) },
+                                    singleLine = true,
+                                    isError = editingPhoneError != null,
+                                    supportingText = editingPhoneError?.let { err -> { Text(err, fontSize = 11.sp) } },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = Color(0xFF10B981),
+                                        focusedLabelColor = Color(0xFF10B981)
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("input_detail_parent_phone")
+                                )
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = { showPhoneEditor = false },
+                                        shape = RoundedCornerShape(11.dp),
+                                        modifier = Modifier
+                                            .weight(0.8f)
+                                            .heightIn(min = 48.dp)
+                                    ) {
+                                        Text("Vazgeç", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    Button(
+                                        onClick = {
+                                            val clean = editingPhoneDraft.trim()
+                                            if (clean.isNotEmpty() && !DirectWhatsAppHelper.isValidPhone(clean)) {
+                                                editingPhoneError = "Geçerli bir 10-11 haneli telefon girin."
+                                                return@Button
+                                            }
+                                            onSaveParentPhone(editingTargetEmail, clean, editingRelDraft)
+                                            showPhoneEditor = false
+                                        },
+                                        shape = RoundedCornerShape(11.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = Color(0xFF059669),
+                                            contentColor = Color.White
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1.2f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("btn_detail_save_parent_phone")
+                                    ) {
+                                        Text("Telefonu Kaydet", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Tek Sayfalık Veli Gelişim Karnesi (PDF + Doğrudan WhatsApp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                try {
+                                    val pdfUri = StudentReportCardPdfHelper.exportStudentReportCardPdf(
+                                        context = context,
+                                        classRoom = classRoom,
+                                        student = student
+                                    )
+                                    ExcelPdfHelper.shareFile(
+                                        context = context,
+                                        uri = pdfUri,
+                                        mimeType = "application/pdf",
+                                        chooserTitle = "${student.fullName} — Gelişim Karnesi (PDF)"
+                                    )
+                                } catch (e: Exception) {
+                                    Toast.makeText(context, "Karne PDF oluşturulamadı: ${e.message}", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.2.dp, BirizTurquoise),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = if (isDarkTheme) BirizTurquoise.copy(alpha = 0.14f) else Color(0xFFF0FDFA)
+                            ),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("btn_detail_student_report_card_pdf")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PictureAsPdf,
+                                contentDescription = "Öğrenci Gelişim Karnesi PDF",
+                                tint = if (isDarkTheme) BirizTurquoise else Color(0xFF0F766E),
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Karne PDF",
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = if (isDarkTheme) BirizTurquoise else Color(0xFF0F766E)
+                            )
+                        }
+
+                        Button(
+                            onClick = {
+                                when {
+                                    parentContacts.isEmpty() -> {
+                                        showPhoneEditor = true
+                                        Toast.makeText(
+                                            context,
+                                            "Önce veli telefonunu ekleyin; ardından tek dokunuşla WhatsApp'a gönderebilirsiniz.",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    }
+                                    parentContacts.size == 1 -> {
+                                        try {
+                                            val pdfUri = StudentReportCardPdfHelper.exportStudentReportCardPdf(
+                                                context = context,
+                                                classRoom = classRoom,
+                                                student = student
+                                            )
+                                            DirectWhatsAppHelper.sendPdfToWhatsApp(
+                                                context = context,
+                                                phone = parentContacts.first().rawPhone,
+                                                pdfUri = pdfUri,
+                                                caption = "Sayın Velimiz, ${student.fullName} gelişim karnesi ektedir."
+                                            )
+                                        } catch (e: Exception) {
+                                            Toast.makeText(context, "Karne PDF oluşturulamadı: ${e.message}", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                    else -> {
+                                        showMultiParentPdfPicker = true
+                                    }
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF059669),
+                                contentColor = Color.White
+                            ),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .weight(1.15f)
+                                .heightIn(min = 48.dp)
+                                .testTag("btn_detail_student_report_card_whatsapp")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                contentDescription = "Karne PDF WhatsApp Gönder",
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "WhatsApp PDF",
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    if (showMultiParentPdfPicker && parentContacts.size > 1) {
+                        AlertDialog(
+                            onDismissRequest = { showMultiParentPdfPicker = false },
+                            title = { Text("Hangi Veliye Gönderilsin?", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp) },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    parentContacts.forEach { contact ->
+                                        OutlinedButton(
+                                            onClick = {
+                                                showMultiParentPdfPicker = false
+                                                try {
+                                                    val pdfUri = StudentReportCardPdfHelper.exportStudentReportCardPdf(
+                                                        context = context,
+                                                        classRoom = classRoom,
+                                                        student = student
+                                                    )
+                                                    DirectWhatsAppHelper.sendPdfToWhatsApp(
+                                                        context = context,
+                                                        phone = contact.rawPhone,
+                                                        pdfUri = pdfUri,
+                                                        caption = "Sayın Velimiz, ${student.fullName} gelişim karnesi ektedir."
+                                                    )
+                                                } catch (e: Exception) {
+                                                    Toast.makeText(context, "Karne PDF oluşturulamadı: ${e.message}", Toast.LENGTH_SHORT).show()
+                                                }
+                                            },
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 48.dp)
+                                        ) {
+                                            Text(
+                                                text = "${contact.label} • ${contact.displayPhone}",
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+                            },
+                            confirmButton = {},
+                            dismissButton = {
+                                TextButton(onClick = { showMultiParentPdfPicker = false }) {
+                                    Text("İptal")
+                                }
+                            }
                         )
                     }
 

@@ -102,6 +102,7 @@ data class Student(
     val createdAt: Long = System.currentTimeMillis(),
     val parentName: String? = null,
     val parentEmail: String? = null,
+    val parentPhone: String? = null,
     val parentLinkedAt: String? = null,
     val parentLastLoginAt: String? = null,
     val parentIsOnline: Boolean = false,
@@ -119,6 +120,7 @@ data class Student(
                 LinkedParentAccount(
                     email = parentEmail ?: "veli@biriz.app",
                     name = parentName ?: "Öğrenci Velisi",
+                    phone = parentPhone.orEmpty(),
                     linkedAt = parentLinkedAt ?: "Bağlandı",
                     lastLoginAt = parentLastLoginAt,
                     isOnline = parentIsOnline,

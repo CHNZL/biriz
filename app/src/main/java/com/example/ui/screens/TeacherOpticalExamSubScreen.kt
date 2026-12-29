@@ -136,7 +136,8 @@ fun TeacherOpticalExamSubScreen(
     isDarkTheme: Boolean,
     onBackToHome: () -> Unit,
     onPublishAnnouncement: (Announcement) -> Unit = {},
-    onSendToDailyQuiz: (DailyQuiz) -> Unit = {}
+    onSendToDailyQuiz: (DailyQuiz) -> Unit = {},
+    onUpdateParentPhone: (String, String?, String, String?) -> Unit = { _, _, _, _ -> }
 ) {
     BackHandler { onBackToHome() }
 
@@ -2011,6 +2012,7 @@ fun TeacherOpticalExamSubScreen(
                     },
                     onPublishAnnouncement = onPublishAnnouncement,
                     onSendToDailyQuiz = onSendToDailyQuiz,
+                    onUpdateParentPhone = onUpdateParentPhone,
                     isDarkTheme = isDarkTheme,
                     onGoToScan = { activeTab = 2 },
                     modifier = Modifier.fillMaxSize()

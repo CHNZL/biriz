@@ -305,6 +305,7 @@ object AnnouncementIdentityHelper {
 
     fun findStudentReadTimestamp(student: Student, readReceipts: Map<String, Long>): Long? {
         if (readReceipts.isEmpty()) return null
+        val tr = java.util.Locale("tr", "TR")
         val candidateKeys = buildList {
             add(formatStudentParentLabel(student, student.allLinkedParents.firstOrNull()?.name ?: student.parentName))
             add("${student.studentNumber.trim()} ${student.fullName.trim()} Velisi".trim())
@@ -320,20 +321,73 @@ object AnnouncementIdentityHelper {
                     add(formatStudentParentLabel(student, n))
                 }
             }
-        }.map { it.trim().lowercase() }.toSet()
+        }.flatMap { listOf(it.trim().lowercase(), it.trim().lowercase(tr)) }.toSet()
 
+        val fullNameLowerRoot = student.fullName.trim().lowercase()
+        val fullNameLowerTr = student.fullName.trim().lowercase(tr)
         var latestMatchTs: Long? = null
         readReceipts.forEach { (key, ts) ->
-            val normKey = key.trim().lowercase()
-            val fullNameLower = student.fullName.trim().lowercase()
-            val isMatch = normKey in candidateKeys ||
-                (fullNameLower.isNotEmpty() && normKey.contains("$fullNameLower velisi")) ||
-                (fullNameLower.isNotEmpty() && normKey.contains(fullNameLower) && normKey.contains("velisi"))
+            val normKeyRoot = key.trim().lowercase()
+            val normKeyTr = key.trim().lowercase(tr)
+            val isMatch = normKeyRoot in candidateKeys ||
+                normKeyTr in candidateKeys ||
+                (fullNameLowerRoot.isNotEmpty() && normKeyRoot.contains("$fullNameLowerRoot velisi")) ||
+                (fullNameLowerTr.isNotEmpty() && normKeyTr.contains("$fullNameLowerTr velisi")) ||
+                (fullNameLowerRoot.isNotEmpty() && normKeyRoot.contains(fullNameLowerRoot) && normKeyRoot.contains("velisi")) ||
+                (fullNameLowerTr.isNotEmpty() && normKeyTr.contains(fullNameLowerTr) && normKeyTr.contains("velisi"))
             if (isMatch && (latestMatchTs == null || ts > latestMatchTs!!)) {
                 latestMatchTs = ts
             }
         }
         return latestMatchTs
+    }
+
+    /**
+     * Aynı öğrencinin birden fazla velisi (ör. anne + baba) okuduğunda veya oy verdiğinde
+     * öğrenci listesi bellekte olmasa bile ("45 Ali Yılmaz Velisi (Ayşe)" ile
+     * "45 Ali Yılmaz Velisi (Mehmet)") aynı öğrenci altında tekilleştirilir (0 Firestore okuması).
+     */
+    private fun extractCanonicalStudentKeysFromLabel(rawLabel: String): List<String> {
+        val tr = java.util.Locale("tr", "TR")
+        val norm = rawLabel.trim().lowercase(tr)
+        if (norm.isEmpty()) return emptyList()
+        val parenMarker = " velisi ("
+        val base = when {
+            norm.contains(parenMarker) -> norm.substringBefore(parenMarker).trim() + " velisi"
+            else -> norm
+        }
+        if (base.endsWith(" velisi")) {
+            val studentPrefix = base.removeSuffix(" velisi").trim()
+            if (studentPrefix.contains(" & ")) {
+                val parts = studentPrefix.split(" & ").map { it.trim() }.filter { it.isNotEmpty() }
+                if (parts.isNotEmpty()) {
+                    return parts.map { "$it velisi" }
+                }
+            }
+        }
+        return listOf(base)
+    }
+
+    fun countDistinctReadersWithoutRoster(readReceipts: Map<String, Long>): Int {
+        if (readReceipts.isEmpty()) return 0
+        val distinctKeys = HashSet<String>(readReceipts.size)
+        readReceipts.keys.forEach { label ->
+            distinctKeys.addAll(extractCanonicalStudentKeysFromLabel(label))
+        }
+        return distinctKeys.size
+    }
+
+    private fun countDistinctPollVotersWithoutRoster(poll: AnnouncementPoll): Int {
+        val allNames = poll.options.flatMap { it.voterParentNames }.filter { it.isNotBlank() }
+        if (allNames.isNotEmpty()) {
+            val distinctKeys = HashSet<String>(allNames.size)
+            allNames.forEach { label ->
+                distinctKeys.addAll(extractCanonicalStudentKeysFromLabel(label))
+            }
+            return distinctKeys.size
+        }
+        val allIds = poll.options.flatMap { it.voterIds }.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+        return if (allIds.isNotEmpty()) allIds.toSet().size else poll.totalVotes
     }
 
     fun buildReadReportRows(
@@ -386,11 +440,49 @@ object AnnouncementIdentityHelper {
             allStudents.filter { it.id in announcement.targetStudentIds }
         }
         if (targetStudents.isEmpty()) {
-            return announcement.readCount to announcement.deliveredCount
+            val delivered = announcement.deliveredCount
+            val distinctReads = countDistinctReadersWithoutRoster(announcement.readReceipts)
+            val effectiveRead = if (delivered > 0) distinctReads.coerceAtMost(delivered) else distinctReads
+            return effectiveRead to delivered
         }
+        // Aynı öğrencinin birden fazla velisi (anne + baba) okusa bile öğrenci yalnızca 1 kez sayılır
         val readStudentCount = targetStudents.count { findStudentReadTimestamp(it, announcement.readReceipts) != null }
-        val effectiveRead = maxOf(readStudentCount, announcement.readCount)
-        val effectiveDelivered = maxOf(targetStudents.size, announcement.deliveredCount)
-        return effectiveRead.coerceAtMost(effectiveDelivered) to effectiveDelivered
+        val effectiveDelivered = targetStudents.size
+        return readStudentCount.coerceAtMost(effectiveDelivered) to effectiveDelivered
+    }
+
+    fun resolvePollVoteSummary(
+        announcement: Announcement,
+        poll: AnnouncementPoll,
+        allStudents: List<Student>
+    ): Pair<Int, Int> {
+        val targetStudents = if (announcement.targetType == AnnouncementTargetType.ALL_CLASS) {
+            allStudents
+        } else {
+            allStudents.filter { it.id in announcement.targetStudentIds }
+        }
+        if (targetStudents.isEmpty()) {
+            val delivered = announcement.deliveredCount
+            val distinctVotes = countDistinctPollVotersWithoutRoster(poll)
+            val effectiveVotes = if (delivered > 0) distinctVotes.coerceAtMost(delivered) else distinctVotes
+            return effectiveVotes to delivered
+        }
+        val votedStudentCount = targetStudents.count { student ->
+            val primaryParent = student.allLinkedParents.firstOrNull()?.name ?: student.parentName.orEmpty()
+            val aliases = voterAliasesForParent(
+                activeStudent = student,
+                linkedStudents = listOf(student),
+                rawParentName = primaryParent
+            )
+            val accountKeys = buildVoterAccountKeys(studentId = student.id)
+            hasVotedInPoll(
+                poll = poll,
+                voterAliases = aliases,
+                voterAccountKeys = accountKeys,
+                activeStudent = student
+            )
+        }
+        val effectiveDelivered = targetStudents.size
+        return votedStudentCount.coerceAtMost(effectiveDelivered) to effectiveDelivered
     }
 }

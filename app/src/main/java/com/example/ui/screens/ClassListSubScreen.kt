@@ -78,6 +78,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.ClassRoom
 import com.example.data.model.Student
+import com.example.ui.components.BatchWhatsAppQueueDialog
+import com.example.ui.components.BatchWhatsAppQueueItem
 import com.example.ui.components.ParentDownloadQrDialog
 import com.example.ui.theme.BirizAmber
 import com.example.ui.theme.BirizBorder
@@ -93,6 +95,7 @@ import com.example.ui.theme.BirizTextMuted
 import com.example.ui.theme.BirizTextPrimary
 import com.example.ui.theme.BirizTextSecondary
 import com.example.ui.theme.BirizTurquoise
+import com.example.util.DirectWhatsAppHelper
 import com.example.util.ExcelPdfHelper
 import com.example.util.StudentReportCardPdfHelper
 import com.example.util.TurkishTextHelper
@@ -190,6 +193,7 @@ fun ClassListSubScreen(
     onImportStudents: (List<Triple<Int, String, String>>) -> Unit,
     onCopyParentCode: (String) -> Unit,
     onUpdateParentInfo: ((studentId: String, name: String?, email: String?, linkedAt: String?, lastLoginAt: String?) -> Unit)? = null,
+    onUpdateParentPhone: ((studentId: String, parentEmail: String?, rawPhone: String, relationship: String?) -> Unit)? = null,
     onTogglePriority: ((studentId: String) -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -206,6 +210,7 @@ fun ClassListSubScreen(
     var studentToDelete by remember { mutableStateOf<Student?>(null) }
     var isShareMenuOpen by remember { mutableStateOf(false) }
     var showParentQrDialog by remember { mutableStateOf(false) }
+    var showBatchWhatsAppQueue by remember { mutableStateOf(false) }
     var activeTopTab by remember { mutableStateOf(ClassListTopTab.NONE) }
     var activeFilter by remember { mutableStateOf(StudentSortFilter.BY_NUMBER) }
 
@@ -380,6 +385,17 @@ fun ClassListSubScreen(
                                             expanded = isShareMenuOpen,
                                             onDismissRequest = { isShareMenuOpen = false }
                                         ) {
+                                            DropdownMenuItem(
+                                                text = { Text("💚 Toplu Veli WhatsApp Kuyruğu (PDF / Mesaj)", fontSize = 12.5.sp, fontWeight = FontWeight.Bold) },
+                                                onClick = {
+                                                    isShareMenuOpen = false
+                                                    if (students.isEmpty()) {
+                                                        Toast.makeText(context, "Önce listeye en az 1 öğrenci eklemelisiniz.", Toast.LENGTH_SHORT).show()
+                                                        return@DropdownMenuItem
+                                                    }
+                                                    showBatchWhatsAppQueue = true
+                                                }
+                                            )
                                             DropdownMenuItem(
                                                 text = { Text("📋 WhatsApp / SMS Metni Kopyala", fontSize = 12.5.sp) },
                                                 onClick = {
@@ -1325,7 +1341,55 @@ fun ClassListSubScreen(
                     linkedParents = emptyList()
                 )
                 Toast.makeText(context, "${student.fullName} veli bağlantısı kaldırıldı.", Toast.LENGTH_SHORT).show()
+            },
+            onSaveParentPhone = if (onUpdateParentPhone != null) {
+                { targetEmail, rawPhone, relationship ->
+                    onUpdateParentPhone(student.id, targetEmail, rawPhone, relationship)
+                }
+            } else null
+        )
+    }
+
+    if (showBatchWhatsAppQueue) {
+        val queueItems = remember(displayedStudents, classRoom) {
+            displayedStudents.map { student ->
+                val contacts = DirectWhatsAppHelper.resolveParentContacts(student)
+                val firstParentName = contacts.firstOrNull()?.name ?: "Sayın Velimiz"
+                BatchWhatsAppQueueItem(
+                    id = student.id,
+                    studentId = student.id,
+                    studentNumber = student.studentNumber,
+                    studentName = student.fullName,
+                    subtitle = if (student.isParentLinked) "Veli Bağlı" else "Katılım Kodu: ${student.parentInviteCode}",
+                    contacts = contacts,
+                    defaultTextMessage = "Sayın $firstParentName, ${student.fullName} (${classRoom.gradeLevel}/${classRoom.section}) hakkında bilgilendirme yapmak istedim.",
+                    pdfCaption = "Sayın Velimiz, ${student.fullName} gelişim karnesi ektedir.",
+                    studentRef = student
+                )
             }
+        }
+        BatchWhatsAppQueueDialog(
+            title = "Sıralı Veli WhatsApp Gönderimi",
+            subtitle = "${classRoom.gradeLevel}/${classRoom.section} • 0 Firestore kotası",
+            classRoom = classRoom,
+            items = queueItems,
+            isDarkTheme = isDarkTheme,
+            pdfActionLabel = "Gelişim Karnesi PDF",
+            textActionLabel = "Bireysel Mesaj",
+            supportsPdf = true,
+            allowCustomMessageTemplate = true,
+            onGeneratePdfUri = { item ->
+                val targetStudent = students.find { it.id == item.studentId }
+                    ?: item.studentRef
+                    ?: error("Öğrenci bulunamadı")
+                StudentReportCardPdfHelper.exportStudentReportCardPdf(
+                    context = context,
+                    classRoom = classRoom,
+                    student = targetStudent
+                )
+            },
+            onSaveParentPhone = onUpdateParentPhone,
+            onDismiss = { showBatchWhatsAppQueue = false }
         )
     }
 

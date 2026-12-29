@@ -290,7 +290,8 @@ fun ParentPortalSubScreen(
     deferredQuietCount: Int = 0,
     onToggleQuietHours: (Boolean) -> Unit = {},
     onUpdateQuietHoursWindow: (Int, Int, Int, Int) -> Unit = { _, _, _, _ -> },
-    onFullscreenFocusModeChanged: (Boolean) -> Unit = {}
+    onFullscreenFocusModeChanged: (Boolean) -> Unit = {},
+    onUpdateOwnParentPhone: ((phone: String, relationship: String?) -> Unit)? = null
 ) {
     val context = LocalContext.current
     var activeTab by remember { mutableStateOf(ParentPortalTab.HOME) }
@@ -1945,7 +1946,8 @@ fun ParentPortalSubScreen(
             onUnlinkParentStudentClick = { student ->
                 showProfileMenuDialog = false
                 studentToUnlink = student
-            }
+            },
+            onUpdateOwnParentPhone = onUpdateOwnParentPhone
         )
     }
 }

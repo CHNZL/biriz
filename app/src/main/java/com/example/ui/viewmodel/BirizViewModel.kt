@@ -1081,7 +1081,8 @@ class BirizViewModel(
                     seenEventKeys = updatedTeacherSeen,
                     baselineTimestampMs = effectiveBaselineMs,
                     previousLibraryRequests = previousTeacherLibraryRequests,
-                    currentLibraryRequests = latestLibraryRequests
+                    currentLibraryRequests = latestLibraryRequests,
+                    students = currentStudents
                 )
                 if (hasCloudAnnouncements || (classId == "default" && latestAnnouncements.isNotEmpty())) {
                     previousTeacherAnnouncements = latestAnnouncements
@@ -6772,6 +6773,79 @@ class BirizViewModel(
             } catch (e: Exception) {
                 _uiState.value = _uiState.value.copy(
                     snackbarMessage = "Veli bilgisi güncellenemedi: ${e.message}"
+                )
+            }
+        }
+    }
+
+    fun updateStudentParentPhone(
+        studentId: String,
+        targetParentEmail: String? = null,
+        rawPhone: String,
+        relationship: String? = null
+    ) {
+        val classRoom = _uiState.value.activeClassRoom ?: return
+        viewModelScope.launch {
+            val result = repository.updateStudentParentPhone(
+                classroomId = classRoom.id,
+                studentId = studentId,
+                targetParentEmail = targetParentEmail,
+                rawPhone = rawPhone,
+                relationship = relationship
+            )
+            result.onSuccess { savedPhone ->
+                _uiState.value = _uiState.value.copy(
+                    snackbarMessage = if (savedPhone.isBlank()) {
+                        "Veli telefon numarası kaldırıldı."
+                    } else {
+                        "Veli telefonu kaydedildi: $savedPhone"
+                    }
+                )
+            }.onFailure { err ->
+                _uiState.value = _uiState.value.copy(
+                    snackbarMessage = err.message ?: "Telefon numarası kaydedilemedi."
+                )
+            }
+        }
+    }
+
+    fun updateOwnParentPhone(
+        rawPhone: String,
+        relationship: String? = null
+    ) {
+        val state = _uiState.value
+        val classRoom = state.activeClassRoom ?: return
+        val email = state.currentUser.email.trim()
+        if (email.isBlank()) return
+        val linkedIds = repository.students.value
+            .filter { student ->
+                student.allLinkedParents.any { it.email.equals(email, ignoreCase = true) } ||
+                    student.parentEmail.equals(email, ignoreCase = true)
+            }
+            .map { it.id }
+            .ifEmpty {
+                listOfNotNull(state.activeParentStudentId)
+            }
+
+        viewModelScope.launch {
+            val result = repository.updateOwnParentPhoneAcrossStudents(
+                classroomId = classRoom.id,
+                studentIds = linkedIds,
+                parentEmail = email,
+                rawPhone = rawPhone,
+                relationship = relationship
+            )
+            result.onSuccess { savedPhone ->
+                _uiState.value = _uiState.value.copy(
+                    snackbarMessage = if (savedPhone.isBlank()) {
+                        "Telefon numaranız profilden kaldırıldı."
+                    } else {
+                        "İletişim numaranız kaydedildi: $savedPhone"
+                    }
+                )
+            }.onFailure { err ->
+                _uiState.value = _uiState.value.copy(
+                    snackbarMessage = err.message ?: "Telefon numarası kaydedilemedi."
                 )
             }
         }

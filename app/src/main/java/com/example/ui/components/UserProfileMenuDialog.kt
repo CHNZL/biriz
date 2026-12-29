@@ -50,6 +50,8 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonRemove
 import androidx.compose.material.icons.filled.PowerSettingsNew
@@ -58,13 +60,18 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -222,7 +229,8 @@ fun UserProfileMenuDialog(
     onSelectParentStudent: ((String) -> Unit)? = null,
     onAddParentStudentClick: (() -> Unit)? = null,
     onUnlinkParentStudentClick: ((Student) -> Unit)? = null,
-    onOpenAcademicYearWizard: (() -> Unit)? = null
+    onOpenAcademicYearWizard: (() -> Unit)? = null,
+    onUpdateOwnParentPhone: ((phone: String, relationship: String?) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val menuScope = rememberCoroutineScope()
@@ -852,6 +860,188 @@ fun UserProfileMenuDialog(
                         valueColor = BirizSuccess,
                         isDarkTheme = isDarkTheme
                     )
+                }
+
+                // 2.1b. Veli İletişim Telefonu (WhatsApp Doğrudan Paylaşım İçin — İsteğe Bağlı & 0 Ekstra Okuma)
+                if (currentRole == UserRole.PARENT && onUpdateOwnParentPhone != null && linkedStudents.isNotEmpty()) {
+                    val existingAccount = remember(linkedStudents, currentUser.email) {
+                        linkedStudents.firstNotNullOfOrNull { s ->
+                            s.allLinkedParents.firstOrNull { it.email.equals(currentUser.email, ignoreCase = true) }
+                        }
+                    }
+                    val initialPhone = remember(existingAccount, linkedStudents) {
+                        existingAccount?.phone?.takeIf { it.isNotBlank() }
+                            ?: linkedStudents.firstNotNullOfOrNull { it.parentPhone?.takeIf { p -> p.isNotBlank() } }
+                            ?: ""
+                    }
+                    val initialRel = remember(existingAccount) {
+                        existingAccount?.relationship?.takeIf { it.isNotBlank() } ?: "Veli"
+                    }
+                    var phoneInput by remember(initialPhone) { mutableStateOf(initialPhone) }
+                    var selectedRelationship by remember(initialRel) { mutableStateOf(initialRel) }
+                    var phoneError by remember { mutableStateOf<String?>(null) }
+
+                    ProfileSubSectionCard(
+                        accentColor = CommDesignTokens.Emerald,
+                        isDarkTheme = isDarkTheme
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Phone,
+                                    contentDescription = null,
+                                    tint = CommDesignTokens.Emerald,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "İletişim Telefonu (WhatsApp)",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = CommDesignTokens.primaryText(isDarkTheme)
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = CommDesignTokens.Emerald.copy(alpha = 0.14f)
+                            ) {
+                                Text(
+                                    text = "Sadece Öğretmen",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = CommDesignTokens.Emerald,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = "Öğretmeninizin sınav analiz karnesi (PDF) ve bireysel bilgilendirmeleri WhatsApp'tan doğrudan ulaştırabilmesi için isteğe bağlı ekleyebilirsiniz. Diğer veliler göremez.",
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp,
+                            color = CommDesignTokens.secondaryText(isDarkTheme)
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf("Anne", "Baba", "Veli").forEach { rel ->
+                                val isSel = selectedRelationship.equals(rel, ignoreCase = true)
+                                Surface(
+                                    onClick = { selectedRelationship = rel },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (isSel) {
+                                        CommDesignTokens.Emerald.copy(alpha = if (isDarkTheme) 0.28f else 0.16f)
+                                    } else {
+                                        if (isDarkTheme) Color(0xFF0F172A) else Color(0xFFF8FAFC)
+                                    },
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isSel) CommDesignTokens.Emerald else CommDesignTokens.cardBorder(isDarkTheme)
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("parent_profile_rel_${rel.lowercase()}")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = rel,
+                                            fontSize = 12.sp,
+                                            fontWeight = if (isSel) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                            color = if (isSel) CommDesignTokens.Emerald else CommDesignTokens.primaryText(isDarkTheme)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = phoneInput,
+                            onValueChange = {
+                                phoneInput = it
+                                phoneError = null
+                            },
+                            label = { Text("Cep Telefonu (ör. 0532 123 45 67)", fontSize = 12.sp) },
+                            singleLine = true,
+                            isError = phoneError != null,
+                            supportingText = phoneError?.let { err -> { Text(err, fontSize = 11.sp) } },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = CommDesignTokens.Emerald,
+                                focusedLabelColor = CommDesignTokens.Emerald
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("parent_profile_phone_input")
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (initialPhone.isNotBlank()) {
+                                OutlinedButton(
+                                    onClick = {
+                                        phoneInput = ""
+                                        phoneError = null
+                                        onUpdateOwnParentPhone("", selectedRelationship)
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, BirizError.copy(alpha = 0.55f)),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("parent_profile_phone_clear_button")
+                                ) {
+                                    Text(
+                                        text = "Kaldır",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = BirizError
+                                    )
+                                }
+                            }
+                            Button(
+                                onClick = {
+                                    val trimmed = phoneInput.trim()
+                                    if (trimmed.isNotEmpty() && !com.example.util.DirectWhatsAppHelper.isValidPhone(trimmed)) {
+                                        phoneError = "Lütfen geçerli bir 10-11 haneli telefon girin."
+                                        return@Button
+                                    }
+                                    val formatted = if (trimmed.isEmpty()) {
+                                        ""
+                                    } else {
+                                        com.example.util.DirectWhatsAppHelper.formatPhoneForDisplay(trimmed)
+                                    }
+                                    phoneInput = formatted
+                                    onUpdateOwnParentPhone(formatted, selectedRelationship)
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = CommDesignTokens.Emerald,
+                                    contentColor = Color.White
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("parent_profile_phone_save_button")
+                            ) {
+                                Text(
+                                    text = if (initialPhone.isBlank()) "Numarayı Kaydet" else "Numarayı Güncelle",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                        }
+                    }
                 }
 
                 // 2.2. Role Göre Sınıf / Öğrenci Kartı

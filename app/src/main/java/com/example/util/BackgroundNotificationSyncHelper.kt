@@ -747,7 +747,8 @@ object BackgroundNotificationSyncHelper {
                 baselineTimestampMs = baselineMs,
                 nowMs = nowMs,
                 previousLibraryRequests = null,
-                currentLibraryRequests = libraryRequests
+                currentLibraryRequests = libraryRequests,
+                students = students
             )
             generatedNotifications.addAll(opRes.newNotifications)
             updatedSeenKeys = opRes.updatedSeenKeys

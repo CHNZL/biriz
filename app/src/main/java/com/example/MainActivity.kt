@@ -571,6 +571,7 @@ fun BirizApp(viewModel: BirizViewModel) {
                             onEditStudent = { id, no, name, gender -> viewModel.editStudent(id, no, name, gender) },
                             onImportStudents = { list -> viewModel.importStudents(list) },
                             onUpdateStudentParent = { id, name, email, linkedAt, lastLoginAt -> viewModel.updateStudentParent(id, name, email, linkedAt, lastLoginAt) },
+                            onUpdateStudentParentPhone = { id, email, phone, rel -> viewModel.updateStudentParentPhone(id, email, phone, rel) },
                             onSaveScheduleConfig = { viewModel.updateScheduleConfig(it) },
                             onSaveScheduleLesson = { viewModel.updateScheduleLesson(it) },
                             onToggleScheduleSettings = { viewModel.setScheduleSettingsStepActive(it) },
@@ -813,6 +814,9 @@ fun BirizApp(viewModel: BirizViewModel) {
                         },
                         onFullscreenFocusModeChanged = { isFullscreen ->
                             isFullscreenQuizFocus = isFullscreen
+                        },
+                        onUpdateOwnParentPhone = { phone, rel ->
+                            viewModel.updateOwnParentPhone(phone, rel)
                         }
                     )
                 }

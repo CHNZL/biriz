@@ -978,21 +978,25 @@ object ActivityNotificationHelper {
         baselineTimestampMs: Long,
         nowMs: Long = System.currentTimeMillis(),
         previousLibraryRequests: List<LibraryBookRequest>? = null,
-        currentLibraryRequests: List<LibraryBookRequest> = emptyList()
+        currentLibraryRequests: List<LibraryBookRequest> = emptyList(),
+        students: List<Student> = emptyList()
     ): EvaluationResult {
         val updatedSeen = seenEventKeys.toMutableSet()
         val generated = mutableListOf<BirizNotification>()
 
         val prevAnnById = previousAnnouncements?.associateBy { it.id }.orEmpty()
         currentAnnouncements.forEach { ann ->
-            val delivered = ann.deliveredCount
+            val (readCount, delivered) = AnnouncementIdentityHelper.resolveAnnouncementReadSummary(ann, students)
             if (delivered <= 0) return@forEach
             val prevAnn = prevAnnById[ann.id]
+            val prevReadCount = prevAnn?.let {
+                AnnouncementIdentityHelper.resolveAnnouncementReadSummary(it, students).first
+            } ?: 0
 
-            // Tüm hedef veliler duyuruyu okuduğunda özet bildirim
-            if (ann.readCount >= delivered) {
+            // Tüm hedef öğrencilerin en az bir velisi duyuruyu okuduğunda özet bildirim (anne+baba çift sayılmaz)
+            if (readCount >= delivered) {
                 val readAllKey = "teacher_ann_all_read_${ann.id}_${ann.updatedAt}"
-                val becameAllReadLive = prevAnn != null && prevAnn.readCount < delivered
+                val becameAllReadLive = prevAnn != null && prevReadCount < delivered
                 val latestReadTs = ann.readReceipts.values.maxOrNull() ?: ann.updatedAt
                 if (readAllKey !in updatedSeen) {
                     updatedSeen.add(readAllKey)
@@ -1001,7 +1005,7 @@ object ActivityNotificationHelper {
                             BirizNotification(
                                 id = "notif_$readAllKey",
                                 title = "✅ Duyuru Tüm Velilerce Okundu",
-                                message = "\"${ann.title}\" duyurusu tüm hedef veliler (${ann.readCount}/$delivered) tarafından okundu.",
+                                message = "\"${ann.title}\" duyurusu tüm hedef veliler ($readCount/$delivered) tarafından okundu.",
                                 timestamp = latestReadTs.takeIf { it > 0L } ?: nowMs,
                                 type = NotificationType.ANNOUNCEMENT,
                                 targetSubPageName = "ILETISIM_DUYURULAR",
@@ -1013,27 +1017,32 @@ object ActivityNotificationHelper {
                 }
             }
 
-            // Ankete tüm hedef veliler oy verdiğinde özet bildirim
+            // Ankete tüm hedef öğrencilerin velileri oy verdiğinde özet bildirim (anne+baba çift sayılmaz)
             val poll = ann.poll
-            if (poll != null && poll.totalVotes >= delivered) {
-                val pollAllKey = "teacher_poll_all_voted_${ann.id}_${poll.id}"
-                val prevVotes = prevAnn?.poll?.totalVotes ?: 0
-                val becameAllVotedLive = prevAnn != null && prevVotes < delivered
-                if (pollAllKey !in updatedSeen) {
-                    updatedSeen.add(pollAllKey)
-                    if (becameAllVotedLive || (ann.updatedAt > 0L && ann.updatedAt >= baselineTimestampMs)) {
-                        generated.add(
-                            BirizNotification(
-                                id = "notif_$pollAllKey",
-                                title = "📊 Anket Oylaması Tamamlandı",
-                                message = "\"${poll.question}\" anketinde tüm hedef veliler (${poll.totalVotes}/$delivered) oy kullandı.",
-                                timestamp = nowMs,
-                                type = NotificationType.ANNOUNCEMENT,
-                                targetSubPageName = "ILETISIM_DUYURULAR",
-                                targetId = ann.id,
-                                isRead = false
+            if (poll != null) {
+                val (votedCount, pollDelivered) = AnnouncementIdentityHelper.resolvePollVoteSummary(ann, poll, students)
+                if (pollDelivered > 0 && votedCount >= pollDelivered) {
+                    val pollAllKey = "teacher_poll_all_voted_${ann.id}_${poll.id}"
+                    val prevVotes = prevAnn?.poll?.let { prevPoll ->
+                        AnnouncementIdentityHelper.resolvePollVoteSummary(prevAnn, prevPoll, students).first
+                    } ?: 0
+                    val becameAllVotedLive = prevAnn != null && prevVotes < pollDelivered
+                    if (pollAllKey !in updatedSeen) {
+                        updatedSeen.add(pollAllKey)
+                        if (becameAllVotedLive || (ann.updatedAt > 0L && ann.updatedAt >= baselineTimestampMs)) {
+                            generated.add(
+                                BirizNotification(
+                                    id = "notif_$pollAllKey",
+                                    title = "📊 Anket Oylaması Tamamlandı",
+                                    message = "\"${poll.question}\" anketinde tüm hedef veliler ($votedCount/$pollDelivered) oy kullandı.",
+                                    timestamp = nowMs,
+                                    type = NotificationType.ANNOUNCEMENT,
+                                    targetSubPageName = "ILETISIM_DUYURULAR",
+                                    targetId = ann.id,
+                                    isRead = false
+                                )
                             )
-                        )
+                        }
                     }
                 }
             }

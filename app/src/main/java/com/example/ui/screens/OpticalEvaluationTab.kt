@@ -86,9 +86,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.text.input.KeyboardType
 import com.example.data.model.Announcement
 import com.example.data.model.AnnouncementTargetType
 import com.example.data.model.ClassRoom
@@ -103,8 +107,11 @@ import com.example.data.model.OpticalStudentEvaluation
 import com.example.data.model.OpticalStudentScanResult
 import com.example.data.model.Student
 import com.example.data.repository.OpticalExamPersistenceHelper
+import com.example.ui.components.BatchWhatsAppQueueDialog
+import com.example.ui.components.BatchWhatsAppQueueItem
 import com.example.util.AnnouncementIdentityHelper
 import com.example.util.DailyQuizAnalyticsHelper
+import com.example.util.DirectWhatsAppHelper
 import com.example.util.OpticalReportPdfGenerator
 import com.example.util.OpticalSheetPdfGenerator
 import kotlinx.coroutines.Dispatchers
@@ -126,6 +133,7 @@ fun OpticalEvaluationTab(
     onExamUpdated: (OpticalExamDefinition) -> Unit = {},
     onPublishAnnouncement: (Announcement) -> Unit = {},
     onSendToDailyQuiz: (DailyQuiz) -> Unit = {},
+    onUpdateParentPhone: (String, String?, String, String?) -> Unit = { _, _, _, _ -> },
     isDarkTheme: Boolean = isSystemInDarkTheme(),
     onGoToScan: (() -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -152,6 +160,7 @@ fun OpticalEvaluationTab(
     var isPublishing by remember { mutableStateOf(false) }
     var showPublishConfirmDialog by remember { mutableStateOf(false) }
     var showUnpublishConfirmDialog by remember { mutableStateOf(false) }
+    var showBatchWhatsAppQueue by remember { mutableStateOf(false) }
     var inAppPreviewCandidateKey by remember { mutableStateOf<String?>(null) }
     var remediationAnnouncementDraft by remember(exam.id) { mutableStateOf<OpticalRemediationAnnouncementDraft?>(null) }
 
@@ -161,6 +170,45 @@ fun OpticalEvaluationTab(
     }
     val report = remember(exam, results, selectedSection) {
         OpticalExamAnalyticsEngine.evaluateClass(exam, results, selectedSection)
+    }
+
+    fun resolveStudentForEvaluation(eval: OpticalStudentEvaluation): Student? {
+        val sid = eval.result.studentId.trim()
+        val sNo = eval.result.studentNumber.trim()
+        val sName = eval.result.studentName.trim()
+        return students.firstOrNull { sid.isNotBlank() && it.id == sid }
+            ?: students.firstOrNull { sNo.isNotBlank() && it.studentNumber.trim() == sNo }
+            ?: students.firstOrNull { sName.isNotBlank() && it.fullName.equals(sName, ignoreCase = true) }
+    }
+
+    fun sendSingleStudentPdfViaWhatsApp(eval: OpticalStudentEvaluation, phone: String) {
+        if (isExportingPdf) return
+        isExportingPdf = true
+        scope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    OpticalReportPdfGenerator.exportIndividualReportCardsPdf(
+                        context,
+                        classRoom,
+                        report,
+                        listOf(eval),
+                        true
+                    )
+                }.getOrNull()
+            }
+            isExportingPdf = false
+            if (res == null) {
+                Toast.makeText(context, "Karne PDF'i oluşturulamadı.", Toast.LENGTH_SHORT).show()
+            } else {
+                val caption = "Sayın Velimiz, ${eval.result.studentName} — ${exam.title} sınav analiz karnesi ektedir."
+                DirectWhatsAppHelper.sendPdfToWhatsApp(
+                    context = context,
+                    phone = phone,
+                    pdfUri = res.uri,
+                    caption = caption
+                )
+            }
+        }
     }
 
     fun exportClassPdf(shareOnly: Boolean) {
@@ -587,6 +635,76 @@ fun OpticalEvaluationTab(
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Sıfır Kota — Doğrudan Veli WhatsApp Sıralı PDF / Özet Gönderim Çubuğu
+                    if (report.evaluations.isNotEmpty()) {
+                        val readyPhoneCount = remember(report.evaluations, students) {
+                            report.evaluations.count { ev ->
+                                val st = resolveStudentForEvaluation(ev)
+                                st != null && DirectWhatsAppHelper.resolveParentContacts(st).isNotEmpty()
+                            }
+                        }
+                        Surface(
+                            onClick = { showBatchWhatsAppQueue = true },
+                            shape = RoundedCornerShape(12.dp),
+                            color = emerald.copy(alpha = if (isDarkTheme) 0.18f else 0.10f),
+                            border = BorderStroke(1.dp, emerald.copy(alpha = 0.42f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("optical_batch_whatsapp_queue_button")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.Send,
+                                        contentDescription = "WhatsApp Sıralı Gönderim",
+                                        tint = emerald,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "WhatsApp'tan Veliye Sıralı Gönder",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = emerald,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "Her öğrencinin analiz PDF'i veya özeti • 0 Firestore kotası",
+                                            fontSize = 10.5.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = emerald
+                                ) {
+                                    Text(
+                                        text = "$readyPhoneCount/${report.evaluations.size} Tel",
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                     )
                                 }
                             }
@@ -1703,12 +1821,27 @@ fun OpticalEvaluationTab(
     // Bireysel Öğrenci Sınav Sonuç Karnesi Modalı (her zaman en güncel değerlendirmeyi okur)
     val activeDetailEval = detailResultId?.let { id -> report.evaluations.firstOrNull { it.result.id == id } }
     activeDetailEval?.let { eval ->
+        val matchedStudent = resolveStudentForEvaluation(eval)
         StudentOpticalReportCardDialog(
             report = report,
             eval = eval,
+            matchedStudent = matchedStudent,
             isDarkTheme = isDarkTheme,
             onDismiss = { detailResultId = null },
             onExportPdf = { shareOnly -> exportIndividualPdf(listOf(eval), shareOnly) },
+            onSendWhatsAppPdf = { phone -> sendSingleStudentPdfViaWhatsApp(eval, phone) },
+            onSendWhatsAppText = { phone ->
+                val summary = DirectWhatsAppHelper.buildOpticalStudentSummaryText(classRoom, report, eval)
+                val ok = DirectWhatsAppHelper.sendTextToWhatsApp(context, phone, summary)
+                if (!ok) {
+                    Toast.makeText(context, "WhatsApp açılamadı.", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onSaveParentPhone = if (matchedStudent != null) {
+                { rawPhone ->
+                    onUpdateParentPhone(matchedStudent.id, null, rawPhone, "Veli")
+                }
+            } else null,
             onEdit = {
                 detailResultId = null
                 onEditResult(eval.result)
@@ -1717,6 +1850,56 @@ fun OpticalEvaluationTab(
                 detailResultId = null
                 onDeleteResult(eval.result)
             }
+        )
+    }
+
+    if (showBatchWhatsAppQueue && report.evaluations.isNotEmpty()) {
+        val queueItems = remember(report.evaluations, students, exam.id, classRoom) {
+            report.evaluations.map { eval ->
+                val st = resolveStudentForEvaluation(eval)
+                val contacts = st?.let { DirectWhatsAppHelper.resolveParentContacts(it) } ?: emptyList()
+                val scoreText = OpticalExamAnalyticsEngine.formatDecimalTr(eval.score100, 1)
+                val netText = OpticalExamAnalyticsEngine.formatDecimalTr(eval.totalNet, 1)
+                BatchWhatsAppQueueItem(
+                    id = eval.result.id,
+                    studentId = st?.id ?: eval.result.studentId,
+                    studentNumber = eval.result.studentNumber,
+                    studentName = eval.result.studentName,
+                    subtitle = "Puan: $scoreText • ${eval.totalCorrect}D ${eval.totalWrong}Y ${eval.totalBlank}B • Net: $netText • #${eval.classRank}",
+                    contacts = contacts,
+                    defaultTextMessage = DirectWhatsAppHelper.buildOpticalStudentSummaryText(classRoom, report, eval),
+                    pdfCaption = "Sayın Velimiz, ${eval.result.studentName} — ${exam.title} sınav analiz karnesi ektedir.",
+                    studentRef = st
+                )
+            }
+        }
+        BatchWhatsAppQueueDialog(
+            title = "Sınav Karnesi WhatsApp Kuyruğu",
+            subtitle = "${exam.title} • 0 Firestore kotası",
+            classRoom = classRoom,
+            items = queueItems,
+            isDarkTheme = isDarkTheme,
+            pdfActionLabel = "Analiz PDF Gönder",
+            textActionLabel = "Özet Metin",
+            supportsPdf = true,
+            allowCustomMessageTemplate = false,
+            onGeneratePdfUri = { item ->
+                val targetEval = report.evaluations.firstOrNull { it.result.id == item.id }
+                    ?: error("Öğrenci değerlendirmesi bulunamadı")
+                OpticalReportPdfGenerator.exportIndividualReportCardsPdf(
+                    context,
+                    classRoom,
+                    report,
+                    listOf(targetEval),
+                    true
+                ).uri
+            },
+            onSaveParentPhone = { studentId, email, rawPhone, rel ->
+                if (studentId.isNotBlank()) {
+                    onUpdateParentPhone(studentId, email, rawPhone, rel)
+                }
+            },
+            onDismiss = { showBatchWhatsAppQueue = false }
         )
     }
 
@@ -2032,17 +2215,28 @@ private fun MiniStatBadge(text: String, accent: Color) {
 private fun StudentOpticalReportCardDialog(
     report: OpticalClassEvaluationReport,
     eval: OpticalStudentEvaluation,
+    matchedStudent: Student? = null,
     isDarkTheme: Boolean,
     onDismiss: () -> Unit,
     onExportPdf: (shareOnly: Boolean) -> Unit,
+    onSendWhatsAppPdf: ((phone: String) -> Unit)? = null,
+    onSendWhatsAppText: ((phone: String) -> Unit)? = null,
+    onSaveParentPhone: ((rawPhone: String) -> Unit)? = null,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val context = LocalContext.current
     val emerald = OpticalDesignTokens.Emerald
     val crimson = OpticalDesignTokens.Crimson
     val blue = OpticalDesignTokens.Blue
     val amber = OpticalDesignTokens.Amber
     val slate = OpticalDesignTokens.Slate
+    val parentContacts = remember(matchedStudent) {
+        matchedStudent?.let { DirectWhatsAppHelper.resolveParentContacts(it) } ?: emptyList()
+    }
+    var selectedContactIndex by remember(eval.result.id, parentContacts.size) { mutableIntStateOf(0) }
+    var showQuickPhoneInput by remember(eval.result.id) { mutableStateOf(false) }
+    var quickPhoneDraft by remember(eval.result.id) { mutableStateOf("") }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -2345,6 +2539,169 @@ private fun StudentOpticalReportCardDialog(
                         Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Kağıdı Kontrol Et / Cevapları Düzenle", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
+                    }
+
+                    // Doğrudan Veli WhatsApp Gönderim Kartı (0 Firestore Kotası)
+                    if (onSendWhatsAppPdf != null && onSendWhatsAppText != null) {
+                        val activeContact = parentContacts.getOrNull(selectedContactIndex.coerceIn(0, (parentContacts.size - 1).coerceAtLeast(0)))
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = emerald.copy(alpha = if (isDarkTheme) 0.16f else 0.08f),
+                            border = BorderStroke(1.dp, emerald.copy(alpha = 0.4f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Phone,
+                                            contentDescription = null,
+                                            tint = emerald,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = if (activeContact != null) {
+                                                "Veli WhatsApp • ${activeContact.displayPhone}"
+                                            } else {
+                                                "Veliye Doğrudan WhatsApp (0 Kota)"
+                                            },
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = emerald,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (parentContacts.isEmpty() && onSaveParentPhone != null) {
+                                        TextButton(
+                                            onClick = { showQuickPhoneInput = !showQuickPhoneInput },
+                                            modifier = Modifier.heightIn(min = 48.dp)
+                                        ) {
+                                            Text(
+                                                text = if (showQuickPhoneInput) "Kapat" else "+ Numara Ekle",
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = emerald
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (parentContacts.size > 1) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        parentContacts.forEachIndexed { idx, c ->
+                                            val isPicked = idx == selectedContactIndex
+                                            Surface(
+                                                onClick = { selectedContactIndex = idx },
+                                                shape = RoundedCornerShape(9.dp),
+                                                color = if (isPicked) emerald.copy(alpha = 0.22f) else OpticalDesignTokens.cardSurface(isDarkTheme),
+                                                border = BorderStroke(1.dp, if (isPicked) emerald else OpticalDesignTokens.cardBorder(isDarkTheme)),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 48.dp)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
+                                                    Text(
+                                                        text = c.label,
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (activeContact != null) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Button(
+                                            onClick = { onSendWhatsAppPdf(activeContact.rawPhone) },
+                                            shape = RoundedCornerShape(11.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = emerald, contentColor = Color.White),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                            modifier = Modifier
+                                                .weight(1.1f)
+                                                .heightIn(min = 48.dp)
+                                                .testTag("student_optical_whatsapp_pdf_button")
+                                        ) {
+                                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(5.dp))
+                                            Text("WhatsApp PDF", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+                                        }
+                                        OutlinedButton(
+                                            onClick = { onSendWhatsAppText(activeContact.rawPhone) },
+                                            shape = RoundedCornerShape(11.dp),
+                                            border = BorderStroke(1.dp, emerald.copy(alpha = 0.65f)),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                            modifier = Modifier
+                                                .weight(0.95f)
+                                                .heightIn(min = 48.dp)
+                                                .testTag("student_optical_whatsapp_text_button")
+                                        ) {
+                                            Text("Özet Metin", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = emerald, maxLines = 1)
+                                        }
+                                    }
+                                } else if (showQuickPhoneInput && onSaveParentPhone != null) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        OutlinedTextField(
+                                            value = quickPhoneDraft,
+                                            onValueChange = { quickPhoneDraft = it },
+                                            placeholder = { Text("05XX XXX XX XX", fontSize = 12.sp) },
+                                            singleLine = true,
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Button(
+                                            onClick = {
+                                                val clean = quickPhoneDraft.trim()
+                                                if (!DirectWhatsAppHelper.isValidPhone(clean)) {
+                                                    Toast.makeText(context, "Geçerli 10-11 haneli telefon girin.", Toast.LENGTH_SHORT).show()
+                                                    return@Button
+                                                }
+                                                onSaveParentPhone(clean)
+                                                quickPhoneDraft = ""
+                                                showQuickPhoneInput = false
+                                            },
+                                            shape = RoundedCornerShape(11.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = emerald),
+                                            modifier = Modifier.heightIn(min = 48.dp)
+                                        ) {
+                                            Text("Kaydet", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                                        }
+                                    }
+                                } else {
+                                    Text(
+                                        text = "Kayıtlı veli telefonu yok. Numara eklerseniz bu öğrencinin sınav PDF'ini doğrudan velisine iletebilirsiniz.",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     Row(

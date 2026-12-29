@@ -13288,6 +13288,220 @@ class ExampleUnitTest {
     assertTrue(fullPublished.isVisibleToStudent("st_1"))
     assertTrue(fullPublished.isVisibleToStudent("st_2"))
   }
+
+  @Test
+  fun testMultiParentAnnouncementReadDeduplicationPreventsPrematureAllReadNotification() {
+    val s1 = com.example.data.model.Student(
+      id = "s1",
+      studentNumber = "1",
+      fullName = "Ali Yılmaz",
+      gender = "Erkek",
+      parentName = "Ayşe Yılmaz",
+      linkedParents = listOf(
+        com.example.data.model.LinkedParentAccount(email = "anne1@example.com", name = "Ayşe Yılmaz", linkedAt = "Bağlandı"),
+        com.example.data.model.LinkedParentAccount(email = "baba1@example.com", name = "Mehmet Yılmaz", linkedAt = "Bağlandı")
+      )
+    )
+    val s2 = com.example.data.model.Student(
+      id = "s2",
+      studentNumber = "2",
+      fullName = "Beren Kaya",
+      gender = "Kız",
+      parentName = "Fatma Kaya"
+    )
+    val s3 = com.example.data.model.Student(
+      id = "s3",
+      studentNumber = "3",
+      fullName = "Can Demir",
+      gender = "Erkek",
+      parentName = "Kemal Demir"
+    )
+    val roster = listOf(s1, s2, s3)
+    val baseline = 1_765_000_000_000L
+    val now = baseline + 10_000L
+
+    // Ali Yılmaz'ın hem annesi hem babası + Beren Kaya'nın velisi okudu (toplam 3 receipt var ama Can Demir hâlâ okumadı!)
+    val partialAnn = com.example.data.model.Announcement(
+      id = "ann_multi_parent",
+      classId = "c1",
+      title = "Yılbaşı Duyurusu",
+      content = "Detaylar",
+      createdAt = now,
+      updatedAt = now,
+      deliveredToParentNames = com.example.util.AnnouncementIdentityHelper.formatExpectedRecipientsForAnnouncement(
+        com.example.data.model.AnnouncementTargetType.ALL_CLASS,
+        emptyList(),
+        roster
+      ),
+      readReceipts = mapOf(
+        "1 Ali Yılmaz Velisi (Ayşe Yılmaz)" to (now + 100L),
+        "1 Ali Yılmaz Velisi (Mehmet Yılmaz)" to (now + 200L),
+        "2 Beren Kaya Velisi (Fatma Kaya)" to (now + 300L)
+      ),
+      poll = com.example.data.model.AnnouncementPoll(
+        id = "poll_mp",
+        question = "Katılacak mısınız?",
+        options = listOf(
+          com.example.data.model.PollOption(
+            id = "o1",
+            text = "Evet",
+            voterParentNames = listOf(
+              "1 Ali Yılmaz Velisi (Ayşe Yılmaz)",
+              "1 Ali Yılmaz Velisi (Mehmet Yılmaz)",
+              "2 Beren Kaya Velisi (Fatma Kaya)"
+            )
+          )
+        )
+      )
+    )
+
+    // Öğrenci listesi varken de yokken de 2/3 dönmeli, 3/3 dönmemeli!
+    assertEquals(2 to 3, com.example.util.AnnouncementIdentityHelper.resolveAnnouncementReadSummary(partialAnn, roster))
+    assertEquals(2 to 3, com.example.util.AnnouncementIdentityHelper.resolveAnnouncementReadSummary(partialAnn, emptyList()))
+    assertEquals(2 to 3, com.example.util.AnnouncementIdentityHelper.resolvePollVoteSummary(partialAnn, partialAnn.poll!!, roster))
+    assertEquals(2 to 3, com.example.util.AnnouncementIdentityHelper.resolvePollVoteSummary(partialAnn, partialAnn.poll!!, emptyList()))
+
+    // "Duyuru Tüm Velilerce Okundu" ve "Anket Oylaması Tamamlandı" bildirimi ERKEN TETİKLENMEMELİ!
+    val prematureWithRoster = com.example.util.ActivityNotificationHelper.evaluateTeacherOperationalNotifications(
+      previousAnnouncements = listOf(partialAnn.copy(readReceipts = emptyMap(), poll = partialAnn.poll!!.copy(options = listOf(com.example.data.model.PollOption(id = "o1", text = "Evet"))))),
+      currentAnnouncements = listOf(partialAnn),
+      books = emptyList(),
+      seenEventKeys = emptySet(),
+      baselineTimestampMs = baseline,
+      nowMs = now + 500L,
+      students = roster
+    )
+    assertTrue(prematureWithRoster.newNotifications.isEmpty())
+
+    val prematureWithoutRoster = com.example.util.ActivityNotificationHelper.evaluateTeacherOperationalNotifications(
+      previousAnnouncements = null,
+      currentAnnouncements = listOf(partialAnn),
+      books = emptyList(),
+      seenEventKeys = emptySet(),
+      baselineTimestampMs = baseline,
+      nowMs = now + 500L,
+      students = emptyList()
+    )
+    assertTrue(prematureWithoutRoster.newNotifications.isEmpty())
+
+    // 3. öğrencinin (Can Demir) velisi de okuyup oy kullandığında artık 3/3 olmalı ve bildirim tetiklenmeli!
+    val completeAnn = partialAnn.copy(
+      readReceipts = partialAnn.readReceipts + ("3 Can Demir Velisi (Kemal Demir)" to (now + 1_000L)),
+      poll = partialAnn.poll!!.copy(
+        options = listOf(
+          partialAnn.poll!!.options.first().copy(
+            voterParentNames = partialAnn.poll!!.options.first().voterParentNames + "3 Can Demir Velisi (Kemal Demir)"
+          )
+        )
+      )
+    )
+    assertEquals(3 to 3, com.example.util.AnnouncementIdentityHelper.resolveAnnouncementReadSummary(completeAnn, roster))
+    assertEquals(3 to 3, com.example.util.AnnouncementIdentityHelper.resolveAnnouncementReadSummary(completeAnn, emptyList()))
+
+    val completeRes = com.example.util.ActivityNotificationHelper.evaluateTeacherOperationalNotifications(
+      previousAnnouncements = listOf(partialAnn),
+      currentAnnouncements = listOf(completeAnn),
+      books = emptyList(),
+      seenEventKeys = prematureWithRoster.updatedSeenKeys,
+      baselineTimestampMs = baseline,
+      nowMs = now + 1_500L,
+      students = roster
+    )
+    assertTrue(completeRes.newNotifications.any { it.title.contains("Duyuru Tüm Velilerce Okundu") && it.message.contains("(3/3)") })
+    assertTrue(completeRes.newNotifications.any { it.title.contains("Anket Oylaması Tamamlandı") && it.message.contains("(3/3)") })
+  }
+
+  @Test
+  fun testDirectWhatsAppPhoneNormalizationAndFormatting() {
+    val helper = com.example.util.DirectWhatsAppHelper
+    assertEquals("905321234567", helper.normalizePhoneToWhatsAppDigits("0532 123 45 67"))
+    assertEquals("905321234567", helper.normalizePhoneToWhatsAppDigits("5321234567"))
+    assertEquals("905321234567", helper.normalizePhoneToWhatsAppDigits("+90 (532) 123-45-67"))
+    assertEquals("905321234567", helper.normalizePhoneToWhatsAppDigits("0090 532 123 4567"))
+    assertEquals("905321234567", helper.normalizePhoneToWhatsAppDigits("905321234567"))
+    assertEquals("491701234567", helper.normalizePhoneToWhatsAppDigits("+49 170 123 4567"))
+    assertEquals(null, helper.normalizePhoneToWhatsAppDigits("12345"))
+    assertEquals(null, helper.normalizePhoneToWhatsAppDigits(""))
+    assertEquals(null, helper.normalizePhoneToWhatsAppDigits("   "))
+
+    assertEquals("0532 123 45 67", helper.formatPhoneForDisplay("905321234567"))
+    assertEquals("0532 123 45 67", helper.formatPhoneForDisplay("5321234567"))
+    assertEquals("+491701234567", helper.formatPhoneForDisplay("+49 170 123 4567"))
+  }
+
+  @Test
+  fun testDirectWhatsAppContactResolutionAndKvkkRosterPrivacy() {
+    val helper = com.example.util.DirectWhatsAppHelper
+    val multiParentStudent = com.example.data.model.Student(
+      id = "s1",
+      studentNumber = "1",
+      fullName = "ALİ YILMAZ",
+      gender = "Erkek",
+      parentPhone = "0532 111 22 33",
+      linkedParents = listOf(
+        com.example.data.model.LinkedParentAccount(
+          email = "anne@example.com",
+          name = "Ayşe Yılmaz",
+          phone = "+90 532 111 22 33",
+          relationship = "Anne"
+        ),
+        com.example.data.model.LinkedParentAccount(
+          email = "baba@example.com",
+          name = "Mehmet Yılmaz",
+          phone = "0533 444 55 66",
+          relationship = "Baba"
+        )
+      )
+    )
+    // Aynı telefon numarası (parentPhone + anne) tekilleştirilmeli -> 2 benzersiz iletişim
+    val contacts = helper.resolveParentContacts(multiParentStudent)
+    assertEquals(2, contacts.size)
+    assertEquals("905321112233", contacts[0].e164Digits)
+    assertEquals("Ayşe Yılmaz (Anne)", contacts[0].label)
+    assertEquals("905334445566", contacts[1].e164Digits)
+    assertEquals("Mehmet Yılmaz (Baba)", contacts[1].label)
+
+    // Henüz uygulaması bağlı olmayan öğrenci için öğretmen tarafından girilen parentPhone çalışmalı
+    val unlinkedStudent = com.example.data.model.Student(
+      id = "s2",
+      studentNumber = "2",
+      fullName = "ZEYNEP KAYA",
+      gender = "Kız",
+      parentPhone = "542 987 65 43"
+    )
+    val unlinkedContacts = helper.resolveParentContacts(unlinkedStudent)
+    assertEquals(1, unlinkedContacts.size)
+    assertEquals("905429876543", unlinkedContacts.first().e164Digits)
+    assertEquals("0542 987 65 43", unlinkedContacts.first().displayPhone)
+
+    // KVKK & Sıfır Kota Kontrolü: meta/students_roster imzası ASLA telefon numarası içermemeli veya telefon eklenince değişmemeli
+    val withoutPhone = listOf(multiParentStudent.copy(parentPhone = null, linkedParents = emptyList()), unlinkedStudent.copy(parentPhone = null))
+    val withPhone = listOf(multiParentStudent, unlinkedStudent)
+    val sigWithout = com.example.data.repository.ClassRegistryRepository.buildStudentRosterSummarySignature(withoutPhone)
+    val sigWith = com.example.data.repository.ClassRegistryRepository.buildStudentRosterSummarySignature(withPhone)
+    assertEquals(sigWithout, sigWith)
+    assertFalse("Roster signature must never include parent phone numbers", sigWith.contains("532"))
+    assertFalse("Roster signature must never include parent phone numbers", sigWith.contains("533"))
+    assertFalse("Roster signature must never include parent phone numbers", sigWith.contains("542"))
+
+    // Şablon yer tutucuları testi
+    val classRoom = com.example.data.model.ClassRoom(
+      id = "c1",
+      cityName = "İstanbul",
+      districtName = "Kadıköy",
+      schoolName = "Atatürk İlkokulu",
+      gradeLevel = 4,
+      section = "A",
+      teacherName = "Öğretmen"
+    )
+    val msg = helper.applyMessageTemplate(
+      template = "Sayın {veli}, {ogrenci} ({sinif} - No {numara}) hakkında bilgi.",
+      student = multiParentStudent,
+      parentName = "Ayşe Yılmaz",
+      classRoom = classRoom
+    )
+    assertEquals("Sayın Ayşe Yılmaz, ALİ YILMAZ (4/A - No 1) hakkında bilgi.", msg)
+  }
 }
 
 

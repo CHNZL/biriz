@@ -1082,6 +1082,7 @@ class ClassRegistryRepository(
                             parentInviteCode = parentCode,
                             parentName = parentName,
                             parentEmail = parentEmail,
+                            parentPhone = doc.getString("parentPhone")?.trim()?.takeIf { it.isNotBlank() },
                             parentLinkedAt = parentLinkedAt,
                             parentLastLoginAt = parentLastLoginAt,
                             parentIsOnline = parentIsOnline,
@@ -1465,6 +1466,8 @@ class ClassRegistryRepository(
     ) {
         val isDisconnecting = parentName == null && parentEmail == null
         val nowMillis = System.currentTimeMillis()
+        val existingStudent = _students.value.find { it.id == studentId }
+        val preservedPhone = existingStudent?.parentPhone?.trim().orEmpty()
         if (isFirebaseAuthAvailable) {
             val studentRef = db.collection("classrooms").document(classroomId).collection("students").document(studentId)
             val updates = if (isDisconnecting) {
@@ -1490,7 +1493,7 @@ class ClassRegistryRepository(
                         mapOf(
                             "email" to (parentEmail ?: ""),
                             "name" to (parentName ?: ""),
-                            "phone" to "",
+                            "phone" to preservedPhone,
                             "relationship" to "Veli",
                             "linkedAt" to (parentLinkedAt ?: ""),
                             "lastLoginAt" to parentLastLoginAt,
@@ -1528,6 +1531,7 @@ class ClassRegistryRepository(
                     val newAccount = LinkedParentAccount(
                         email = parentEmail ?: "veli@biriz.app",
                         name = parentName ?: "Öğrenci Velisi",
+                        phone = preservedPhone,
                         linkedAt = parentLinkedAt ?: "Bağlandı",
                         lastLoginAt = parentLastLoginAt,
                         isOnline = true,
@@ -1545,6 +1549,148 @@ class ClassRegistryRepository(
                 }
             } else current
         }
+    }
+
+    /**
+     * KOTA DOSTU VELİ TELEFON GÜNCELLEME (0 EKSTRA OKUMA, 1 YAZMA):
+     * - Mevcut `classrooms/{classId}/students/{studentId}` belgesinde günceller.
+     * - Yeni koleksiyon veya indeks oluşturmaz; `meta/students_roster` özetine telefon YAZMAZ (KVKK).
+     * - `rawPhone` boş bırakılırsa kayıtlı telefon temizlenir.
+     */
+    suspend fun updateStudentParentPhone(
+        classroomId: String,
+        studentId: String,
+        targetParentEmail: String?,
+        rawPhone: String,
+        relationship: String? = null
+    ): Result<String> {
+        val trimmedInput = rawPhone.trim()
+        val formattedPhone = if (trimmedInput.isEmpty()) {
+            ""
+        } else {
+            val digits = com.example.util.DirectWhatsAppHelper.normalizePhoneToWhatsAppDigits(trimmedInput)
+                ?: return Result.failure(IllegalArgumentException("Geçerli bir telefon numarası girin (ör. 0532 123 45 67)."))
+            com.example.util.DirectWhatsAppHelper.formatPhoneForDisplay(digits)
+        }
+
+        val currentStudent = _students.value.find { it.id == studentId }
+            ?: return Result.failure(IllegalStateException("Öğrenci bellekte bulunamadı."))
+
+        val cleanTargetEmail = targetParentEmail?.trim()?.takeIf { it.isNotBlank() }
+        val cleanRel = relationship?.trim()?.takeIf { it.isNotBlank() }
+        val currentLinked = currentStudent.allLinkedParents
+        val matchedLinkedIndex = if (cleanTargetEmail != null) {
+            currentLinked.indexOfFirst { it.email.equals(cleanTargetEmail, ignoreCase = true) }
+        } else if (currentLinked.size == 1) {
+            0
+        } else {
+            -1
+        }
+
+        val updatedLinked = if (matchedLinkedIndex >= 0) {
+            currentLinked.mapIndexed { idx, acc ->
+                if (idx == matchedLinkedIndex) {
+                    acc.copy(
+                        phone = formattedPhone,
+                        relationship = cleanRel ?: acc.relationship
+                    )
+                } else acc
+            }
+        } else {
+            currentStudent.linkedParents
+        }
+
+        val shouldUpdateTopParentPhone = cleanTargetEmail == null ||
+            currentLinked.size <= 1 ||
+            cleanTargetEmail.equals(currentStudent.parentEmail, ignoreCase = true) ||
+            currentStudent.parentPhone.isNullOrBlank()
+        val updatedTopParentPhone = if (shouldUpdateTopParentPhone) {
+            formattedPhone.ifBlank { null }
+        } else {
+            currentStudent.parentPhone
+        }
+
+        if (isFirebaseAuthAvailable) {
+            if (com.example.util.FirestoreQuotaGuard.isForegroundCoolingDown()) {
+                return Result.failure(IllegalStateException("Bulut kotası geçici beklemede. Lütfen kısa süre sonra tekrar deneyin."))
+            }
+            val studentRef = db.collection("classrooms").document(classroomId).collection("students").document(studentId)
+            val updates = mutableMapOf<String, Any?>(
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (shouldUpdateTopParentPhone) {
+                updates["parentPhone"] = updatedTopParentPhone
+            }
+            if (matchedLinkedIndex >= 0) {
+                updates["linkedParents"] = updatedLinked.map { acc ->
+                    mapOf(
+                        "email" to acc.email,
+                        "name" to acc.name,
+                        "phone" to acc.phone,
+                        "relationship" to acc.relationship,
+                        "linkedAt" to acc.linkedAt,
+                        "lastLoginAt" to acc.lastLoginAt,
+                        "isOnline" to acc.isOnline,
+                        "lastActiveMillis" to acc.lastActiveMillis,
+                        "appVersionName" to acc.appVersionName,
+                        "appVersionCode" to acc.appVersionCode
+                    )
+                }
+            }
+            try {
+                studentRef.update(updates).await()
+                com.example.util.ClassActivityPulseHelper.markActivityWithDb(
+                    db,
+                    classroomId,
+                    com.example.util.ActivityPulseDomain.STUDENTS
+                )
+            } catch (e: Exception) {
+                if (com.example.util.FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                    com.example.util.FirestoreQuotaGuard.recordQuotaExceeded("ClassRegistryRepository.updateStudentParentPhone")
+                }
+                return Result.failure(e)
+            }
+        }
+
+        _students.value = _students.value.map { s ->
+            if (s.id == studentId) {
+                s.copy(
+                    parentPhone = updatedTopParentPhone,
+                    linkedParents = if (matchedLinkedIndex >= 0) updatedLinked else s.linkedParents
+                )
+            } else s
+        }
+        return Result.success(formattedPhone)
+    }
+
+    /**
+     * Velinin profilinden kendi telefon numarasını (ve isteğe bağlı yakınlık bilgisini)
+     * sınıftaki bağlı tüm çocuklarına tek seferde (0 ekstra okuma) kaydeder.
+     */
+    suspend fun updateOwnParentPhoneAcrossStudents(
+        classroomId: String,
+        studentIds: List<String>,
+        parentEmail: String,
+        rawPhone: String,
+        relationship: String? = null
+    ): Result<String> {
+        val cleanIds = studentIds.distinct().filter { it.isNotBlank() }
+        if (cleanIds.isEmpty()) {
+            return Result.failure(IllegalStateException("Telefon numarası kaydedilecek bağlı öğrenci bulunamadı."))
+        }
+        var lastResult: Result<String> = Result.success("")
+        for (sid in cleanIds) {
+            val res = updateStudentParentPhone(
+                classroomId = classroomId,
+                studentId = sid,
+                targetParentEmail = parentEmail,
+                rawPhone = rawPhone,
+                relationship = relationship
+            )
+            if (res.isFailure) return res
+            lastResult = res
+        }
+        return lastResult
     }
 
     suspend fun unlinkParentFromStudent(
@@ -3552,6 +3698,7 @@ class ClassRegistryRepository(
             parentInviteCode = pCode,
             parentName = pName,
             parentEmail = sParentEmail,
+            parentPhone = sDoc.getString("parentPhone")?.trim()?.takeIf { it.isNotBlank() },
             parentLinkedAt = pLinkedAt,
             parentLastLoginAt = pLastLoginAt,
             parentIsOnline = pIsOnline,
@@ -4016,6 +4163,7 @@ class ClassRegistryRepository(
                 isFixed = incoming.isFixed || (existing?.isFixed == true),
                 parentName = existing?.parentName,
                 parentEmail = existing?.parentEmail,
+                parentPhone = existing?.parentPhone,
                 parentLinkedAt = existing?.parentLinkedAt,
                 parentLastLoginAt = existing?.parentLastLoginAt,
                 parentIsOnline = existing?.parentIsOnline ?: false,
@@ -4045,6 +4193,7 @@ class ClassRegistryRepository(
                     )
                     if (!st.parentEmail.isNullOrBlank()) payload["parentEmail"] = st.parentEmail
                     if (!st.parentName.isNullOrBlank()) payload["parentName"] = st.parentName
+                    if (!st.parentPhone.isNullOrBlank()) payload["parentPhone"] = st.parentPhone
                     if (!st.parentLinkedAt.isNullOrBlank()) payload["parentLinkedAt"] = st.parentLinkedAt
                     if (!st.parentLastLoginAt.isNullOrBlank()) payload["parentLastLoginAt"] = st.parentLastLoginAt
                     if (st.linkedParents.isNotEmpty()) {
@@ -4161,7 +4310,7 @@ class ClassRegistryRepository(
                 LinkedParentAccount(
                     email = parentEmail,
                     name = parentName?.takeIf { it.isNotBlank() } ?: "Öğrenci Velisi",
-                    phone = "",
+                    phone = doc.getString("parentPhone")?.trim().orEmpty(),
                     relationship = "Veli",
                     linkedAt = parentLinkedAt ?: "Bağlandı",
                     lastLoginAt = parentLastLoginAt,
@@ -4193,6 +4342,7 @@ class ClassRegistryRepository(
                 parentInviteCode = rawCode,
                 parentName = doc.getString("parentName"),
                 parentEmail = doc.getString("parentEmail"),
+                parentPhone = doc.getString("parentPhone")?.trim()?.takeIf { it.isNotBlank() },
                 parentLinkedAt = doc.getString("parentLinkedAt"),
                 parentLastLoginAt = doc.getString("parentLastLoginAt"),
                 parentIsOnline = doc.getBoolean("parentIsOnline") ?: false,

@@ -167,6 +167,7 @@ fun TeacherDashboardScreen(
     onEditStudent: (String, Int, String, String) -> Unit = { _, _, _, _ -> },
     onImportStudents: (List<Triple<Int, String, String>>) -> Unit = {},
     onUpdateStudentParent: (String, String?, String?, String?, String?) -> Unit = { _, _, _, _, _ -> },
+    onUpdateStudentParentPhone: (String, String?, String, String?) -> Unit = { _, _, _, _ -> },
     onSaveScheduleConfig: (ScheduleConfig) -> Unit = {},
     onSaveScheduleLesson: (ScheduleLesson) -> Unit = {},
     onToggleScheduleSettings: (Boolean) -> Unit = {},
@@ -1158,6 +1159,7 @@ fun TeacherDashboardScreen(
                             onImportStudents = onImportStudents,
                             onCopyParentCode = copyCodeToClipboard,
                             onUpdateParentInfo = onUpdateStudentParent,
+                            onUpdateParentPhone = onUpdateStudentParentPhone,
                             onTogglePriority = onTogglePriorityStudent
                         )
                     }
@@ -1375,7 +1377,8 @@ fun TeacherDashboardScreen(
                             onSendToDailyQuiz = { draft ->
                                 pendingDailyQuizDraft = draft
                                 onSelectSubPage(DashboardSubPage.GUNUN_SORULARI)
-                            }
+                            },
+                            onUpdateParentPhone = onUpdateStudentParentPhone
                         )
                     }
 
