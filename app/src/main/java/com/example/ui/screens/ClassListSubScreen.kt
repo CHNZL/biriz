@@ -386,7 +386,7 @@ fun ClassListSubScreen(
                                             onDismissRequest = { isShareMenuOpen = false }
                                         ) {
                                             DropdownMenuItem(
-                                                text = { Text("💚 Toplu Veli WhatsApp Kuyruğu (PDF / Mesaj)", fontSize = 12.5.sp, fontWeight = FontWeight.Bold) },
+                                                text = { Text("💚 Toplu Veli Gönderimi (WhatsApp & Gmail)", fontSize = 12.5.sp, fontWeight = FontWeight.Bold) },
                                                 onClick = {
                                                     isShareMenuOpen = false
                                                     if (students.isEmpty()) {
@@ -1354,7 +1354,10 @@ fun ClassListSubScreen(
         val queueItems = remember(displayedStudents, classRoom) {
             displayedStudents.map { student ->
                 val contacts = DirectWhatsAppHelper.resolveParentContacts(student)
-                val firstParentName = contacts.firstOrNull()?.name ?: "Sayın Velimiz"
+                val emailContacts = DirectWhatsAppHelper.resolveParentEmailContacts(student)
+                val firstParentName = contacts.firstOrNull()?.name
+                    ?: emailContacts.firstOrNull()?.name
+                    ?: "Sayın Velimiz"
                 BatchWhatsAppQueueItem(
                     id = student.id,
                     studentId = student.id,
@@ -1362,6 +1365,8 @@ fun ClassListSubScreen(
                     studentName = student.fullName,
                     subtitle = if (student.isParentLinked) "Veli Bağlı" else "Katılım Kodu: ${student.parentInviteCode}",
                     contacts = contacts,
+                    emailContacts = emailContacts,
+                    emailSubject = "${student.fullName} — ${classRoom.gradeLevel}/${classRoom.section} Gelişim Karnesi",
                     defaultTextMessage = "Sayın $firstParentName, ${student.fullName} (${classRoom.gradeLevel}/${classRoom.section}) hakkında bilgilendirme yapmak istedim.",
                     pdfCaption = "Sayın Velimiz, ${student.fullName} gelişim karnesi ektedir.",
                     studentRef = student
@@ -1369,13 +1374,14 @@ fun ClassListSubScreen(
             }
         }
         BatchWhatsAppQueueDialog(
-            title = "Sıralı Veli WhatsApp Gönderimi",
-            subtitle = "${classRoom.gradeLevel}/${classRoom.section} • 0 Firestore kotası",
+            title = "Sıralı Veli Gönderimi",
+            subtitle = "${classRoom.gradeLevel}/${classRoom.section} • WhatsApp & Gmail (0 Kota)",
             classRoom = classRoom,
             items = queueItems,
             isDarkTheme = isDarkTheme,
-            pdfActionLabel = "Gelişim Karnesi PDF",
-            textActionLabel = "Bireysel Mesaj",
+            pdfActionLabel = "WA Karne",
+            gmailActionLabel = "Gmail PDF",
+            textActionLabel = "WA Mesaj",
             supportsPdf = true,
             allowCustomMessageTemplate = true,
             onGeneratePdfUri = { item ->

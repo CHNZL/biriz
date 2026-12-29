@@ -190,6 +190,7 @@ fun StudentDetailDialog(
     val surfaceBg = if (isDarkTheme) BirizDarkSurfaceGlass else Color.White
     val borderCol = if (isDarkTheme) BirizDarkCardBorder else BirizBorder
     val parentContacts = remember(student) { DirectWhatsAppHelper.resolveParentContacts(student) }
+    val parentEmailContacts = remember(student) { DirectWhatsAppHelper.resolveParentEmailContacts(student) }
     var showPhoneEditor by remember(student.id) { mutableStateOf(false) }
     var editingTargetEmail by remember(student.id) { mutableStateOf<String?>(null) }
     var editingPhoneDraft by remember(student.id) { mutableStateOf("") }
@@ -1054,6 +1055,60 @@ fun StudentDetailDialog(
                                 text = "WhatsApp PDF",
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    if (parentEmailContacts.isNotEmpty()) {
+                        Button(
+                            onClick = {
+                                try {
+                                    val pdfUri = StudentReportCardPdfHelper.exportStudentReportCardPdf(
+                                        context = context,
+                                        classRoom = classRoom,
+                                        student = student
+                                    )
+                                    val ok = DirectWhatsAppHelper.sendEmailWithOptionalPdf(
+                                        context = context,
+                                        recipientEmails = parentEmailContacts.map { it.email },
+                                        subject = "${student.fullName} — ${classRoom.gradeLevel}/${classRoom.section} Gelişim Karnesi",
+                                        body = "Sayın Velimiz,\n\nÖğrencimiz ${student.fullName} (${classRoom.gradeLevel}/${classRoom.section}) için hazırlanan güncel gelişim karnesi (PDF) ekte yer almaktadır.\n\nİyi çalışmalar dileriz.",
+                                        pdfUri = pdfUri
+                                    )
+                                    if (!ok) {
+                                        Toast.makeText(context, "Gmail uygulaması açılamadı.", Toast.LENGTH_SHORT).show()
+                                    }
+                                } catch (e: Exception) {
+                                    Toast.makeText(context, "Karne PDF oluşturulamadı: ${e.message}", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFFDC2626),
+                                contentColor = Color.White
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("btn_detail_student_report_card_gmail")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Email,
+                                contentDescription = "Karne PDF Gmail ile Gönder",
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (parentEmailContacts.size > 1) {
+                                    "Gelişim Karnesi → Gmail PDF (${parentEmailContacts.size} Veli)"
+                                } else {
+                                    "Gelişim Karnesi → Gmail PDF"
+                                },
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 12.5.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )

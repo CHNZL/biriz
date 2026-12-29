@@ -13502,6 +13502,49 @@ class ExampleUnitTest {
     )
     assertEquals("Sayın Ayşe Yılmaz, ALİ YILMAZ (4/A - No 1) hakkında bilgi.", msg)
   }
+
+  @Test
+  fun testDirectGmailContactResolutionAndValidation() {
+    val helper = com.example.util.DirectWhatsAppHelper
+    assertTrue(helper.isValidEmail("veli@gmail.com"))
+    assertTrue(helper.isValidEmail("ANNE.YILMAZ@gmail.com "))
+    assertFalse(helper.isValidEmail("veli@biriz.app"))
+    assertFalse(helper.isValidEmail("VELI@BIRIZ.APP"))
+    assertFalse(helper.isValidEmail("not-an-email"))
+    assertFalse(helper.isValidEmail("a@b"))
+    assertFalse(helper.isValidEmail("veli @gmail.com"))
+
+    val student = com.example.data.model.Student(
+      id = "s10",
+      studentNumber = "10",
+      fullName = "DEFNE ARSLAN",
+      gender = "Kız",
+      parentEmail = "anne@gmail.com",
+      linkedParents = listOf(
+        com.example.data.model.LinkedParentAccount(
+          email = "ANNE@gmail.com",
+          name = "Selin Arslan",
+          relationship = "Anne"
+        ),
+        com.example.data.model.LinkedParentAccount(
+          email = "baba@gmail.com",
+          name = "Murat Arslan",
+          relationship = "Baba"
+        ),
+        com.example.data.model.LinkedParentAccount(
+          email = "veli@biriz.app",
+          name = "Placeholder",
+          relationship = "Veli"
+        )
+      )
+    )
+    val emails = helper.resolveParentEmailContacts(student)
+    assertEquals(2, emails.size)
+    assertEquals("ANNE@gmail.com", emails[0].email)
+    assertEquals("Selin Arslan (Anne)", emails[0].label)
+    assertEquals("baba@gmail.com", emails[1].email)
+    assertEquals("Murat Arslan (Baba)", emails[1].label)
+  }
 }
 
 

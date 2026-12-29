@@ -90,6 +90,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.ui.text.input.KeyboardType
@@ -207,6 +208,41 @@ fun OpticalEvaluationTab(
                     pdfUri = res.uri,
                     caption = caption
                 )
+            }
+        }
+    }
+
+    fun sendSingleStudentPdfViaGmail(eval: OpticalStudentEvaluation, recipientEmails: List<String>) {
+        if (isExportingPdf || recipientEmails.isEmpty()) return
+        isExportingPdf = true
+        scope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    OpticalReportPdfGenerator.exportIndividualReportCardsPdf(
+                        context,
+                        classRoom,
+                        report,
+                        listOf(eval),
+                        true
+                    )
+                }.getOrNull()
+            }
+            isExportingPdf = false
+            if (res == null) {
+                Toast.makeText(context, "Karne PDF'i oluşturulamadı.", Toast.LENGTH_SHORT).show()
+            } else {
+                val subject = "${exam.title} — ${eval.result.studentName} Sınav Analiz Karnesi"
+                val summary = DirectWhatsAppHelper.buildOpticalStudentSummaryText(classRoom, report, eval)
+                val ok = DirectWhatsAppHelper.sendEmailWithOptionalPdf(
+                    context = context,
+                    recipientEmails = recipientEmails,
+                    subject = subject,
+                    body = summary,
+                    pdfUri = res.uri
+                )
+                if (!ok) {
+                    Toast.makeText(context, "Gmail uygulaması açılamadı.", Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
@@ -641,12 +677,18 @@ fun OpticalEvaluationTab(
                         }
                     }
 
-                    // Sıfır Kota — Doğrudan Veli WhatsApp Sıralı PDF / Özet Gönderim Çubuğu
+                    // Sıfır Kota — Doğrudan Veli WhatsApp & Gmail Sıralı PDF / Özet Gönderim Çubuğu
                     if (report.evaluations.isNotEmpty()) {
                         val readyPhoneCount = remember(report.evaluations, students) {
                             report.evaluations.count { ev ->
                                 val st = resolveStudentForEvaluation(ev)
                                 st != null && DirectWhatsAppHelper.resolveParentContacts(st).isNotEmpty()
+                            }
+                        }
+                        val readyEmailCount = remember(report.evaluations, students) {
+                            report.evaluations.count { ev ->
+                                val st = resolveStudentForEvaluation(ev)
+                                st != null && DirectWhatsAppHelper.resolveParentEmailContacts(st).isNotEmpty()
                             }
                         }
                         Surface(
@@ -673,13 +715,13 @@ fun OpticalEvaluationTab(
                                 ) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Filled.Send,
-                                        contentDescription = "WhatsApp Sıralı Gönderim",
+                                        contentDescription = "WhatsApp ve Gmail Sıralı Gönderim",
                                         tint = emerald,
                                         modifier = Modifier.size(17.dp)
                                     )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = "WhatsApp'tan Veliye Sıralı Gönder",
+                                            text = "Veliye Sıralı Gönder (WhatsApp & Gmail)",
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.ExtraBold,
                                             color = emerald,
@@ -700,11 +742,15 @@ fun OpticalEvaluationTab(
                                     color = emerald
                                 ) {
                                     Text(
-                                        text = "$readyPhoneCount/${report.evaluations.size} Tel",
-                                        fontSize = 10.5.sp,
+                                        text = if (readyPhoneCount > 0) {
+                                            "$readyPhoneCount Tel • $readyEmailCount Mail"
+                                        } else {
+                                            "$readyEmailCount/${report.evaluations.size} Mail"
+                                        },
+                                        fontSize = 10.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = Color.White,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
                                     )
                                 }
                             }
@@ -1837,6 +1883,7 @@ fun OpticalEvaluationTab(
                     Toast.makeText(context, "WhatsApp açılamadı.", Toast.LENGTH_SHORT).show()
                 }
             },
+            onSendGmailPdf = { emails -> sendSingleStudentPdfViaGmail(eval, emails) },
             onSaveParentPhone = if (matchedStudent != null) {
                 { rawPhone ->
                     onUpdateParentPhone(matchedStudent.id, null, rawPhone, "Veli")
@@ -1858,6 +1905,7 @@ fun OpticalEvaluationTab(
             report.evaluations.map { eval ->
                 val st = resolveStudentForEvaluation(eval)
                 val contacts = st?.let { DirectWhatsAppHelper.resolveParentContacts(it) } ?: emptyList()
+                val emailContacts = st?.let { DirectWhatsAppHelper.resolveParentEmailContacts(it) } ?: emptyList()
                 val scoreText = OpticalExamAnalyticsEngine.formatDecimalTr(eval.score100, 1)
                 val netText = OpticalExamAnalyticsEngine.formatDecimalTr(eval.totalNet, 1)
                 BatchWhatsAppQueueItem(
@@ -1867,6 +1915,8 @@ fun OpticalEvaluationTab(
                     studentName = eval.result.studentName,
                     subtitle = "Puan: $scoreText • ${eval.totalCorrect}D ${eval.totalWrong}Y ${eval.totalBlank}B • Net: $netText • #${eval.classRank}",
                     contacts = contacts,
+                    emailContacts = emailContacts,
+                    emailSubject = "${exam.title} — ${eval.result.studentName} Sınav Analiz Karnesi",
                     defaultTextMessage = DirectWhatsAppHelper.buildOpticalStudentSummaryText(classRoom, report, eval),
                     pdfCaption = "Sayın Velimiz, ${eval.result.studentName} — ${exam.title} sınav analiz karnesi ektedir.",
                     studentRef = st
@@ -1874,13 +1924,14 @@ fun OpticalEvaluationTab(
             }
         }
         BatchWhatsAppQueueDialog(
-            title = "Sınav Karnesi WhatsApp Kuyruğu",
-            subtitle = "${exam.title} • 0 Firestore kotası",
+            title = "Sınav Karnesi Sıralı Gönderim",
+            subtitle = "${exam.title} • WhatsApp & Gmail (0 Kota)",
             classRoom = classRoom,
             items = queueItems,
             isDarkTheme = isDarkTheme,
-            pdfActionLabel = "Analiz PDF Gönder",
-            textActionLabel = "Özet Metin",
+            pdfActionLabel = "WA PDF",
+            gmailActionLabel = "Gmail PDF",
+            textActionLabel = "WA Özet",
             supportsPdf = true,
             allowCustomMessageTemplate = false,
             onGeneratePdfUri = { item ->
@@ -2221,6 +2272,7 @@ private fun StudentOpticalReportCardDialog(
     onExportPdf: (shareOnly: Boolean) -> Unit,
     onSendWhatsAppPdf: ((phone: String) -> Unit)? = null,
     onSendWhatsAppText: ((phone: String) -> Unit)? = null,
+    onSendGmailPdf: ((recipientEmails: List<String>) -> Unit)? = null,
     onSaveParentPhone: ((rawPhone: String) -> Unit)? = null,
     onEdit: () -> Unit,
     onDelete: () -> Unit
@@ -2233,6 +2285,9 @@ private fun StudentOpticalReportCardDialog(
     val slate = OpticalDesignTokens.Slate
     val parentContacts = remember(matchedStudent) {
         matchedStudent?.let { DirectWhatsAppHelper.resolveParentContacts(it) } ?: emptyList()
+    }
+    val parentEmailContacts = remember(matchedStudent) {
+        matchedStudent?.let { DirectWhatsAppHelper.resolveParentEmailContacts(it) } ?: emptyList()
     }
     var selectedContactIndex by remember(eval.result.id, parentContacts.size) { mutableIntStateOf(0) }
     var showQuickPhoneInput by remember(eval.result.id) { mutableStateOf(false) }
@@ -2695,10 +2750,40 @@ private fun StudentOpticalReportCardDialog(
                                     }
                                 } else {
                                     Text(
-                                        text = "Kayıtlı veli telefonu yok. Numara eklerseniz bu öğrencinin sınav PDF'ini doğrudan velisine iletebilirsiniz.",
+                                        text = "Kayıtlı veli telefonu yok. Numara eklerseniz WhatsApp'tan, ya da bağlı veli varsa aşağıdan Gmail PDF ile gönderebilirsiniz.",
                                         fontSize = 11.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                }
+
+                                if (onSendGmailPdf != null && parentEmailContacts.isNotEmpty()) {
+                                    Button(
+                                        onClick = { onSendGmailPdf(parentEmailContacts.map { it.email }) },
+                                        shape = RoundedCornerShape(11.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = Color(0xFFDC2626),
+                                            contentColor = Color.White
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("student_optical_gmail_pdf_button")
+                                    ) {
+                                        Icon(Icons.Default.Email, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = if (parentEmailContacts.size > 1) {
+                                                "Gmail ile Analiz PDF Gönder (${parentEmailContacts.size} Veli)"
+                                            } else {
+                                                "Gmail ile Analiz PDF Gönder"
+                                            },
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                             }
                         }

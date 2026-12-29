@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.SkipNext
@@ -88,6 +89,7 @@ import kotlinx.coroutines.withContext
 
 enum class BatchWhatsAppSendMode {
     PDF,
+    GMAIL_PDF,
     TEXT
 }
 
@@ -98,16 +100,20 @@ data class BatchWhatsAppQueueItem(
     val studentName: String,
     val subtitle: String = "",
     val contacts: List<DirectWhatsAppHelper.ParentWhatsAppContact>,
+    val emailContacts: List<DirectWhatsAppHelper.ParentEmailContact> = emptyList(),
+    val emailSubject: String = "",
     val defaultTextMessage: String,
     val pdfCaption: String = "",
     val studentRef: Student? = null
 )
 
 /**
- * Sıralı Bireysel WhatsApp Gönderim Kuyruğu (0 Firestore Kotası).
+ * Sıralı Bireysel Veli Gönderim Kuyruğu (WhatsApp & Gmail • 0 Firestore Kotası).
  *
- * Öğretmen her öğrenci için tek dokunuşla velinin WhatsApp sohbetine özel PDF veya metin
- * gönderir; WhatsApp'tan geri döndüğünde sıradaki öğrenci otomatik hazır bekler.
+ * - WhatsApp PDF / Özet Metin: Kayıtlı veli telefonuna doğrudan WhatsApp açar.
+ * - Gmail PDF: Bağlı veli Gmail adreslerine alıcı, konu, özet ve analiz PDF'i otomatik
+ *   doldurulmuş olarak Gmail ekranını açar (telefon numarası toplamak gerekmez).
+ * - Hiçbir şey otomatik gönderilmez; her öğrenci için son onayı öğretmen verir.
  */
 @Composable
 fun BatchWhatsAppQueueDialog(
@@ -116,8 +122,9 @@ fun BatchWhatsAppQueueDialog(
     classRoom: ClassRoom,
     items: List<BatchWhatsAppQueueItem>,
     isDarkTheme: Boolean,
-    pdfActionLabel: String = "PDF Gönder",
-    textActionLabel: String = "Özet Metin",
+    pdfActionLabel: String = "WA PDF",
+    gmailActionLabel: String = "Gmail PDF",
+    textActionLabel: String = "WA Metin",
     supportsPdf: Boolean = true,
     allowCustomMessageTemplate: Boolean = false,
     initialCustomTemplate: String = "Sayın {veli}, {ogrenci} ({sinif}) hakkında bilgilendirme yapmak istedim.",
@@ -130,6 +137,8 @@ fun BatchWhatsAppQueueDialog(
 
     val emerald = Color(0xFF059669)
     val emeraldLight = Color(0xFF10B981)
+    val gmailAccent = if (isDarkTheme) Color(0xFFF87171) else Color(0xFFDC2626)
+    val gmailButtonBg = Color(0xFFDC2626)
     val surfaceBg = if (isDarkTheme) BirizDarkSurfaceGlass else Color.White
     val cardBg = if (isDarkTheme) Color(0xFF0F1B2D) else Color(0xFFF8FAFC)
     val borderCol = if (isDarkTheme) BirizDarkCardBorder else BirizBorder
@@ -137,10 +146,16 @@ fun BatchWhatsAppQueueDialog(
     val secondaryText = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary
     val mutedText = if (isDarkTheme) BirizDarkTextMuted else BirizTextMuted
 
+    val hasAnyPhone = remember(items) { items.any { it.contacts.isNotEmpty() } }
+    val hasAnyEmail = remember(items) { items.any { it.emailContacts.isNotEmpty() } }
+
     var sendMode by remember(supportsPdf, onGeneratePdfUri) {
-        mutableStateOf(
-            if (supportsPdf && onGeneratePdfUri != null) BatchWhatsAppSendMode.PDF else BatchWhatsAppSendMode.TEXT
-        )
+        val initial = when {
+            supportsPdf && onGeneratePdfUri != null && !hasAnyPhone && hasAnyEmail -> BatchWhatsAppSendMode.GMAIL_PDF
+            supportsPdf && onGeneratePdfUri != null -> BatchWhatsAppSendMode.PDF
+            else -> BatchWhatsAppSendMode.TEXT
+        }
+        mutableStateOf(initial)
     }
     var customTemplate by remember(initialCustomTemplate) { mutableStateOf(initialCustomTemplate) }
     var showTemplateEditor by remember { mutableStateOf(false) }
@@ -154,10 +169,24 @@ fun BatchWhatsAppQueueDialog(
     var inlinePhoneInput by remember { mutableStateOf("") }
     var inlinePhoneError by remember { mutableStateOf<String?>(null) }
 
-    // İlk açılışta numarası kayıtlı ilk öğrenciye konumlan
-    LaunchedEffect(items.size) {
-        if (items.isNotEmpty() && currentIndex !in items.indices) {
-            currentIndex = items.indexOfFirst { it.contacts.isNotEmpty() }.takeIf { it >= 0 } ?: 0
+    fun itemHasActiveChannel(item: BatchWhatsAppQueueItem, mode: BatchWhatsAppSendMode = sendMode): Boolean {
+        return when (mode) {
+            BatchWhatsAppSendMode.GMAIL_PDF -> item.emailContacts.isNotEmpty()
+            BatchWhatsAppSendMode.PDF, BatchWhatsAppSendMode.TEXT -> item.contacts.isNotEmpty()
+        }
+    }
+
+    // İlk açılışta veya mod değişiminde uygun ilk öğrenciye konumlan
+    LaunchedEffect(items.size, sendMode) {
+        if (items.isNotEmpty()) {
+            val cur = items.getOrNull(currentIndex)
+            if (cur == null || !itemHasActiveChannel(cur, sendMode)) {
+                val firstReady = items.indexOfFirst { it.id !in sentItemIds && itemHasActiveChannel(it, sendMode) }
+                    .takeIf { it >= 0 }
+                    ?: items.indexOfFirst { itemHasActiveChannel(it, sendMode) }.takeIf { it >= 0 }
+                    ?: 0
+                currentIndex = firstReady
+            }
         }
     }
 
@@ -169,24 +198,93 @@ fun BatchWhatsAppQueueDialog(
         inlinePhoneError = null
     }
 
+    val isGmailMode = sendMode == BatchWhatsAppSendMode.GMAIL_PDF
+    val activeAccent = if (isGmailMode) gmailAccent else emeraldLight
+    val activePrimaryBtnColor = if (isGmailMode) gmailButtonBg else emerald
+
     val totalCount = items.size
-    val withPhoneCount = remember(items) { items.count { it.contacts.isNotEmpty() } }
-    val missingPhoneCount = (totalCount - withPhoneCount).coerceAtLeast(0)
+    val readyCount = remember(items, sendMode) { items.count { itemHasActiveChannel(it, sendMode) } }
+    val missingCount = (totalCount - readyCount).coerceAtLeast(0)
     val sentCount = remember(sentItemIds, items) { items.count { it.id in sentItemIds } }
     val progressFraction = if (totalCount > 0) sentCount.toFloat() / totalCount.toFloat() else 0f
 
     fun advanceToNextPending(afterIdx: Int, updatedSent: Set<String>) {
         if (items.isEmpty()) return
-        // Önce mevcut indexten sonra gönderilmemiş & telefonlu öğrenciyi ara
-        val nextWithPhone = ((afterIdx + 1) until items.size).firstOrNull { idx ->
-            items[idx].id !in updatedSent && items[idx].contacts.isNotEmpty()
+        val nextReady = ((afterIdx + 1) until items.size).firstOrNull { idx ->
+            items[idx].id !in updatedSent && itemHasActiveChannel(items[idx], sendMode)
         } ?: (0 until afterIdx).firstOrNull { idx ->
-            items[idx].id !in updatedSent && items[idx].contacts.isNotEmpty()
+            items[idx].id !in updatedSent && itemHasActiveChannel(items[idx], sendMode)
         } ?: ((afterIdx + 1) until items.size).firstOrNull { idx ->
             items[idx].id !in updatedSent
         }
-        if (nextWithPhone != null) {
-            currentIndex = nextWithPhone
+        if (nextReady != null) {
+            currentIndex = nextReady
+        }
+    }
+
+    fun launchGmailPdfForItem(item: BatchWhatsAppQueueItem) {
+        if (isGeneratingPdf || item.emailContacts.isEmpty()) return
+        val recipientEmails = item.emailContacts.map { it.email }
+        val firstParentName = item.emailContacts.firstOrNull()?.name ?: "Sayın Velimiz"
+        val subject = item.emailSubject.ifBlank {
+            "${item.studentName} — ${classRoom.gradeLevel}/${classRoom.section} Bilgilendirme"
+        }
+        val bodyText = if (allowCustomMessageTemplate && item.studentRef != null) {
+            DirectWhatsAppHelper.applyMessageTemplate(
+                template = customTemplate,
+                student = item.studentRef,
+                parentName = firstParentName,
+                classRoom = classRoom
+            )
+        } else {
+            item.defaultTextMessage
+        }
+
+        if (onGeneratePdfUri != null) {
+            isGeneratingPdf = true
+            scope.launch {
+                val uriResult = withContext(Dispatchers.IO) {
+                    runCatching { onGeneratePdfUri(item) }
+                }
+                isGeneratingPdf = false
+                uriResult.onSuccess { pdfUri ->
+                    val launched = DirectWhatsAppHelper.sendEmailWithOptionalPdf(
+                        context = context,
+                        recipientEmails = recipientEmails,
+                        subject = subject,
+                        body = bodyText,
+                        pdfUri = pdfUri
+                    )
+                    if (launched) {
+                        val nextSent = sentItemIds + item.id
+                        sentItemIds = nextSent
+                        advanceToNextPending(safeIndex, nextSent)
+                    } else {
+                        Toast.makeText(context, "Gmail uygulaması açılamadı.", Toast.LENGTH_SHORT).show()
+                    }
+                }.onFailure { err ->
+                    Toast.makeText(
+                        context,
+                        "PDF hazırlanamadı: ${err.localizedMessage ?: "Hata"}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        } else {
+            val launched = DirectWhatsAppHelper.sendEmailWithOptionalPdf(
+                context = context,
+                recipientEmails = recipientEmails,
+                subject = subject,
+                body = bodyText,
+                pdfUri = null
+            )
+            if (launched) {
+                val nextSent = sentItemIds + item.id
+                sentItemIds = nextSent
+                advanceToNextPending(safeIndex, nextSent)
+            } else {
+                Toast.makeText(context, "Gmail uygulaması açılamadı.", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -211,10 +309,12 @@ fun BatchWhatsAppQueueDialog(
                         .fillMaxWidth()
                         .background(
                             Brush.linearGradient(
-                                colors = if (isDarkTheme) {
-                                    listOf(Color(0xFF064E3B), Color(0xFF0F766E))
+                                colors = if (isGmailMode) {
+                                    if (isDarkTheme) listOf(Color(0xFF7F1D1D), Color(0xFF991B1B))
+                                    else listOf(Color(0xFFB91C1C), Color(0xFFDC2626))
                                 } else {
-                                    listOf(Color(0xFF047857), Color(0xFF0D9488))
+                                    if (isDarkTheme) listOf(Color(0xFF064E3B), Color(0xFF0F766E))
+                                    else listOf(Color(0xFF047857), Color(0xFF0D9488))
                                 }
                             )
                         )
@@ -236,7 +336,7 @@ fun BatchWhatsAppQueueDialog(
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.Send,
+                                        imageVector = if (isGmailMode) Icons.Default.Email else Icons.AutoMirrored.Filled.Send,
                                         contentDescription = null,
                                         tint = Color.White,
                                         modifier = Modifier.size(20.dp)
@@ -276,7 +376,7 @@ fun BatchWhatsAppQueueDialog(
                     }
                 }
 
-                // --- İLERLEME & MOD SEÇİMİ ---
+                // --- İLERLEME & KANAL SEÇİMİ ---
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -292,28 +392,28 @@ fun BatchWhatsAppQueueDialog(
                             text = "Gönderilen: $sentCount / $totalCount",
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            color = emeraldLight
+                            color = activeAccent
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
-                                color = emeraldLight.copy(alpha = 0.14f)
+                                color = activeAccent.copy(alpha = 0.14f)
                             ) {
                                 Text(
-                                    text = "📞 $withPhoneCount Kayıtlı",
+                                    text = if (isGmailMode) "📧 $readyCount Gmail" else "📞 $readyCount Tel",
                                     fontSize = 10.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (isDarkTheme) Color(0xFF6EE7B7) else emerald,
+                                    color = activeAccent,
                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                                 )
                             }
-                            if (missingPhoneCount > 0) {
+                            if (missingCount > 0) {
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
                                     color = BirizAmber.copy(alpha = 0.16f)
                                 ) {
                                     Text(
-                                        text = "⚠ $missingPhoneCount Eksik",
+                                        text = "⚠ $missingCount Eksik",
                                         fontSize = 10.5.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = if (isDarkTheme) Color(0xFFFBBF24) else Color(0xFFB45309),
@@ -326,7 +426,7 @@ fun BatchWhatsAppQueueDialog(
 
                     LinearProgressIndicator(
                         progress = { progressFraction },
-                        color = emeraldLight,
+                        color = activeAccent,
                         trackColor = borderCol.copy(alpha = 0.5f),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -337,70 +437,104 @@ fun BatchWhatsAppQueueDialog(
                     if (supportsPdf && onGeneratePdfUri != null) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            val isPdfSelected = sendMode == BatchWhatsAppSendMode.PDF
+                            val isWaPdf = sendMode == BatchWhatsAppSendMode.PDF
                             Surface(
                                 onClick = { sendMode = BatchWhatsAppSendMode.PDF },
                                 shape = RoundedCornerShape(12.dp),
-                                color = if (isPdfSelected) emerald.copy(alpha = if (isDarkTheme) 0.28f else 0.14f) else cardBg,
-                                border = BorderStroke(1.2.dp, if (isPdfSelected) emerald else borderCol),
+                                color = if (isWaPdf) emerald.copy(alpha = if (isDarkTheme) 0.28f else 0.14f) else cardBg,
+                                border = BorderStroke(1.2.dp, if (isWaPdf) emerald else borderCol),
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 48.dp)
                                     .testTag("batch_wa_mode_pdf")
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp),
+                                    modifier = Modifier.padding(horizontal = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.PictureAsPdf,
                                         contentDescription = null,
-                                        tint = if (isPdfSelected) emeraldLight else secondaryText,
-                                        modifier = Modifier.size(16.dp)
+                                        tint = if (isWaPdf) emeraldLight else secondaryText,
+                                        modifier = Modifier.size(15.dp)
                                     )
-                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
                                     Text(
                                         text = pdfActionLabel,
-                                        fontSize = 12.sp,
+                                        fontSize = 11.5.sp,
                                         fontWeight = FontWeight.ExtraBold,
-                                        color = if (isPdfSelected) (if (isDarkTheme) Color(0xFF6EE7B7) else emerald) else primaryText,
+                                        color = if (isWaPdf) (if (isDarkTheme) Color(0xFF6EE7B7) else emerald) else primaryText,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
 
-                            val isTextSelected = sendMode == BatchWhatsAppSendMode.TEXT
+                            val isGmailPdf = sendMode == BatchWhatsAppSendMode.GMAIL_PDF
+                            Surface(
+                                onClick = { sendMode = BatchWhatsAppSendMode.GMAIL_PDF },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isGmailPdf) gmailButtonBg.copy(alpha = if (isDarkTheme) 0.28f else 0.12f) else cardBg,
+                                border = BorderStroke(1.2.dp, if (isGmailPdf) gmailAccent else borderCol),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("batch_wa_mode_gmail_pdf")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Email,
+                                        contentDescription = null,
+                                        tint = if (isGmailPdf) gmailAccent else secondaryText,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = gmailActionLabel,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (isGmailPdf) gmailAccent else primaryText,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            val isWaText = sendMode == BatchWhatsAppSendMode.TEXT
                             Surface(
                                 onClick = { sendMode = BatchWhatsAppSendMode.TEXT },
                                 shape = RoundedCornerShape(12.dp),
-                                color = if (isTextSelected) emerald.copy(alpha = if (isDarkTheme) 0.28f else 0.14f) else cardBg,
-                                border = BorderStroke(1.2.dp, if (isTextSelected) emerald else borderCol),
+                                color = if (isWaText) emerald.copy(alpha = if (isDarkTheme) 0.28f else 0.14f) else cardBg,
+                                border = BorderStroke(1.2.dp, if (isWaText) emerald else borderCol),
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 48.dp)
                                     .testTag("batch_wa_mode_text")
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp),
+                                    modifier = Modifier.padding(horizontal = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Description,
                                         contentDescription = null,
-                                        tint = if (isTextSelected) emeraldLight else secondaryText,
-                                        modifier = Modifier.size(16.dp)
+                                        tint = if (isWaText) emeraldLight else secondaryText,
+                                        modifier = Modifier.size(15.dp)
                                     )
-                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
                                     Text(
                                         text = textActionLabel,
-                                        fontSize = 12.sp,
+                                        fontSize = 11.5.sp,
                                         fontWeight = FontWeight.ExtraBold,
-                                        color = if (isTextSelected) (if (isDarkTheme) Color(0xFF6EE7B7) else emerald) else primaryText,
+                                        color = if (isWaText) (if (isDarkTheme) Color(0xFF6EE7B7) else emerald) else primaryText,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -409,8 +543,8 @@ fun BatchWhatsAppQueueDialog(
                         }
                     }
 
-                    // Özel Mesaj Şablonu Düzenleyici (Sınıf Listesi Toplu Mesaj modunda)
-                    if (allowCustomMessageTemplate && sendMode == BatchWhatsAppSendMode.TEXT) {
+                    // Özel Mesaj Şablonu Düzenleyici (Sınıf Listesi Toplu Mesaj / Gmail modunda)
+                    if (allowCustomMessageTemplate && (sendMode == BatchWhatsAppSendMode.TEXT || sendMode == BatchWhatsAppSendMode.GMAIL_PDF)) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = cardBg,
@@ -429,7 +563,7 @@ fun BatchWhatsAppQueueDialog(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text(
-                                        text = "Kişiselleştirilmiş Mesaj Şablonu",
+                                        text = "Kişiselleştirilmiş Mesaj Metni",
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = primaryText
@@ -470,17 +604,19 @@ fun BatchWhatsAppQueueDialog(
 
                 // --- SIRADAKİ ÖĞRENCİ ODAK KARTI ---
                 if (currentItem != null) {
-                    val activeContactIdx = (selectedContactIndexByItem[currentItem.id] ?: 0)
-                        .coerceIn(0, (currentItem.contacts.size - 1).coerceAtLeast(0))
-                    val activeContact = currentItem.contacts.getOrNull(activeContactIdx)
                     val isCurrentSent = currentItem.id in sentItemIds
+                    val hasReadyTarget = itemHasActiveChannel(currentItem, sendMode)
 
                     Surface(
                         shape = RoundedCornerShape(18.dp),
-                        color = if (isDarkTheme) Color(0xFF0D2320) else Color(0xFFECFDF5),
+                        color = if (isGmailMode) {
+                            if (isDarkTheme) Color(0xFF231317) else Color(0xFFFEF2F2)
+                        } else {
+                            if (isDarkTheme) Color(0xFF0D2320) else Color(0xFFECFDF5)
+                        },
                         border = BorderStroke(
                             1.4.dp,
-                            if (activeContact != null) emeraldLight.copy(alpha = 0.65f) else BirizAmber.copy(alpha = 0.7f)
+                            if (hasReadyTarget) activeAccent.copy(alpha = 0.65f) else BirizAmber.copy(alpha = 0.7f)
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -499,7 +635,7 @@ fun BatchWhatsAppQueueDialog(
                             ) {
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
-                                    color = emerald
+                                    color = activePrimaryBtnColor
                                 ) {
                                     Text(
                                         text = "Sıradaki ${safeIndex + 1} / $totalCount",
@@ -546,282 +682,421 @@ fun BatchWhatsAppQueueDialog(
                                 }
                             }
 
-                            if (currentItem.contacts.isNotEmpty()) {
-                                // Birden fazla veli numarası varsa seçim çipleri
-                                if (currentItem.contacts.size > 1) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        currentItem.contacts.forEachIndexed { cIdx, contact ->
-                                            val isSelected = cIdx == activeContactIdx
-                                            Surface(
-                                                onClick = {
-                                                    selectedContactIndexByItem =
-                                                        selectedContactIndexByItem + (currentItem.id to cIdx)
-                                                },
-                                                shape = RoundedCornerShape(10.dp),
-                                                color = if (isSelected) emerald.copy(alpha = 0.2f) else surfaceBg,
-                                                border = BorderStroke(1.dp, if (isSelected) emerald else borderCol),
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .heightIn(min = 48.dp)
-                                            ) {
-                                                Column(
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                                    verticalArrangement = Arrangement.Center
-                                                ) {
-                                                    Text(
-                                                        text = contact.label,
-                                                        fontSize = 11.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = primaryText,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                    Text(
-                                                        text = contact.displayPhone,
-                                                        fontSize = 10.sp,
-                                                        fontFamily = FontFamily.Monospace,
-                                                        color = emeraldLight
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                } else if (activeContact != null) {
+                            if (isGmailMode) {
+                                // --- GMAIL PDF MODU ---
+                                if (currentItem.emailContacts.isNotEmpty()) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Default.Phone,
+                                            imageVector = Icons.Default.Email,
                                             contentDescription = null,
-                                            tint = emeraldLight,
+                                            tint = gmailAccent,
                                             modifier = Modifier.size(15.dp)
                                         )
                                         Text(
-                                            text = "${activeContact.label} • ${activeContact.displayPhone}",
-                                            fontSize = 12.sp,
+                                            text = currentItem.emailContacts.joinToString(", ") { it.email },
+                                            fontSize = 11.5.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = if (isDarkTheme) Color(0xFF6EE7B7) else Color(0xFF047857)
+                                            color = gmailAccent,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                }
 
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Button(
-                                        onClick = {
-                                            val contact = activeContact ?: return@Button
-                                            if (sendMode == BatchWhatsAppSendMode.PDF && onGeneratePdfUri != null) {
-                                                if (isGeneratingPdf) return@Button
-                                                isGeneratingPdf = true
-                                                scope.launch {
-                                                    val uriResult = withContext(Dispatchers.IO) {
-                                                        runCatching { onGeneratePdfUri(currentItem) }
-                                                    }
-                                                    isGeneratingPdf = false
-                                                    uriResult.onSuccess { pdfUri ->
-                                                        val launched = DirectWhatsAppHelper.sendPdfToWhatsApp(
-                                                            context = context,
-                                                            phone = contact.rawPhone,
-                                                            pdfUri = pdfUri,
-                                                            caption = currentItem.pdfCaption
-                                                        )
-                                                        if (launched) {
-                                                            val nextSent = sentItemIds + currentItem.id
-                                                            sentItemIds = nextSent
-                                                            advanceToNextPending(safeIndex, nextSent)
-                                                        } else {
-                                                            Toast.makeText(context, "WhatsApp açılamadı.", Toast.LENGTH_SHORT).show()
-                                                        }
-                                                    }.onFailure { err ->
-                                                        Toast.makeText(
-                                                            context,
-                                                            "PDF hazırlanamadı: ${err.localizedMessage ?: "Hata"}",
-                                                            Toast.LENGTH_LONG
-                                                        ).show()
-                                                    }
-                                                }
-                                            } else {
-                                                val msg = if (allowCustomMessageTemplate && currentItem.studentRef != null) {
-                                                    DirectWhatsAppHelper.applyMessageTemplate(
-                                                        template = customTemplate,
-                                                        student = currentItem.studentRef,
-                                                        parentName = contact.name,
-                                                        classRoom = classRoom
-                                                    )
-                                                } else {
-                                                    currentItem.defaultTextMessage
-                                                }
-                                                val launched = DirectWhatsAppHelper.sendTextToWhatsApp(
-                                                    context = context,
-                                                    phone = contact.rawPhone,
-                                                    message = msg
-                                                )
-                                                if (launched) {
-                                                    val nextSent = sentItemIds + currentItem.id
-                                                    sentItemIds = nextSent
-                                                    advanceToNextPending(safeIndex, nextSent)
-                                                } else {
-                                                    Toast.makeText(context, "WhatsApp açılamadı.", Toast.LENGTH_SHORT).show()
-                                                }
-                                            }
-                                        },
-                                        enabled = !isGeneratingPdf,
-                                        shape = RoundedCornerShape(13.dp),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = emerald,
-                                            contentColor = Color.White
-                                        ),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                                        modifier = Modifier
-                                            .weight(1.4f)
-                                            .heightIn(min = 50.dp)
-                                            .testTag("batch_wa_send_current_button")
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        if (isGeneratingPdf) {
-                                            CircularProgressIndicator(
-                                                color = Color.White,
-                                                strokeWidth = 2.dp,
+                                        Button(
+                                            onClick = { launchGmailPdfForItem(currentItem) },
+                                            enabled = !isGeneratingPdf,
+                                            shape = RoundedCornerShape(13.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = gmailButtonBg,
+                                                contentColor = Color.White
+                                            ),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                            modifier = Modifier
+                                                .weight(1.4f)
+                                                .heightIn(min = 50.dp)
+                                                .testTag("batch_wa_send_current_button")
+                                        ) {
+                                            if (isGeneratingPdf) {
+                                                CircularProgressIndicator(
+                                                    color = Color.White,
+                                                    strokeWidth = 2.dp,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Text("PDF Hazırlanıyor...", fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold)
+                                            } else {
+                                                Icon(
+                                                    imageVector = Icons.Default.Email,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(17.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = if (currentItem.emailContacts.size > 1) {
+                                                        "Gmail PDF (${currentItem.emailContacts.size} Veli)"
+                                                    } else {
+                                                        "Gmail'de PDF Aç"
+                                                    },
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+
+                                        OutlinedButton(
+                                            onClick = {
+                                                if (items.size > 1) {
+                                                    currentIndex = (safeIndex + 1) % items.size
+                                                }
+                                            },
+                                            shape = RoundedCornerShape(13.dp),
+                                            border = BorderStroke(1.dp, borderCol),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                            modifier = Modifier
+                                                .weight(0.65f)
+                                                .heightIn(min = 50.dp)
+                                                .testTag("batch_wa_skip_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.SkipNext,
+                                                contentDescription = "Sonraki",
+                                                tint = primaryText,
                                                 modifier = Modifier.size(18.dp)
                                             )
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Text("PDF Hazırlanıyor...", fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold)
-                                        } else {
-                                            Icon(
-                                                imageVector = Icons.AutoMirrored.Filled.Send,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(17.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(
-                                                text = if (sendMode == BatchWhatsAppSendMode.PDF) {
-                                                    "WhatsApp PDF Gönder"
-                                                } else {
-                                                    "WhatsApp Mesaj Gönder"
-                                                },
-                                                fontSize = 12.5.sp,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Atla", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = primaryText)
                                         }
                                     }
-
+                                } else {
+                                    Text(
+                                        text = "Bu öğrencinin henüz uygulamaya bağlı veli Gmail adresi yok. WhatsApp sekmesine geçebilir veya sonraki öğrenciye atlayabilirsiniz.",
+                                        fontSize = 11.5.sp,
+                                        color = if (isDarkTheme) Color(0xFFFBBF24) else Color(0xFF92400E)
+                                    )
                                     OutlinedButton(
                                         onClick = {
                                             if (items.size > 1) {
                                                 currentIndex = (safeIndex + 1) % items.size
                                             }
                                         },
-                                        shape = RoundedCornerShape(13.dp),
-                                        border = BorderStroke(1.dp, borderCol),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                        shape = RoundedCornerShape(12.dp),
                                         modifier = Modifier
-                                            .weight(0.65f)
-                                            .heightIn(min = 50.dp)
-                                            .testTag("batch_wa_skip_button")
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Default.SkipNext,
-                                            contentDescription = "Sonraki",
-                                            tint = primaryText,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(
-                                            text = "Atla",
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = primaryText
-                                        )
+                                        Text("Sonraki Öğrenciye Geç", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                     }
                                 }
                             } else {
-                                // Numara eksik: kuyruk içinden anında ekle veya atla
-                                Text(
-                                    text = "Bu öğrenci için kayıtlı veli telefonu yok. Aşağıdan hemen ekleyebilir veya sonraki öğrenciye geçebilirsiniz.",
-                                    fontSize = 11.5.sp,
-                                    color = if (isDarkTheme) Color(0xFFFBBF24) else Color(0xFF92400E)
-                                )
-                                if (onSaveParentPhone != null) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        OutlinedTextField(
-                                            value = inlinePhoneInput,
-                                            onValueChange = {
-                                                inlinePhoneInput = it
-                                                inlinePhoneError = null
-                                            },
-                                            placeholder = { Text("05XX XXX XX XX", fontSize = 12.sp) },
-                                            singleLine = true,
-                                            isError = inlinePhoneError != null,
-                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                                            colors = OutlinedTextFieldDefaults.colors(
-                                                focusedBorderColor = emerald,
-                                                focusedLabelColor = emerald
-                                            ),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .testTag("batch_wa_inline_phone_input")
-                                        )
-                                        Button(
-                                            onClick = {
-                                                val clean = inlinePhoneInput.trim()
-                                                if (!DirectWhatsAppHelper.isValidPhone(clean)) {
-                                                    inlinePhoneError = "Geçersiz numara"
-                                                    Toast.makeText(context, "Geçerli 10-11 haneli telefon girin.", Toast.LENGTH_SHORT).show()
-                                                    return@Button
-                                                }
-                                                onSaveParentPhone(currentItem.studentId, null, clean, "Veli")
-                                                inlinePhoneInput = ""
-                                            },
-                                            shape = RoundedCornerShape(12.dp),
-                                            colors = ButtonDefaults.buttonColors(containerColor = emerald),
-                                            modifier = Modifier
-                                                .heightIn(min = 50.dp)
-                                                .testTag("batch_wa_inline_phone_save")
+                                // --- WHATSAPP PDF / METİN MODU ---
+                                val activeContactIdx = (selectedContactIndexByItem[currentItem.id] ?: 0)
+                                    .coerceIn(0, (currentItem.contacts.size - 1).coerceAtLeast(0))
+                                val activeContact = currentItem.contacts.getOrNull(activeContactIdx)
+
+                                if (currentItem.contacts.isNotEmpty()) {
+                                    if (currentItem.contacts.size > 1) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
-                                            Text("Kaydet", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                                            currentItem.contacts.forEachIndexed { cIdx, contact ->
+                                                val isSelected = cIdx == activeContactIdx
+                                                Surface(
+                                                    onClick = {
+                                                        selectedContactIndexByItem =
+                                                            selectedContactIndexByItem + (currentItem.id to cIdx)
+                                                    },
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    color = if (isSelected) emerald.copy(alpha = 0.2f) else surfaceBg,
+                                                    border = BorderStroke(1.dp, if (isSelected) emerald else borderCol),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .heightIn(min = 48.dp)
+                                                ) {
+                                                    Column(
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                                        verticalArrangement = Arrangement.Center
+                                                    ) {
+                                                        Text(
+                                                            text = contact.label,
+                                                            fontSize = 11.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = primaryText,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        Text(
+                                                            text = contact.displayPhone,
+                                                            fontSize = 10.sp,
+                                                            fontFamily = FontFamily.Monospace,
+                                                            color = emeraldLight
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    } else if (activeContact != null) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Phone,
+                                                contentDescription = null,
+                                                tint = emeraldLight,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Text(
+                                                text = "${activeContact.label} • ${activeContact.displayPhone}",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isDarkTheme) Color(0xFF6EE7B7) else Color(0xFF047857)
+                                            )
                                         }
                                     }
-                                }
-                                OutlinedButton(
-                                    onClick = {
-                                        if (items.size > 1) {
-                                            currentIndex = (safeIndex + 1) % items.size
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Button(
+                                            onClick = {
+                                                val contact = activeContact ?: return@Button
+                                                if (sendMode == BatchWhatsAppSendMode.PDF && onGeneratePdfUri != null) {
+                                                    if (isGeneratingPdf) return@Button
+                                                    isGeneratingPdf = true
+                                                    scope.launch {
+                                                        val uriResult = withContext(Dispatchers.IO) {
+                                                            runCatching { onGeneratePdfUri(currentItem) }
+                                                        }
+                                                        isGeneratingPdf = false
+                                                        uriResult.onSuccess { pdfUri ->
+                                                            val launched = DirectWhatsAppHelper.sendPdfToWhatsApp(
+                                                                context = context,
+                                                                phone = contact.rawPhone,
+                                                                pdfUri = pdfUri,
+                                                                caption = currentItem.pdfCaption
+                                                            )
+                                                            if (launched) {
+                                                                val nextSent = sentItemIds + currentItem.id
+                                                                sentItemIds = nextSent
+                                                                advanceToNextPending(safeIndex, nextSent)
+                                                            } else {
+                                                                Toast.makeText(context, "WhatsApp açılamadı.", Toast.LENGTH_SHORT).show()
+                                                            }
+                                                        }.onFailure { err ->
+                                                            Toast.makeText(
+                                                                context,
+                                                                "PDF hazırlanamadı: ${err.localizedMessage ?: "Hata"}",
+                                                                Toast.LENGTH_LONG
+                                                            ).show()
+                                                        }
+                                                    }
+                                                } else {
+                                                    val msg = if (allowCustomMessageTemplate && currentItem.studentRef != null) {
+                                                        DirectWhatsAppHelper.applyMessageTemplate(
+                                                            template = customTemplate,
+                                                            student = currentItem.studentRef,
+                                                            parentName = contact.name,
+                                                            classRoom = classRoom
+                                                        )
+                                                    } else {
+                                                        currentItem.defaultTextMessage
+                                                    }
+                                                    val launched = DirectWhatsAppHelper.sendTextToWhatsApp(
+                                                        context = context,
+                                                        phone = contact.rawPhone,
+                                                        message = msg
+                                                    )
+                                                    if (launched) {
+                                                        val nextSent = sentItemIds + currentItem.id
+                                                        sentItemIds = nextSent
+                                                        advanceToNextPending(safeIndex, nextSent)
+                                                    } else {
+                                                        Toast.makeText(context, "WhatsApp açılamadı.", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                }
+                                            },
+                                            enabled = !isGeneratingPdf,
+                                            shape = RoundedCornerShape(13.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = emerald,
+                                                contentColor = Color.White
+                                            ),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                            modifier = Modifier
+                                                .weight(1.4f)
+                                                .heightIn(min = 50.dp)
+                                                .testTag("batch_wa_send_current_button")
+                                        ) {
+                                            if (isGeneratingPdf) {
+                                                CircularProgressIndicator(
+                                                    color = Color.White,
+                                                    strokeWidth = 2.dp,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Text("PDF Hazırlanıyor...", fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold)
+                                            } else {
+                                                Icon(
+                                                    imageVector = Icons.AutoMirrored.Filled.Send,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(17.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = if (sendMode == BatchWhatsAppSendMode.PDF) {
+                                                        "WhatsApp PDF Aç"
+                                                    } else {
+                                                        "WhatsApp Mesaj Aç"
+                                                    },
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                         }
-                                    },
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                ) {
-                                    Text("Sonraki Öğrenciye Geç", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+
+                                        OutlinedButton(
+                                            onClick = {
+                                                if (items.size > 1) {
+                                                    currentIndex = (safeIndex + 1) % items.size
+                                                }
+                                            },
+                                            shape = RoundedCornerShape(13.dp),
+                                            border = BorderStroke(1.dp, borderCol),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                            modifier = Modifier
+                                                .weight(0.65f)
+                                                .heightIn(min = 50.dp)
+                                                .testTag("batch_wa_skip_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.SkipNext,
+                                                contentDescription = "Sonraki",
+                                                tint = primaryText,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Atla", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = primaryText)
+                                        }
+                                    }
+                                } else {
+                                    Text(
+                                        text = "Bu öğrenci için kayıtlı veli telefonu yok. Numara ekleyebilir veya kayıtlı Gmail'i varsa doğrudan Gmail'den gönderebilirsiniz.",
+                                        fontSize = 11.5.sp,
+                                        color = if (isDarkTheme) Color(0xFFFBBF24) else Color(0xFF92400E)
+                                    )
+                                    if (onSaveParentPhone != null) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            OutlinedTextField(
+                                                value = inlinePhoneInput,
+                                                onValueChange = {
+                                                    inlinePhoneInput = it
+                                                    inlinePhoneError = null
+                                                },
+                                                placeholder = { Text("05XX XXX XX XX", fontSize = 12.sp) },
+                                                singleLine = true,
+                                                isError = inlinePhoneError != null,
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                                colors = OutlinedTextFieldDefaults.colors(
+                                                    focusedBorderColor = emerald,
+                                                    focusedLabelColor = emerald
+                                                ),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("batch_wa_inline_phone_input")
+                                            )
+                                            Button(
+                                                onClick = {
+                                                    val clean = inlinePhoneInput.trim()
+                                                    if (!DirectWhatsAppHelper.isValidPhone(clean)) {
+                                                        inlinePhoneError = "Geçersiz numara"
+                                                        Toast.makeText(context, "Geçerli 10-11 haneli telefon girin.", Toast.LENGTH_SHORT).show()
+                                                        return@Button
+                                                    }
+                                                    onSaveParentPhone(currentItem.studentId, null, clean, "Veli")
+                                                    inlinePhoneInput = ""
+                                                },
+                                                shape = RoundedCornerShape(12.dp),
+                                                colors = ButtonDefaults.buttonColors(containerColor = emerald),
+                                                modifier = Modifier
+                                                    .heightIn(min = 50.dp)
+                                                    .testTag("batch_wa_inline_phone_save")
+                                            ) {
+                                                Text("Kaydet", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                                            }
+                                        }
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        if (currentItem.emailContacts.isNotEmpty()) {
+                                            Button(
+                                                onClick = { launchGmailPdfForItem(currentItem) },
+                                                enabled = !isGeneratingPdf,
+                                                shape = RoundedCornerShape(12.dp),
+                                                colors = ButtonDefaults.buttonColors(containerColor = gmailButtonBg, contentColor = Color.White),
+                                                modifier = Modifier
+                                                    .weight(1.2f)
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("batch_wa_fallback_gmail_button")
+                                            ) {
+                                                Icon(Icons.Default.Email, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text("Gmail PDF Aç", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                                            }
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                if (items.size > 1) {
+                                                    currentIndex = (safeIndex + 1) % items.size
+                                                }
+                                            },
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                        ) {
+                                            Text("Sonraki", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
 
-                    if (sendMode == BatchWhatsAppSendMode.PDF) {
-                        Text(
-                            text = "Not: PDF gönderiminde WhatsApp sürümüne göre kişi seçici açılabilir; doğrudan sohbet için 'Özet Metin' sekmesini de kullanabilirsiniz.",
-                            fontSize = 10.5.sp,
-                            lineHeight = 14.sp,
-                            color = mutedText,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-                        )
-                    } else {
-                        Spacer(modifier = Modifier.height(6.dp))
+                    val hintText = when (sendMode) {
+                        BatchWhatsAppSendMode.GMAIL_PDF ->
+                            "Gmail ekranı alıcı adresi, konu, özet ve analiz PDF'i ekli olarak açılır; siz gönder tuşuna basıp dönünce sıradaki öğrenci hazır bekler."
+                        BatchWhatsAppSendMode.PDF ->
+                            "WhatsApp bazı sürümlerde PDF için kişi seçici açabilir; kesin otomatik alıcı için 'Gmail PDF' veya 'WA Metin' sekmesini kullanabilirsiniz."
+                        BatchWhatsAppSendMode.TEXT ->
+                            "WhatsApp sohbeti mesaj yazılmış halde açılır; son onayı verip gönderdikten sonra geri dönmeniz yeterlidir."
                     }
+                    Text(
+                        text = hintText,
+                        fontSize = 10.5.sp,
+                        lineHeight = 14.sp,
+                        color = mutedText,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                    )
                 }
 
                 HorizontalDivider(color = borderCol.copy(alpha = 0.6f))
@@ -837,18 +1112,34 @@ fun BatchWhatsAppQueueDialog(
                     itemsIndexed(items, key = { _, item -> item.id }) { idx, item ->
                         val isSelected = idx == safeIndex
                         val isSent = item.id in sentItemIds
-                        val hasPhone = item.contacts.isNotEmpty()
+                        val hasChannel = itemHasActiveChannel(item, sendMode)
+                        val rowContactText = if (isGmailMode) {
+                            if (item.emailContacts.isNotEmpty()) {
+                                item.emailContacts.joinToString(", ") { it.email }
+                            } else {
+                                "Bağlı Gmail adresi yok"
+                            }
+                        } else {
+                            if (item.contacts.isNotEmpty()) {
+                                item.contacts.joinToString(" • ") { it.displayPhone }
+                            } else if (item.emailContacts.isNotEmpty()) {
+                                "Tel yok (Gmail mevcut: ${item.emailContacts.first().email})"
+                            } else {
+                                "Telefon numarası eksik"
+                            }
+                        }
+
                         Surface(
                             shape = RoundedCornerShape(13.dp),
                             color = when {
-                                isSelected -> emerald.copy(alpha = if (isDarkTheme) 0.22f else 0.11f)
+                                isSelected -> activePrimaryBtnColor.copy(alpha = if (isDarkTheme) 0.22f else 0.11f)
                                 isSent -> if (isDarkTheme) Color(0xFF0C1C18) else Color(0xFFF0FDF4)
                                 else -> cardBg
                             },
                             border = BorderStroke(
                                 width = if (isSelected) 1.4.dp else 1.dp,
                                 color = when {
-                                    isSelected -> emeraldLight
+                                    isSelected -> activeAccent
                                     isSent -> emeraldLight.copy(alpha = 0.35f)
                                     else -> borderCol
                                 }
@@ -877,7 +1168,7 @@ fun BatchWhatsAppQueueDialog(
                                             .background(
                                                 when {
                                                     isSent -> emeraldLight
-                                                    hasPhone -> emerald.copy(alpha = 0.16f)
+                                                    hasChannel -> activePrimaryBtnColor.copy(alpha = 0.16f)
                                                     else -> BirizAmber.copy(alpha = 0.18f)
                                                 }
                                             ),
@@ -895,7 +1186,7 @@ fun BatchWhatsAppQueueDialog(
                                                 text = "${idx + 1}",
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.ExtraBold,
-                                                color = if (hasPhone) emeraldLight else BirizAmber
+                                                color = if (hasChannel) activeAccent else BirizAmber
                                             )
                                         }
                                     }
@@ -910,13 +1201,9 @@ fun BatchWhatsAppQueueDialog(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = if (hasPhone) {
-                                                item.contacts.joinToString(" • ") { it.displayPhone }
-                                            } else {
-                                                "Telefon numarası eksik"
-                                            },
+                                            text = rowContactText,
                                             fontSize = 11.sp,
-                                            color = if (hasPhone) secondaryText else BirizAmber,
+                                            color = if (hasChannel) secondaryText else BirizAmber,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -927,8 +1214,8 @@ fun BatchWhatsAppQueueDialog(
                                     shape = RoundedCornerShape(8.dp),
                                     color = when {
                                         isSent -> emeraldLight.copy(alpha = 0.18f)
-                                        isSelected -> emerald
-                                        hasPhone -> borderCol.copy(alpha = 0.45f)
+                                        isSelected -> activePrimaryBtnColor
+                                        hasChannel -> borderCol.copy(alpha = 0.45f)
                                         else -> BirizAmber.copy(alpha = 0.18f)
                                     }
                                 ) {
@@ -936,7 +1223,7 @@ fun BatchWhatsAppQueueDialog(
                                         text = when {
                                             isSent -> "Gönderildi"
                                             isSelected -> "Seçili"
-                                            hasPhone -> "Hazır"
+                                            hasChannel -> "Hazır"
                                             else -> "Eksik"
                                         },
                                         fontSize = 10.sp,
@@ -944,7 +1231,7 @@ fun BatchWhatsAppQueueDialog(
                                         color = when {
                                             isSelected && !isSent -> Color.White
                                             isSent -> if (isDarkTheme) Color(0xFF6EE7B7) else emerald
-                                            hasPhone -> secondaryText
+                                            hasChannel -> secondaryText
                                             else -> if (isDarkTheme) Color(0xFFFBBF24) else Color(0xFF92400E)
                                         },
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
