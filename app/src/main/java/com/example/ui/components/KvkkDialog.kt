@@ -79,7 +79,7 @@ fun KvkkDialog(
             Column(modifier = Modifier.fillMaxWidth()) {
                 CommGradientDialogHeader(
                     title = "KVKK Aydınlatma Metni",
-                    subtitle = "6698 Sayılı Kanun • Veri Güvencesi",
+                    subtitle = "6698 Sayılı Kanun • Güncelleme: 29 Aralık 2026",
                     icon = Icons.Default.Shield,
                     gradient = CommDesignTokens.heroGradient(isDarkTheme),
                     onDismiss = onDismissRequest
@@ -150,27 +150,30 @@ fun KvkkDialog(
 
                         KvkkSectionTitle("3. Rol Bazlı İşlenen Kişisel Veriler", isDarkTheme)
                         KvkkBodyText(
-                            "• Öğretmen Rolü Kapsamında: Ad-soyad, Google kimlik doğrulama e-postası, görev yapılan il/ilçe/okul ve şube bilgisi, haftalık ders programı, akıllı oturma planı, çalışma grupları, sınıf kitaplığı, eğitsel turnuvalar, sınıf duyuruları/anketleri ve anlık bildirim tercihleri.\n" +
-                            "• Veli Rolü Kapsamında: Ad-soyad, Google kimlik doğrulama e-postası, yakınlık derecesi, isteğe bağlı iletişim numarası, öğretmenin ürettiği 8 haneli tekil Veli Katılım Kodu ile yapılan öğrenci eşleşmesi, öğretmen-veli birebir mesajlaşmaları, duyuru okundu/anket yanıtları ve bildirim tercihleri.\n" +
-                            "• Öğrenci Eğitsel Takip Verileri: Okul numarası, ad-soyad, cinsiyet, sıra ve çalışma grubu yerleşimi, kazanılan davranış/gelişim yıldızları, okunan kitap kayıtları ve sınıf içi turnuva eşleşmeleri.",
+                            "• Öğretmen Rolü Kapsamında: Ad-soyad, Google kimlik doğrulama e-postası, görev yapılan il/ilçe/okul ve şube bilgisi, haftalık ders programı, akıllı oturma planı, çalışma grupları, sınıf kitaplığı, günlük testler, optik sınav değerlendirmeleri ve resmi belge şablonları, eğitsel turnuvalar, sınıf duyuruları/anketleri ve anlık bildirim tercihleri.\n" +
+                            "• Veli Rolü Kapsamında: Ad-soyad, Google kimlik doğrulama e-postası, yakınlık derecesi, tamamen isteğe bağlı iletişim telefon numarası (veli tarafından profil menüsünden her an eklenip güncellenebilir veya silinebilir), öğretmenin ürettiği 8 haneli tekil Veli Katılım Kodu ile yapılan öğrenci eşleşmesi, öğretmen-veli birebir mesajlaşmaları, öğrenci bazlı duyuru okundu/anket yanıtları ve bildirim tercihleri.\n" +
+                            "• Öğrenci Eğitsel Takip Verileri: Okul numarası, ad-soyad, cinsiyet, sıra ve çalışma grubu yerleşimi, kazanılan davranış/gelişim yıldızları ve hediye geçmişi, okunan kitap kayıtları, günlük test ve optik sınav analiz/gelişim karnesi verileri ile sınıf içi turnuva eşleşmeleri.",
                             isDarkTheme
                         )
 
-                        KvkkSectionTitle("4. Tek Şube – Tek Öğretmen ve Veli İzolasyonu Güvencesi", isDarkTheme)
+                        KvkkSectionTitle("4. Tek Şube – Tek Öğretmen, Veli İzolasyonu ve İletişim Mahremiyeti", isDarkTheme)
                         KvkkBodyText(
-                            "Her ilkokul şubesi (Örn: Sivas Merkez Süleyman Sami Kepenek İlkokulu 4/D) aynı anda yalnızca tek bir yetkili sınıf öğretmenine tahsis edilir. Veliler ise yalnızca kendilerine özel üretilen 8 haneli Veli Katılım Kodu veya karekod ile kendi çocuklarının eğitim bilgilerine erişebilir; diğer öğrencilerin özel mesajlarını veya kişisel verilerini göremezler.",
+                            "Her ilkokul şubesi (Örn: Sivas Merkez Süleyman Sami Kepenek İlkokulu 4/D) aynı anda yalnızca tek bir yetkili sınıf öğretmenine tahsis edilir. Veliler ise yalnızca kendilerine özel üretilen 8 haneli Veli Katılım Kodu veya karekod ile kendi çocuklarının eğitim bilgilerine, sınav analizlerine ve gelişim karnelerine erişebilir; diğer öğrencilerin isimlerini, özel mesajlarını, sınav sonuçlarını veya iletişim bilgilerini kesinlikle göremezler.\n" +
+                            "İsteğe bağlı kaydedilen veli telefon numaraları ve e-posta adresleri sınıf özet listelerine dahil edilmez, diğer velilerle paylaşılmaz ve yalnızca yetkili sınıf öğretmeni tarafından ilgili öğrencinin eğitsel bilgilendirmesi amacıyla görüntülenir.",
                             isDarkTheme
                         )
 
-                        KvkkSectionTitle("5. Akıllı Tahta ve Bulut Senkronizasyon Güvenliği", isDarkTheme)
+                        KvkkSectionTitle("5. Akıllı Tahta, Doğrudan WhatsApp / Gmail Paylaşımı ve Cihaz İzinleri", isDarkTheme)
                         KvkkBodyText(
-                            "Sınıf içi Akıllı Tahta ('cihanogretmen.com/tahta') bağlantılarında yalnızca öğretmenin başlattığı tek kullanımlık oturum kodu üzerinden eğitsel modüller (oturma planı, gruplar, yıldızlar, kitaplık, turnuva, zamanlayıcı ve eğitim ekranı) yansıtılır. Veli özel mesajlaşmaları veya kişisel iletişim bilgileri hiçbir koşulda Akıllı Tahta ekranına aktarılmaz.",
+                            "• Akıllı Tahta Güvenliği ve Canlı Oylama: Sınıf içi Akıllı Tahta ('cihanogretmen.com/tahta') bağlantılarında yalnızca öğretmenin başlattığı tek kullanımlık oturum kodu üzerinden eğitsel modüller yansıtılır. Canlı sınıf oylaması oyları, tarayıcı kapanması veya elektrik kesintisi durumunda kaldığı yerden devam edebilmesi için yalnızca o aktif oturum süresince tahta tarayıcısında ve geçici oturum belleğinde (Cloudflare) tutulur; öğretmen bağlantıyı kestiğinde veya oylamayı kapattığında kalıcı olarak silinir. Veli özel mesajlaşmaları, telefon numaraları, e-posta adresleri veya kişisel iletişim bilgileri hiçbir koşulda Akıllı Tahta ekranına aktarılmaz.\n" +
+                            "• WhatsApp ve Gmail Üzerinden PDF/Mesaj Paylaşımı: Öğretmen, öğrenciye özel sınav analiz PDF'ini, gelişim karnesini veya bilgilendirme notunu doğrudan velinin kayıtlı WhatsApp numarasına veya Gmail adresine göndermeyi seçtiğinde; belge yalnızca cihaz üzerinde geçici güvenli dosya paylaşımı (FileProvider) ile ilgili uygulamada önizleme/taslak olarak açılır. Hiçbir mesaj veya e-posta öğretmenin son kontrolü ve onayı olmadan otomatik gönderilmez.\n" +
+                            "• Sıfır Rehber/SMS İzni Güvencesi: BİRİZ uygulaması cihazınızın telefon rehberine, SMS mesajlarına veya arama kayıtlarına asla erişmez ve bu izinleri talep etmez.",
                             isDarkTheme
                         )
 
                         KvkkSectionTitle("6. Veri Saklama, 'Unutulma Hakkı' ve Kalıcı Hesap Silme", isDarkTheme)
                         KvkkBodyText(
-                            "Kişisel verileriniz hiçbir zaman reklam, profilleme veya ticari pazarlama amacıyla üçüncü taraflarla paylaşılmaz. Öğretmen ve veli kullanıcılarımız uygulama içerisinden diledikleri anda 'Rolümü Sil' veya 'Hesabımı Kalıcı Olarak Sil' özelliğini kullanarak hem kimlik doğrulama (Authentication) hesaplarını hem de bulut veritabanındaki ('users', 'classrooms' ve tüm alt koleksiyonlar) verilerini geri döndürülemez biçimde anında silebilirler.",
+                            "Kişisel verileriniz hiçbir zaman reklam, profilleme veya ticari pazarlama amacıyla üçüncü taraflarla paylaşılmaz. Veliler diledikleri anda profil menüsünden kayıtlı telefon numaralarını silebilir; tüm öğretmen ve veli kullanıcılarımız uygulama içerisinden 'Rolümü Sil' veya 'Hesabımı Kalıcı Olarak Sil' özelliğini kullanarak hem kimlik doğrulama (Authentication) hesaplarını hem de bulut veritabanındaki ('users', 'classrooms' ve tüm alt koleksiyonlar) verilerini geri döndürülemez biçimde anında silebilirler.",
                             isDarkTheme
                         )
 

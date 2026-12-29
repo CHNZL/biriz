@@ -79,7 +79,7 @@ fun TermsOfServiceDialog(
             Column(modifier = Modifier.fillMaxWidth()) {
                 CommGradientDialogHeader(
                     title = "BİRİZ Kullanım Şartları",
-                    subtitle = "Hizmet Kullanım Sözleşmesi",
+                    subtitle = "Hizmet Sözleşmesi • Güncelleme: 29 Aralık 2026",
                     icon = Icons.Default.Description,
                     gradient = CommDesignTokens.royalGradient(isDarkTheme),
                     onDismiss = onDismissRequest
@@ -151,28 +151,30 @@ fun TermsOfServiceDialog(
                         TermsSectionTitle("3. Öğretmen Rolü Kullanım Kuralları ve Yetkileri", isDarkTheme)
                         TermsBodyText(
                             "• Sınıf öğretmenleri yalnızca görev yaptıkları il, ilçe, okul ve kendi şubeleri adına sınıf kaydı oluşturabilirler; her şube tek bir yetkili öğretmene tahsis edilir.\n" +
-                            "• Öğretmenler sınıf listesi, oturma planı, çalışma grupları, gelişim yıldızları, sınıf kitaplığı, eğitsel turnuvalar, ders programı ve duyuruları yalnızca eğitim-öğretim amacıyla yönetmeyi taahhüt eder.\n" +
-                            "• Akıllı Tahta ('cihanogretmen.com/tahta') bağlantısı ve canlı ekran paylaşımı özelliği yalnızca sınıf içi eğitim etkinlikleri için kullanılmalıdır.",
+                            "• Öğretmenler sınıf listesi, oturma planı, çalışma grupları, gelişim yıldızları, sınıf kitaplığı, günlük testler, optik sınav analizleri, gelişim karneleri, eğitsel turnuvalar, ders programı, resmi belge şablonları ve duyuruları yalnızca eğitim-öğretim amacıyla yönetmeyi taahhüt eder.\n" +
+                            "• Öğretmenler, kayıtlı veli telefon numaralarını ve Gmail adreslerini yalnızca ilgili öğrencinin velisine özel eğitsel bilgilendirme (sınav analiz PDF'i, gelişim karnesi, katılım kodu vb.) iletmek için kullanır; üçüncü kişilerle veya izinsiz gruplarla paylaşamaz. Doğrudan WhatsApp ve Gmail gönderimleri cihazda taslak/önizleme olarak açılır ve son kontrol ile gönderim sorumluluğu öğretmene aittir.\n" +
+                            "• Akıllı Tahta ('cihanogretmen.com/tahta') bağlantısı ve canlı ekran paylaşımı özelliği yalnızca sınıf içi eğitim etkinlikleri için kullanılmalıdır. Canlı sınıf oylaması oturumları, tarayıcı kapanması halinde veri kaybını önlemek amacıyla öğretmen telefondan bağlantıyı kesene veya oylamayı sonlandırana kadar korunur; oturum kapatıldığında temizlenir.",
                             isDarkTheme
                         )
 
                         TermsSectionTitle("4. Veli Rolü Kullanım Kuralları ve Yetkileri", isDarkTheme)
                         TermsBodyText(
                             "• Veliler yalnızca sınıf öğretmeni tarafından kendilerine teslim edilen 8 haneli tekil Veli Katılım Kodu veya karekod davetiyesi ile kendi çocuklarının kaydına bağlanabilirler.\n" +
-                            "• Veli iletişim modülü üzerinden yapılan mesajlaşmalarda ve duyuru/anket etkileşimlerinde eğitim ortamına uygun iletişim dili ve nezaket kuralları esastır; öğretmenin belirlediği sessiz saat tercihlerine saygı gösterilir.\n" +
-                            "• Sınıf içi paylaşılan duyuru, program ve etkinlik bilgileri üçüncü kişilerle veya sosyal medya ortamlarında izinsiz paylaşılamaz.",
+                            "• Veliler profil menüsünden kendi iletişim telefon numaralarını tamamen isteğe bağlı olarak ekleyebilir, güncelleyebilir veya diledikleri zaman silebilirler; bu bilgi yalnızca çocuğun sınıf öğretmeni tarafından görülür.\n" +
+                            "• Veli iletişim modülü üzerinden yapılan mesajlaşmalarda, öğrenci başına tek oy/tek okundu esasına dayalı duyuru ve anket etkileşimlerinde eğitim ortamına uygun nezaket kuralları esastır; öğretmenin belirlediği sessiz saat tercihlerine saygı gösterilir.\n" +
+                            "• Sınıf içi paylaşılan duyuru, sınav karnesi, gelişim raporu, program ve etkinlik bilgileri üçüncü kişilerle veya sosyal medya ortamlarında izinsiz paylaşılamaz.",
                             isDarkTheme
                         )
 
-                        TermsSectionTitle("5. Çocuk Güvenliği, Reklamsız Ortam ve Veri Silme Hakkı", isDarkTheme)
+                        TermsSectionTitle("5. Çocuk Güvenliği, Reklamsız Ortam, Gizlilik ve Veri Silme Hakkı", isDarkTheme)
                         TermsBodyText(
-                            "Platformda öğrenciler için ayrı bir hesap açılmaz ve hiçbir kullanıcı verisi reklam, analiz satışı veya ticari amaçlarla üçüncü taraflara aktarılmaz. Kullanıcılar diledikleri zaman 'Rolümü Sil' ile mevcut rollerini sıfırlayabilir veya 'Hesabımı Kalıcı Olarak Sil' seçeneği ile hem Authentication hem de Firestore bulut kayıtlarını tamamen silebilirler.",
+                            "Platformda öğrenciler için ayrı bir hesap açılmaz; telefon rehberi, SMS veya arama kaydı izni talep edilmez ve hiçbir kullanıcı verisi reklam, analiz satışı veya ticari amaçlarla üçüncü taraflara aktarılmaz. Kullanıcılar diledikleri zaman 'Rolümü Sil' ile mevcut rollerini sıfırlayabilir veya 'Hesabımı Kalıcı Olarak Sil' seçeneği ile hem Authentication hem de Firestore bulut kayıtlarını tamamen silebilirler.",
                             isDarkTheme
                         )
 
                         TermsSectionTitle("6. Fikri Mülkiyet, Güncellemeler ve Yürürlük", isDarkTheme)
                         TermsBodyText(
-                            "BİRİZ uygulamasının yazılım mimarisi, tasarımı, algoritmaları ve görsel bileşenleri telif haklarına tabidir. Platform, güvenliği ve eğitim kalitesini artırmak adına uygulama içi güncellemeler yayınlama hakkını saklı tutar. İşbu sözleşme kullanıcı tarafından elektronik ortamda onaylandığı anda yürürlüğe girer.",
+                            "BİRİZ uygulamasının yazılım mimarisi, tasarımı, algoritmaları ve görsel bileşenleri telif haklarına tabidir. Platform, güvenliği ve eğitim kalitesini artırmak adına uygulama içi güncellemeler ve sürüm uyumluluğu korumaları yayınlama hakkını saklı tutar. İşbu sözleşme kullanıcı tarafından elektronik ortamda onaylandığı anda yürürlüğe girer.",
                             isDarkTheme
                         )
                     }

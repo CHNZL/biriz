@@ -18,21 +18,21 @@ object AppUserGuideContent {
     /**
      * Kılavuzun son güncellenme tarihi. İlk sayfada ve PDF kapağında görünür.
      */
-    const val LAST_UPDATED_DATE = "25 Aralık 2026"
+    const val LAST_UPDATED_DATE = "29 Aralık 2026"
 
     val appVersionLabel: String
         get() = "v${BuildConfig.VERSION_NAME}"
 
     const val WELCOME_INTRO =
         "BİRİZ; ilkokul sınıf öğretmenleri, veliler ve öğrenciler arasında güvenli, hızlı ve düzenli bir dijital köprü kuran kapsamlı sınıf yönetimi uygulamasıdır. " +
-            "Bütüncül modern Stüdyo arayüzü altında sınıf listesi, oturma planı, yıldızlar sınıfı, sürpriz hediye ve doğum günü kutlamaları, kitaplık okuma takibi, günlük testler, turnuvalar, öğretmenlere özel Asistan (Optik Sınav, Zümre & Veli Toplantısı, Sosyal Kulüp, Okul Gezisi ve Hazır Dilekçe), Veli Sınavlarım karne ekranı, duyuru-anket ve güvenli mesajlaşma tek çatı altında sunulur."
+            "Bütüncül modern Stüdyo arayüzü altında sınıf listesi, oturma planı, yıldızlar sınıfı, sürpriz hediye ve doğum günü kutlamaları, kitaplık okuma takibi, günlük testler, turnuvalar, öğretmenlere özel Asistan (Optik Sınav, Genel Gelişim, Zümre & Veli Toplantısı, Sosyal Kulüp, Okul Gezisi ve Hazır Dilekçe), Veli Sınavlarım karne ekranı, duyuru-anket, güvenli mesajlaşma ile doğrudan WhatsApp & Gmail PDF veli gönderimi tek çatı altında sunulur."
 
     val LATEST_HIGHLIGHTS: List<String> = listOf(
-        "Uygulama %100 Bütüncül Stüdyo Tasarımına Kavuştu: Giriş, Rol Seçimi, Kurulum, Öğretmen ve Veli portalları, KVKK/Sözleşme ve tüm onay pencereleri Açık/Koyu tema uyumlu modern Okyanus-Turkuaz Stüdyo dilinde ve ergonomik dokunma hedefleriyle yenilendi.",
-        "Genişletilmiş Öğretmen Asistanı & Belge Stüdyosu: Klasik bordo tam sayfa (A4) ve %50 kağıt tasarruflu 2 öğrencilik yarım sayfa (A5 Mini) optik form, yakınlaştırma destekli optik önizleme ve OMR okuyucunun yanında; Zümre Toplantısı, Veli Toplantısı, Sosyal Kulüp, Okul Gezisi ve Hazır Dilekçe modülleriyle resmi PDF çıktıları eklendi.",
-        "Veli Sınavlarım & Kişisel Optik Karne Görüntüleyici: Veliler çocuklarının optik sınav sonuçlarını, ders bazlı doğru/yanlış analizlerini, yakınlaştırılabilir kişisel optik form önizlemesini ve sınav karnesi PDF'ini doğrudan kendi panellerinden inceleyip indirebilir.",
-        "Sürpriz Hediyeler, Gizli Doğum Günü Planlaması & Birleşik Hediye Takibi: Öğretmenler 7 özel gün temasıyla 4 animasyonlu kutu ve gizli doğum günü (varsayılan 100 ⭐) planlar; öğrenciler kazandıkları kadar yıldızı arkadaşlarına paylaşabilir, veliler ise 🎁 Hediyelerim sekmesinden gelen/gönderilen tüm hediyeleri izler.",
-        "Gelişmiş Sohbet, Günlük Test & Sınıf Araçları: Mesaj tepkileri, gönderildi/iletildi/okundu zaman çizelgesi, zamanlanmış iletim; Excel ve fotoğraftan test tarama, süre uzatma ve tekrar okuma yıldız koruması tam uyumla çalışır."
+        "Doğrudan & Sıralı WhatsApp ve Gmail PDF Gönderimi (Sıfır Kota): Öğretmenler, Optik Sınav analiz karnelerini, öğrenci Gelişim Karnelerini veya kişiselleştirilmiş bilgilendirme mesajlarını rehber izni gerekmeden tek tek ya da sıralı kuyruk üzerinden velinin WhatsApp'ına veya kayıtlı Gmail adreslerine (anne-baba birlikte) PDF ekli taslak olarak açıp son kontrol sonrası gönderebilir.",
+        "KVKK Korumalı Veli İletişim Numarası: Veliler profil menüsündeki 'İletişim Numaram' alanından kendi telefon numaralarını isteğe bağlı ekleyip güncelleyebilir veya silebilir; öğretmenler de öğrenci detay kartından numara kaydedebilir. Numaralar yalnızca yetkili sınıf öğretmenine görünür, diğer velilere ve Akıllı Tahta'ya asla açılmaz.",
+        "Kesintisiz Akıllı Tahta Oylama Koruması: Tahtada sınıf oylaması sürerken tarayıcı yanlışlıkla kapatılsa veya elektrik kesilse bile öğretmen telefonundan bağlantıyı kesmediği sürece kullanılan tüm oylar kaldığı yerden geri yüklenir; farklı tarayıcı/bilgisayardan da '🔑 Kodu Gir' ile oturuma dönülebilir.",
+        "Çoklu Sınav Arşivi, Genel Gelişim Grafikleri & Akıllı Otomatik Optik Okuma: Öğretmen ve veli ekranlarında çoklu sınav karşılaştırma grafikleri, tek dokunuşla Gelişim Karnesi PDF'i, zorlanılan soruları tekrar duyurusu/Günün Sorusu yapma köprüsü ve yüksek doğrulukta tuşa basmadan otomatik optik okuma eklendi.",
+        "Öğrenci Bazlı Adil Duyuru Okunma Sayacı & Bütüncül Stüdyo: Aynı öğrencinin birden fazla velisi duyuruyu okuduğunda sayaç şişmez; A4/A5 optik formlar, resmi belge stüdyosu, gizli doğum günü (100 ⭐) ve arkadaş hediyeleşmesi Açık/Koyu tema uyumuyla çalışır."
     )
 
     data class GuideFeatureItem(
@@ -96,8 +96,8 @@ object AppUserGuideContent {
             summary = "Sınıf içi organizasyonu dakikalardan saniyelere indiren dijital yönetim araçları.",
             items = listOf(
                 GuideFeatureItem(
-                    heading = "Sınıf Listesi ve Veli Eşleştirme",
-                    description = "Öğrencileri okul numarası ve ad-soyad bilgileriyle tek tek veya Excel (.xlsx) dosyasıyla toplu olarak ekleyebilirsiniz. Hangi öğrencinin hangi veli hesabıyla eşleştiğini anlık görebilir, liste çıktısını PDF veya Excel olarak paylaşabilirsiniz."
+                    heading = "Sınıf Listesi, Veli İletişim Numarası ve Toplu Sıralı Gönderim",
+                    description = "Öğrencileri okul numarası ve ad-soyad bilgileriyle tek tek veya Excel (.xlsx) dosyasıyla toplu olarak ekleyebilirsiniz. Öğrenci detay kartından veli telefon numarasını kaydedebilir, Gelişim Karnesi PDF'ini tek dokunuşla WhatsApp veya Gmail üzerinden gönderebilir, Paylaş menüsünden 'Toplu Veli Gönderimi (WhatsApp & Gmail)' ile tüm sınıfa sırayla PDF veya kişiselleştirilmiş mesaj iletebilirsiniz."
                 ),
                 GuideFeatureItem(
                     heading = "Görsel Oturma Planı",
@@ -109,7 +109,8 @@ object AppUserGuideContent {
                 )
             ),
             tips = listOf(
-                "Yeni eğitim yılı başında öğrenci listesini Excel şablonuyla içe aktarmak sınıf kurulumunu çok hızlandırır."
+                "Yeni eğitim yılı başında öğrenci listesini Excel şablonuyla içe aktarmak sınıf kurulumunu çok hızlandırır.",
+                "Veli telefon numarası henüz kayıtlı olmasa bile sıralı gönderim ekranı kayıtlı veli Gmail adreslerini otomatik tanır ve PDF ekli e-posta taslağı açar."
             )
         ),
         GuideSection(
@@ -139,8 +140,8 @@ object AppUserGuideContent {
                     description = "Öğretmenler konu pekiştirme sorularını elle yazabilir, hazır Excel (.xlsx) şablonunu indirip Çoktan Seçmeli, Doğru/Yanlış ve Kısa Cevap türlerinde topluca yükleyebilir veya test sayfasının fotoğrafını çekip/seçerek metne aktarabilir. Her öğrenciye bağlı veli/cihaz sayısı kaç olursa olsun her öğrenci testi yalnızca 1 kez çözebilir. Her etkinlik için başlangıç ve bitiş tarihi belirlenebilir; mevcut etkinliklerin bitiş süresi 'Süreyi Uzat' butonuyla öğrenci cevapları korunarak güncellenir, çözmeyen velilere tek dokunuşla nazik hatırlatma gönderilebilir."
                 ),
                 GuideFeatureItem(
-                    heading = "Akıllı Tahta Yansıtma",
-                    description = "Üst çubuktaki Akıllı Tahta simgesiyle sınıf tahtasından ders araçlarına ve ekranlara hızlı erişim sağlayabilirsiniz."
+                    heading = "Akıllı Tahta Yansıtma ve Kesintisiz Canlı Sınıf Oylaması",
+                    description = "Üst çubuktaki Akıllı Tahta simgesiyle sınıf tahtasından ders araçlarına, ekran paylaşımına ve canlı sınıf oylamasına erişebilirsiniz. Oylama sırasında tarayıcı kapansa veya elektrik kesilse bile öğretmen telefonundan bağlantıyı kesmediği ya da oylamayı kapatmadığı sürece kullanılan tüm oylar otomatik geri yüklenir; farklı bir tarayıcıdan da bekleme ekranındaki '🔑 Kodu Gir' tuşuyla aynı oturuma dönülebilir. Öğretmen bağlantıyı kestiğinde tüm oylama verileri oturum belleğinden tamamen silinir."
                 )
             ),
             tips = listOf(
@@ -284,12 +285,12 @@ object AppUserGuideContent {
             summary = "Sınıf içi tüm iletişimi dağınıklıktan kurtaran, okundu takibine ve sessiz saat korumasına sahip haberleşme merkezi.",
             items = listOf(
                 GuideFeatureItem(
-                    heading = "Duyurular ve Okunma Raporu",
-                    description = "Tüm sınıfa veya yalnızca seçili öğrencilerin velilerine duyuru gönderebilirsiniz. Duyuru detayındaki üst Rapor butonundan kimlerin ne zaman okuduğunu en yeni okuyandan eskiye doğru sıralı biçimde görebilirsiniz."
+                    heading = "Duyurular ve Öğrenci Bazlı Adil Okunma Raporu",
+                    description = "Tüm sınıfa veya yalnızca seçili öğrencilerin velilerine duyuru gönderebilirsiniz. Bir öğrencinin birden fazla velisi (anne ve baba) duyuruyu okusa bile sınıf okunma sayacında her öğrenci 1 kez sayılır; 'Tüm veliler okudu' bildirimi yalnızca sınıftaki her öğrencinin en az bir velisi okuduğunda gönderilir. Üst Rapor butonundan okuyan ve henüz okumayan velileri anında görebilirsiniz."
                 ),
                 GuideFeatureItem(
-                    heading = "Duyuru Düzenleme ve WhatsApp Paylaşımı",
-                    description = "Bir duyuru düzenlendiğinde velilerin güncel metni kaçırmaması için okunma bilgisi otomatik sıfırlanır. Her duyuru tek dokunuşla WhatsApp üzerinden de paylaşılabilir."
+                    heading = "Duyuru Düzenleme, WhatsApp & Gmail Sıralı Gönderim",
+                    description = "Bir duyuru düzenlendiğinde velilerin güncel metni kaçırmaması için okunma bilgisi otomatik sıfırlanır. Bireysel öğrenci bilgilendirmelerinde ise öğretmenler 'WA PDF / Gmail PDF / WA Metin' modlarıyla her öğrencinin velisine rehber izni gerekmeden, önce kendi ekranında önizleyip onaylayarak sırayla paylaşım yapabilir."
                 ),
                 GuideFeatureItem(
                     heading = "Öğrenci Başına Tek Oy Kurallı Veli Anketleri",
@@ -301,7 +302,8 @@ object AppUserGuideContent {
                 )
             ),
             tips = listOf(
-                "Önemli duyurulardan sonra üstteki Rapor ekranından henüz okumayan velileri hızlıca tespit edebilirsiniz."
+                "Önemli duyurulardan sonra üstteki Rapor ekranından henüz okumayan öğrencilerin velilerini hızlıca tespit edebilirsiniz.",
+                "Doğrudan WhatsApp veya Gmail gönderimlerinde hiçbir ileti otomatik gitmez; ilgili uygulamada taslak olarak açılır, son kontrolü yapıp Gönder'e siz basarsınız."
             )
         ),
         GuideSection(
@@ -319,12 +321,16 @@ object AppUserGuideContent {
                     description = "Sınav adı, tarih, sınıf düzeyi, 1–6 arası ders, 3/4/5 şık, A–D kitapçık ve yanlış götürme kuralını özelleştirebilirsiniz. Büyük denemeler için klasik Tam Sayfa (A4), mini sınavlar için ortadan makas kesimli 2 Öğrencilik Yarım Sayfa (A5) seçip boş veya sınıf seti PDF üretebilirsiniz."
                 ),
                 GuideFeatureItem(
-                    heading = "Cevap Anahtarı & Yüksek Hassasiyetli Kamera/Galeri OMR",
-                    description = "Her kitapçık türü (A/B/C/D) için cevap anahtarını elle, toplu yapıştırarak veya optik okutarak tanımlayın. Dört köşe işaretçisi, perspektif düzeltme ve QR öğrenci kimliğiyle kağıtlar hızla okunur; yakınlaştırma destekli optik form önizlemesinde çift/belirsiz işaretlemeler anında kontrol edilir."
+                    heading = "Cevap Anahtarı & Akıllı Otomatik Kamera/Galeri OMR",
+                    description = "Her kitapçık türü (A/B/C/D) için cevap anahtarını elle, toplu yapıştırarak veya optik okutarak tanımlayın. Dört köşe işaretçisi, perspektif düzeltme ve QR öğrenci kimliğiyle yüksek doğruluk sağlandığında tuşa basmadan otomatik okuma yapılabilir; yakınlaştırma destekli optik form önizlemesinde çift/belirsiz işaretlemeler anında kontrol edilir."
                 ),
                 GuideFeatureItem(
-                    heading = "Önizle & Yayınla, Test Öğrencisi Seçimi ve Veli Sınavlarım",
-                    description = "Öğretmen 'Yayınla' tuşuna bastığında önce seçtiği tek öğrencinin veli ekranını uygulama içi canlı önizlemeyle açabilir veya yalnızca seçtiği öğrenci hesabına sessiz test yayını göndererek gerçek veli hesabından doğrulayabilir; hazır olduğunda tek tıkla tüm sınıfa yayınlar. Sınava sonradan katılan veya kağıdı eksik kalan öğrenciler okutulduğunda 'Tüm Sınıfa Güncelle' ile yeni öğrencilerin karneleri velilerine iletilir ve sınıftaki katılımcı sayısı tüm velilerde güncellenir."
+                    heading = "Çoklu Sınav Arşivi, Genel Gelişim Grafikleri & Tekrar Köprüsü",
+                    description = "Hem öğretmen hem veli ekranlarında birden fazla sınavın karşılaştırmalı Genel Gelişim grafikleri izlenir, tek dokunuşla Gelişim Karnesi PDF'i alınır. Öğretmen sınıfın en çok zorlandığı soruları tek tıkla tekrar duyurusu veya Günün Sorusu olarak paylaşabilir."
+                ),
+                GuideFeatureItem(
+                    heading = "Önizle & Yayınla + Veliye Doğrudan WhatsApp / Gmail PDF Gönderimi",
+                    description = "Öğretmen 'Yayınla' tuşuna bastığında önce seçtiği tek öğrencinin veli ekranını canlı önizleyebilir veya sessiz test yayınıyla doğrulayabilir; hazır olduğunda tüm sınıfa yayınlar. Dilerse ekstra bulut kotası harcamadan 'Veliye Sıralı Gönder (WhatsApp & Gmail)' veya tekil öğrenci karnesi içindeki WhatsApp/Gmail butonlarıyla her öğrencinin kişisel sınav analiz PDF'ini doğrudan velisinin WhatsApp'ına ya da kayıtlı Gmail adreslerine (anne-baba birlikte) önizlemeli olarak gönderebilir."
                 ),
                 GuideFeatureItem(
                     heading = "Zümre Toplantısı, Veli Toplantısı, Sosyal Kulüp, Okul Gezisi & Hazır Dilekçe",
@@ -332,8 +338,8 @@ object AppUserGuideContent {
                 )
             ),
             tips = listOf(
-                "Optik kağıdı iyi aydınlatılmış, düz bir zeminde ve dört köşedeki siyah hizalama kareleri kadraj içinde kalacak şekilde okutmak en yüksek doğruluğu sağlar.",
-                "Sınavı tüm sınıfa açmadan önce test öğrencisi seçerek yaptığınız sessiz test yayını bildirim göndermez ve seçmedikçe diğer velilere görünmez."
+                "Optik kağıdı iyi aydınlatılmış, düz bir zeminde ve dört köşedeki siyah hizalama kareleri kadraj içinde kalacak şekilde tutmak akıllı otomatik okumayı hızlandırır.",
+                "Sınav sonuçlarını velilere WhatsApp veya Gmail PDF kuyruğundan sırayla iletmek hem sıfır bulut kotası tüketir hem de velinin PDF karneye anında ulaşmasını sağlar."
             )
         ),
         GuideSection(
@@ -355,12 +361,16 @@ object AppUserGuideContent {
                     description = "Duyuru, mesaj, kitaplık, yıldızlar, hediyeler, sınavlar ve turnuva gibi bildirim kategorilerini ayrı ayrı açıp kapatabilir, kendinize özel Sessiz Saatler aralığı belirleyebilirsiniz. Üst çubuktaki Zil simgesinden tüm bildirim geçmişinize ulaşabilirsiniz."
                 ),
                 GuideFeatureItem(
+                    heading = "İsteğe Bağlı Veli İletişim Numarası (Profil Menüsü)",
+                    description = "Veliler profil menüsündeki 'İletişim Numaram' bölümünden kendi telefon numaralarını (ör. 05XX XXX XX XX) diledikleri zaman ekleyebilir, güncelleyebilir veya silebilirler. Kaydedilen numara yalnızca çocuğunuzun yetkili sınıf öğretmeni tarafından görülür; diğer velilerle veya Akıllı Tahta ile asla paylaşılmaz."
+                ),
+                GuideFeatureItem(
                     heading = "Sürüm Bilgisi ve Uygulama İçi Güncelleme",
                     description = "Profil menüsündeki Sürüm Bilgisi bölümünden kurulu sürümünüzü görebilir ve yeni güncellemeleri tek tıkla denetleyip kurabilirsiniz."
                 ),
                 GuideFeatureItem(
-                    heading = "Güncel Kılavuz, KVKK ve PDF İndirme",
-                    description = "Uygulamaya eklenen her yeni özellikle birlikte bu kılavuz da güncellenir. İstediğiniz zaman profil başlığındaki renkli kılavuz simgesine dokunarak okuyabilir, paylaşabilir veya PDF olarak indirebilirsiniz; ayrıca profilinizden KVKK Aydınlatma Metnine de her an erişebilirsiniz."
+                    heading = "Güncel Kılavuz, KVKK, Kullanım Şartları ve PDF İndirme",
+                    description = "Uygulamaya eklenen her yeni özellikle birlikte bu kılavuz, KVKK Aydınlatma Metni ve Kullanım Şartları da güncellenir. İstediğiniz zaman profil başlığındaki renkli kılavuz simgesine dokunarak okuyabilir, paylaşabilir veya PDF olarak indirebilirsiniz; ayrıca profilinizden KVKK ve sözleşme metinlerine her an erişebilirsiniz."
                 )
             ),
             tips = listOf(

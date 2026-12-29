@@ -1325,7 +1325,9 @@ class BirizViewModel(
             } else {
                 val updatedPoll = activePoll.copy(
                     phase = ev.phase.ifBlank { activePoll.phase },
-                    showVoterNames = ev.showVoterNames ?: activePoll.showVoterNames
+                    showVoterNames = ev.showVoterNames ?: activePoll.showVoterNames,
+                    votesByStudent = ev.votesByStudent ?: activePoll.votesByStudent,
+                    runoffOptions = if (ev.runoffOptions != null || ev.votesByStudent != null) ev.runoffOptions else activePoll.runoffOptions
                 )
                 _uiState.value = current.copy(
                     activeSmartBoardPoll = updatedPoll,
@@ -1395,6 +1397,15 @@ class BirizViewModel(
                             connectedBoardSessionCode = null,
                             isLiveBoardMirrorActive = false
                         )
+                    } else if (stillConnected && _uiState.value.activeSmartBoardPoll == null) {
+                        val restoredPoll = SmartBoardHelper.getRestoredActiveBoardPoll()
+                        if (restoredPoll != null) {
+                            _uiState.value = _uiState.value.copy(
+                                activeSmartBoardPoll = restoredPoll,
+                                smartBoardPollVotedCount = restoredPoll.votesByStudent.size,
+                                smartBoardPollTotalCount = repository.students.value.size
+                            )
+                        }
                     }
                 }
             }
@@ -6463,7 +6474,9 @@ class BirizViewModel(
         val currentPoll = _uiState.value.activeSmartBoardPoll ?: return
         val updated = currentPoll.copy(
             phase = "VOTING",
-            resetNonce = currentPoll.resetNonce + 1L
+            resetNonce = currentPoll.resetNonce + 1L,
+            votesByStudent = emptyMap(),
+            runoffOptions = null
         )
         SmartBoardHelper.publishBoardPoll(ctx, activeClass.id, updated)
         _uiState.value = _uiState.value.copy(

@@ -2918,6 +2918,7 @@
             <div id="session-code-display" class="session-code-text">--------</div>
             <div class="code-actions-row">
               <button class="secondary-btn" onclick="copyCode(this)">📋 Kodu Kopyala</button>
+              <button class="secondary-btn" onclick="enterExistingSessionCode()">🔑 Kodu Gir</button>
               <button class="secondary-btn" onclick="regenerateCode()">🔄 Yeni Kod Üret</button>
             </div>
             <div id="transport-status-note" class="transport-hint">🔄 Canlı sunucu bağlantısı hazırlanıyor...</div>
@@ -3056,6 +3057,7 @@
       };
       var NAMED_DB_ID = "ai-studio-android-biriz-caa1dae7-0ec2-4613-b717-5606838b083e";
       var STORAGE_KEY_CODE = "biriz_tahta_session_code_v5";
+      var STORAGE_KEY_POLL = "biriz_tahta_poll_state_v1";
       var CLOUDFLARE_API_BASE = "https://cihanogretmen.com/tahta/api";
       var CLOUDFLARE_WS_BASE = "wss://cihanogretmen.com/tahta/api/ws";
 
@@ -3135,7 +3137,7 @@
       var castImageZoom = 1;
       var castImageRotate = 0;
 
-      // Canlı Sınıf Oylaması (yalnızca bu tahta oturumunun RAM belleğinde tutulur)
+      // Canlı Sınıf Oylaması (oturum ömrü boyunca tarayıcı + Cloudflare oturum yedeğiyle korunur; öğretmen bağlantıyı kesince silinir)
       var boardPollActiveId = "";
       var boardPollLastResetNonce = 0;
       var boardPollVotesByStudent = {};
@@ -3150,6 +3152,7 @@
       var boardPollToastTimer = null;
       var boardPollConfettiTimer = null;
       var boardPollLastCelebratedKey = "";
+      var boardPollPendingSyncToCloud = false;
 
       // Firebase modular SDK refs
       var fbApi = null;
@@ -3277,6 +3280,33 @@
           btnEl.textContent = "✅ Kopyalandı!";
           setTimeout(function() { btnEl.textContent = oldText; }, 1500);
         }
+      };
+
+      window.enterExistingSessionCode = function() {
+        try {
+          var entered = window.prompt(
+            "Telefonunuzda açık olan 8 haneli Akıllı Tahta oturum kodunu girin (Örn: ABCD-1234):",
+            currentSessionCode || ""
+          );
+          if (entered === null) return;
+          var cleaned = cleanAlphanumericUpper(entered);
+          if (cleaned.length < 4) {
+            window.alert("Lütfen en az 4 karakterli geçerli bir oturum kodu girin.");
+            return;
+          }
+          currentSessionCode = cleaned;
+          try { localStorage.setItem(STORAGE_KEY_CODE, currentSessionCode); } catch (e) {}
+          lastConnectedAt = 0;
+          lastDisconnectedAt = 0;
+          currentConnectionId = "";
+          lastDisconnectedConnectionId = "";
+          cfSessionActive = false;
+          closeRtcPeer();
+          closeCloudflareSocket();
+          forceDisconnectToWaiting("🔄 Mevcut oturuma bağlanılıyor (" + cleaned + ")...", 0, "", true);
+          renderCodeDisplay();
+          startSessionListening();
+        } catch (e) {}
       };
 
       window.regenerateCode = function() {
@@ -3877,6 +3907,10 @@
               clearSessionListeners();
               updateTransportNote("🟢 Cloudflare Canlı Kanal Hazır • Eşleştirme bekleniyor", false);
             }
+            if (boardPollPendingSyncToCloud && boardPollActiveId) {
+              boardPollPendingSyncToCloud = false;
+              emitBoardPollEventToPhone(false);
+            }
             if (cfPingTimer) clearInterval(cfPingTimer);
             cfPingTimer = setInterval(function() {
               if (ws.readyState === 1) {
@@ -4284,7 +4318,7 @@
         return map[key] || "🏠 Sınıf Ana Sayfası";
       }
 
-      function forceDisconnectToWaiting(noteMsg, disconnectedTs, disconnectedConnId) {
+      function forceDisconnectToWaiting(noteMsg, disconnectedTs, disconnectedConnId, preservePollBackup) {
         var ts = Number(disconnectedTs || 0);
         if (ts > lastDisconnectedAt) {
           lastDisconnectedAt = ts;
@@ -4307,7 +4341,7 @@
         activeCastRenderKey = "";
         activeCastMirrorId = "";
         dismissedCastId = "";
-        resetBoardPollMemory();
+        resetBoardPollMemory(!preservePollBackup);
         cfSessionActive = false;
         closeRtcPeer();
         revokeActiveCastBlob();
@@ -4486,7 +4520,11 @@
         var activePoll = latestStateData.boardPoll;
         if (!activePoll || activePoll.active !== true) {
           boardPollDismissedId = "";
-          if (boardPollActiveId) resetBoardPollMemory();
+          if (boardPollActiveId) {
+            resetBoardPollMemory(true);
+          } else {
+            clearBoardPollLocalBackup();
+          }
         }
         var isPollShowing = Boolean(!isCastShowing && activePoll && activePoll.active === true && activePoll.pollId && activePoll.pollId !== boardPollDismissedId);
 
@@ -6970,7 +7008,73 @@
       /* =========================================================================
          11. CANLI SINIF OYLAMASI (YALNIZCA BU TAHTA OTURUMUNUN BELLEĞİNDE)
          ========================================================================= */
-      function resetBoardPollMemory() {
+      function sanitizeBoardPollVotesObj(raw) {
+        var out = {};
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+        var keys = Object.keys(raw);
+        for (var i = 0; i < keys.length; i++) {
+          var k = String(keys[i] || "").trim();
+          var v = String(raw[keys[i]] || "").trim();
+          if (k && v) out[k] = v;
+        }
+        return out;
+      }
+
+      function sanitizeBoardPollRunoffList(raw) {
+        if (!Array.isArray(raw) || raw.length < 2) return null;
+        var out = [];
+        for (var i = 0; i < raw.length; i++) {
+          var item = raw[i];
+          if (!item || typeof item !== "object") continue;
+          var id = String(item.id || "").trim();
+          var label = String(item.label || "").trim();
+          if (!id || !label) continue;
+          out.push({
+            id: id,
+            label: label,
+            color: String(item.color || "#2563EB"),
+            emoji: String(item.emoji || "")
+          });
+        }
+        return out.length >= 2 ? out : null;
+      }
+
+      function saveBoardPollLocalBackup() {
+        try {
+          if (!currentSessionCode || !boardPollActiveId) return;
+          var payload = {
+            sessionCode: currentSessionCode,
+            pollId: boardPollActiveId,
+            resetNonce: Number(boardPollLastResetNonce || 0),
+            votesByStudent: sanitizeBoardPollVotesObj(boardPollVotesByStudent),
+            runoffOptions: sanitizeBoardPollRunoffList(boardPollRunoffOptions),
+            localPhaseOverride: boardPollLocalPhaseOverride,
+            localShowNamesOverride: boardPollLocalShowNamesOverride,
+            updatedAt: Date.now()
+          };
+          localStorage.setItem(STORAGE_KEY_POLL, JSON.stringify(payload));
+        } catch (e) {}
+      }
+
+      function loadBoardPollLocalBackup() {
+        try {
+          var raw = localStorage.getItem(STORAGE_KEY_POLL);
+          if (!raw) return null;
+          var parsed = JSON.parse(raw);
+          if (!parsed || typeof parsed !== "object") return null;
+          return parsed;
+        } catch (e) {
+          return null;
+        }
+      }
+
+      function clearBoardPollLocalBackup() {
+        try {
+          localStorage.removeItem(STORAGE_KEY_POLL);
+        } catch (e) {}
+      }
+
+      function resetBoardPollMemory(clearBackup) {
         boardPollActiveId = "";
         boardPollLastResetNonce = 0;
         boardPollVotesByStudent = {};
@@ -6982,6 +7086,10 @@
         boardPollSelectedOptionId = "";
         boardPollRunoffOptions = null;
         boardPollLastCelebratedKey = "";
+        boardPollPendingSyncToCloud = false;
+        if (clearBackup !== false) {
+          clearBoardPollLocalBackup();
+        }
         closePollVoteModalDom();
         clearPollConfetti();
         var tb = document.getElementById("poll-toolbar");
@@ -7037,17 +7145,26 @@
 
       function emitBoardPollEventToPhone(closedOnBoard) {
         try {
-          if (!cfSocket || cfSocket.readyState !== 1) return;
+          if (!cfSocket || cfSocket.readyState !== 1) {
+            if (!closedOnBoard && boardPollActiveId) {
+              boardPollPendingSyncToCloud = true;
+            }
+            return;
+          }
+          boardPollPendingSyncToCloud = false;
           var pollData = latestStateData.boardPoll;
           var students = getSortedPollStudents(getMergedStudentsList());
           var msg = {
             type: "board_poll_event",
             pollId: String((pollData && pollData.pollId) || boardPollActiveId || ""),
+            resetNonce: Number(boardPollLastResetNonce || (pollData && pollData.resetNonce) || 0),
             votedCount: closedOnBoard ? 0 : countPollVotesForStudents(students),
             totalCount: students.length,
             phase: closedOnBoard ? "" : getEffectivePollPhase(pollData),
             showVoterNames: closedOnBoard ? false : getEffectivePollShowNames(pollData),
-            closedOnBoard: Boolean(closedOnBoard)
+            closedOnBoard: Boolean(closedOnBoard),
+            votesByStudent: closedOnBoard ? {} : sanitizeBoardPollVotesObj(boardPollVotesByStudent),
+            runoffOptions: closedOnBoard ? null : sanitizeBoardPollRunoffList(boardPollRunoffOptions)
           };
           cfSocket.send(JSON.stringify(msg));
         } catch (e) {}
@@ -7061,7 +7178,7 @@
         if (boardPollToastTimer) clearTimeout(boardPollToastTimer);
         boardPollToastTimer = setTimeout(function() {
           el.classList.remove("visible");
-        }, 2100);
+        }, 2400);
       }
 
       function clearPollConfetti() {
@@ -7105,8 +7222,11 @@
         var incomingReset = Number(pollData.resetNonce || 0);
         var incomingPhase = String(pollData.phase || "VOTING").toUpperCase() === "RESULTS" ? "RESULTS" : "VOTING";
         var incomingShowNames = Boolean(pollData.showVoterNames === true);
+        var serverVotes = sanitizeBoardPollVotesObj(pollData.votesByStudent);
+        var serverRunoff = sanitizeBoardPollRunoffList(pollData.runoffOptions);
 
         if (incomingId !== boardPollActiveId) {
+          var wasBlankMemory = !boardPollActiveId;
           boardPollActiveId = incomingId;
           boardPollLastResetNonce = incomingReset;
           boardPollVotesByStudent = {};
@@ -7117,6 +7237,49 @@
           boardPollLastServerShowNames = incomingShowNames;
           boardPollLastCelebratedKey = "";
           closePollVoteModalDom();
+
+          // Oturum kurtarma: hem Cloudflare/sunucu yedeğini hem tarayıcı localStorage yedeğini birleştir
+          var backup = loadBoardPollLocalBackup();
+          var backupMatches = Boolean(
+            backup &&
+            String(backup.sessionCode || "") === String(currentSessionCode || "") &&
+            String(backup.pollId || "") === incomingId &&
+            Number(backup.resetNonce || 0) === incomingReset
+          );
+          var backupVotes = backupMatches ? sanitizeBoardPollVotesObj(backup.votesByStudent) : {};
+          var mergedVotes = {};
+          var bKeys = Object.keys(backupVotes);
+          for (var bi = 0; bi < bKeys.length; bi++) {
+            mergedVotes[bKeys[bi]] = backupVotes[bKeys[bi]];
+          }
+          var sKeys = Object.keys(serverVotes);
+          for (var si = 0; si < sKeys.length; si++) {
+            mergedVotes[sKeys[si]] = serverVotes[sKeys[si]];
+          }
+          boardPollVotesByStudent = mergedVotes;
+
+          if (serverRunoff) {
+            boardPollRunoffOptions = serverRunoff;
+          } else if (backupMatches && backup.runoffOptions) {
+            boardPollRunoffOptions = sanitizeBoardPollRunoffList(backup.runoffOptions);
+          }
+
+          if (backupMatches) {
+            if (backup.localPhaseOverride === "VOTING" || backup.localPhaseOverride === "RESULTS") {
+              boardPollLocalPhaseOverride = backup.localPhaseOverride;
+            }
+            if (typeof backup.localShowNamesOverride === "boolean") {
+              boardPollLocalShowNamesOverride = backup.localShowNamesOverride;
+            }
+          }
+
+          saveBoardPollLocalBackup();
+
+          var restoredVoteCount = Object.keys(boardPollVotesByStudent).length;
+          if (wasBlankMemory && restoredVoteCount > 0) {
+            showPollToast("♻️ Oturum kurtarıldı! " + restoredVoteCount + " oy kaldığı yerden devam ediyor.");
+            emitBoardPollEventToPhone(false);
+          }
         } else {
           if (incomingReset !== boardPollLastResetNonce) {
             boardPollLastResetNonce = incomingReset;
@@ -7125,15 +7288,35 @@
             boardPollLocalPhaseOverride = null;
             boardPollLastCelebratedKey = "";
             closePollVoteModalDom();
+            saveBoardPollLocalBackup();
             showPollToast("🔄 Oylar sıfırlandı! Yeniden oy kullanılabilir.");
+          } else {
+            // Aynı oylamada sunucudan ek oy bilgisi geldiyse eksik olanları tamamla
+            var srvKeys = Object.keys(serverVotes);
+            var addedFromServer = false;
+            for (var k = 0; k < srvKeys.length; k++) {
+              if (!boardPollVotesByStudent[srvKeys[k]]) {
+                boardPollVotesByStudent[srvKeys[k]] = serverVotes[srvKeys[k]];
+                addedFromServer = true;
+              }
+            }
+            if (!boardPollRunoffOptions && serverRunoff) {
+              boardPollRunoffOptions = serverRunoff;
+              addedFromServer = true;
+            }
+            if (addedFromServer) {
+              saveBoardPollLocalBackup();
+            }
           }
           if (incomingPhase !== boardPollLastServerPhase) {
             boardPollLastServerPhase = incomingPhase;
             boardPollLocalPhaseOverride = null;
+            saveBoardPollLocalBackup();
           }
           if (incomingShowNames !== boardPollLastServerShowNames) {
             boardPollLastServerShowNames = incomingShowNames;
             boardPollLocalShowNamesOverride = null;
+            saveBoardPollLocalBackup();
           }
         }
 
@@ -7505,6 +7688,7 @@
           }
         }
         boardPollVotesByStudent[boardPollSelectedStudentId] = boardPollSelectedOptionId;
+        saveBoardPollLocalBackup();
         closePollVoteModalDom();
         playBoardChime("chime");
         if (studentName) {
@@ -7517,6 +7701,7 @@
       window.boardPollRevoteStudent = function() {
         if (!boardPollSelectedStudentId) return;
         delete boardPollVotesByStudent[boardPollSelectedStudentId];
+        saveBoardPollLocalBackup();
         var pollData = latestStateData.boardPoll;
         var students = getSortedPollStudents(getMergedStudentsList());
         var student = null;
@@ -7541,6 +7726,7 @@
         var pollData = latestStateData.boardPoll;
         if (!pollData || pollData.active !== true) return;
         boardPollLocalPhaseOverride = (String(newPhase).toUpperCase() === "RESULTS") ? "RESULTS" : "VOTING";
+        saveBoardPollLocalBackup();
         renderBoardPollScreen(pollData, getMergedStudentsList());
         emitBoardPollEventToPhone(false);
       };
@@ -7550,6 +7736,7 @@
         if (!pollData || pollData.active !== true) return;
         var current = getEffectivePollShowNames(pollData);
         boardPollLocalShowNamesOverride = !current;
+        saveBoardPollLocalBackup();
         renderBoardPollScreen(pollData, getMergedStudentsList());
         emitBoardPollEventToPhone(false);
       };
@@ -7561,6 +7748,7 @@
         boardPollRunoffOptions = null;
         boardPollLocalPhaseOverride = "VOTING";
         boardPollLastCelebratedKey = "";
+        saveBoardPollLocalBackup();
         closePollVoteModalDom();
         showPollToast("🔄 Tüm oylar sıfırlandı!");
         renderBoardPollScreen(pollData, getMergedStudentsList());
@@ -7593,6 +7781,7 @@
         boardPollVotesByStudent = {};
         boardPollLocalPhaseOverride = "VOTING";
         boardPollLastCelebratedKey = "";
+        saveBoardPollLocalBackup();
         showPollToast("⚡ 2. Tur başladı! Sadece berabere kalan seçenekler oylanıyor.");
         renderBoardPollScreen(pollData, students);
         emitBoardPollEventToPhone(false);
@@ -7604,7 +7793,7 @@
           boardPollDismissedId = String(pollData.pollId);
         }
         emitBoardPollEventToPhone(true);
-        resetBoardPollMemory();
+        resetBoardPollMemory(true);
         var fallbackKey = normalizeModuleKey(latestStateData.activeModule || "ANA_SAYFA");
         if (fallbackKey === "OYLAMA" || fallbackKey === "PAYLASIM") fallbackKey = "ANA_SAYFA";
         switchActiveModuleScreen(fallbackKey);

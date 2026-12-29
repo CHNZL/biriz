@@ -92,7 +92,9 @@ object SmartBoardHelper {
         val phase: String = "VOTING",
         val showVoterNames: Boolean = false,
         val resetNonce: Long = 0L,
-        val createdAt: Long = System.currentTimeMillis()
+        val createdAt: Long = System.currentTimeMillis(),
+        val votesByStudent: Map<String, String> = emptyMap(),
+        val runoffOptions: List<SmartBoardPollOption>? = null
     )
 
     data class BoardPollProgressEvent(
@@ -101,7 +103,10 @@ object SmartBoardHelper {
         val totalCount: Int,
         val phase: String = "",
         val showVoterNames: Boolean? = null,
-        val closedOnBoard: Boolean = false
+        val closedOnBoard: Boolean = false,
+        val resetNonce: Long? = null,
+        val votesByStudent: Map<String, String>? = null,
+        val runoffOptions: List<SmartBoardPollOption>? = null
     )
 
     enum class TransportMode {
@@ -153,6 +158,8 @@ object SmartBoardHelper {
     @Volatile
     private var activeBoardPollMap: Map<String, Any?>? = null
     @Volatile
+    private var restoredActiveBoardPoll: SmartBoardPollState? = null
+    @Volatile
     private var onBoardPollEventListener: ((BoardPollProgressEvent) -> Unit)? = null
     @Volatile
     private var quotaCooldownUntilMs: Long = 0L
@@ -191,9 +198,134 @@ object SmartBoardHelper {
         onBoardPollEventListener = listener
     }
 
+    fun getRestoredActiveBoardPoll(): SmartBoardPollState? = restoredActiveBoardPoll
+
     fun clearActiveBoardPollMemory() {
         activeBoardPollMap = null
+        restoredActiveBoardPoll = null
         sentBoardPollHash = 0
+    }
+
+    /**
+     * Oylama devam ederken telefon tarafındaki faz/isim/senkron güncellemelerinin mevcut oyları
+     * korumasını, ancak yeni oylama veya sıfırlama (resetNonce artışı) olduğunda oyların temizlenmesini sağlar.
+     */
+    internal fun mergePollVotesForSessionPatch(
+        existingPollId: String?,
+        existingResetNonce: Long,
+        existingVotes: Map<String, String>,
+        incomingPollId: String,
+        incomingResetNonce: Long,
+        incomingVotes: Map<String, String>
+    ): Map<String, String> {
+        if (existingPollId.isNullOrBlank() || existingPollId != incomingPollId || incomingResetNonce != existingResetNonce) {
+            return incomingVotes.filter { (k, v) -> k.isNotBlank() && v.isNotBlank() }
+        }
+        val merged = LinkedHashMap<String, String>()
+        existingVotes.forEach { (k, v) ->
+            val ck = k.trim()
+            val cv = v.trim()
+            if (ck.isNotBlank() && cv.isNotBlank()) merged[ck] = cv
+        }
+        incomingVotes.forEach { (k, v) ->
+            val ck = k.trim()
+            val cv = v.trim()
+            if (ck.isNotBlank() && cv.isNotBlank()) merged[ck] = cv
+        }
+        return merged
+    }
+
+    private fun parsePollVotesJson(obj: JSONObject?): Map<String, String> {
+        if (obj == null) return emptyMap()
+        val out = LinkedHashMap<String, String>()
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val k = keys.next().trim()
+            val v = obj.optString(k, "").trim()
+            if (k.isNotBlank() && v.isNotBlank()) out[k] = v
+        }
+        return out
+    }
+
+    private fun parsePollOptionsJson(arr: JSONArray?): List<SmartBoardPollOption> {
+        if (arr == null || arr.length() == 0) return emptyList()
+        val out = mutableListOf<SmartBoardPollOption>()
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            val id = item.optString("id", "").trim()
+            val label = item.optString("label", "").trim()
+            if (id.isNotBlank() && label.isNotBlank()) {
+                out.add(
+                    SmartBoardPollOption(
+                        id = id,
+                        label = label,
+                        colorHex = item.optString("color", "#2563EB"),
+                        emoji = item.optString("emoji", "")
+                    )
+                )
+            }
+        }
+        return out
+    }
+
+    private fun parseActiveBoardPollFromSessionJson(sessionData: JSONObject): SmartBoardPollState? {
+        val pollObj = sessionData.optJSONObject("boardPoll") ?: return null
+        if (!pollObj.optBoolean("active", false)) return null
+        val pollId = pollObj.optString("pollId", "").trim()
+        if (pollId.isBlank()) return null
+        val options = parsePollOptionsJson(pollObj.optJSONArray("options"))
+        if (options.size < 2) return null
+        val votes = parsePollVotesJson(pollObj.optJSONObject("votesByStudent"))
+        val runoff = parsePollOptionsJson(pollObj.optJSONArray("runoffOptions")).takeIf { it.size >= 2 }
+        return SmartBoardPollState(
+            pollId = pollId,
+            title = pollObj.optString("title", "Sınıf Oylaması"),
+            category = pollObj.optString("category", "OZEL"),
+            options = options,
+            phase = if (pollObj.optString("phase", "VOTING").equals("RESULTS", ignoreCase = true)) "RESULTS" else "VOTING",
+            showVoterNames = pollObj.optBoolean("showVoterNames", false),
+            resetNonce = pollObj.optLong("resetNonce", 0L),
+            createdAt = pollObj.optLong("createdAt", System.currentTimeMillis()),
+            votesByStudent = votes,
+            runoffOptions = runoff
+        )
+    }
+
+    private fun buildBoardPollMap(poll: SmartBoardPollState, now: Long): HashMap<String, Any?> {
+        val pollMap = hashMapOf<String, Any?>(
+            "active" to true,
+            "pollId" to poll.pollId,
+            "title" to poll.title.trim(),
+            "category" to poll.category,
+            "phase" to poll.phase,
+            "showVoterNames" to poll.showVoterNames,
+            "resetNonce" to poll.resetNonce,
+            "createdAt" to poll.createdAt,
+            "updatedAt" to now,
+            "options" to poll.options.map { opt ->
+                mapOf(
+                    "id" to opt.id,
+                    "label" to opt.label.trim(),
+                    "color" to opt.colorHex,
+                    "emoji" to opt.emoji
+                )
+            }
+        )
+        if (poll.votesByStudent.isNotEmpty()) {
+            pollMap["votesByStudent"] = poll.votesByStudent
+        }
+        val runoff = poll.runoffOptions
+        if (runoff != null && runoff.size >= 2) {
+            pollMap["runoffOptions"] = runoff.map { opt ->
+                mapOf(
+                    "id" to opt.id,
+                    "label" to opt.label.trim(),
+                    "color" to opt.colorHex,
+                    "emoji" to opt.emoji
+                )
+            }
+        }
+        return pollMap
     }
 
     fun isQuotaCooldownActive(): Boolean {
@@ -599,14 +731,53 @@ object SmartBoardHelper {
                         if (msgType == "rtc_answer" || msgType == "rtc_ice") {
                             SmartBoardRtcManager.onRemoteSignal(json)
                         } else if (msgType == "board_poll_event") {
+                            val parsedVotes = if (json.has("votesByStudent") && !json.isNull("votesByStudent")) {
+                                parsePollVotesJson(json.optJSONObject("votesByStudent"))
+                            } else {
+                                null
+                            }
+                            val parsedRunoff = if (json.has("runoffOptions") && !json.isNull("runoffOptions")) {
+                                parsePollOptionsJson(json.optJSONArray("runoffOptions")).takeIf { it.size >= 2 }
+                            } else {
+                                null
+                            }
                             val ev = BoardPollProgressEvent(
                                 pollId = json.optString("pollId", ""),
                                 votedCount = json.optInt("votedCount", 0),
                                 totalCount = json.optInt("totalCount", 0),
                                 phase = json.optString("phase", ""),
                                 showVoterNames = if (json.has("showVoterNames")) json.optBoolean("showVoterNames") else null,
-                                closedOnBoard = json.optBoolean("closedOnBoard", false)
+                                closedOnBoard = json.optBoolean("closedOnBoard", false),
+                                resetNonce = if (json.has("resetNonce")) json.optLong("resetNonce", 0L) else null,
+                                votesByStudent = parsedVotes,
+                                runoffOptions = parsedRunoff
                             )
+                            // Telefon belleğindeki aktif oylama haritasını da canlı oylarla eşitle
+                            if (ev.closedOnBoard) {
+                                clearActiveBoardPollMemory()
+                            } else {
+                                val currentMap = activeBoardPollMap
+                                val activeId = currentMap?.get("pollId") as? String
+                                if (currentMap != null && !activeId.isNullOrBlank() && (ev.pollId.isBlank() || ev.pollId == activeId)) {
+                                    val updatedMap = HashMap(currentMap)
+                                    if (parsedVotes != null) {
+                                        if (parsedVotes.isEmpty()) updatedMap.remove("votesByStudent")
+                                        else updatedMap["votesByStudent"] = parsedVotes
+                                    }
+                                    if (json.has("runoffOptions")) {
+                                        if (parsedRunoff != null) {
+                                            updatedMap["runoffOptions"] = parsedRunoff.map { opt ->
+                                                mapOf("id" to opt.id, "label" to opt.label, "color" to opt.colorHex, "emoji" to opt.emoji)
+                                            }
+                                        } else {
+                                            updatedMap.remove("runoffOptions")
+                                        }
+                                    }
+                                    if (ev.phase.isNotBlank()) updatedMap["phase"] = ev.phase
+                                    ev.showVoterNames?.let { updatedMap["showVoterNames"] = it }
+                                    activeBoardPollMap = updatedMap
+                                }
+                            }
                             onBoardPollEventListener?.invoke(ev)
                         }
                     } catch (_: Exception) {}
@@ -1315,6 +1486,7 @@ object SmartBoardHelper {
         SmartBoardRtcManager.stopSession()
         lastBoardCast = null
         activeBoardPollMap = null
+        restoredActiveBoardPoll = null
         quotaCooldownUntilMs = 0L
         clearDeltaSyncCache()
 
@@ -1868,26 +2040,29 @@ object SmartBoardHelper {
         val expectedEpoch = connectionEpoch
         val mode = resolveTransportMode(context)
         val now = System.currentTimeMillis()
-        val pollMap = hashMapOf<String, Any?>(
-            "active" to true,
-            "pollId" to poll.pollId,
-            "title" to poll.title.trim(),
-            "category" to poll.category,
-            "phase" to poll.phase,
-            "showVoterNames" to poll.showVoterNames,
-            "resetNonce" to poll.resetNonce,
-            "createdAt" to poll.createdAt,
-            "updatedAt" to now,
-            "options" to poll.options.map { opt ->
-                mapOf(
-                    "id" to opt.id,
-                    "label" to opt.label.trim(),
-                    "color" to opt.colorHex,
-                    "emoji" to opt.emoji
-                )
-            }
+        val existingMap = activeBoardPollMap
+        val existingPollId = existingMap?.get("pollId") as? String
+        val existingResetNonce = (existingMap?.get("resetNonce") as? Number)?.toLong() ?: -1L
+        @Suppress("UNCHECKED_CAST")
+        val existingVotes = (existingMap?.get("votesByStudent") as? Map<String, String>).orEmpty()
+        val effectiveVotes = mergePollVotesForSessionPatch(
+            existingPollId = existingPollId,
+            existingResetNonce = existingResetNonce,
+            existingVotes = existingVotes,
+            incomingPollId = poll.pollId,
+            incomingResetNonce = poll.resetNonce,
+            incomingVotes = poll.votesByStudent
         )
+        val effectiveRunoff = poll.runoffOptions ?: restoredActiveBoardPoll
+            ?.takeIf { it.pollId == poll.pollId && it.resetNonce == poll.resetNonce }
+            ?.runoffOptions
+        val effectivePoll = poll.copy(
+            votesByStudent = effectiveVotes,
+            runoffOptions = effectiveRunoff
+        )
+        val pollMap = buildBoardPollMap(effectivePoll, now)
         activeBoardPollMap = pollMap
+        restoredActiveBoardPoll = effectivePoll
         sentBoardPollHash = 0
 
         val payload = hashMapOf<String, Any?>(
@@ -1940,6 +2115,7 @@ object SmartBoardHelper {
         returnSubPageTitle: String = lastCurrentSubPageTitle
     ) {
         activeBoardPollMap = null
+        restoredActiveBoardPoll = null
         sentBoardPollHash = 0
         val cleanCode = activeSessionCode ?: getSavedSessionCode(context)?.let { normalizeCode(it) } ?: return
         if (cleanCode.isBlank()) return
@@ -2000,6 +2176,7 @@ object SmartBoardHelper {
         activeConnectionId = null
         lastBoardCast = null
         activeBoardPollMap = null
+        restoredActiveBoardPoll = null
         clearDeltaSyncCache()
         saveConnectionState(context, null, false)
 
@@ -2088,6 +2265,11 @@ object SmartBoardHelper {
                         val existingConnId = cfRes.data.optString("connectionId", "")
                         if (existingConnId.isNotBlank()) {
                             activeConnectionId = existingConnId
+                        }
+                        val restoredPoll = parseActiveBoardPollFromSessionJson(cfRes.data)
+                        if (restoredPoll != null) {
+                            restoredActiveBoardPoll = restoredPoll
+                            activeBoardPollMap = buildBoardPollMap(restoredPoll, System.currentTimeMillis())
                         }
                         ensureCloudflareWebSocket(clean, connectionEpoch)
                     }

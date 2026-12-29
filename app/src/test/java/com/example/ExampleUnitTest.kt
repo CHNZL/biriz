@@ -13545,6 +13545,55 @@ class ExampleUnitTest {
     assertEquals("baba@gmail.com", emails[1].email)
     assertEquals("Murat Arslan (Baba)", emails[1].label)
   }
+
+  @Test
+  fun testSmartBoardPollVoteMergeAndResetSafety() {
+    val existingVotes = mapOf("s1" to "optA", "s2" to "optB")
+
+    // Aynı oylama ve aynı resetNonce: telefon faz/isim güncellemesi mevcut oyları silmemeli
+    val preserved = com.example.util.SmartBoardHelper.mergePollVotesForSessionPatch(
+      existingPollId = "poll_1",
+      existingResetNonce = 0L,
+      existingVotes = existingVotes,
+      incomingPollId = "poll_1",
+      incomingResetNonce = 0L,
+      incomingVotes = emptyMap()
+    )
+    assertEquals(mapOf("s1" to "optA", "s2" to "optB"), preserved)
+
+    // Aynı oylamada yeni gelen oy mevcut oylarla birleştirilmeli
+    val merged = com.example.util.SmartBoardHelper.mergePollVotesForSessionPatch(
+      existingPollId = "poll_1",
+      existingResetNonce = 0L,
+      existingVotes = existingVotes,
+      incomingPollId = "poll_1",
+      incomingResetNonce = 0L,
+      incomingVotes = mapOf("s3" to "optA", "s2" to "optC", " " to "optA")
+    )
+    assertEquals(mapOf("s1" to "optA", "s2" to "optC", "s3" to "optA"), merged)
+
+    // resetNonce arttığında (oylar sıfırlandığında) eski oylar temizlenmeli
+    val reset = com.example.util.SmartBoardHelper.mergePollVotesForSessionPatch(
+      existingPollId = "poll_1",
+      existingResetNonce = 0L,
+      existingVotes = existingVotes,
+      incomingPollId = "poll_1",
+      incomingResetNonce = 1L,
+      incomingVotes = emptyMap()
+    )
+    assertTrue(reset.isEmpty())
+
+    // Farklı pollId başladığında eski oylar taşınmamalı
+    val newPoll = com.example.util.SmartBoardHelper.mergePollVotesForSessionPatch(
+      existingPollId = "poll_1",
+      existingResetNonce = 0L,
+      existingVotes = existingVotes,
+      incomingPollId = "poll_2",
+      incomingResetNonce = 0L,
+      incomingVotes = mapOf("s4" to "optB")
+    )
+    assertEquals(mapOf("s4" to "optB"), newPoll)
+  }
 }
 
 

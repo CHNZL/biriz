@@ -43,6 +43,41 @@ function parseStudentIdsParam(raw) {
   );
 }
 
+function sanitizePollVotesMap(raw) {
+  const out = {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+  const entries = Object.entries(raw);
+  let count = 0;
+  for (const [k, v] of entries) {
+    if (count >= 250) break;
+    const key = String(k || "").trim();
+    const val = String(v || "").trim();
+    if (key && val) {
+      out[key] = val;
+      count++;
+    }
+  }
+  return out;
+}
+
+function sanitizePollRunoffOptions(raw) {
+  if (!Array.isArray(raw) || raw.length < 2) return null;
+  const out = [];
+  for (const item of raw.slice(0, 12)) {
+    if (!item || typeof item !== "object") continue;
+    const id = String(item.id || "").trim();
+    const label = String(item.label || "").trim();
+    if (!id || !label) continue;
+    out.push({
+      id,
+      label,
+      color: String(item.color || "#2563EB"),
+      emoji: String(item.emoji || "")
+    });
+  }
+  return out.length >= 2 ? out : null;
+}
+
 // =========================================================================
 // ÜCRETSİZ ANLIK PUSH BİLDİRİMİ (FCM HTTP v1 - Sıfır Firestore Kotası)
 // Cloudflare Secret: FCM_SERVICE_ACCOUNT_JSON (Firebase Service Account JSON)
@@ -377,7 +412,43 @@ export class BoardRoom extends DurableObject {
 
   applyStatePatch(patchObj, replace) {
     const current = replace ? {} : (this.loadState() || {});
-    const next = Object.assign({}, current, patchObj || {});
+    const incoming = patchObj || {};
+    const next = Object.assign({}, current, incoming);
+
+    // Oylama devam ederken telefon state_patch'i (faz/isim/sinif senkronu) tahtadaki oylari ezmesin
+    if (
+      !replace &&
+      String(next.status || "").toUpperCase() !== "DISCONNECTED" &&
+      incoming.boardPoll &&
+      typeof incoming.boardPoll === "object" &&
+      incoming.boardPoll.active === true &&
+      current.boardPoll &&
+      typeof current.boardPoll === "object" &&
+      current.boardPoll.active === true
+    ) {
+      const prevPollId = String(current.boardPoll.pollId || "");
+      const nextPollId = String(incoming.boardPoll.pollId || "");
+      const prevReset = Number(current.boardPoll.resetNonce || 0);
+      const nextReset = Number(incoming.boardPoll.resetNonce || 0);
+      if (prevPollId && prevPollId === nextPollId && nextReset === prevReset) {
+        const prevVotes = sanitizePollVotesMap(current.boardPoll.votesByStudent);
+        const incomingVotes = sanitizePollVotesMap(incoming.boardPoll.votesByStudent);
+        const mergedVotes = Object.assign({}, prevVotes, incomingVotes);
+        const mergedPoll = Object.assign({}, incoming.boardPoll);
+        if (Object.keys(mergedVotes).length > 0) {
+          mergedPoll.votesByStudent = mergedVotes;
+        }
+        const incomingRunoff = sanitizePollRunoffOptions(incoming.boardPoll.runoffOptions);
+        const prevRunoff = sanitizePollRunoffOptions(current.boardPoll.runoffOptions);
+        if (incomingRunoff) {
+          mergedPoll.runoffOptions = incomingRunoff;
+        } else if (prevRunoff) {
+          mergedPoll.runoffOptions = prevRunoff;
+        }
+        next.boardPoll = mergedPoll;
+      }
+    }
+
     next._transport = "cloudflare";
     if (replace || String(next.status || "").toUpperCase() === "DISCONNECTED") {
       this.clearChunks();
@@ -817,6 +888,51 @@ export class BoardRoom extends DurableObject {
     }
 
     if (msg.type === "board_poll_event") {
+      try {
+        const current = this.loadState();
+        if (
+          current &&
+          String(current.status || "").toUpperCase() !== "DISCONNECTED" &&
+          current.boardPoll &&
+          current.boardPoll.active === true
+        ) {
+          const activePollId = String(current.boardPoll.pollId || "");
+          const msgPollId = String(msg.pollId || "");
+          if (activePollId && (!msgPollId || msgPollId === activePollId)) {
+            if (msg.closedOnBoard === true) {
+              current.boardPoll = {
+                active: false,
+                pollId: "",
+                updatedAt: Date.now()
+              };
+              current.updatedAt = Date.now();
+              this.saveState(current);
+            } else {
+              const activeReset = Number(current.boardPoll.resetNonce || 0);
+              const msgReset = msg.resetNonce !== undefined ? Number(msg.resetNonce || 0) : activeReset;
+              if (msgReset === activeReset) {
+                const updatedPoll = Object.assign({}, current.boardPoll);
+                if (msg.votesByStudent && typeof msg.votesByStudent === "object") {
+                  updatedPoll.votesByStudent = sanitizePollVotesMap(msg.votesByStudent);
+                }
+                if (msg.runoffOptions !== undefined) {
+                  updatedPoll.runoffOptions = sanitizePollRunoffOptions(msg.runoffOptions);
+                }
+                if (msg.phase === "VOTING" || msg.phase === "RESULTS") {
+                  updatedPoll.phase = msg.phase;
+                }
+                if (typeof msg.showVoterNames === "boolean") {
+                  updatedPoll.showVoterNames = msg.showVoterNames;
+                }
+                updatedPoll.votesUpdatedAt = Date.now();
+                current.boardPoll = updatedPoll;
+                current.updatedAt = Date.now();
+                this.saveState(current);
+              }
+            }
+          }
+        }
+      } catch (_e) {}
       this.broadcastToTag("phone", msg);
       return;
     }
