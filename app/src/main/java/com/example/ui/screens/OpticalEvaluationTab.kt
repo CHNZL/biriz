@@ -1885,8 +1885,8 @@ fun OpticalEvaluationTab(
             },
             onSendGmailPdf = { emails -> sendSingleStudentPdfViaGmail(eval, emails) },
             onSaveParentPhone = if (matchedStudent != null) {
-                { rawPhone ->
-                    onUpdateParentPhone(matchedStudent.id, null, rawPhone, "Veli")
+                { targetEmail, rawPhone, rel ->
+                    onUpdateParentPhone(matchedStudent.id, targetEmail, rawPhone, rel ?: "Veli")
                 }
             } else null,
             onEdit = {
@@ -2273,7 +2273,7 @@ private fun StudentOpticalReportCardDialog(
     onSendWhatsAppPdf: ((phone: String) -> Unit)? = null,
     onSendWhatsAppText: ((phone: String) -> Unit)? = null,
     onSendGmailPdf: ((recipientEmails: List<String>) -> Unit)? = null,
-    onSaveParentPhone: ((rawPhone: String) -> Unit)? = null,
+    onSaveParentPhone: ((targetParentEmail: String?, rawPhone: String, relationship: String?) -> Unit)? = null,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -2292,6 +2292,9 @@ private fun StudentOpticalReportCardDialog(
     var selectedContactIndex by remember(eval.result.id, parentContacts.size) { mutableIntStateOf(0) }
     var showQuickPhoneInput by remember(eval.result.id) { mutableStateOf(false) }
     var quickPhoneDraft by remember(eval.result.id) { mutableStateOf("") }
+    var quickPhoneRel by remember(eval.result.id) { mutableStateOf("Veli") }
+    var quickPhoneTargetEmail by remember(eval.result.id) { mutableStateOf<String?>(null) }
+    var confirmQuickDelete by remember(eval.result.id, selectedContactIndex) { mutableStateOf(false) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -2618,7 +2621,8 @@ private fun StudentOpticalReportCardDialog(
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.weight(1f)
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.Phone,
@@ -2628,7 +2632,7 @@ private fun StudentOpticalReportCardDialog(
                                         )
                                         Text(
                                             text = if (activeContact != null) {
-                                                "Veli WhatsApp • ${activeContact.displayPhone}"
+                                                "Veli WhatsApp İletişim"
                                             } else {
                                                 "Veliye Doğrudan WhatsApp (0 Kota)"
                                             },
@@ -2639,9 +2643,39 @@ private fun StudentOpticalReportCardDialog(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    if (parentContacts.isEmpty() && onSaveParentPhone != null) {
+                                    if (activeContact != null) {
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = emerald.copy(alpha = 0.16f),
+                                            border = BorderStroke(1.dp, emerald.copy(alpha = 0.45f))
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.CheckCircle,
+                                                    contentDescription = null,
+                                                    tint = emerald,
+                                                    modifier = Modifier.size(11.dp)
+                                                )
+                                                Text(
+                                                    text = "Kaydedildi",
+                                                    fontSize = 9.5.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = emerald
+                                                )
+                                            }
+                                        }
+                                    } else if (onSaveParentPhone != null) {
                                         TextButton(
-                                            onClick = { showQuickPhoneInput = !showQuickPhoneInput },
+                                            onClick = {
+                                                quickPhoneTargetEmail = null
+                                                quickPhoneRel = "Veli"
+                                                quickPhoneDraft = ""
+                                                showQuickPhoneInput = !showQuickPhoneInput
+                                            },
                                             modifier = Modifier.heightIn(min = 48.dp)
                                         ) {
                                             Text(
@@ -2662,7 +2696,11 @@ private fun StudentOpticalReportCardDialog(
                                         parentContacts.forEachIndexed { idx, c ->
                                             val isPicked = idx == selectedContactIndex
                                             Surface(
-                                                onClick = { selectedContactIndex = idx },
+                                                onClick = {
+                                                    selectedContactIndex = idx
+                                                    showQuickPhoneInput = false
+                                                    confirmQuickDelete = false
+                                                },
                                                 shape = RoundedCornerShape(9.dp),
                                                 color = if (isPicked) emerald.copy(alpha = 0.22f) else OpticalDesignTokens.cardSurface(isDarkTheme),
                                                 border = BorderStroke(1.dp, if (isPicked) emerald else OpticalDesignTokens.cardBorder(isDarkTheme)),
@@ -2684,7 +2722,92 @@ private fun StudentOpticalReportCardDialog(
                                     }
                                 }
 
-                                if (activeContact != null) {
+                                if (activeContact != null && !showQuickPhoneInput) {
+                                    Surface(
+                                        shape = RoundedCornerShape(11.dp),
+                                        color = OpticalDesignTokens.cardSurface(isDarkTheme),
+                                        border = BorderStroke(1.dp, emerald.copy(alpha = 0.35f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = "${activeContact.relationship}  ${activeContact.displayPhone}",
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            if (onSaveParentPhone != null) {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    IconButton(
+                                                        onClick = {
+                                                            confirmQuickDelete = false
+                                                            quickPhoneTargetEmail = activeContact.email
+                                                            quickPhoneRel = activeContact.relationship
+                                                            quickPhoneDraft = activeContact.displayPhone
+                                                            showQuickPhoneInput = true
+                                                        }
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.Edit,
+                                                            contentDescription = "Numarayı düzenle",
+                                                            tint = emerald,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    }
+                                                    IconButton(
+                                                        onClick = { confirmQuickDelete = !confirmQuickDelete }
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.Delete,
+                                                            contentDescription = "Numarayı sil",
+                                                            tint = Color(0xFFDC2626),
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (confirmQuickDelete && onSaveParentPhone != null) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = "Kayıtlı numara silinsin mi?",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            TextButton(
+                                                onClick = { confirmQuickDelete = false },
+                                                modifier = Modifier.heightIn(min = 48.dp)
+                                            ) {
+                                                Text("Vazgeç", fontSize = 11.sp)
+                                            }
+                                            Button(
+                                                onClick = {
+                                                    onSaveParentPhone(activeContact.email, "", activeContact.relationship)
+                                                    confirmQuickDelete = false
+                                                },
+                                                shape = RoundedCornerShape(9.dp),
+                                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
+                                                modifier = Modifier.heightIn(min = 48.dp)
+                                            ) {
+                                                Text("Sil", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                                            }
+                                        }
+                                    }
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -2737,7 +2860,7 @@ private fun StudentOpticalReportCardDialog(
                                                     Toast.makeText(context, "Geçerli 10-11 haneli telefon girin.", Toast.LENGTH_SHORT).show()
                                                     return@Button
                                                 }
-                                                onSaveParentPhone(clean)
+                                                onSaveParentPhone(quickPhoneTargetEmail, clean, quickPhoneRel)
                                                 quickPhoneDraft = ""
                                                 showQuickPhoneInput = false
                                             },
@@ -2746,6 +2869,14 @@ private fun StudentOpticalReportCardDialog(
                                             modifier = Modifier.heightIn(min = 48.dp)
                                         ) {
                                             Text("Kaydet", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                                        }
+                                    }
+                                    if (activeContact != null) {
+                                        TextButton(
+                                            onClick = { showQuickPhoneInput = false },
+                                            modifier = Modifier.heightIn(min = 48.dp)
+                                        ) {
+                                            Text("Vazgeç", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                                         }
                                     }
                                 } else {

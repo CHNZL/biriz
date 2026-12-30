@@ -1600,12 +1600,35 @@ class ClassRegistryRepository(
             currentStudent.linkedParents
         }
 
+        val oldTargetDigits = if (matchedLinkedIndex >= 0) {
+            com.example.util.DirectWhatsAppHelper.normalizePhoneToWhatsAppDigits(
+                currentLinked[matchedLinkedIndex].phone
+            )
+        } else null
+        val topDigits = com.example.util.DirectWhatsAppHelper.normalizePhoneToWhatsAppDigits(
+            currentStudent.parentPhone
+        )
+        val deletingMatchingTopPhone = formattedPhone.isEmpty() &&
+            oldTargetDigits != null &&
+            oldTargetDigits == topDigits
+
         val shouldUpdateTopParentPhone = cleanTargetEmail == null ||
             currentLinked.size <= 1 ||
             cleanTargetEmail.equals(currentStudent.parentEmail, ignoreCase = true) ||
-            currentStudent.parentPhone.isNullOrBlank()
+            currentStudent.parentPhone.isNullOrBlank() ||
+            deletingMatchingTopPhone
+
         val updatedTopParentPhone = if (shouldUpdateTopParentPhone) {
-            formattedPhone.ifBlank { null }
+            if (formattedPhone.isNotBlank()) {
+                formattedPhone
+            } else if (cleanTargetEmail == null) {
+                null
+            } else {
+                // Silinen numara yerine başka bağlı velinin kayıtlı numarası varsa üst alanda onu tut, yoksa temizle
+                updatedLinked
+                    .firstOrNull { it.phone.isNotBlank() }
+                    ?.phone
+            }
         } else {
             currentStudent.parentPhone
         }

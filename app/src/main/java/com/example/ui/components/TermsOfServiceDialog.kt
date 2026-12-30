@@ -160,7 +160,7 @@ fun TermsOfServiceDialog(
                         TermsSectionTitle("4. Veli Rolü Kullanım Kuralları ve Yetkileri", isDarkTheme)
                         TermsBodyText(
                             "• Veliler yalnızca sınıf öğretmeni tarafından kendilerine teslim edilen 8 haneli tekil Veli Katılım Kodu veya karekod davetiyesi ile kendi çocuklarının kaydına bağlanabilirler.\n" +
-                            "• Veliler profil menüsünden kendi iletişim telefon numaralarını tamamen isteğe bağlı olarak ekleyebilir, güncelleyebilir veya diledikleri zaman silebilirler; bu bilgi yalnızca çocuğun sınıf öğretmeni tarafından görülür.\n" +
+                            "• Veliler profil menüsünden her veli hesabı için en fazla 1 adet olmak üzere kendi iletişim telefon numaralarını tamamen isteğe bağlı olarak ekleyebilir, düzenleyebilir veya diledikleri zaman silebilirler; bu bilgi yalnızca çocuğun sınıf öğretmeni tarafından görülür.\n" +
                             "• Veli iletişim modülü üzerinden yapılan mesajlaşmalarda, öğrenci başına tek oy/tek okundu esasına dayalı duyuru ve anket etkileşimlerinde eğitim ortamına uygun nezaket kuralları esastır; öğretmenin belirlediği sessiz saat tercihlerine saygı gösterilir.\n" +
                             "• Sınıf içi paylaşılan duyuru, sınav karnesi, gelişim raporu, program ve etkinlik bilgileri üçüncü kişilerle veya sosyal medya ortamlarında izinsiz paylaşılamaz.",
                             isDarkTheme

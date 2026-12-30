@@ -29,7 +29,7 @@ object AppUserGuideContent {
 
     val LATEST_HIGHLIGHTS: List<String> = listOf(
         "Doğrudan & Sıralı WhatsApp ve Gmail PDF Gönderimi (Sıfır Kota): Öğretmenler, Optik Sınav analiz karnelerini, öğrenci Gelişim Karnelerini veya kişiselleştirilmiş bilgilendirme mesajlarını rehber izni gerekmeden tek tek ya da sıralı kuyruk üzerinden velinin WhatsApp'ına veya kayıtlı Gmail adreslerine (anne-baba birlikte) PDF ekli taslak olarak açıp son kontrol sonrası gönderebilir.",
-        "KVKK Korumalı Veli İletişim Numarası: Veliler profil menüsündeki 'İletişim Numaram' alanından kendi telefon numaralarını isteğe bağlı ekleyip güncelleyebilir veya silebilir; öğretmenler de öğrenci detay kartından numara kaydedebilir. Numaralar yalnızca yetkili sınıf öğretmenine görünür, diğer velilere ve Akıllı Tahta'ya asla açılmaz.",
+        "KVKK Korumalı Veli İletişim Numarası (Kullanıcı Başına 1 Numara): Veliler profil menüsündeki 'İletişim Numaram' alanından kendi iletişim numaralarını isteğe bağlı kaydedebilir; öğretmenler de öğrenci kartından ekleyebilir. Kaydedilen numara salt okunur 'Kaydedildi' kartında (ör. Anne • 0506 123 45 67) yanında Düzenle ve Sil tuşlarıyla net biçimde görünür ve yalnızca yetkili sınıf öğretmenine açıktır.",
         "Kesintisiz Akıllı Tahta Oylama Koruması: Tahtada sınıf oylaması sürerken tarayıcı yanlışlıkla kapatılsa veya elektrik kesilse bile öğretmen telefonundan bağlantıyı kesmediği sürece kullanılan tüm oylar kaldığı yerden geri yüklenir; farklı tarayıcı/bilgisayardan da '🔑 Kodu Gir' ile oturuma dönülebilir.",
         "Çoklu Sınav Arşivi, Genel Gelişim Grafikleri, Zengin Bireysel PDF Karne & Akıllı Otomatik Optik Okuma: Öğretmen ve veli ekranlarında çoklu sınav karşılaştırma grafikleri, puan halkalı sınıf karşılaştırması ve soru bazlı detay analizi (doğru/yanlış/boş, anonim sınıf başarı %, zorluk derecesi ve kişisel tekrar rehberi) sunan bireysel sınav sonuç PDF'i, tek dokunuşla Gelişim Karnesi PDF'i ve yüksek doğrulukta otomatik optik okuma eklendi.",
         "Öğrenci Bazlı Adil Duyuru Okunma Sayacı & Bütüncül Stüdyo: Aynı öğrencinin birden fazla velisi duyuruyu okuduğunda sayaç şişmez; A4/A5 optik formlar, resmi belge stüdyosu, gizli doğum günü (100 ⭐) ve arkadaş hediyeleşmesi Açık/Koyu tema uyumuyla çalışır."
@@ -365,8 +365,8 @@ object AppUserGuideContent {
                     description = "Duyuru, mesaj, kitaplık, yıldızlar, hediyeler, sınavlar ve turnuva gibi bildirim kategorilerini ayrı ayrı açıp kapatabilir, kendinize özel Sessiz Saatler aralığı belirleyebilirsiniz. Üst çubuktaki Zil simgesinden tüm bildirim geçmişinize ulaşabilirsiniz."
                 ),
                 GuideFeatureItem(
-                    heading = "İsteğe Bağlı Veli İletişim Numarası (Profil Menüsü)",
-                    description = "Veliler profil menüsündeki 'İletişim Numaram' bölümünden kendi telefon numaralarını (ör. 05XX XXX XX XX) diledikleri zaman ekleyebilir, güncelleyebilir veya silebilirler. Kaydedilen numara yalnızca çocuğunuzun yetkili sınıf öğretmeni tarafından görülür; diğer velilerle veya Akıllı Tahta ile asla paylaşılmaz."
+                    heading = "İsteğe Bağlı Veli İletişim Numarası (Kullanıcı Başına 1 Numara)",
+                    description = "Veliler profil menüsündeki 'İletişim Numaram' bölümünden yalnızca 1 adet telefon numarası (ör. Anne • 0506 123 45 67) ekleyebilir. Kayıtlı numara ister veli ister öğretmen tarafından girilmiş olsun, düzenleme kutusu yerine belirgin bir 'Kaydedildi' kartında yanında Düzenle ve Sil tuşlarıyla görüntülenir; yalnızca çocuğunuzun yetkili sınıf öğretmeni tarafından görülür, diğer velilerle veya Akıllı Tahta ile asla paylaşılmaz."
                 ),
                 GuideFeatureItem(
                     heading = "Sürüm Bilgisi ve Uygulama İçi Güncelleme",

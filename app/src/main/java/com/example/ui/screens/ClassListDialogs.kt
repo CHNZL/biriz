@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.LinkOff
@@ -196,6 +197,7 @@ fun StudentDetailDialog(
     var editingPhoneDraft by remember(student.id) { mutableStateOf("") }
     var editingRelDraft by remember(student.id) { mutableStateOf("Veli") }
     var editingPhoneError by remember(student.id) { mutableStateOf<String?>(null) }
+    var pendingDeleteContact by remember(student.id) { mutableStateOf<DirectWhatsAppHelper.ParentWhatsAppContact?>(null) }
     var showMultiParentPdfPicker by remember(student.id) { mutableStateOf(false) }
 
     Dialog(
@@ -672,27 +674,71 @@ fun StudentDetailDialog(
                                     )
                                 }
 
-                                if (onSaveParentPhone != null) {
-                                    TextButton(
-                                        onClick = {
-                                            val defaultParent = student.allLinkedParents.firstOrNull()
-                                            editingTargetEmail = defaultParent?.email
-                                            editingPhoneDraft = defaultParent?.phone?.takeIf { it.isNotBlank() }
-                                                ?: student.parentPhone.orEmpty()
-                                            editingRelDraft = defaultParent?.relationship?.takeIf { it.isNotBlank() } ?: "Veli"
-                                            editingPhoneError = null
-                                            showPhoneEditor = !showPhoneEditor
-                                        },
-                                        modifier = Modifier
-                                            .heightIn(min = 48.dp)
-                                            .testTag("btn_detail_toggle_phone_editor")
-                                    ) {
-                                        Text(
-                                            text = if (showPhoneEditor) "Kapat" else if (parentContacts.isEmpty()) "+ Telefon Ekle" else "Düzenle",
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = if (isDarkTheme) Color(0xFF34D399) else Color(0xFF059669)
-                                        )
+                                val canAddAnotherParentPhone = student.allLinkedParents.any { p ->
+                                    DirectWhatsAppHelper.normalizePhoneToWhatsAppDigits(p.phone) == null
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (parentContacts.isNotEmpty() && !showPhoneEditor) {
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = Color(0xFF10B981).copy(alpha = if (isDarkTheme) 0.24f else 0.14f),
+                                            border = BorderStroke(1.dp, Color(0xFF10B981).copy(alpha = 0.45f)),
+                                            modifier = Modifier.testTag("badge_detail_phone_saved")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.CheckCircle,
+                                                    contentDescription = null,
+                                                    tint = if (isDarkTheme) Color(0xFF34D399) else Color(0xFF059669),
+                                                    modifier = Modifier.size(11.dp)
+                                                )
+                                                Text(
+                                                    text = "Kaydedildi",
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = if (isDarkTheme) Color(0xFF34D399) else Color(0xFF059669)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (onSaveParentPhone != null && (showPhoneEditor || parentContacts.isEmpty() || canAddAnotherParentPhone)) {
+                                        TextButton(
+                                            onClick = {
+                                                val defaultParent = student.allLinkedParents.firstOrNull {
+                                                    DirectWhatsAppHelper.normalizePhoneToWhatsAppDigits(it.phone) == null
+                                                } ?: student.allLinkedParents.firstOrNull()
+                                                editingTargetEmail = defaultParent?.email
+                                                editingPhoneDraft = if (canAddAnotherParentPhone && parentContacts.isNotEmpty()) {
+                                                    ""
+                                                } else {
+                                                    defaultParent?.phone?.takeIf { it.isNotBlank() }
+                                                        ?: student.parentPhone.orEmpty()
+                                                }
+                                                editingRelDraft = defaultParent?.relationship?.takeIf { it.isNotBlank() } ?: "Veli"
+                                                editingPhoneError = null
+                                                pendingDeleteContact = null
+                                                showPhoneEditor = !showPhoneEditor
+                                            },
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("btn_detail_toggle_phone_editor")
+                                        ) {
+                                            Text(
+                                                text = if (showPhoneEditor) "Kapat"
+                                                else if (parentContacts.isEmpty()) "+ Telefon Ekle"
+                                                else "+ Diğer Veli",
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = if (isDarkTheme) Color(0xFF34D399) else Color(0xFF059669)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -706,78 +752,153 @@ fun StudentDetailDialog(
                                 )
                             } else {
                                 parentContacts.forEach { contact ->
+                                    val isConfirmingDelete = pendingDeleteContact?.e164Digits == contact.e164Digits &&
+                                        pendingDeleteContact?.email == contact.email
                                     Surface(
                                         shape = RoundedCornerShape(12.dp),
                                         color = if (isDarkTheme) Color(0xFF0B1624) else Color.White,
                                         border = BorderStroke(
                                             1.dp,
-                                            if (isDarkTheme) Color(0xFF1F3A32) else Color(0xFFD1FAE5)
+                                            if (isDarkTheme) Color(0xFF1F3A32) else Color(0xFFA7F3D0)
                                         ),
-                                        modifier = Modifier.fillMaxWidth()
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("card_detail_saved_phone")
                                     ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = contact.label,
-                                                    fontSize = 12.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = if (isDarkTheme) BirizDarkTextPrimary else BirizTextPrimary,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                Text(
-                                                    text = contact.displayPhone,
-                                                    fontSize = 12.5.sp,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    fontFamily = FontFamily.Monospace,
-                                                    color = if (isDarkTheme) Color(0xFF34D399) else Color(0xFF047857)
-                                                )
-                                            }
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                if (onSaveParentPhone != null) {
+                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(start = 10.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    val relHeader = if (contact.name.isNotBlank() && !contact.name.equals(contact.relationship, ignoreCase = true)) {
+                                                        "${contact.relationship} • ${contact.name}"
+                                                    } else {
+                                                        contact.relationship
+                                                    }
+                                                    Text(
+                                                        text = relHeader,
+                                                        fontSize = 11.5.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = contact.displayPhone,
+                                                        fontSize = 13.5.sp,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        fontFamily = FontFamily.Monospace,
+                                                        color = if (isDarkTheme) Color(0xFF34D399) else Color(0xFF047857)
+                                                    )
+                                                }
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    if (onSaveParentPhone != null) {
+                                                        IconButton(
+                                                            onClick = {
+                                                                pendingDeleteContact = null
+                                                                editingTargetEmail = contact.email
+                                                                editingPhoneDraft = contact.displayPhone
+                                                                editingRelDraft = contact.relationship
+                                                                editingPhoneError = null
+                                                                showPhoneEditor = true
+                                                            },
+                                                            modifier = Modifier.testTag("btn_detail_edit_parent_phone")
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Default.Edit,
+                                                                contentDescription = "Telefonu Düzenle",
+                                                                tint = if (isDarkTheme) Color(0xFF34D399) else Color(0xFF059669),
+                                                                modifier = Modifier.size(19.dp)
+                                                            )
+                                                        }
+                                                        IconButton(
+                                                            onClick = {
+                                                                pendingDeleteContact = if (isConfirmingDelete) null else contact
+                                                            },
+                                                            modifier = Modifier.testTag("btn_detail_delete_parent_phone")
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Default.DeleteOutline,
+                                                                contentDescription = "Telefonu Sil",
+                                                                tint = Color(0xFFDC2626),
+                                                                modifier = Modifier.size(19.dp)
+                                                            )
+                                                        }
+                                                    }
                                                     IconButton(
                                                         onClick = {
-                                                            editingTargetEmail = contact.email
-                                                            editingPhoneDraft = contact.displayPhone
-                                                            editingRelDraft = contact.relationship
-                                                            editingPhoneError = null
-                                                            showPhoneEditor = true
+                                                            val launched = DirectWhatsAppHelper.sendTextToWhatsApp(
+                                                                context = context,
+                                                                phone = contact.rawPhone,
+                                                                message = "Merhaba ${contact.name}, ${student.fullName} hakkında bilgilendirme yapmak istedim."
+                                                            )
+                                                            if (!launched) {
+                                                                Toast.makeText(context, "WhatsApp açılamadı.", Toast.LENGTH_SHORT).show()
+                                                            }
                                                         },
-                                                        modifier = Modifier.testTag("btn_detail_edit_parent_phone")
+                                                        modifier = Modifier.testTag("btn_detail_whatsapp_chat")
                                                     ) {
                                                         Icon(
-                                                            imageVector = Icons.Default.Edit,
-                                                            contentDescription = "Telefonu Düzenle",
-                                                            tint = if (isDarkTheme) BirizDarkTextSecondary else BirizTextSecondary,
-                                                            modifier = Modifier.size(18.dp)
+                                                            imageVector = Icons.AutoMirrored.Filled.Send,
+                                                            contentDescription = "WhatsApp Mesaj Gönder",
+                                                            tint = Color(0xFF10B981),
+                                                            modifier = Modifier.size(19.dp)
                                                         )
                                                     }
                                                 }
-                                                IconButton(
-                                                    onClick = {
-                                                        val launched = DirectWhatsAppHelper.sendTextToWhatsApp(
-                                                            context = context,
-                                                            phone = contact.rawPhone,
-                                                            message = "Merhaba ${contact.name}, ${student.fullName} hakkında bilgilendirme yapmak istedim."
-                                                        )
-                                                        if (!launched) {
-                                                            Toast.makeText(context, "WhatsApp açılamadı.", Toast.LENGTH_SHORT).show()
-                                                        }
-                                                    },
-                                                    modifier = Modifier.testTag("btn_detail_whatsapp_chat")
+                                            }
+                                            if (isConfirmingDelete && onSaveParentPhone != null) {
+                                                Surface(
+                                                    color = Color(0xFFDC2626).copy(alpha = if (isDarkTheme) 0.16f else 0.08f),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    border = BorderStroke(1.dp, Color(0xFFDC2626).copy(alpha = 0.35f))
                                                 ) {
-                                                    Icon(
-                                                        imageVector = Icons.AutoMirrored.Filled.Send,
-                                                        contentDescription = "WhatsApp Mesaj Gönder",
-                                                        tint = Color(0xFF10B981),
-                                                        modifier = Modifier.size(20.dp)
-                                                    )
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = "Numara silinsin mi?",
+                                                            fontSize = 11.5.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = if (isDarkTheme) BirizDarkTextPrimary else BirizTextPrimary,
+                                                            modifier = Modifier.weight(1f)
+                                                        )
+                                                        TextButton(
+                                                            onClick = { pendingDeleteContact = null },
+                                                            modifier = Modifier.heightIn(min = 48.dp)
+                                                        ) {
+                                                            Text("Vazgeç", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                                        }
+                                                        Button(
+                                                            onClick = {
+                                                                onSaveParentPhone(contact.email, "", contact.relationship)
+                                                                pendingDeleteContact = null
+                                                                showPhoneEditor = false
+                                                            },
+                                                            shape = RoundedCornerShape(9.dp),
+                                                            colors = ButtonDefaults.buttonColors(
+                                                                containerColor = Color(0xFFDC2626),
+                                                                contentColor = Color.White
+                                                            ),
+                                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                                            modifier = Modifier
+                                                                .heightIn(min = 48.dp)
+                                                                .testTag("btn_detail_confirm_delete_parent_phone")
+                                                        ) {
+                                                            Text("Sil", fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold)
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
@@ -899,7 +1020,12 @@ fun StudentDetailDialog(
                                     label = { Text("Veli Telefonu (05XX XXX XX XX)", fontSize = 12.sp) },
                                     singleLine = true,
                                     isError = editingPhoneError != null,
-                                    supportingText = editingPhoneError?.let { err -> { Text(err, fontSize = 11.sp) } },
+                                    supportingText = {
+                                        Text(
+                                            text = editingPhoneError ?: "Her veli kullanıcısı için yalnızca 1 numara kaydedilebilir.",
+                                            fontSize = 11.sp
+                                        )
+                                    },
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                                     colors = OutlinedTextFieldDefaults.colors(
                                         focusedBorderColor = Color(0xFF10B981),
@@ -926,7 +1052,7 @@ fun StudentDetailDialog(
                                     Button(
                                         onClick = {
                                             val clean = editingPhoneDraft.trim()
-                                            if (clean.isNotEmpty() && !DirectWhatsAppHelper.isValidPhone(clean)) {
+                                            if (clean.isEmpty() || !DirectWhatsAppHelper.isValidPhone(clean)) {
                                                 editingPhoneError = "Geçerli bir 10-11 haneli telefon girin."
                                                 return@Button
                                             }

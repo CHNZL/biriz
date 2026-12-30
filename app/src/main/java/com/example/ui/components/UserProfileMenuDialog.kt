@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Notifications
@@ -862,23 +863,39 @@ fun UserProfileMenuDialog(
                     )
                 }
 
-                // 2.1b. Veli İletişim Telefonu (WhatsApp Doğrudan Paylaşım İçin — İsteğe Bağlı & 0 Ekstra Okuma)
+                // 2.1b. Veli İletişim Telefonu (Her veli hesabı için tek numara — İsteğe Bağlı & 0 Ekstra Okuma)
                 if (currentRole == UserRole.PARENT && onUpdateOwnParentPhone != null && linkedStudents.isNotEmpty()) {
                     val existingAccount = remember(linkedStudents, currentUser.email) {
                         linkedStudents.firstNotNullOfOrNull { s ->
                             s.allLinkedParents.firstOrNull { it.email.equals(currentUser.email, ignoreCase = true) }
                         }
                     }
-                    val initialPhone = remember(existingAccount, linkedStudents) {
-                        existingAccount?.phone?.takeIf { it.isNotBlank() }
-                            ?: linkedStudents.firstNotNullOfOrNull { it.parentPhone?.takeIf { p -> p.isNotBlank() } }
+                    val savedPhoneRaw = remember(existingAccount, linkedStudents) {
+                        existingAccount?.phone?.trim()?.takeIf { it.isNotBlank() }
+                            ?: linkedStudents.firstNotNullOfOrNull { s ->
+                                if (s.allLinkedParents.size <= 1) {
+                                    s.parentPhone?.trim()?.takeIf { p -> p.isNotBlank() }
+                                } else null
+                            }
                             ?: ""
                     }
-                    val initialRel = remember(existingAccount) {
-                        existingAccount?.relationship?.takeIf { it.isNotBlank() } ?: "Veli"
+                    val savedDisplayPhone = remember(savedPhoneRaw) {
+                        if (savedPhoneRaw.isBlank()) ""
+                        else com.example.util.DirectWhatsAppHelper.formatPhoneForDisplay(savedPhoneRaw)
                     }
-                    var phoneInput by remember(initialPhone) { mutableStateOf(initialPhone) }
-                    var selectedRelationship by remember(initialRel) { mutableStateOf(initialRel) }
+                    val savedRel = remember(existingAccount) {
+                        existingAccount?.relationship?.trim()?.takeIf { it.isNotBlank() } ?: "Veli"
+                    }
+                    val hasSavedPhone = savedDisplayPhone.isNotBlank()
+
+                    var isEditingPhone by remember(savedDisplayPhone) { mutableStateOf(false) }
+                    var confirmDeletePhone by remember(savedDisplayPhone) { mutableStateOf(false) }
+                    var phoneInput by remember(savedDisplayPhone, isEditingPhone) {
+                        mutableStateOf(if (isEditingPhone) savedDisplayPhone else "")
+                    }
+                    var selectedRelationship by remember(savedRel, isEditingPhone) {
+                        mutableStateOf(savedRel)
+                    }
                     var phoneError by remember { mutableStateOf<String?>(null) }
 
                     ProfileSubSectionCard(
@@ -902,143 +919,330 @@ fun UserProfileMenuDialog(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "İletişim Telefonu (WhatsApp)",
+                                    text = "İletişim Numaram",
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = CommDesignTokens.primaryText(isDarkTheme)
                                 )
                             }
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = CommDesignTokens.Emerald.copy(alpha = 0.14f)
-                            ) {
-                                Text(
-                                    text = "Sadece Öğretmen",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = CommDesignTokens.Emerald,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                                )
-                            }
-                        }
-
-                        Text(
-                            text = "Öğretmeninizin sınav analiz karnesi (PDF) ve bireysel bilgilendirmeleri WhatsApp'tan doğrudan ulaştırabilmesi için isteğe bağlı ekleyebilirsiniz. Diğer veliler göremez.",
-                            fontSize = 11.sp,
-                            lineHeight = 15.sp,
-                            color = CommDesignTokens.secondaryText(isDarkTheme)
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            listOf("Anne", "Baba", "Veli").forEach { rel ->
-                                val isSel = selectedRelationship.equals(rel, ignoreCase = true)
+                            if (hasSavedPhone && !isEditingPhone) {
                                 Surface(
-                                    onClick = { selectedRelationship = rel },
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = if (isSel) {
-                                        CommDesignTokens.Emerald.copy(alpha = if (isDarkTheme) 0.28f else 0.16f)
-                                    } else {
-                                        if (isDarkTheme) Color(0xFF0F172A) else Color(0xFFF8FAFC)
-                                    },
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (isSel) CommDesignTokens.Emerald else CommDesignTokens.cardBorder(isDarkTheme)
-                                    ),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 48.dp)
-                                        .testTag("parent_profile_rel_${rel.lowercase()}")
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = CommDesignTokens.Emerald.copy(alpha = if (isDarkTheme) 0.24f else 0.14f),
+                                    border = BorderStroke(1.dp, CommDesignTokens.Emerald.copy(alpha = 0.45f)),
+                                    modifier = Modifier.testTag("parent_profile_phone_saved_badge")
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.CheckCircle,
+                                            contentDescription = null,
+                                            tint = CommDesignTokens.Emerald,
+                                            modifier = Modifier.size(12.dp)
+                                        )
                                         Text(
-                                            text = rel,
-                                            fontSize = 12.sp,
-                                            fontWeight = if (isSel) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                            color = if (isSel) CommDesignTokens.Emerald else CommDesignTokens.primaryText(isDarkTheme)
+                                            text = "Kaydedildi",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = CommDesignTokens.Emerald
                                         )
                                     }
                                 }
-                            }
-                        }
-
-                        OutlinedTextField(
-                            value = phoneInput,
-                            onValueChange = {
-                                phoneInput = it
-                                phoneError = null
-                            },
-                            label = { Text("Cep Telefonu (ör. 0532 123 45 67)", fontSize = 12.sp) },
-                            singleLine = true,
-                            isError = phoneError != null,
-                            supportingText = phoneError?.let { err -> { Text(err, fontSize = 11.sp) } },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = CommDesignTokens.Emerald,
-                                focusedLabelColor = CommDesignTokens.Emerald
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("parent_profile_phone_input")
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            if (initialPhone.isNotBlank()) {
-                                OutlinedButton(
-                                    onClick = {
-                                        phoneInput = ""
-                                        phoneError = null
-                                        onUpdateOwnParentPhone("", selectedRelationship)
-                                    },
-                                    shape = RoundedCornerShape(12.dp),
-                                    border = BorderStroke(1.dp, BirizError.copy(alpha = 0.55f)),
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("parent_profile_phone_clear_button")
+                            } else {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = CommDesignTokens.Emerald.copy(alpha = 0.14f)
                                 ) {
                                     Text(
-                                        text = "Kaldır",
-                                        fontSize = 12.sp,
+                                        text = "Sadece Öğretmen",
+                                        fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = BirizError
+                                        color = CommDesignTokens.Emerald,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                                     )
                                 }
                             }
-                            Button(
-                                onClick = {
-                                    val trimmed = phoneInput.trim()
-                                    if (trimmed.isNotEmpty() && !com.example.util.DirectWhatsAppHelper.isValidPhone(trimmed)) {
-                                        phoneError = "Lütfen geçerli bir 10-11 haneli telefon girin."
-                                        return@Button
-                                    }
-                                    val formatted = if (trimmed.isEmpty()) {
-                                        ""
-                                    } else {
-                                        com.example.util.DirectWhatsAppHelper.formatPhoneForDisplay(trimmed)
-                                    }
-                                    phoneInput = formatted
-                                    onUpdateOwnParentPhone(formatted, selectedRelationship)
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = CommDesignTokens.Emerald,
-                                    contentColor = Color.White
+                        }
+
+                        if (hasSavedPhone && !isEditingPhone) {
+                            // KAYITLI GÖRÜNÜM (salt okunur — düzenleme ve silme tuşları yanında)
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = CommDesignTokens.Emerald.copy(alpha = if (isDarkTheme) 0.16f else 0.08f),
+                                border = BorderStroke(
+                                    1.2.dp,
+                                    CommDesignTokens.Emerald.copy(alpha = if (isDarkTheme) 0.50f else 0.42f)
                                 ),
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("parent_profile_phone_save_button")
+                                    .fillMaxWidth()
+                                    .testTag("parent_profile_phone_saved_card")
                             ) {
-                                Text(
-                                    text = if (initialPhone.isBlank()) "Numarayı Kaydet" else "Numarayı Güncelle",
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .background(
+                                                    CommDesignTokens.Emerald.copy(alpha = if (isDarkTheme) 0.25f else 0.16f),
+                                                    CircleShape
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.CheckCircle,
+                                                contentDescription = null,
+                                                tint = CommDesignTokens.Emerald,
+                                                modifier = Modifier.size(19.dp)
+                                            )
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = savedRel,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = CommDesignTokens.secondaryText(isDarkTheme),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = savedDisplayPhone,
+                                                fontSize = 14.5.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                                color = CommDesignTokens.primaryText(isDarkTheme),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(
+                                            onClick = {
+                                                confirmDeletePhone = false
+                                                phoneError = null
+                                                phoneInput = savedDisplayPhone
+                                                selectedRelationship = savedRel
+                                                isEditingPhone = true
+                                            },
+                                            modifier = Modifier.testTag("parent_profile_phone_edit_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Edit,
+                                                contentDescription = "Numarayı düzenle",
+                                                tint = CommDesignTokens.Emerald,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { confirmDeletePhone = !confirmDeletePhone },
+                                            modifier = Modifier.testTag("parent_profile_phone_delete_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.DeleteOutline,
+                                                contentDescription = "Numarayı sil",
+                                                tint = BirizError,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            AnimatedVisibility(visible = confirmDeletePhone) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = BirizError.copy(alpha = if (isDarkTheme) 0.16f else 0.08f),
+                                    border = BorderStroke(1.dp, BirizError.copy(alpha = 0.4f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "Kayıtlı telefon numaranız profilinizden kaldırılsın mı?",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = CommDesignTokens.primaryText(isDarkTheme)
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            OutlinedButton(
+                                                onClick = { confirmDeletePhone = false },
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 48.dp)
+                                            ) {
+                                                Text("Vazgeç", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                            Button(
+                                                onClick = {
+                                                    confirmDeletePhone = false
+                                                    phoneError = null
+                                                    onUpdateOwnParentPhone("", savedRel)
+                                                },
+                                                shape = RoundedCornerShape(10.dp),
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = BirizError,
+                                                    contentColor = Color.White
+                                                ),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("parent_profile_phone_confirm_delete_button")
+                                            ) {
+                                                Text("Evet, Sil", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Text(
+                                text = "Bu numara yalnızca çocuğunuzun öğretmeni tarafından görülür. Her veli hesabı için tek numara kaydedilir.",
+                                fontSize = 10.5.sp,
+                                lineHeight = 14.sp,
+                                color = CommDesignTokens.secondaryText(isDarkTheme)
+                            )
+                        } else {
+                            // EKLEME / DÜZENLEME FORMU
+                            Text(
+                                text = if (isEditingPhone) {
+                                    "Kayıtlı numaranızı veya yakınlık bilginizi güncelleyebilirsiniz."
+                                } else {
+                                    "Öğretmeninizin sınav analiz karnesi (PDF) ve bireysel bilgilendirmeleri WhatsApp'tan ulaştırabilmesi için isteğe bağlı 1 numara ekleyebilirsiniz. Diğer veliler göremez."
+                                },
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp,
+                                color = CommDesignTokens.secondaryText(isDarkTheme)
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                listOf("Anne", "Baba", "Veli").forEach { rel ->
+                                    val isSel = selectedRelationship.equals(rel, ignoreCase = true)
+                                    Surface(
+                                        onClick = { selectedRelationship = rel },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (isSel) {
+                                            CommDesignTokens.Emerald.copy(alpha = if (isDarkTheme) 0.28f else 0.16f)
+                                        } else {
+                                            if (isDarkTheme) Color(0xFF0F172A) else Color(0xFFF8FAFC)
+                                        },
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (isSel) CommDesignTokens.Emerald else CommDesignTokens.cardBorder(isDarkTheme)
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("parent_profile_rel_${rel.lowercase()}")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = rel,
+                                                fontSize = 12.sp,
+                                                fontWeight = if (isSel) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                                color = if (isSel) CommDesignTokens.Emerald else CommDesignTokens.primaryText(isDarkTheme)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            OutlinedTextField(
+                                value = phoneInput,
+                                onValueChange = {
+                                    phoneInput = it
+                                    phoneError = null
+                                },
+                                label = { Text("Cep Telefonu (ör. 0532 123 45 67)", fontSize = 12.sp) },
+                                singleLine = true,
+                                isError = phoneError != null,
+                                supportingText = {
+                                    Text(
+                                        text = phoneError ?: "Her veli kullanıcısı için yalnızca 1 numara kaydedilebilir.",
+                                        fontSize = 11.sp
+                                    )
+                                },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = CommDesignTokens.Emerald,
+                                    focusedLabelColor = CommDesignTokens.Emerald
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("parent_profile_phone_input")
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (hasSavedPhone) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            phoneError = null
+                                            isEditingPhone = false
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .weight(0.85f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("parent_profile_phone_cancel_edit_button")
+                                    ) {
+                                        Text(
+                                            text = "Vazgeç",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                                Button(
+                                    onClick = {
+                                        val trimmed = phoneInput.trim()
+                                        if (trimmed.isEmpty() || !com.example.util.DirectWhatsAppHelper.isValidPhone(trimmed)) {
+                                            phoneError = "Lütfen geçerli bir 10-11 haneli telefon girin."
+                                            return@Button
+                                        }
+                                        val formatted = com.example.util.DirectWhatsAppHelper.formatPhoneForDisplay(trimmed)
+                                        onUpdateOwnParentPhone(formatted, selectedRelationship)
+                                        isEditingPhone = false
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = CommDesignTokens.Emerald,
+                                        contentColor = Color.White
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1.15f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("parent_profile_phone_save_button")
+                                ) {
+                                    Text(
+                                        text = if (hasSavedPhone) "Güncelle" else "Numarayı Kaydet",
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                }
                             }
                         }
                     }
