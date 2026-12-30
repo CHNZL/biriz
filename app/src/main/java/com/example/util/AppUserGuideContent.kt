@@ -366,7 +366,7 @@ object AppUserGuideContent {
                 ),
                 GuideFeatureItem(
                     heading = "İsteğe Bağlı Veli İletişim Numarası (Kullanıcı Başına 1 Numara)",
-                    description = "Veliler profil menüsündeki 'İletişim Numaram' bölümünden yalnızca 1 adet telefon numarası (ör. Anne • 0506 123 45 67) ekleyebilir. Kayıtlı numara ister veli ister öğretmen tarafından girilmiş olsun, düzenleme kutusu yerine belirgin bir 'Kaydedildi' kartında yanında Düzenle ve Sil tuşlarıyla görüntülenir; yalnızca çocuğunuzun yetkili sınıf öğretmeni tarafından görülür, diğer velilerle veya Akıllı Tahta ile asla paylaşılmaz."
+                    description = "Veliler profil menüsündeki 'İletişim Numaram' bölümünden yalnızca 1 adet telefon numarası (ör. Anne • 0506 381 41 41) ekleyebilir; yazarken veya Google Kişiler/rehberden yapıştırırken numara görünmez karakterlerden temizlenip otomatik olarak 0506 381 41 41 biçimine getirilir. Kayıtlı numara ister veli ister öğretmen tarafından girilmiş olsun, düzenleme kutusu yerine belirgin bir 'Kaydedildi' kartında yanında Düzenle ve Sil tuşlarıyla görüntülenir; yalnızca çocuğunuzun yetkili sınıf öğretmeni tarafından görülür, diğer velilerle veya Akıllı Tahta ile asla paylaşılmaz."
                 ),
                 GuideFeatureItem(
                     heading = "Sürüm Bilgisi ve Uygulama İçi Güncelleme",

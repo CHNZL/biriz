@@ -62,9 +62,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -166,7 +168,7 @@ fun BatchWhatsAppQueueDialog(
     var isGeneratingPdf by remember { mutableStateOf(false) }
 
     // Eksik numaralı öğrenci için kuyruk içi hızlı numara kaydetme
-    var inlinePhoneInput by remember { mutableStateOf("") }
+    var inlinePhoneInput by remember { mutableStateOf(TextFieldValue("")) }
     var inlinePhoneError by remember { mutableStateOf<String?>(null) }
 
     fun itemHasActiveChannel(item: BatchWhatsAppQueueItem, mode: BatchWhatsAppSendMode = sendMode): Boolean {
@@ -194,7 +196,7 @@ fun BatchWhatsAppQueueDialog(
     val currentItem = items.getOrNull(safeIndex)
 
     LaunchedEffect(currentItem?.id) {
-        inlinePhoneInput = ""
+        inlinePhoneInput = TextFieldValue("")
         inlinePhoneError = null
     }
 
@@ -1006,11 +1008,19 @@ fun BatchWhatsAppQueueDialog(
                                         ) {
                                             OutlinedTextField(
                                                 value = inlinePhoneInput,
-                                                onValueChange = {
-                                                    inlinePhoneInput = it
+                                                onValueChange = { incoming ->
+                                                    val (formatted, cursor) = DirectWhatsAppHelper.formatPhoneInputWithCursor(
+                                                        previousFormatted = inlinePhoneInput.text,
+                                                        newRaw = incoming.text,
+                                                        newCursorIndex = incoming.selection.end
+                                                    )
+                                                    inlinePhoneInput = TextFieldValue(
+                                                        text = formatted,
+                                                        selection = TextRange(cursor.coerceIn(0, formatted.length))
+                                                    )
                                                     inlinePhoneError = null
                                                 },
-                                                placeholder = { Text("05XX XXX XX XX", fontSize = 12.sp) },
+                                                placeholder = { Text("0506 381 41 41", fontSize = 12.sp) },
                                                 singleLine = true,
                                                 isError = inlinePhoneError != null,
                                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
@@ -1024,14 +1034,14 @@ fun BatchWhatsAppQueueDialog(
                                             )
                                             Button(
                                                 onClick = {
-                                                    val clean = inlinePhoneInput.trim()
+                                                    val clean = DirectWhatsAppHelper.formatPhoneInputLive(inlinePhoneInput.text)
                                                     if (!DirectWhatsAppHelper.isValidPhone(clean)) {
                                                         inlinePhoneError = "Geçersiz numara"
-                                                        Toast.makeText(context, "Geçerli 10-11 haneli telefon girin.", Toast.LENGTH_SHORT).show()
+                                                        Toast.makeText(context, "Geçerli bir telefon numarası girin (ör. 0506 381 41 41).", Toast.LENGTH_SHORT).show()
                                                         return@Button
                                                     }
                                                     onSaveParentPhone(currentItem.studentId, null, clean, "Veli")
-                                                    inlinePhoneInput = ""
+                                                    inlinePhoneInput = TextFieldValue("")
                                                 },
                                                 shape = RoundedCornerShape(12.dp),
                                                 colors = ButtonDefaults.buttonColors(containerColor = emerald),

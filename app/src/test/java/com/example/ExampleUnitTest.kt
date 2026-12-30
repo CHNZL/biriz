@@ -13523,6 +13523,56 @@ class ExampleUnitTest {
   }
 
   @Test
+  fun testDirectWhatsAppContactPasteSanitizationAndLiveFormatting() {
+    val helper = com.example.util.DirectWhatsAppHelper
+
+    // Google Kişiler / Gmail görünmez yön ve boşluk karakterleri
+    assertEquals("905079766990", helper.normalizePhoneToWhatsAppDigits("\u202A+90\u00A0507\u00A0976\u00A069\u00A090\u202C"))
+    assertEquals("905079766990", helper.normalizePhoneToWhatsAppDigits("\uFEFF\u200E05079766990\u200F\u200B"))
+
+    // Çok satırlı yapıştırmalar (gizli ikinci satır veya tekrarlanan numara)
+    assertEquals("905079766990", helper.normalizePhoneToWhatsAppDigits("05079766990\nKübra"))
+    assertEquals("905079766990", helper.normalizePhoneToWhatsAppDigits("Kübra\n0507 976 69 90"))
+    assertEquals("905079766990", helper.normalizePhoneToWhatsAppDigits("05079766990\n05079766990"))
+
+    // Tam genişlikli (fullwidth) Unicode rakamlar
+    assertEquals("905079766990", helper.normalizePhoneToWhatsAppDigits("０５０７９７６６９９０"))
+    assertEquals("0507 976 69 90", helper.formatPhoneForDisplay("０５０７９７６６９９０"))
+
+    // Çift sıfırlı uluslararası ön ekler (+90 05XX..., 0090 05XX...)
+    assertEquals("905079766990", helper.normalizePhoneToWhatsAppDigits("+90 0507 976 69 90"))
+    assertEquals("905079766990", helper.normalizePhoneToWhatsAppDigits("0090 0507 976 69 90"))
+
+    // Anlık kutucuk biçimlendirme (0506 381 41 41)
+    assertEquals("0507 976 69 90", helper.formatPhoneInputLive("05079766990"))
+    assertEquals("0506 381 41 41", helper.formatPhoneInputLive("+90 (506) 381-41-41"))
+    assertEquals("0506 381 41 41", helper.formatPhoneInputLive("5063814141"))
+    assertEquals("0506 381 41 41", helper.formatPhoneInputLive("0090 506 381 41 41"))
+    assertEquals("0506 381 41 41", helper.formatPhoneInputLive("905063814141"))
+    assertEquals("0506 381 41 41", helper.formatPhoneInputLive("+90 0506 381 41 41"))
+    assertEquals("0507 976 69 90", helper.formatPhoneInputLive("\u202A05079766990\u202C\nKübra"))
+    assertEquals("+491701234567", helper.formatPhoneInputLive("+49 170 123 4567"))
+    assertEquals("+994501234567", helper.formatPhoneInputLive("+994 50 123 45 67"))
+
+    // İmleç ve boşluk sonrası Backspace davranışı
+    assertEquals("0506 3" to 6, helper.formatPhoneInputWithCursor("0506", "05063", 5))
+    assertEquals(
+      "0506 381 41 41" to 14,
+      helper.formatPhoneInputWithCursor("", "05063814141\n05063814141", 23)
+    )
+    // "0506 3" (index 4 boşluk) -> boşluğu silince önceki rakam ('6') da silinip "0503" olur
+    assertEquals(
+      "0503" to 3,
+      helper.formatPhoneInputWithCursor("0506 3", "05063", 4)
+    )
+    // Ortada rakam silme imleci doğru rakamın ardından tutmalı
+    assertEquals(
+      "0503 814 14 1" to 3,
+      helper.formatPhoneInputWithCursor("0506 381 41 41", "050 381 41 41", 3)
+    )
+  }
+
+  @Test
   fun testDirectWhatsAppContactResolutionAndKvkkRosterPrivacy() {
     val helper = com.example.util.DirectWhatsAppHelper
     val multiParentStudent = com.example.data.model.Student(

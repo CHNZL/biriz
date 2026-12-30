@@ -72,7 +72,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -891,7 +893,10 @@ fun UserProfileMenuDialog(
                     var isEditingPhone by remember(savedDisplayPhone) { mutableStateOf(false) }
                     var confirmDeletePhone by remember(savedDisplayPhone) { mutableStateOf(false) }
                     var phoneInput by remember(savedDisplayPhone, isEditingPhone) {
-                        mutableStateOf(if (isEditingPhone) savedDisplayPhone else "")
+                        val initText = if (isEditingPhone) {
+                            com.example.util.DirectWhatsAppHelper.formatPhoneInputLive(savedDisplayPhone)
+                        } else ""
+                        mutableStateOf(TextFieldValue(initText, TextRange(initText.length)))
                     }
                     var selectedRelationship by remember(savedRel, isEditingPhone) {
                         mutableStateOf(savedRel)
@@ -1033,7 +1038,8 @@ fun UserProfileMenuDialog(
                                             onClick = {
                                                 confirmDeletePhone = false
                                                 phoneError = null
-                                                phoneInput = savedDisplayPhone
+                                                val editFormatted = com.example.util.DirectWhatsAppHelper.formatPhoneInputLive(savedDisplayPhone)
+                                                phoneInput = TextFieldValue(editFormatted, TextRange(editFormatted.length))
                                                 selectedRelationship = savedRel
                                                 isEditingPhone = true
                                             },
@@ -1170,11 +1176,19 @@ fun UserProfileMenuDialog(
 
                             OutlinedTextField(
                                 value = phoneInput,
-                                onValueChange = {
-                                    phoneInput = it
+                                onValueChange = { incoming ->
+                                    val (formatted, cursor) = com.example.util.DirectWhatsAppHelper.formatPhoneInputWithCursor(
+                                        previousFormatted = phoneInput.text,
+                                        newRaw = incoming.text,
+                                        newCursorIndex = incoming.selection.end
+                                    )
+                                    phoneInput = TextFieldValue(
+                                        text = formatted,
+                                        selection = TextRange(cursor.coerceIn(0, formatted.length))
+                                    )
                                     phoneError = null
                                 },
-                                label = { Text("Cep Telefonu (ör. 0532 123 45 67)", fontSize = 12.sp) },
+                                label = { Text("Cep Telefonu (ör. 0506 381 41 41)", fontSize = 12.sp) },
                                 singleLine = true,
                                 isError = phoneError != null,
                                 supportingText = {
@@ -1218,12 +1232,12 @@ fun UserProfileMenuDialog(
                                 }
                                 Button(
                                     onClick = {
-                                        val trimmed = phoneInput.trim()
-                                        if (trimmed.isEmpty() || !com.example.util.DirectWhatsAppHelper.isValidPhone(trimmed)) {
-                                            phoneError = "Lütfen geçerli bir 10-11 haneli telefon girin."
+                                        val normalizedLive = com.example.util.DirectWhatsAppHelper.formatPhoneInputLive(phoneInput.text)
+                                        if (normalizedLive.isEmpty() || !com.example.util.DirectWhatsAppHelper.isValidPhone(normalizedLive)) {
+                                            phoneError = "Geçerli bir telefon numarası girin (ör. 0506 381 41 41)."
                                             return@Button
                                         }
-                                        val formatted = com.example.util.DirectWhatsAppHelper.formatPhoneForDisplay(trimmed)
+                                        val formatted = com.example.util.DirectWhatsAppHelper.formatPhoneForDisplay(normalizedLive)
                                         onUpdateOwnParentPhone(formatted, selectedRelationship)
                                         isEditingPhone = false
                                     },

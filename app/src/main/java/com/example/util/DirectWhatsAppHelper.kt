@@ -45,22 +45,87 @@ object DirectWhatsAppHelper {
         val email: String
     )
 
+    private val INVISIBLE_AND_FORMAT_CHARS = setOf(
+        '\u200B', '\u200C', '\u200D', '\u200E', '\u200F',
+        '\u202A', '\u202B', '\u202C', '\u202D', '\u202E',
+        '\u2060', '\u2061', '\u2062', '\u2063', '\u2064',
+        '\u2066', '\u2067', '\u2068', '\u2069',
+        '\uFEFF', '\u00A0', '\u202F', '\u2007'
+    )
+
+    private fun toAsciiDigitOrNull(ch: Char): Char? {
+        if (ch in '0'..'9') return ch
+        if (ch.isDigit()) {
+            val d = Character.digit(ch, 10)
+            if (d in 0..9) return ('0'.code + d).toChar()
+        }
+        return null
+    }
+
     /**
-     * Girilen telefon numarasını WhatsApp E.164 rakam biçimine çevirir (ör. "905321234567").
+     * Yapıştırılan metni temizler: görünmez Unicode yön/boşluk karakterlerini siler,
+     * çok satırlı yapıştırmalarda (ör. Google Kişiler/Gmail) rakam içeren ilk satırı alır.
+     */
+    private fun extractPrimaryPhoneLine(raw: String): String {
+        val cleaned = buildString(raw.length) {
+            raw.forEach { ch ->
+                if (ch !in INVISIBLE_AND_FORMAT_CHARS) append(ch)
+            }
+        }
+        val lines = cleaned.lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toList()
+        if (lines.isEmpty()) return ""
+        return lines.firstOrNull { line -> line.any { toAsciiDigitOrNull(it) != null } } ?: lines.first()
+    }
+
+    private fun extractAsciiDigits(text: String): String = buildString(text.length) {
+        text.forEach { ch ->
+            toAsciiDigitOrNull(ch)?.let { append(it) }
+        }
+    }
+
+    private fun formatTurkishLocalGrouped(digits: String): String {
+        if (digits.isEmpty()) return ""
+        val sb = StringBuilder(digits.length + 3)
+        for (i in digits.indices) {
+            if (i == 4 || i == 7 || i == 9) sb.append(' ')
+            sb.append(digits[i])
+        }
+        return sb.toString()
+    }
+
+    /**
+     * Girilen veya yapıştırılan telefon numarasını WhatsApp E.164 rakam biçimine çevirir (ör. "905063814141").
+     * Google Kişiler/Gmail kaynaklı görünmez karakterleri, çok satırlı yapıştırmaları, tam genişlikli
+     * rakamları ve `+90 05XX...` gibi çift sıfırlı girişleri otomatik temizler.
      * Geçersiz veya çok kısa numaralarda `null` döner.
      */
     fun normalizePhoneToWhatsAppDigits(raw: String?): String? {
-        val trimmed = raw?.trim().orEmpty()
-        if (trimmed.isBlank()) return null
+        val primaryLine = extractPrimaryPhoneLine(raw.orEmpty())
+        if (primaryLine.isBlank()) return null
 
-        val hasExplicitInternationalPrefix = trimmed.startsWith("+") || trimmed.startsWith("00")
-        val digitsOnly = trimmed.filter { it.isDigit() }
+        val hasExplicitInternationalPrefix = primaryLine.startsWith("+") || primaryLine.startsWith("00")
+        val digitsOnly = extractAsciiDigits(primaryLine)
         if (digitsOnly.length < 10) return null
+
+        // 0090 05XX... -> 905XXXXXXXXX
+        if (digitsOnly.startsWith("00900") && digitsOnly.length == 15) {
+            val local10 = digitsOnly.drop(5)
+            return if (!local10.startsWith("0")) "90$local10" else null
+        }
 
         // 00 ile başlayan uluslararası format (ör. 00905321234567 -> 905321234567)
         if (digitsOnly.startsWith("00")) {
             val stripped = digitsOnly.drop(2)
             return if (stripped.length in 10..15 && !stripped.startsWith("0")) stripped else null
+        }
+
+        // +90 05XX... veya 90 05XX... -> 905XXXXXXXXX
+        if (digitsOnly.startsWith("900") && digitsOnly.length == 13) {
+            val local10 = digitsOnly.drop(3)
+            return if (!local10.startsWith("0")) "90$local10" else null
         }
 
         // Türkiye 11 hane: 05321234567 -> 905321234567
@@ -93,14 +158,120 @@ object DirectWhatsAppHelper {
     fun isValidPhone(raw: String?): Boolean = normalizePhoneToWhatsAppDigits(raw) != null
 
     /**
-     * Telefon numarasını ekranda okunabilir biçimde formatlar (ör. "0532 123 45 67").
+     * Telefon numarasını ekranda okunabilir biçimde formatlar (ör. "0506 381 41 41").
      */
     fun formatPhoneForDisplay(raw: String?): String {
-        val digits = normalizePhoneToWhatsAppDigits(raw) ?: return raw?.trim().orEmpty()
+        val digits = normalizePhoneToWhatsAppDigits(raw) ?: return extractPrimaryPhoneLine(raw.orEmpty())
         if (digits.length == 12 && digits.startsWith("90")) {
             return "0${digits.substring(2, 5)} ${digits.substring(5, 8)} ${digits.substring(8, 10)} ${digits.substring(10, 12)}"
         }
         return "+$digits"
+    }
+
+    /**
+     * Kullanıcının yazdığı veya yapıştırdığı numarayı temizleyip anlık olarak
+     * `0506 381 41 41` biçimine getirir. Türk dışı uluslararası numaralarda (`+49...` vb.) `+` önekini korur.
+     */
+    fun formatPhoneInputLive(raw: String): String {
+        val primaryLine = extractPrimaryPhoneLine(raw)
+        if (primaryLine.isBlank()) return ""
+
+        val hasPlus = primaryLine.startsWith("+")
+        val rawDigits = extractAsciiDigits(primaryLine)
+        if (rawDigits.isEmpty()) return if (hasPlus) "+" else ""
+
+        if (hasPlus) {
+            return when {
+                rawDigits == "9" -> "+9"
+                rawDigits.startsWith("90") -> {
+                    val rest = rawDigits.drop(2)
+                    val normalizedLocal = if (rest.startsWith("0")) rest else "0$rest"
+                    formatTurkishLocalGrouped(normalizedLocal.take(11))
+                }
+                else -> "+${rawDigits.take(15)}"
+            }
+        }
+
+        if (rawDigits.startsWith("00") && !rawDigits.startsWith("0090")) {
+            return rawDigits.take(15)
+        }
+
+        val localDigits = when {
+            rawDigits.startsWith("0090") -> {
+                val rest = rawDigits.drop(4)
+                if (rest.startsWith("0")) rest else "0$rest"
+            }
+            rawDigits.startsWith("90") && rawDigits.length >= 12 && (rawDigits[2] == '5' || rawDigits[2] == '0') -> {
+                val rest = rawDigits.drop(2)
+                if (rest.startsWith("0")) rest else "0$rest"
+            }
+            rawDigits.startsWith("0") -> rawDigits
+            rawDigits.startsWith("5") -> "0$rawDigits"
+            rawDigits.length == 10 -> "0$rawDigits"
+            else -> rawDigits
+        }.take(11)
+
+        return formatTurkishLocalGrouped(localDigits)
+    }
+
+    /**
+     * Telefon kutucuğunda her tuş vuruşu veya yapıştırmada numarayı otomatik `0506 381 41 41`
+     * biçimine getirir ve imleci doğru rakam konumunda tutar.
+     */
+    fun formatPhoneInputWithCursor(
+        previousFormatted: String,
+        newRaw: String,
+        newCursorIndex: Int
+    ): Pair<String, Int> {
+        val safeCursor = newCursorIndex.coerceIn(0, newRaw.length)
+        var effectiveRaw = newRaw
+        var effectiveCursor = safeCursor
+
+        // Otomatik eklenen boşluğun hemen ardından Backspace yapıldığında önceki rakamı sil
+        if (newRaw.length == previousFormatted.length - 1 &&
+            safeCursor in 1 until previousFormatted.length &&
+            previousFormatted[safeCursor] == ' ' &&
+            newRaw.take(safeCursor) == previousFormatted.take(safeCursor) &&
+            newRaw.drop(safeCursor) == previousFormatted.drop(safeCursor + 1)
+        ) {
+            effectiveRaw = newRaw.removeRange(safeCursor - 1, safeCursor)
+            effectiveCursor = (safeCursor - 1).coerceAtLeast(0)
+        }
+
+        val formatted = formatPhoneInputLive(effectiveRaw)
+        if (formatted.isEmpty()) return "" to 0
+
+        val prevDigitsCount = extractAsciiDigits(previousFormatted).length
+        val newDigitsCount = extractAsciiDigits(effectiveRaw).length
+        val isPasteOrBulkTransform =
+            effectiveRaw.contains('\n') ||
+                effectiveRaw.contains('\r') ||
+                newDigitsCount - prevDigitsCount > 1 ||
+                effectiveRaw.length - previousFormatted.length > 2 ||
+                effectiveCursor >= effectiveRaw.length
+
+        if (isPasteOrBulkTransform) {
+            return formatted to formatted.length
+        }
+
+        val prefixBeforeCursor = effectiveRaw.take(effectiveCursor)
+        val digitsBeforeCursor = extractAsciiDigits(prefixBeforeCursor).length
+        val hasLeadingPlusBefore = prefixBeforeCursor.trimStart().startsWith("+")
+
+        if (digitsBeforeCursor == 0) {
+            return formatted to if (hasLeadingPlusBefore && formatted.startsWith("+")) 1 else 0
+        }
+
+        var seenDigits = 0
+        for (idx in formatted.indices) {
+            if (formatted[idx] in '0'..'9') {
+                seenDigits++
+                if (seenDigits == digitsBeforeCursor) {
+                    return formatted to (idx + 1)
+                }
+            }
+        }
+        return formatted to formatted.length
     }
 
     /**

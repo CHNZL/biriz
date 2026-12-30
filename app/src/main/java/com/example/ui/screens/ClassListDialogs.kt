@@ -67,9 +67,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -194,7 +196,7 @@ fun StudentDetailDialog(
     val parentEmailContacts = remember(student) { DirectWhatsAppHelper.resolveParentEmailContacts(student) }
     var showPhoneEditor by remember(student.id) { mutableStateOf(false) }
     var editingTargetEmail by remember(student.id) { mutableStateOf<String?>(null) }
-    var editingPhoneDraft by remember(student.id) { mutableStateOf("") }
+    var editingPhoneDraft by remember(student.id) { mutableStateOf(TextFieldValue("")) }
     var editingRelDraft by remember(student.id) { mutableStateOf("Veli") }
     var editingPhoneError by remember(student.id) { mutableStateOf<String?>(null) }
     var pendingDeleteContact by remember(student.id) { mutableStateOf<DirectWhatsAppHelper.ParentWhatsAppContact?>(null) }
@@ -715,12 +717,14 @@ fun StudentDetailDialog(
                                                     DirectWhatsAppHelper.normalizePhoneToWhatsAppDigits(it.phone) == null
                                                 } ?: student.allLinkedParents.firstOrNull()
                                                 editingTargetEmail = defaultParent?.email
-                                                editingPhoneDraft = if (canAddAnotherParentPhone && parentContacts.isNotEmpty()) {
+                                                val initialDraft = if (canAddAnotherParentPhone && parentContacts.isNotEmpty()) {
                                                     ""
                                                 } else {
-                                                    defaultParent?.phone?.takeIf { it.isNotBlank() }
+                                                    val raw = defaultParent?.phone?.takeIf { it.isNotBlank() }
                                                         ?: student.parentPhone.orEmpty()
+                                                    DirectWhatsAppHelper.formatPhoneInputLive(raw)
                                                 }
+                                                editingPhoneDraft = TextFieldValue(initialDraft, TextRange(initialDraft.length))
                                                 editingRelDraft = defaultParent?.relationship?.takeIf { it.isNotBlank() } ?: "Veli"
                                                 editingPhoneError = null
                                                 pendingDeleteContact = null
@@ -801,7 +805,8 @@ fun StudentDetailDialog(
                                                             onClick = {
                                                                 pendingDeleteContact = null
                                                                 editingTargetEmail = contact.email
-                                                                editingPhoneDraft = contact.displayPhone
+                                                                val formattedEdit = DirectWhatsAppHelper.formatPhoneInputLive(contact.displayPhone)
+                                                                editingPhoneDraft = TextFieldValue(formattedEdit, TextRange(formattedEdit.length))
                                                                 editingRelDraft = contact.relationship
                                                                 editingPhoneError = null
                                                                 showPhoneEditor = true
@@ -951,7 +956,8 @@ fun StudentDetailDialog(
                                             Surface(
                                                 onClick = {
                                                     editingTargetEmail = acc.email
-                                                    editingPhoneDraft = acc.phone
+                                                    val formattedAcc = DirectWhatsAppHelper.formatPhoneInputLive(acc.phone)
+                                                    editingPhoneDraft = TextFieldValue(formattedAcc, TextRange(formattedAcc.length))
                                                     editingRelDraft = acc.relationship.ifBlank { "Veli" }
                                                     editingPhoneError = null
                                                 },
@@ -1013,11 +1019,19 @@ fun StudentDetailDialog(
 
                                 OutlinedTextField(
                                     value = editingPhoneDraft,
-                                    onValueChange = {
-                                        editingPhoneDraft = it
+                                    onValueChange = { incoming ->
+                                        val (formatted, cursor) = DirectWhatsAppHelper.formatPhoneInputWithCursor(
+                                            previousFormatted = editingPhoneDraft.text,
+                                            newRaw = incoming.text,
+                                            newCursorIndex = incoming.selection.end
+                                        )
+                                        editingPhoneDraft = TextFieldValue(
+                                            text = formatted,
+                                            selection = TextRange(cursor.coerceIn(0, formatted.length))
+                                        )
                                         editingPhoneError = null
                                     },
-                                    label = { Text("Veli Telefonu (05XX XXX XX XX)", fontSize = 12.sp) },
+                                    label = { Text("Veli Telefonu (0506 381 41 41)", fontSize = 12.sp) },
                                     singleLine = true,
                                     isError = editingPhoneError != null,
                                     supportingText = {
@@ -1051,12 +1065,13 @@ fun StudentDetailDialog(
                                     }
                                     Button(
                                         onClick = {
-                                            val clean = editingPhoneDraft.trim()
-                                            if (clean.isEmpty() || !DirectWhatsAppHelper.isValidPhone(clean)) {
-                                                editingPhoneError = "Geçerli bir 10-11 haneli telefon girin."
+                                            val normalizedFormatted = DirectWhatsAppHelper.formatPhoneInputLive(editingPhoneDraft.text)
+                                            if (normalizedFormatted.isEmpty() || !DirectWhatsAppHelper.isValidPhone(normalizedFormatted)) {
+                                                editingPhoneError = "Geçerli bir telefon numarası girin (ör. 0506 381 41 41)."
                                                 return@Button
                                             }
-                                            onSaveParentPhone(editingTargetEmail, clean, editingRelDraft)
+                                            editingPhoneDraft = TextFieldValue(normalizedFormatted, TextRange(normalizedFormatted.length))
+                                            onSaveParentPhone(editingTargetEmail, normalizedFormatted, editingRelDraft)
                                             showPhoneEditor = false
                                         },
                                         shape = RoundedCornerShape(11.dp),

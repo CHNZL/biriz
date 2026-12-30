@@ -76,8 +76,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -2291,7 +2293,7 @@ private fun StudentOpticalReportCardDialog(
     }
     var selectedContactIndex by remember(eval.result.id, parentContacts.size) { mutableIntStateOf(0) }
     var showQuickPhoneInput by remember(eval.result.id) { mutableStateOf(false) }
-    var quickPhoneDraft by remember(eval.result.id) { mutableStateOf("") }
+    var quickPhoneDraft by remember(eval.result.id) { mutableStateOf(TextFieldValue("")) }
     var quickPhoneRel by remember(eval.result.id) { mutableStateOf("Veli") }
     var quickPhoneTargetEmail by remember(eval.result.id) { mutableStateOf<String?>(null) }
     var confirmQuickDelete by remember(eval.result.id, selectedContactIndex) { mutableStateOf(false) }
@@ -2673,7 +2675,7 @@ private fun StudentOpticalReportCardDialog(
                                             onClick = {
                                                 quickPhoneTargetEmail = null
                                                 quickPhoneRel = "Veli"
-                                                quickPhoneDraft = ""
+                                                quickPhoneDraft = TextFieldValue("")
                                                 showQuickPhoneInput = !showQuickPhoneInput
                                             },
                                             modifier = Modifier.heightIn(min = 48.dp)
@@ -2752,7 +2754,8 @@ private fun StudentOpticalReportCardDialog(
                                                             confirmQuickDelete = false
                                                             quickPhoneTargetEmail = activeContact.email
                                                             quickPhoneRel = activeContact.relationship
-                                                            quickPhoneDraft = activeContact.displayPhone
+                                                            val formattedQuick = DirectWhatsAppHelper.formatPhoneInputLive(activeContact.displayPhone)
+                                                            quickPhoneDraft = TextFieldValue(formattedQuick, TextRange(formattedQuick.length))
                                                             showQuickPhoneInput = true
                                                         }
                                                     ) {
@@ -2847,21 +2850,31 @@ private fun StudentOpticalReportCardDialog(
                                     ) {
                                         OutlinedTextField(
                                             value = quickPhoneDraft,
-                                            onValueChange = { quickPhoneDraft = it },
-                                            placeholder = { Text("05XX XXX XX XX", fontSize = 12.sp) },
+                                            onValueChange = { incoming ->
+                                                val (formatted, cursor) = DirectWhatsAppHelper.formatPhoneInputWithCursor(
+                                                    previousFormatted = quickPhoneDraft.text,
+                                                    newRaw = incoming.text,
+                                                    newCursorIndex = incoming.selection.end
+                                                )
+                                                quickPhoneDraft = TextFieldValue(
+                                                    text = formatted,
+                                                    selection = TextRange(cursor.coerceIn(0, formatted.length))
+                                                )
+                                            },
+                                            placeholder = { Text("0506 381 41 41", fontSize = 12.sp) },
                                             singleLine = true,
                                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                                             modifier = Modifier.weight(1f)
                                         )
                                         Button(
                                             onClick = {
-                                                val clean = quickPhoneDraft.trim()
+                                                val clean = DirectWhatsAppHelper.formatPhoneInputLive(quickPhoneDraft.text)
                                                 if (!DirectWhatsAppHelper.isValidPhone(clean)) {
-                                                    Toast.makeText(context, "Geçerli 10-11 haneli telefon girin.", Toast.LENGTH_SHORT).show()
+                                                    Toast.makeText(context, "Geçerli bir telefon numarası girin (ör. 0506 381 41 41).", Toast.LENGTH_SHORT).show()
                                                     return@Button
                                                 }
                                                 onSaveParentPhone(quickPhoneTargetEmail, clean, quickPhoneRel)
-                                                quickPhoneDraft = ""
+                                                quickPhoneDraft = TextFieldValue("")
                                                 showQuickPhoneInput = false
                                             },
                                             shape = RoundedCornerShape(11.dp),
