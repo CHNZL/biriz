@@ -240,6 +240,10 @@ object AppUserGuideContent {
                 GuideFeatureItem(
                     heading = "Okuma Karnesi ve PDF / Excel Raporları",
                     description = "En çok kitap okuyanlar, en çok sayfa okuyanlar, günlük ortalama okuma sayfası ve öğrenci bazlı okuma karneleri tek tıkla PDF veya Excel olarak oluşturulabilir."
+                ),
+                GuideFeatureItem(
+                    heading = "Geciken Kitap Bildirimi (Yalnızca Öğretmen Kontrolünde)",
+                    description = "Gecikmiş kitap hatırlatmaları ne veliye ne öğretmene otomatik olarak gönderilmez; böylece sessiz günlerde sunucu kotası tüketilmez. Öğretmen Kitaplık ekranındaki 'Bildirim Gönder' tuşuna basıp gün eşiğini (7/14/21 gün) seçerek yalnızca kitabı geciken öğrencilerin bağlı velilerine sıfır Firestore kotasıyla nazik hatırlatma gönderebilir."
                 )
             ),
             tips = listOf(

@@ -3097,6 +3097,13 @@
       var restPollTimer = null;
       var waitingRestTimer = null;
       var connectedHeartbeatTimer = null;
+      var waitingRestAttempt = 0;
+      var connectedHeartbeatAttempt = 0;
+      var fallbackRestAttempt = 0;
+      // Cloudflare WS koparsa Firestore yedek yoklaması 12-15 sn yerine kademeli olarak 30 dk'ya kadar seyreltilir
+      var WAITING_POLL_SCHEDULE_MS = [60000, 300000, 900000, 1800000];
+      var CONNECTED_HEARTBEAT_SCHEDULE_MS = [300000, 900000, 1800000];
+      var FALLBACK_POLL_SCHEDULE_MS = [60000, 300000, 900000, 1800000];
       var transportMode = "INIT";
 
       // Cloudflare + WebRTC Hibrit Aktarım Durumu
@@ -3970,15 +3977,23 @@
         } catch (e) {}
       }
 
+      function nextBackoffDelay(schedule, attemptIndex) {
+        if (!schedule || schedule.length === 0) return 1800000;
+        var idx = Math.min(Math.max(0, attemptIndex), schedule.length - 1);
+        return schedule[idx];
+      }
+
       function stopWaitingRestPoll() {
         if (waitingRestTimer) {
-          clearInterval(waitingRestTimer);
+          clearTimeout(waitingRestTimer);
           waitingRestTimer = null;
         }
+        waitingRestAttempt = 0;
       }
 
       function checkWaitingSessionOnce() {
         if (isBoardConnected || cfSessionActive || cfWsReady || !currentSessionCode) return;
+        if (document.hidden) return;
         restGetDocumentDetailed(NAMED_DB_ID, "board_sessions/" + encodeURIComponent(currentSessionCode)).then(function(res) {
           if (isBoardConnected || cfSessionActive || cfWsReady || !currentSessionCode) return;
           if (res && res.ok && res.data) {
@@ -3988,36 +4003,57 @@
         });
       }
 
-      function startWaitingRestPoll() {
-        if (isBoardConnected || cfSessionActive || cfWsReady || !currentSessionCode) return;
-        checkWaitingSessionOnce();
-        if (waitingRestTimer) return;
-        waitingRestTimer = setInterval(function() {
+      function scheduleNextWaitingRestPoll() {
+        if (waitingRestTimer) clearTimeout(waitingRestTimer);
+        if (isBoardConnected || cfSessionActive || cfWsReady || !currentSessionCode) {
+          waitingRestTimer = null;
+          return;
+        }
+        var delayMs = nextBackoffDelay(WAITING_POLL_SCHEDULE_MS, waitingRestAttempt);
+        waitingRestAttempt++;
+        waitingRestTimer = setTimeout(function() {
+          waitingRestTimer = null;
           if (isBoardConnected || cfSessionActive || cfWsReady || !currentSessionCode) {
             stopWaitingRestPoll();
             return;
           }
           checkWaitingSessionOnce();
-        }, 15000);
+          scheduleNextWaitingRestPoll();
+        }, delayMs);
+      }
+
+      function startWaitingRestPoll() {
+        if (isBoardConnected || cfSessionActive || cfWsReady || !currentSessionCode) return;
+        if (waitingRestTimer) return;
+        waitingRestAttempt = 0;
+        checkWaitingSessionOnce();
+        scheduleNextWaitingRestPoll();
       }
 
       function stopConnectedHeartbeat() {
         if (connectedHeartbeatTimer) {
-          clearInterval(connectedHeartbeatTimer);
+          clearTimeout(connectedHeartbeatTimer);
           connectedHeartbeatTimer = null;
         }
+        connectedHeartbeatAttempt = 0;
       }
 
-      function startConnectedHeartbeat() {
-        stopWaitingRestPoll();
-        if (cfSessionActive) {
-          stopConnectedHeartbeat();
+      function scheduleNextConnectedHeartbeat() {
+        if (connectedHeartbeatTimer) clearTimeout(connectedHeartbeatTimer);
+        if (!isBoardConnected || cfSessionActive || !currentSessionCode) {
+          connectedHeartbeatTimer = null;
           return;
         }
-        if (connectedHeartbeatTimer) return;
-        connectedHeartbeatTimer = setInterval(function() {
+        var delayMs = nextBackoffDelay(CONNECTED_HEARTBEAT_SCHEDULE_MS, connectedHeartbeatAttempt);
+        connectedHeartbeatAttempt++;
+        connectedHeartbeatTimer = setTimeout(function() {
+          connectedHeartbeatTimer = null;
           if (!isBoardConnected || cfSessionActive || !currentSessionCode) {
             stopConnectedHeartbeat();
+            return;
+          }
+          if (document.hidden) {
+            scheduleNextConnectedHeartbeat();
             return;
           }
           var targetDbId = preferredDbIndex === 1 ? "(default)" : NAMED_DB_ID;
@@ -4045,8 +4081,29 @@
               }
             }
           });
-        }, 15000);
+          scheduleNextConnectedHeartbeat();
+        }, delayMs);
       }
+
+      function startConnectedHeartbeat() {
+        stopWaitingRestPoll();
+        if (cfSessionActive) {
+          stopConnectedHeartbeat();
+          return;
+        }
+        if (connectedHeartbeatTimer) return;
+        connectedHeartbeatAttempt = 0;
+        scheduleNextConnectedHeartbeat();
+      }
+
+      document.addEventListener("visibilitychange", function() {
+        if (!document.hidden && !cfSessionActive && !cfWsReady && currentSessionCode) {
+          if (!isBoardConnected) {
+            stopWaitingRestPoll();
+            startWaitingRestPoll();
+          }
+        }
+      });
 
       function clearSessionListeners() {
         for (var i = 0; i < activeCleanupCallbacks.length; i++) {
@@ -4059,9 +4116,10 @@
           firestoreFallbackTimer = null;
         }
         if (restPollTimer) {
-          clearInterval(restPollTimer);
+          clearTimeout(restPollTimer);
           restPollTimer = null;
         }
+        fallbackRestAttempt = 0;
         stopWaitingRestPoll();
         stopConnectedHeartbeat();
       }
@@ -4113,22 +4171,29 @@
           }
         } else {
           var pollFn = function() {
-            if (cfSessionActive || cfWsReady) return;
-            restGetDocumentDetailed(NAMED_DB_ID, "board_sessions/" + encodeURIComponent(currentSessionCode)).then(function(res) {
-              if (cfSessionActive || cfWsReady) return;
-              if (res && res.ok && res.data) {
-                missingDocMissCount = 0;
-                handleSessionSnapshot(res.data, "board_session", 0);
-              } else if (res && res.missing && isBoardConnected) {
-                missingDocMissCount++;
-                if (missingDocMissCount >= 2) {
-                  forceDisconnectToWaiting("🔌 Akıllı tahta oturumu sonlandırıldı • Yeni eşleştirme bekleniyor", 0, currentConnectionId);
+            if (cfSessionActive || cfWsReady || !currentSessionCode) return;
+            if (!document.hidden) {
+              restGetDocumentDetailed(NAMED_DB_ID, "board_sessions/" + encodeURIComponent(currentSessionCode)).then(function(res) {
+                if (cfSessionActive || cfWsReady) return;
+                if (res && res.ok && res.data) {
+                  missingDocMissCount = 0;
+                  handleSessionSnapshot(res.data, "board_session", 0);
+                } else if (res && res.missing && isBoardConnected) {
+                  missingDocMissCount++;
+                  if (missingDocMissCount >= 2) {
+                    forceDisconnectToWaiting("🔌 Akıllı tahta oturumu sonlandırıldı • Yeni eşleştirme bekleniyor", 0, currentConnectionId);
+                  }
                 }
-              }
-            });
+              });
+            }
+            if (firestoreFallbackActive && !cfSessionActive && !cfWsReady && currentSessionCode === codeSnapshot) {
+              var nextMs = nextBackoffDelay(FALLBACK_POLL_SCHEDULE_MS, fallbackRestAttempt);
+              fallbackRestAttempt++;
+              restPollTimer = setTimeout(pollFn, nextMs);
+            }
           };
+          fallbackRestAttempt = 0;
           pollFn();
-          restPollTimer = setInterval(pollFn, 12000);
         }
       }
 

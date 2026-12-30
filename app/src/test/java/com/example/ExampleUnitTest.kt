@@ -3730,7 +3730,7 @@ class ExampleUnitTest {
     assertTrue(parentRes.newNotifications.any { it.message.contains("Anket: Gidiş saati uygun mu?") })
     assertTrue(parentTitles.any { it.contains("-2 Yıldız (Uyarı)") })
     assertTrue(parentTitles.any { it.contains("25 Yıldız Barajına Ulaştı") })
-    assertTrue(parentTitles.any { it.contains("Kitap İade Hatırlatması") })
+    assertFalse(parentTitles.any { it.contains("Kitap İade Hatırlatması") })
     assertTrue(parentTitles.any { it.contains("Sıradaki Turnuva Maçı Belli Oldu") })
     assertTrue(parentRes.newNotifications.any { it.type == com.example.data.model.NotificationType.SCHEDULE })
     assertTrue(parentRes.newNotifications.any { it.type == com.example.data.model.NotificationType.SEATING && it.message.contains("2. Grup • 3. Sıra") })
@@ -3753,7 +3753,7 @@ class ExampleUnitTest {
     val teacherTitles = teacherOpRes.newNotifications.map { it.title }
     assertTrue(teacherTitles.any { it.contains("Duyuru Tüm Velilerce Okundu") })
     assertTrue(teacherTitles.any { it.contains("Anket Oylaması Tamamlandı") })
-    assertTrue(teacherTitles.any { it.contains("İadesi Geciken Kitaplar") })
+    assertFalse(teacherTitles.any { it.contains("İadesi Geciken Kitaplar") })
   }
 
   @Test
@@ -7838,21 +7838,18 @@ class ExampleUnitTest {
     assertTrue(
       helper.shouldSkipQuietPulseForRecovery(
         hasAnyNewActivity = false,
-        needsDailyOverdueBookCheck = false,
         needsLibraryRecovery = false
       )
     )
     assertFalse(
       helper.shouldSkipQuietPulseForRecovery(
         hasAnyNewActivity = false,
-        needsDailyOverdueBookCheck = false,
         needsLibraryRecovery = true
       )
     )
     assertFalse(
       helper.shouldSkipQuietPulseForRecovery(
         hasAnyNewActivity = false,
-        needsDailyOverdueBookCheck = false,
         needsLibraryRecovery = false,
         needsStarsRecovery = true
       )

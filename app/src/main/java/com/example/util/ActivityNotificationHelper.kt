@@ -23,12 +23,12 @@ import java.text.SimpleDateFormat
 import java.util.Locale
 
 /**
- * Duyuru, yıldız, kitaplık (ödünç / iade / gecikme), turnuva (katılım / maç / tur atlama / derece-sıra sonucu),
+ * Duyuru, yıldız, kitaplık (ödünç / iade), turnuva (katılım / maç / tur atlama / derece-sıra sonucu),
  * ders programı, oturma düzeni, grup ataması ve veli katılım/ayrılma olaylarından bildirim üreten katman.
+ * Gecikmiş kitap hatırlatmaları otomatik üretilmez; yalnızca öğretmen Kitaplık ekranındaki tuştan manuel gönderir.
  */
 object ActivityNotificationHelper {
 
-    private const val OVERDUE_BOOK_THRESHOLD_MS = 14L * 24L * 60L * 60_000L
     private const val DAY_MS = 24L * 60L * 60_000L
     private val STAR_MILESTONES = listOf(25, 50, 100, 150, 200, 300, 500)
 
@@ -338,7 +338,7 @@ object ActivityNotificationHelper {
             }
         }
 
-        // 3 & 4. Kitaplık Olayları (Ödünç alma, 14 gün gecikme hatırlatması ve iade; yeni kitap ekleme bildirim üretmez)
+        // 3 & 4. Kitaplık Olayları (Ödünç alma ve iade; yeni kitap ekleme ve otomatik gecikme bildirimi üretilmez)
         val canDiffBooks = previous != null && previous.hasBooks
         val prevBooksById = previous?.books?.associateBy { it.id }.orEmpty()
         current.books.forEach { book ->
@@ -377,30 +377,6 @@ object ActivityNotificationHelper {
                         targetId = sId,
                         isRead = false
                     )
-                }
-
-                // 14 gün ve üzeri ödünç süresi geçen kitaplar için haftalık hatırlatma
-                if (assignDate > 0L && (nowMs - assignDate) >= OVERDUE_BOOK_THRESHOLD_MS) {
-                    val daysElapsed = ((nowMs - assignDate) / DAY_MS).toInt().coerceAtLeast(14)
-                    val weekBucket = (daysElapsed - 14) / 7
-                    val overdueKey = "book_overdue_${book.id}_${sId}_w$weekBucket"
-                    if (overdueKey !in updatedSeen) {
-                        updatedSeen.add(overdueKey)
-                        if (nowMs > baselineTimestampMs) {
-                            generated.add(
-                                BirizNotification(
-                                    id = "notif_$overdueKey",
-                                    title = "⏰ Kitap İade Hatırlatması",
-                                    message = "$sName, \"${book.name}\" kitabını ödünç alalı $daysElapsed gün oldu. Okuma tamamlandıysa iade edebilirsiniz.",
-                                    timestamp = nowMs,
-                                    type = NotificationType.LIBRARY,
-                                    targetSubPageName = "READING",
-                                    targetId = sId,
-                                    isRead = false
-                                )
-                            )
-                        }
-                    }
                 }
             }
         }
@@ -968,7 +944,7 @@ object ActivityNotificationHelper {
     }
 
     /**
-     * Öğretmen için duyuru/anket tamamlanma özetleri ve 14+ gün geciken kitaplık iade hatırlatmalarını değerlendirir.
+     * Öğretmen için duyuru/anket tamamlanma özetleri ve velilerden gelen yeni kitap taleplerini değerlendirir.
      */
     fun evaluateTeacherOperationalNotifications(
         previousAnnouncements: List<Announcement>?,
@@ -1048,45 +1024,7 @@ object ActivityNotificationHelper {
             }
         }
 
-        // 14 gün ve üzeri iadesi geciken kitaplar için günlük tek özet bildirim
-        val overdueItems = mutableListOf<String>()
-        books.forEach { book ->
-            val assignments = if (book.activeAssignments.isNotEmpty()) {
-                book.activeAssignments.map { it.studentName to it.assignmentDate }
-            } else if (!book.currentStudentId.isNullOrBlank()) {
-                listOf((book.currentStudentName ?: "Öğrenci") to (book.assignmentDate ?: 0L))
-            } else emptyList()
-
-            assignments.forEach { (sName, assignDate) ->
-                if (assignDate > 0L && (nowMs - assignDate) >= OVERDUE_BOOK_THRESHOLD_MS) {
-                    val days = ((nowMs - assignDate) / DAY_MS).toInt().coerceAtLeast(14)
-                    overdueItems.add("$sName — \"${book.name}\" ($days gün)")
-                }
-            }
-        }
-        if (overdueItems.isNotEmpty()) {
-            val dayBucket = nowMs / DAY_MS
-            val overdueSummaryKey = "teacher_books_overdue_d$dayBucket"
-            if (overdueSummaryKey !in updatedSeen) {
-                updatedSeen.add(overdueSummaryKey)
-                if (nowMs > baselineTimestampMs) {
-                    val preview = overdueItems.take(2).joinToString(", ")
-                    val extraSuffix = if (overdueItems.size > 2) " ve ${overdueItems.size - 2} kitap daha" else ""
-                    generated.add(
-                        BirizNotification(
-                            id = "notif_$overdueSummaryKey",
-                            title = "📚 İadesi Geciken Kitaplar (${overdueItems.size})",
-                            message = "$preview$extraSuffix 14 günü aşkın süredir öğrencilerde.",
-                            timestamp = nowMs,
-                            type = NotificationType.LIBRARY,
-                            targetSubPageName = "KITAPLIK_LISTE",
-                            targetId = null,
-                            isRead = false
-                        )
-                    )
-                }
-            }
-        }
+        // Gecikmiş kitap hatırlatmaları artık otomatik gönderilmez; öğretmen Kitaplık ekranından manuel başlatır.
 
         // Velilerden gelen yeni bekleyen kitap ekleme / kitap bitirme talepleri için öğretmen bildirimi
         val prevReqIds = previousLibraryRequests?.map { it.id }?.toSet()

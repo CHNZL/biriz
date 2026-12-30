@@ -473,7 +473,7 @@ internal fun OverdueReminderDialog(
                     Text("Kapat", fontWeight = FontWeight.Bold, color = secondaryText)
                 }
                 CommGradientActionButton(
-                    text = "Hatırlat ($linkedCount)",
+                    text = "Bildirim Gönder ($linkedCount)",
                     icon = Icons.Default.NotificationsActive,
                     gradient = CommDesignTokens.primaryActionGradient(isDarkTheme),
                     enabled = overdueLoans.isNotEmpty() && linkedCount > 0,

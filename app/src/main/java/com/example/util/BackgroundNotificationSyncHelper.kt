@@ -61,7 +61,6 @@ object BackgroundNotificationSyncHelper {
     private const val KEY_TOURNEY_UPDATED_PREFIX = "last_tourney_updated_at_"
     private const val KEY_DEFERRAL_FETCHED_PREFIX = "last_deferral_fetched_ms_"
     private const val KEY_LAST_PULSE_SYNC_PREFIX = "last_pulse_sync_ms_"
-    private const val KEY_LAST_OVERDUE_CHECK_DAY_PREFIX = "last_overdue_check_day_"
     private const val MIN_BG_SYNC_INTERVAL_MS = 180L * 60_000L
     private const val FOREGROUND_FRESHNESS_SKIP_MS = 120L * 60_000L
     private const val DEFERRAL_CACHE_TTL_MS = 12L * 60L * 60_000L
@@ -78,11 +77,10 @@ object BackgroundNotificationSyncHelper {
 
     internal fun shouldSkipQuietPulseForRecovery(
         hasAnyNewActivity: Boolean,
-        needsDailyOverdueBookCheck: Boolean,
         needsLibraryRecovery: Boolean,
         needsStarsRecovery: Boolean = false
     ): Boolean {
-        return !hasAnyNewActivity && !needsDailyOverdueBookCheck && !needsLibraryRecovery && !needsStarsRecovery
+        return !hasAnyNewActivity && !needsLibraryRecovery && !needsStarsRecovery
     }
 
     /**
@@ -492,32 +490,6 @@ object BackgroundNotificationSyncHelper {
         val lastPulseSyncMs = guardPrefs.getLong("$KEY_LAST_PULSE_SYNC_PREFIX$classId", 0L)
         val lastFgSeenMs = guardPrefs.getLong(KEY_LAST_FOREGROUND_MS, 0L)
         val pulseCursorMs = maxOf(lastPulseSyncMs, lastFgSeenMs)
-        val calNow = Calendar.getInstance().apply { timeInMillis = nowMs }
-        val todayDayKey = String.format(
-            java.util.Locale.US,
-            "%04d-%02d-%02d",
-            calNow.get(Calendar.YEAR),
-            calNow.get(Calendar.MONTH) + 1,
-            calNow.get(Calendar.DAY_OF_MONTH)
-        )
-        val cachedBooksForOverdue = if (wantsLibrary) {
-            LibraryPersistenceHelper.loadBooks(appCtx, classId)
-        } else {
-            emptyList()
-        }
-        val hasRelevantActiveLoan = when {
-            cachedBooksForOverdue.isEmpty() -> false
-            role == UserRole.PARENT -> cachedBooksForOverdue.any { book ->
-                book.activeAssignments.any { it.studentId in linkedIds } ||
-                    (!book.currentStudentId.isNullOrBlank() && book.currentStudentId in linkedIds)
-            }
-            else -> cachedBooksForOverdue.any { book ->
-                book.activeAssignments.isNotEmpty() || !book.currentStudentId.isNullOrBlank()
-            }
-        }
-        val needsDailyOverdueBookCheck = wantsLibrary &&
-            hasRelevantActiveLoan &&
-            guardPrefs.getString("$KEY_LAST_OVERDUE_CHECK_DAY_PREFIX$classId", "") != todayDayKey
 
         val activityPulse = if (!FirestoreQuotaGuard.isBackgroundCoolingDown()) {
             ClassActivityPulseHelper.fetchActivityPulse(db, classId, appCtx)
@@ -551,10 +523,8 @@ object BackgroundNotificationSyncHelper {
             ClassActivityPulseHelper.shouldFetchDomain(activityPulse, ActivityPulseDomain.MESSAGES, pulseCursorMs)
         val fetchStarsNeeded = wantsStars &&
             ClassActivityPulseHelper.shouldFetchDomain(activityPulse, ActivityPulseDomain.STARS, pulseCursorMs)
-        val fetchBooksNeeded = wantsLibrary && (
-            needsDailyOverdueBookCheck ||
-                ClassActivityPulseHelper.shouldFetchDomain(activityPulse, ActivityPulseDomain.BOOKS, pulseCursorMs)
-            )
+        val fetchBooksNeeded = wantsLibrary &&
+            ClassActivityPulseHelper.shouldFetchDomain(activityPulse, ActivityPulseDomain.BOOKS, pulseCursorMs)
         val fetchReadingNeeded = wantsLibrary &&
             ClassActivityPulseHelper.shouldFetchDomain(activityPulse, ActivityPulseDomain.READING, pulseCursorMs)
         val fetchRequestsNeeded = needsLibraryRecovery || (
@@ -591,7 +561,6 @@ object BackgroundNotificationSyncHelper {
             pulseCursorMs > 0L &&
             shouldSkipQuietPulseForRecovery(
                 hasAnyNewActivity = pulseHasNew,
-                needsDailyOverdueBookCheck = needsDailyOverdueBookCheck,
                 needsLibraryRecovery = needsLibraryRecovery,
                 needsStarsRecovery = needsStarsRecovery
             )
@@ -862,9 +831,6 @@ object BackgroundNotificationSyncHelper {
         if (!FirestoreQuotaGuard.isBackgroundCoolingDown() && !hasRemainingRecovery) {
             val editor = guardPrefs.edit()
                 .putLong("$KEY_LAST_PULSE_SYNC_PREFIX$classId", maxOf(nowMs, activityPulse?.updatedAt ?: 0L))
-            if (fetchBooksNeeded) {
-                editor.putString("$KEY_LAST_OVERDUE_CHECK_DAY_PREFIX$classId", todayDayKey)
-            }
             if (activeSlotToCommit != null) {
                 editor.putString("$KEY_COMPLETED_SLOT_PREFIX$classId", activeSlotToCommit)
             }

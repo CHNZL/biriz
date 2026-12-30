@@ -400,7 +400,7 @@ fun LibrarySubScreen(
                                 color = CommDesignTokens.Rose
                             ) {
                                 Text(
-                                    text = "Hatırlat",
+                                    text = "Bildirim Gönder",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = Color.White,
