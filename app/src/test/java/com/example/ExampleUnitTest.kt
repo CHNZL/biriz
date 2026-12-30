@@ -12943,6 +12943,99 @@ class ExampleUnitTest {
     assertEquals(2, parentReport.evaluations.first().classRank)
     assertEquals(3, parentReport.participantCount)
     assertEquals(62.5, parentReport.avgScore100, 0.01)
+    assertEquals(62.5, parentReport.medianScore100, 0.01)
+  }
+
+  @Test
+  fun testOpticalIndividualQuestionRowsCoachingAndParentKvkkSafety() {
+    val engine = com.example.data.model.OpticalExamAnalyticsEngine
+    val subjects = listOf(
+      com.example.data.model.OpticalSubjectConfig("turkce", "TÜRKÇE", 4),
+      com.example.data.model.OpticalSubjectConfig("mat", "MATEMATİK", 4)
+    )
+    val exam = com.example.data.model.OpticalExamDefinition(
+      id = "exam_ind_1",
+      classId = "cls_4a",
+      title = "2. Deneme Sınavı",
+      subjects = subjects,
+      choiceCount = 4,
+      bookletCount = 1,
+      layoutType = com.example.data.model.OpticalSheetLayoutType.HALF_A5_TWO_UP,
+      continuousNumbering = true,
+      penaltyRule = com.example.data.model.OpticalPenaltyRule.NONE,
+      answerKeysByBooklet = mapOf(
+        "A" to mapOf(
+          "turkce" to listOf("A", "B", "C", "D"),
+          "mat" to listOf("A", "B", "C", "")
+        )
+      )
+    )
+    val r1 = com.example.data.model.OpticalStudentScanResult(
+      id = "res_1", examId = exam.id, classId = exam.classId,
+      studentId = "s1", studentName = "Ali Yılmaz", studentNumber = "101",
+      gradeSectionLabel = "4-A", booklet = "A",
+      answersBySubject = mapOf(
+        "turkce" to listOf("A", "B", "C", "D"),
+        "mat" to listOf("A", "B", "C", "")
+      )
+    )
+    val r2 = com.example.data.model.OpticalStudentScanResult(
+      id = "res_2", examId = exam.id, classId = exam.classId,
+      studentId = "s2", studentName = "Ayşe Kaya", studentNumber = "102",
+      gradeSectionLabel = "4-A", booklet = "A",
+      answersBySubject = mapOf(
+        "turkce" to listOf("A", "B", "A", "D"), // Q3 wrong (class 66.7%)
+        "mat" to listOf("*", "", "C", "B")     // Q5 double, Q6 blank, Q7 correct, Q8 no key
+      )
+    )
+    val r3 = com.example.data.model.OpticalStudentScanResult(
+      id = "res_3", examId = exam.id, classId = exam.classId,
+      studentId = "s3", studentName = "Mehmet Demir", studentNumber = "103",
+      gradeSectionLabel = "4-A", booklet = "A",
+      answersBySubject = mapOf(
+        "turkce" to listOf("A", "B", "C", "A"),
+        "mat" to listOf("B", "B", "D", "")
+      )
+    )
+
+    val classReport = engine.evaluateClass(exam, listOf(r1, r2, r3))
+    assertEquals(3, classReport.participantCount)
+    assertEquals(50.0, classReport.medianScore100, 0.01)
+    assertEquals(4.0, classReport.subjectSummaries.first { it.subjectId == "turkce" }.highestNet, 0.01)
+    assertEquals(3.0, classReport.subjectSummaries.first { it.subjectId == "mat" }.highestNet, 0.01)
+
+    val stats = engine.buildPublishedClassStats(exam, listOf(r1, r2, r3))
+    val parentReport = engine.buildSyntheticReportForParent(exam, r2, stats)
+
+    // KVKK check: parent report carries anonymous itemAnalyses (choiceDistribution empty) & only 1 student
+    assertEquals(1, parentReport.evaluations.size)
+    assertEquals(8, parentReport.itemAnalyses.size)
+    assertTrue(parentReport.itemAnalyses.all { it.choiceDistribution.isEmpty() })
+
+    val parentEval = parentReport.evaluations.first()
+    val rows = engine.buildIndividualQuestionRows(exam, parentReport, parentEval)
+    assertEquals(8, rows.size)
+    // Continuous mini exam numbering 1..8
+    assertEquals((1..8).toList(), rows.map { it.questionNumber })
+
+    assertEquals(com.example.data.model.OpticalQuestionOutcome.CORRECT, rows[0].outcome)
+    assertEquals(com.example.data.model.OpticalQuestionOutcome.WRONG, rows[2].outcome)
+    assertEquals("A", rows[2].givenChoice)
+    assertEquals("C", rows[2].expectedChoice)
+    assertEquals(66.67, rows[2].classSuccessPercent ?: 0.0, 0.5)
+    assertEquals(com.example.data.model.OpticalQuestionOutcome.DOUBLE_MARKED, rows[4].outcome)
+    assertEquals(com.example.data.model.OpticalQuestionOutcome.BLANK, rows[5].outcome)
+    assertEquals(com.example.data.model.OpticalQuestionOutcome.NO_KEY, rows[7].outcome)
+
+    val insights = engine.buildIndividualCoachingInsights(parentEval, rows)
+    assertEquals("Gelişmekte", insights.performanceLabel)
+    assertEquals("turkce", insights.strongestSubject?.subjectId)
+    assertEquals("mat", insights.focusSubject?.subjectId)
+    // Quick-win missed questions have classSuccessPercent >= 50 (e.g. Q3 at 66.67% and Q6 at 66.67%)
+    assertTrue(insights.quickWinMissedQuestions.any { it.questionNumber == 3 })
+    assertTrue(insights.quickWinMissedQuestions.any { it.questionNumber == 6 })
+    assertEquals(listOf("TÜRKÇE" to listOf(3), "MATEMATİK" to listOf(5, 6)), insights.missedQuestionsBySubject)
+    assertTrue(insights.challengingTotalCount > 0)
   }
 
   @Test

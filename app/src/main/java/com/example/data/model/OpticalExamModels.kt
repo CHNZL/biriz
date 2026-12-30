@@ -464,7 +464,8 @@ data class OpticalSubjectClassSummary(
     val avgWrong: Double,
     val avgBlank: Double,
     val avgNet: Double,
-    val successPercent: Double
+    val successPercent: Double,
+    val highestNet: Double = 0.0
 )
 
 /**
@@ -520,6 +521,37 @@ data class OpticalSubjectStudentRankEntry(
     val diffFromClassAvgPercent: Double
 )
 
+enum class OpticalQuestionOutcome(val label: String, val shortBadge: String) {
+    CORRECT("Doğru", "✓ Doğru"),
+    WRONG("Yanlış", "✕ Yanlış"),
+    DOUBLE_MARKED("Çift İşaret", "⚠ Çift"),
+    BLANK("Boş", "○ Boş"),
+    NO_KEY("Anahtar Yok", "—")
+}
+
+data class OpticalIndividualQuestionRow(
+    val subjectId: String,
+    val subjectName: String,
+    val questionNumber: Int,
+    val localIndex: Int,
+    val expectedChoice: String,
+    val givenChoice: String,
+    val outcome: OpticalQuestionOutcome,
+    val classSuccessPercent: Double?,
+    val difficulty: OpticalQuestionDifficulty?
+)
+
+data class OpticalIndividualCoachingInsights(
+    val performanceLabel: String,
+    val strongestSubject: OpticalSubjectScore?,
+    val focusSubject: OpticalSubjectScore?,
+    val quickWinMissedQuestions: List<OpticalIndividualQuestionRow>,
+    val challengingQuestionsLabel: String,
+    val challengingHitCount: Int,
+    val challengingTotalCount: Int,
+    val missedQuestionsBySubject: List<Pair<String, List<Int>>>
+)
+
 /**
  * Sınavın tüm yönleriyle (genel, şube, ders, soru ve bireysel) değerlendirme raporu.
  */
@@ -535,8 +567,32 @@ data class OpticalClassEvaluationReport(
     val subjectSummaries: List<OpticalSubjectClassSummary>,
     val sectionSummaries: List<OpticalSectionSummary>,
     val itemAnalyses: List<OpticalQuestionItemAnalysis>,
-    val hardestQuestions: List<OpticalQuestionItemAnalysis>
-)
+    val hardestQuestions: List<OpticalQuestionItemAnalysis>,
+    val medianScore100: Double = 0.0,
+    val studentStandings: Map<String, PublishedStudentStanding> = emptyMap()
+) {
+    fun resolveStudentStanding(eval: OpticalStudentEvaluation): PublishedStudentStanding? {
+        val sid = eval.result.studentId.trim()
+        if (sid.isNotBlank()) {
+            studentStandings[sid]?.let { return it }
+        }
+        val cleanNum = eval.result.studentNumber.trim()
+        if (cleanNum.isNotBlank()) {
+            studentStandings["num_$cleanNum"]?.let { return it }
+        }
+        if (participantCount <= 0 || eval.classRank <= 0) return null
+        val pct = OpticalExamAnalyticsEngine.round2(
+            ((eval.classRank.toDouble() / participantCount.toDouble()) * 100.0).coerceIn(1.0, 100.0)
+        )
+        return PublishedStudentStanding(
+            rank = eval.classRank,
+            percentile = pct,
+            sectionLabel = eval.result.gradeSectionLabel.trim(),
+            sectionRank = 0,
+            sectionParticipantCount = 0
+        )
+    }
+}
 
 /**
  * Saf (Android/UI bağımsız) optik sınav puanlama, net hesaplama, şube/ders/soru madde analizi motoru.
@@ -800,6 +856,14 @@ object OpticalExamAnalyticsEngine {
         val avgNet = if (count > 0) round2(rankedEvals.sumOf { it.totalNet } / count) else 0.0
         val maxScore = rankedEvals.maxOfOrNull { it.score100 } ?: 0.0
         val minScore = rankedEvals.minOfOrNull { it.score100 } ?: 0.0
+        val sortedScores = rankedEvals.map { it.score100 }.sorted()
+        val medianScore = if (count == 0) {
+            0.0
+        } else if (sortedScores.size % 2 == 1) {
+            sortedScores[sortedScores.size / 2]
+        } else {
+            round2((sortedScores[sortedScores.size / 2 - 1] + sortedScores[sortedScores.size / 2]) / 2.0)
+        }
 
         val buckets = linkedMapOf(
             "85-100" to rankedEvals.count { it.score100 >= 85.0 },
@@ -815,6 +879,7 @@ object OpticalExamAnalyticsEngine {
             val aW = if (n > 0) round2(scores.sumOf { it.wrong }.toDouble() / n) else 0.0
             val aB = if (n > 0) round2(scores.sumOf { it.blank }.toDouble() / n) else 0.0
             val aNet = if (n > 0) round2(scores.sumOf { it.net } / n) else 0.0
+            val maxSubjNet = scores.maxOfOrNull { it.net } ?: 0.0
             val pct = if (subj.questionCount > 0 && n > 0) {
                 round2(((aNet / subj.questionCount.toDouble()) * 100.0).coerceIn(0.0, 100.0))
             } else {
@@ -828,7 +893,8 @@ object OpticalExamAnalyticsEngine {
                 avgWrong = aW,
                 avgBlank = aB,
                 avgNet = aNet,
-                successPercent = pct
+                successPercent = pct,
+                highestNet = round2(maxSubjNet)
             )
         }
 
@@ -901,6 +967,57 @@ object OpticalExamAnalyticsEngine {
             .sortedWith(compareBy<OpticalQuestionItemAnalysis> { it.successPercent }.thenByDescending { it.wrongCount })
             .take(5)
 
+        val sectionRankMap = mutableMapOf<String, Pair<Int, Int>>()
+        rankedEvals
+            .groupBy { it.result.gradeSectionLabel.trim().ifBlank { "Sınıf" } }
+            .forEach { (_, secList) ->
+                val secSorted = secList.sortedWith(
+                    compareByDescending<OpticalStudentEvaluation> { it.score100 }
+                        .thenByDescending { it.totalNet }
+                        .thenByDescending { it.totalCorrect }
+                )
+                val secCount = secSorted.size
+                secSorted.forEachIndexed { idx, ev ->
+                    val secRank = if (idx > 0 &&
+                        secSorted[idx - 1].score100 == ev.score100 &&
+                        secSorted[idx - 1].totalNet == ev.totalNet
+                    ) {
+                        var r = idx
+                        while (r > 0 &&
+                            secSorted[r - 1].score100 == ev.score100 &&
+                            secSorted[r - 1].totalNet == ev.totalNet
+                        ) r--
+                        r + 1
+                    } else {
+                        idx + 1
+                    }
+                    sectionRankMap[ev.result.id] = secRank to secCount
+                }
+            }
+
+        val studentStandings = LinkedHashMap<String, PublishedStudentStanding>()
+        if (count > 0) {
+            rankedEvals.forEach { ev ->
+                val percentile = round2(((ev.classRank.toDouble() / count.toDouble()) * 100.0).coerceIn(1.0, 100.0))
+                val secLabel = ev.result.gradeSectionLabel.trim()
+                val (secRank, secCount) = sectionRankMap[ev.result.id] ?: (ev.classRank to count)
+                val standing = PublishedStudentStanding(
+                    rank = ev.classRank,
+                    percentile = percentile,
+                    sectionLabel = secLabel,
+                    sectionRank = secRank,
+                    sectionParticipantCount = secCount
+                )
+                if (ev.result.studentId.isNotBlank()) {
+                    studentStandings[ev.result.studentId] = standing
+                }
+                val cleanNum = ev.result.studentNumber.trim()
+                if (cleanNum.isNotBlank()) {
+                    studentStandings["num_$cleanNum"] = standing
+                }
+            }
+        }
+
         return OpticalClassEvaluationReport(
             exam = exam,
             evaluations = rankedEvals,
@@ -913,7 +1030,9 @@ object OpticalExamAnalyticsEngine {
             subjectSummaries = subjectSummaries,
             sectionSummaries = sectionSummaries,
             itemAnalyses = itemAnalyses,
-            hardestQuestions = hardest
+            hardestQuestions = hardest,
+            medianScore100 = medianScore,
+            studentStandings = studentStandings
         )
     }
 
@@ -1041,7 +1160,7 @@ object OpticalExamAnalyticsEngine {
     ): OpticalClassEvaluationReport {
         val rawEval = evaluateStudent(exam, studentResult)
         val standing = stats?.standingFor(studentResult.studentId, studentResult.studentNumber)
-        val rankedEval = rawEval.copy(classRank = standing?.rank ?: 1)
+        val rankedEval = rawEval.copy(classRank = standing?.rank ?: 0)
 
         val subjectSummaries = if (stats != null && stats.subjectAverages.isNotEmpty()) {
             stats.subjectAverages.map { s ->
@@ -1053,7 +1172,8 @@ object OpticalExamAnalyticsEngine {
                     avgWrong = s.avgWrong,
                     avgBlank = s.avgBlank,
                     avgNet = s.avgNet,
-                    successPercent = s.successPercent
+                    successPercent = s.successPercent,
+                    highestNet = s.highestNet
                 )
             }
         } else {
@@ -1066,9 +1186,39 @@ object OpticalExamAnalyticsEngine {
                     avgWrong = s.wrong.toDouble(),
                     avgBlank = s.blank.toDouble(),
                     avgNet = s.net,
-                    successPercent = s.scorePercent
+                    successPercent = s.scorePercent,
+                    highestNet = s.net
                 )
             }
+        }
+
+        val anonymousItemAnalyses = if (stats != null && stats.participantCount > 0 && stats.questionSuccessPercents.isNotEmpty()) {
+            buildList {
+                exam.subjects.forEach { subj ->
+                    val percents = stats.questionSuccessPercents[subj.id].orEmpty()
+                    val key = exam.answerKeyFor(studentResult.booklet, subj.id)
+                    for (i in 0 until subj.questionCount) {
+                        val pct = percents.getOrNull(i) ?: continue
+                        add(
+                            OpticalQuestionItemAnalysis(
+                                subjectId = subj.id,
+                                subjectName = subj.name,
+                                questionNumber = exam.displayQuestionNumber(subj.id, i),
+                                correctChoice = key.getOrElse(i) { "" },
+                                correctCount = ((pct / 100.0) * stats.participantCount).roundToInt(),
+                                wrongCount = 0,
+                                blankCount = 0,
+                                doubleCount = 0,
+                                totalResponses = stats.participantCount,
+                                successPercent = pct,
+                                choiceDistribution = emptyMap()
+                            )
+                        )
+                    }
+                }
+            }
+        } else {
+            emptyList()
         }
 
         return OpticalClassEvaluationReport(
@@ -1082,8 +1232,132 @@ object OpticalExamAnalyticsEngine {
             scoreBuckets = stats?.scoreBuckets.orEmpty(),
             subjectSummaries = subjectSummaries,
             sectionSummaries = stats?.sectionSummaries.orEmpty(),
-            itemAnalyses = emptyList(),
-            hardestQuestions = emptyList()
+            itemAnalyses = anonymousItemAnalyses,
+            hardestQuestions = emptyList(),
+            medianScore100 = stats?.medianScore100 ?: rankedEval.score100,
+            studentStandings = stats?.studentRankings.orEmpty()
+        )
+    }
+
+    /**
+     * Bireysel öğrenci sınav sonuç belgesi ve ekranı için ders & soru sırasıyla
+     * tüm soruların cevabını, durumunu ve KVKK uyumlu sınıf başarı yüzdesini üretir.
+     */
+    fun buildIndividualQuestionRows(
+        exam: OpticalExamDefinition,
+        report: OpticalClassEvaluationReport,
+        eval: OpticalStudentEvaluation
+    ): List<OpticalIndividualQuestionRow> {
+        val itemStatsByKey = if (report.participantCount > 1 || report.itemAnalyses.any { it.totalResponses > 1 }) {
+            report.itemAnalyses.associateBy { "${it.subjectId}#${it.questionNumber}" }
+        } else {
+            emptyMap()
+        }
+
+        val rows = mutableListOf<OpticalIndividualQuestionRow>()
+        exam.subjects.forEach { subj ->
+            val key = exam.answerKeyFor(eval.result.booklet, subj.id)
+            val ans = eval.result.answersBySubject[subj.id].orEmpty()
+            for (i in 0 until subj.questionCount) {
+                val displayQNo = exam.displayQuestionNumber(subj.id, i)
+                val expected = key.getOrElse(i) { "" }.trim().uppercase(Locale.US)
+                val given = ans.getOrElse(i) { "" }.trim().uppercase(Locale.US)
+                val outcome = when {
+                    given.isEmpty() -> OpticalQuestionOutcome.BLANK
+                    given == DOUBLE_MARK_TOKEN -> OpticalQuestionOutcome.DOUBLE_MARKED
+                    expected.isEmpty() -> OpticalQuestionOutcome.NO_KEY
+                    given == expected -> OpticalQuestionOutcome.CORRECT
+                    else -> OpticalQuestionOutcome.WRONG
+                }
+                val itemStat = itemStatsByKey["${subj.id}#$displayQNo"]
+                val classPct = itemStat?.takeIf { it.totalResponses > 1 }?.successPercent
+                val diff = classPct?.let { classifyQuestionDifficulty(it) }
+                rows.add(
+                    OpticalIndividualQuestionRow(
+                        subjectId = subj.id,
+                        subjectName = subj.name,
+                        questionNumber = displayQNo,
+                        localIndex = i,
+                        expectedChoice = expected,
+                        givenChoice = given,
+                        outcome = outcome,
+                        classSuccessPercent = classPct,
+                        difficulty = diff
+                    )
+                )
+            }
+        }
+        return rows
+    }
+
+    /**
+     * Bireysel karne için akıllı koçluk özetini hesaplar:
+     * güçlü ders, öncelikli gelişim dersi, dikkat/kolay kaçan sorular,
+     * zor sorulardaki başarı oranı ve ders bazlı tekrar edilecek soru numaraları.
+     */
+    fun buildIndividualCoachingInsights(
+        eval: OpticalStudentEvaluation,
+        questionRows: List<OpticalIndividualQuestionRow>
+    ): OpticalIndividualCoachingInsights {
+        val perfLabel = when {
+            eval.score100 >= 85.0 -> "Üstün Başarı"
+            eval.score100 >= 70.0 -> "İyi Düzey"
+            eval.score100 >= 50.0 -> "Gelişmekte"
+            else -> "Destek Gerekiyor"
+        }
+
+        val strongest = eval.subjectScores.maxByOrNull { it.scorePercent }
+        val focus = eval.subjectScores
+            .minByOrNull { it.scorePercent }
+            ?.takeIf { it.subjectId != strongest?.subjectId || it.scorePercent < 80.0 }
+
+        val quickWins = questionRows
+            .filter {
+                (it.outcome == OpticalQuestionOutcome.WRONG ||
+                    it.outcome == OpticalQuestionOutcome.BLANK ||
+                    it.outcome == OpticalQuestionOutcome.DOUBLE_MARKED) &&
+                    (it.classSuccessPercent ?: -1.0) >= 50.0
+            }
+            .sortedWith(
+                compareByDescending<OpticalIndividualQuestionRow> { it.classSuccessPercent ?: 0.0 }
+                    .thenBy { it.questionNumber }
+            )
+            .take(6)
+
+        val rowsWithClassPct = questionRows.filter { it.classSuccessPercent != null && it.outcome != OpticalQuestionOutcome.NO_KEY }
+        val hardRows = rowsWithClassPct.filter {
+            it.difficulty == OpticalQuestionDifficulty.VERY_HARD || it.difficulty == OpticalQuestionDifficulty.HARD
+        }
+        val (challengingLabel, challengingList) = if (hardRows.isNotEmpty()) {
+            "Sınıfın Zor Sorularında" to hardRows
+        } else if (rowsWithClassPct.isNotEmpty()) {
+            "En Seçici Sorularda" to rowsWithClassPct.sortedBy { it.classSuccessPercent }.take(5)
+        } else {
+            "" to emptyList()
+        }
+        val challengingHit = challengingList.count { it.outcome == OpticalQuestionOutcome.CORRECT }
+
+        val missedBySubject = eval.subjectScores.mapNotNull { ss ->
+            val missedNums = questionRows
+                .filter {
+                    it.subjectId == ss.subjectId &&
+                        (it.outcome == OpticalQuestionOutcome.WRONG ||
+                            it.outcome == OpticalQuestionOutcome.BLANK ||
+                            it.outcome == OpticalQuestionOutcome.DOUBLE_MARKED)
+                }
+                .map { it.questionNumber }
+            if (missedNums.isEmpty()) null else ss.subjectName to missedNums
+        }
+
+        return OpticalIndividualCoachingInsights(
+            performanceLabel = perfLabel,
+            strongestSubject = strongest,
+            focusSubject = focus,
+            quickWinMissedQuestions = quickWins,
+            challengingQuestionsLabel = challengingLabel,
+            challengingHitCount = challengingHit,
+            challengingTotalCount = challengingList.size,
+            missedQuestionsBySubject = missedBySubject
         )
     }
 

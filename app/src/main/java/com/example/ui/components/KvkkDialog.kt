@@ -158,7 +158,7 @@ fun KvkkDialog(
 
                         KvkkSectionTitle("4. Tek Şube – Tek Öğretmen, Veli İzolasyonu ve İletişim Mahremiyeti", isDarkTheme)
                         KvkkBodyText(
-                            "Her ilkokul şubesi (Örn: Sivas Merkez Süleyman Sami Kepenek İlkokulu 4/D) aynı anda yalnızca tek bir yetkili sınıf öğretmenine tahsis edilir. Veliler ise yalnızca kendilerine özel üretilen 8 haneli Veli Katılım Kodu veya karekod ile kendi çocuklarının eğitim bilgilerine, sınav analizlerine ve gelişim karnelerine erişebilir; diğer öğrencilerin isimlerini, özel mesajlarını, sınav sonuçlarını veya iletişim bilgilerini kesinlikle göremezler.\n" +
+                            "Her ilkokul şubesi (Örn: Sivas Merkez Süleyman Sami Kepenek İlkokulu 4/D) aynı anda yalnızca tek bir yetkili sınıf öğretmenine tahsis edilir. Veliler ise yalnızca kendilerine özel üretilen 8 haneli Veli Katılım Kodu veya karekod ile kendi çocuklarının eğitim bilgilerine, sınav analizlerine ve gelişim karnelerine erişebilir; diğer öğrencilerin isimlerini, özel mesajlarını, sınav sonuçlarını veya iletişim bilgilerini kesinlikle göremezler. Bireysel sınav sonuç PDF'lerinde yer alan sınıf ortalaması, puan dağılımı ve soru bazlı başarı yüzdeleri tamamen anonim istatistiklerden oluşur; hiçbir akran kimliği veya bireysel not paylaşılmaz.\n" +
                             "İsteğe bağlı kaydedilen veli telefon numaraları ve e-posta adresleri sınıf özet listelerine dahil edilmez, diğer velilerle paylaşılmaz ve yalnızca yetkili sınıf öğretmeni tarafından ilgili öğrencinin eğitsel bilgilendirmesi amacıyla görüntülenir.",
                             isDarkTheme
                         )

@@ -31,7 +31,7 @@ object AppUserGuideContent {
         "Doğrudan & Sıralı WhatsApp ve Gmail PDF Gönderimi (Sıfır Kota): Öğretmenler, Optik Sınav analiz karnelerini, öğrenci Gelişim Karnelerini veya kişiselleştirilmiş bilgilendirme mesajlarını rehber izni gerekmeden tek tek ya da sıralı kuyruk üzerinden velinin WhatsApp'ına veya kayıtlı Gmail adreslerine (anne-baba birlikte) PDF ekli taslak olarak açıp son kontrol sonrası gönderebilir.",
         "KVKK Korumalı Veli İletişim Numarası: Veliler profil menüsündeki 'İletişim Numaram' alanından kendi telefon numaralarını isteğe bağlı ekleyip güncelleyebilir veya silebilir; öğretmenler de öğrenci detay kartından numara kaydedebilir. Numaralar yalnızca yetkili sınıf öğretmenine görünür, diğer velilere ve Akıllı Tahta'ya asla açılmaz.",
         "Kesintisiz Akıllı Tahta Oylama Koruması: Tahtada sınıf oylaması sürerken tarayıcı yanlışlıkla kapatılsa veya elektrik kesilse bile öğretmen telefonundan bağlantıyı kesmediği sürece kullanılan tüm oylar kaldığı yerden geri yüklenir; farklı tarayıcı/bilgisayardan da '🔑 Kodu Gir' ile oturuma dönülebilir.",
-        "Çoklu Sınav Arşivi, Genel Gelişim Grafikleri & Akıllı Otomatik Optik Okuma: Öğretmen ve veli ekranlarında çoklu sınav karşılaştırma grafikleri, tek dokunuşla Gelişim Karnesi PDF'i, zorlanılan soruları tekrar duyurusu/Günün Sorusu yapma köprüsü ve yüksek doğrulukta tuşa basmadan otomatik optik okuma eklendi.",
+        "Çoklu Sınav Arşivi, Genel Gelişim Grafikleri, Zengin Bireysel PDF Karne & Akıllı Otomatik Optik Okuma: Öğretmen ve veli ekranlarında çoklu sınav karşılaştırma grafikleri, puan halkalı sınıf karşılaştırması ve soru bazlı detay analizi (doğru/yanlış/boş, anonim sınıf başarı %, zorluk derecesi ve kişisel tekrar rehberi) sunan bireysel sınav sonuç PDF'i, tek dokunuşla Gelişim Karnesi PDF'i ve yüksek doğrulukta otomatik optik okuma eklendi.",
         "Öğrenci Bazlı Adil Duyuru Okunma Sayacı & Bütüncül Stüdyo: Aynı öğrencinin birden fazla velisi duyuruyu okuduğunda sayaç şişmez; A4/A5 optik formlar, resmi belge stüdyosu, gizli doğum günü (100 ⭐) ve arkadaş hediyeleşmesi Açık/Koyu tema uyumuyla çalışır."
     )
 
@@ -329,8 +329,12 @@ object AppUserGuideContent {
                     description = "Hem öğretmen hem veli ekranlarında birden fazla sınavın karşılaştırmalı Genel Gelişim grafikleri izlenir, tek dokunuşla Gelişim Karnesi PDF'i alınır. Öğretmen sınıfın en çok zorlandığı soruları tek tıkla tekrar duyurusu veya Günün Sorusu olarak paylaşabilir."
                 ),
                 GuideFeatureItem(
+                    heading = "Zengin Bireysel Sınav Sonuç PDF'i (Soru Analizi & Çalışma Rehberi)",
+                    description = "Hem öğretmen hem veli tarafından indirilebilen bireysel sınav sonuç belgesi PDF'i; puan halkası, sınıf ortalaması/ortanca/en yüksek-en düşük kıyası, puan dağılım dilimi ('Öğrencimiz Burada'), ders bazlı görsel çubuklar, kişisel çalışma rehberi (sınıfça kolay yapılıp kaçırılan sorular ve tekrar numaraları) ile tüm soruların Doğru/Öğrenci cevabı, anonim Sınıf % ve Zorluk derecesi tablosunu eksiksiz sunar."
+                ),
+                GuideFeatureItem(
                     heading = "Önizle & Yayınla + Veliye Doğrudan WhatsApp / Gmail PDF Gönderimi",
-                    description = "Öğretmen 'Yayınla' tuşuna bastığında önce seçtiği tek öğrencinin veli ekranını canlı önizleyebilir veya sessiz test yayınıyla doğrulayabilir; hazır olduğunda tüm sınıfa yayınlar. Dilerse ekstra bulut kotası harcamadan 'Veliye Sıralı Gönder (WhatsApp & Gmail)' veya tekil öğrenci karnesi içindeki WhatsApp/Gmail butonlarıyla her öğrencinin kişisel sınav analiz PDF'ini doğrudan velisinin WhatsApp'ına ya da kayıtlı Gmail adreslerine (anne-baba birlikte) önizlemeli olarak gönderebilir."
+                    description = "Öğretmen 'Yayınla' tuşuna bastığında önce seçtiği tek öğrencinin veli ekranını canlı önizleyebilir veya sessiz test yayınıyla doğrulayabilir; hazır olduğunda tüm sınıfa yayınlar. Dilerse ekstra bulut kotası harcamadan 'Veliye Sıralı Gönder (WhatsApp & Gmail)' veya tekil öğrenci karnesi içindeki WhatsApp/Gmail butonlarıyla her öğrencinin soru analizli kişisel sınav PDF'ini doğrudan velisinin WhatsApp'ına ya da kayıtlı Gmail adreslerine (anne-baba birlikte) önizlemeli olarak gönderebilir."
                 ),
                 GuideFeatureItem(
                     heading = "Zümre Toplantısı, Veli Toplantısı, Sosyal Kulüp, Okul Gezisi & Hazır Dilekçe",

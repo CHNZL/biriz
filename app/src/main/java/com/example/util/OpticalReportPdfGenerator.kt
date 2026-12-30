@@ -11,9 +11,13 @@ import com.example.data.model.ClassRoom
 import com.example.data.model.OpticalClassEvaluationReport
 import com.example.data.model.OpticalExamAnalyticsEngine
 import com.example.data.model.OpticalExamDefinition
+import com.example.data.model.OpticalIndividualCoachingInsights
+import com.example.data.model.OpticalIndividualQuestionRow
 import com.example.data.model.OpticalQuestionDifficulty
 import com.example.data.model.OpticalQuestionItemAnalysis
+import com.example.data.model.OpticalQuestionOutcome
 import com.example.data.model.OpticalStudentEvaluation
+import com.example.data.model.OpticalSubjectScore
 import com.example.data.model.OpticalSubjectStudentRankEntry
 import java.util.Locale
 
@@ -41,8 +45,25 @@ object OpticalReportPdfGenerator {
     private const val GREEN_SOFT = 0xFFECFDF5.toInt()
     private const val RED_SOFT = 0xFFFEF2F2.toInt()
 
+    private const val TURQUOISE = 0xFF0E7490.toInt()
+    private const val BLUE = 0xFF2563EB.toInt()
+    private const val VIOLET = 0xFF7C3AED.toInt()
+    private const val AMBER_SOFT = 0xFFFFFBEB.toInt()
+
+    private data class IndividualQuestionSubjectChunk(
+        val subjectId: String,
+        val subjectName: String,
+        val questionRangeLabel: String?,
+        val subjectScore: OpticalSubjectScore?,
+        val classAvgPercent: Double?,
+        val isContinuation: Boolean,
+        val rows: List<OpticalIndividualQuestionRow>
+    )
+
     /**
-     * Bir veya tüm öğrenciler için veliye dağıtmaya hazır A4 Bireysel Sınav Sonuç Karnesi PDF'i üretir.
+     * Bir veya tüm öğrenciler için veliye dağıtmaya hazır A4 Bireysel Sınav Sonuç & Soru Analiz Karnesi PDF'i üretir.
+     * Her öğrenci kendi Sayfa 1 (Özet, Sınıf Karşılaştırması, Ders Analizi & Çalışma Rehberi) +
+     * Sayfa 2..K (Tüm Soruların Detay Analizi ve Optik Cevap Karnesi) sayfalarından oluşur.
      */
     fun exportIndividualReportCardsPdf(
         context: Context,
@@ -53,20 +74,69 @@ object OpticalReportPdfGenerator {
     ): OpticalSheetPdfGenerator.PdfExportResult {
         val list = targetEvaluations.ifEmpty { report.evaluations }
         val pdf = PdfDocument()
+        var globalPageNumber = 0
         try {
-            list.forEachIndexed { idx, eval ->
-                val pageInfo = PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, idx + 1).create()
-                val page = pdf.startPage(pageInfo)
-                drawStudentReportCardPage(
-                    canvas = page.canvas,
+            val preparedPlans = list.map { eval ->
+                val questionRows = OpticalExamAnalyticsEngine.buildIndividualQuestionRows(
+                    exam = report.exam,
+                    report = report,
+                    eval = eval
+                )
+                val insights = OpticalExamAnalyticsEngine.buildIndividualCoachingInsights(
+                    eval = eval,
+                    questionRows = questionRows
+                )
+                val questionPages = paginateIndividualQuestionPages(
+                    exam = report.exam,
+                    report = report,
+                    eval = eval,
+                    questionRows = questionRows
+                )
+                Triple(eval, insights, questionPages)
+            }
+            val totalPdfPages = preparedPlans.sumOf { (_, _, qPages) -> 1 + qPages.size }.coerceAtLeast(1)
+
+            preparedPlans.forEach { (eval, insights, questionPages) ->
+                val studentTotalPages = 1 + questionPages.size
+
+                // Sayfa 1: Üst Hero + Puan Halkası, KPI'lar, Sınıf Karşılaştırması, Ders Başarısı & Çalışma Rehberi
+                globalPageNumber++
+                val p1 = pdf.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, globalPageNumber).create())
+                drawStudentReportOverviewPage(
+                    canvas = p1.canvas,
                     classRoom = classRoom,
                     report = report,
                     eval = eval,
-                    pageNumber = idx + 1,
-                    totalPages = list.size
+                    insights = insights,
+                    studentPageNumber = 1,
+                    studentTotalPages = studentTotalPages,
+                    globalPageNumber = globalPageNumber,
+                    totalPdfPages = totalPdfPages,
+                    isBatchExport = list.size > 1
                 )
-                pdf.finishPage(page)
+                pdf.finishPage(p1)
+
+                // Sayfa 2..K: Soru Bazlı Detay Analizi & Optik Cevap Karnesi (Sınıf % + Zorluk)
+                questionPages.forEachIndexed { qPageIdx, chunks ->
+                    globalPageNumber++
+                    val pq = pdf.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, globalPageNumber).create())
+                    drawStudentQuestionAnalysisPage(
+                        canvas = pq.canvas,
+                        classRoom = classRoom,
+                        report = report,
+                        eval = eval,
+                        chunks = chunks,
+                        studentPageNumber = qPageIdx + 2,
+                        studentTotalPages = studentTotalPages,
+                        globalPageNumber = globalPageNumber,
+                        totalPdfPages = totalPdfPages,
+                        isBatchExport = list.size > 1,
+                        isContinuationPage = qPageIdx > 0
+                    )
+                    pdf.finishPage(pq)
+                }
             }
+
             val safeExam = report.exam.title.replace(Regex("[^A-Za-z0-9ÇĞİÖŞÜçğıöşü _-]"), "")
                 .trim().replace(Regex("\\s+"), "_").take(28).ifBlank { "Optik_Sinav" }
             val suffix = if (list.size == 1) {
@@ -79,7 +149,7 @@ object OpticalReportPdfGenerator {
                 context = context,
                 pdf = pdf,
                 fileName = "BIRIZ_${safeExam}_${suffix}.pdf",
-                pageCount = list.size.coerceAtLeast(1),
+                pageCount = globalPageNumber.coerceAtLeast(1),
                 forShareOnly = forShareOnly
             )
         } finally {
@@ -559,260 +629,1095 @@ object OpticalReportPdfGenerator {
         return MARGIN + headerH + 14f
     }
 
-    private fun drawStudentReportCardPage(
+    private fun paginateIndividualQuestionPages(
+        exam: OpticalExamDefinition,
+        report: OpticalClassEvaluationReport,
+        eval: OpticalStudentEvaluation,
+        questionRows: List<OpticalIndividualQuestionRow>
+    ): List<List<IndividualQuestionSubjectChunk>> {
+        if (questionRows.isEmpty()) return emptyList()
+
+        val rowsBySubject = questionRows.groupBy { it.subjectId }
+        val scoreBySubject = eval.subjectScores.associateBy { it.subjectId }
+        val summaryBySubject = report.subjectSummaries.associateBy { it.subjectId }
+
+        val pages = mutableListOf<List<IndividualQuestionSubjectChunk>>()
+        var currentChunks = mutableListOf<IndividualQuestionSubjectChunk>()
+
+        val firstPageStartY = 116f // Başlık bandı (50f) + boşluk + rehber şeridi (16f) + alt boşluk
+        val nextPageStartY = 92f   // Devam başlık bandı (50f)
+        val maxY = PAGE_H - 46f
+        val bannerH = 22f
+        val tableHeaderH = 17f
+        val rowH = 17.5f
+        val blockGap = 11f
+        var y = firstPageStartY
+
+        exam.subjects.forEach { subj ->
+            val subjRows = rowsBySubject[subj.id].orEmpty()
+            if (subjRows.isEmpty()) return@forEach
+
+            val rangeLbl = if (exam.isContinuousMiniExam && exam.subjects.size > 1) {
+                exam.subjectQuestionRangeLabel(subj.id)
+            } else {
+                null
+            }
+            val subjScore = scoreBySubject[subj.id]
+            val classPct = summaryBySubject[subj.id]?.successPercent
+
+            var offset = 0
+            var continued = false
+
+            while (offset < subjRows.size) {
+                val neededPrefix = (if (currentChunks.isNotEmpty()) blockGap else 0f) + bannerH + tableHeaderH + rowH
+                if (currentChunks.isNotEmpty() && y + neededPrefix > maxY) {
+                    pages.add(currentChunks)
+                    currentChunks = mutableListOf()
+                    y = nextPageStartY
+                }
+                if (currentChunks.isNotEmpty()) {
+                    y += blockGap
+                }
+
+                val availableForRows = maxY - (y + bannerH + tableHeaderH)
+                val maxVisualRowPairs = (availableForRows / rowH).toInt().coerceAtLeast(1)
+                // 2 sütunlu yan yana soru tablosu -> her görsel satır 2 soru barındırır
+                val maxQuestionsInChunk = maxVisualRowPairs * 2
+                val endIdx = (offset + maxQuestionsInChunk).coerceAtMost(subjRows.size)
+                val slice = subjRows.subList(offset, endIdx)
+                val visualRowPairsUsed = (slice.size + 1) / 2
+
+                currentChunks.add(
+                    IndividualQuestionSubjectChunk(
+                        subjectId = subj.id,
+                        subjectName = subj.name,
+                        questionRangeLabel = rangeLbl,
+                        subjectScore = subjScore,
+                        classAvgPercent = classPct,
+                        isContinuation = continued,
+                        rows = slice
+                    )
+                )
+
+                y += bannerH + tableHeaderH + visualRowPairsUsed * rowH
+                offset = endIdx
+                continued = true
+
+                if (offset < subjRows.size) {
+                    pages.add(currentChunks)
+                    currentChunks = mutableListOf()
+                    y = nextPageStartY
+                }
+            }
+        }
+
+        if (currentChunks.isNotEmpty()) {
+            pages.add(currentChunks)
+        }
+        return pages
+    }
+
+    private fun drawStudentReportOverviewPage(
         canvas: Canvas,
         classRoom: ClassRoom,
         report: OpticalClassEvaluationReport,
         eval: OpticalStudentEvaluation,
-        pageNumber: Int,
-        totalPages: Int
+        insights: OpticalIndividualCoachingInsights,
+        studentPageNumber: Int,
+        studentTotalPages: Int,
+        globalPageNumber: Int,
+        totalPdfPages: Int,
+        isBatchExport: Boolean
     ) {
         val exam = report.exam
         canvas.drawColor(Color.WHITE)
 
-        // Üst Lacivert Başlık Bandı
-        val headerRect = RectF(MARGIN, MARGIN, PAGE_W - MARGIN, 102f)
+        val hasClassStats = report.participantCount > 1
+        val standing = report.resolveStudentStanding(eval)
+        val perfAccent = when {
+            eval.score100 >= 85.0 -> EMERALD
+            eval.score100 >= 70.0 -> BLUE
+            eval.score100 >= 50.0 -> AMBER
+            else -> ROSE
+        }
+
+        // 1) ÜST KURUMSAL HERO & PUAN HALKASI KARTI
+        val headerRect = RectF(MARGIN, MARGIN, PAGE_W - MARGIN, MARGIN + 102f)
         canvas.drawRoundRect(headerRect, 12f, 12f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = NAVY })
 
+        val topTagPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF5EEAD4.toInt()
+            textSize = 7.8f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
         val whiteBold = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
         val whiteMuted = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = 0xFFCBD5E1.toInt()
-            textSize = 8.5f
+            textSize = 8.2f
         }
-        whiteBold.textSize = 14f
-        canvas.drawText("BİREYSEL SINAV SONUÇ BELGESİ", MARGIN + 16f, 56f, whiteBold)
-        whiteBold.textSize = 10.5f
-        canvas.drawText(exam.title.uppercase(Locale("tr", "TR")), MARGIN + 16f, 74f, whiteBold)
+        val trLocale = Locale("tr", "TR")
+        val textMaxW = CONTENT_W - 118f
+
+        canvas.drawText("BİRİZ • BİREYSEL SINAV SONUÇ & ANALİZ BELGESİ", headerRect.left + 14f, headerRect.top + 18f, topTagPaint)
+        whiteBold.textSize = 11.5f
         canvas.drawText(
-            "${classRoom.schoolName.ifBlank { "BİRİZ Sınıf" }} • ${OpticalExamAnalyticsEngine.formatYmdTr(exam.examDateYmd)}",
-            MARGIN + 16f,
-            90f,
-            whiteMuted
+            truncateText(exam.title.uppercase(trLocale), whiteBold, textMaxW),
+            headerRect.left + 14f,
+            headerRect.top + 35f,
+            whiteBold
+        )
+        val metaLine = listOfNotNull(
+            classRoom.schoolName.takeIf { it.isNotBlank() },
+            OpticalExamAnalyticsEngine.formatYmdTr(exam.examDateYmd),
+            "${eval.result.booklet} Kitapçığı",
+            "${exam.totalQuestions} Soru",
+            exam.penaltyRule.label
+        ).joinToString(" • ")
+        canvas.drawText(truncateText(metaLine, whiteMuted, textMaxW), headerRect.left + 14f, headerRect.top + 49f, whiteMuted)
+
+        // Öğrenci Adı & Kimlik Satırı (Hero Alt Şeridi)
+        whiteBold.textSize = 13f
+        canvas.drawText(
+            truncateText(eval.result.studentName.uppercase(trLocale), whiteBold, textMaxW),
+            headerRect.left + 14f,
+            headerRect.top + 71f,
+            whiteBold
+        )
+        val sectionText = eval.result.gradeSectionLabel.ifBlank { "${classRoom.gradeLevel}/${classRoom.section}" }
+        val studentSub = "Okul No: ${eval.result.studentNumber.ifBlank { "-" }}   •   Şube: $sectionText   •   Durum: ${insights.performanceLabel}"
+        canvas.drawText(
+            truncateText(studentSub, Paint(whiteMuted).apply { color = 0xFFBAE6FD.toInt() }, textMaxW),
+            headerRect.left + 14f,
+            headerRect.top + 87f,
+            Paint(whiteMuted).apply { color = 0xFFBAE6FD.toInt() }
         )
 
-        // Öğrenci Kimlik Kartı
-        var y = 114f
-        val infoRect = RectF(MARGIN, y, PAGE_W - MARGIN, y + 54f)
-        canvas.drawRoundRect(infoRect, 10f, 10f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = SOFT_BG })
-        canvas.drawRoundRect(infoRect, 10f, 10f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = BORDER; style = Paint.Style.STROKE; strokeWidth = 1f
-        })
-        val darkBold = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = TEXT_DARK; typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-        }
-        val slateText = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = SLATE; textSize = 9f }
-        darkBold.textSize = 13f
-        canvas.drawText(eval.result.studentName, MARGIN + 14f, y + 22f, darkBold)
+        // Sağ Dairesel Puan Göstergesi
+        val ringCx = headerRect.right - 52f
+        val ringCy = headerRect.top + 51f
+        val ringR = 32f
+        val ringRect = RectF(ringCx - ringR, ringCy - ringR, ringCx + ringR, ringCy + ringR)
+        canvas.drawArc(
+            ringRect, -90f, 360f, false,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0x33FFFFFF
+                style = Paint.Style.STROKE
+                strokeWidth = 6.2f
+            }
+        )
+        val sweepAngle = ((eval.score100 / 100.0).coerceIn(0.0, 1.0) * 360.0).toFloat()
+        canvas.drawArc(
+            ringRect, -90f, sweepAngle, false,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = perfAccent
+                style = Paint.Style.STROKE
+                strokeWidth = 6.2f
+                strokeCap = Paint.Cap.ROUND
+            }
+        )
         canvas.drawText(
-            "Okul No: ${eval.result.studentNumber.ifBlank { "-" }}   •   Şube: ${eval.result.gradeSectionLabel.ifBlank { "${classRoom.gradeLevel}/${classRoom.section}" }}   •   Kitapçık: ${eval.result.booklet}",
-            MARGIN + 14f,
-            y + 40f,
-            slateText
+            OpticalExamAnalyticsEngine.formatDecimalTr(eval.score100, 1),
+            ringCx,
+            ringCy + 3.5f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                textSize = 14.5f
+                textAlign = Paint.Align.CENTER
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            }
+        )
+        canvas.drawText(
+            "${OpticalExamAnalyticsEngine.formatDecimalTr(eval.totalNet, 1)} Net",
+            ringCx,
+            ringCy + 16f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xFFBAE6FD.toInt()
+                textSize = 7.2f
+                textAlign = Paint.Align.CENTER
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            }
         )
 
-        // 4 KPI Kutusu (Puan, Sıra, Net, D/Y/B)
-        y += 66f
+        var y = headerRect.bottom + 10f
+
+        // 2) 4 ANA KPI KUTUSU
         val gap = 8f
         val kpiW = (CONTENT_W - gap * 3) / 4f
-        drawKpiCard(canvas, RectF(MARGIN, y, MARGIN + kpiW, y + 52f), "SINAV PUANI", OpticalExamAnalyticsEngine.formatDecimalTr(eval.score100, 1), NAVY)
-        drawKpiCard(canvas, RectF(MARGIN + (kpiW + gap), y, MARGIN + kpiW * 2 + gap, y + 52f), "SINIF SIRASI", "${eval.classRank} / ${report.participantCount}", CRIMSON)
-        drawKpiCard(canvas, RectF(MARGIN + (kpiW + gap) * 2, y, MARGIN + kpiW * 3 + gap * 2, y + 52f), "TOPLAM NET", "${OpticalExamAnalyticsEngine.formatDecimalTr(eval.totalNet, 2)} / ${eval.totalQuestions}", EMERALD)
-        drawKpiCard(canvas, RectF(MARGIN + (kpiW + gap) * 3, y, PAGE_W - MARGIN, y + 52f), "D / Y / B", "${eval.totalCorrect}D • ${eval.totalWrong}Y • ${eval.totalBlank}B", AMBER)
+        val rankDisplay = if (hasClassStats && eval.classRank > 0) {
+            "${eval.classRank} / ${report.participantCount}"
+        } else {
+            "%${OpticalExamAnalyticsEngine.formatDecimalTr(eval.score100, 0)}"
+        }
+        val rankLabel = if (hasClassStats && eval.classRank > 0) "SINIF SIRASI" else "BAŞARI ORANI"
 
-        // Ders Bazlı Başarı & Sınıf Karşılaştırma Tablosu
-        y += 68f
-        darkBold.textSize = 11f
-        canvas.drawText("DERS BAZLI PERFORMANS & SINIF KARŞILAŞTIRMASI", MARGIN, y, darkBold)
-        y += 8f
+        drawKpiCard(canvas, RectF(MARGIN, y, MARGIN + kpiW, y + 46f), "SINAV PUANI", "${OpticalExamAnalyticsEngine.formatDecimalTr(eval.score100, 1)} / 100", NAVY)
+        drawKpiCard(canvas, RectF(MARGIN + (kpiW + gap), y, MARGIN + kpiW * 2 + gap, y + 46f), rankLabel, rankDisplay, CRIMSON)
+        drawKpiCard(canvas, RectF(MARGIN + (kpiW + gap) * 2, y, MARGIN + kpiW * 3 + gap * 2, y + 46f), "TOPLAM NET", "${OpticalExamAnalyticsEngine.formatDecimalTr(eval.totalNet, 2)} / ${eval.totalQuestions}", EMERALD)
+        drawKpiCard(canvas, RectF(MARGIN + (kpiW + gap) * 3, y, PAGE_W - MARGIN, y + 46f), "D / Y / B", "${eval.totalCorrect}D • ${eval.totalWrong}Y • ${eval.totalBlank}B", AMBER)
+        y += 58f
 
-        val colWidths = floatArrayOf(155f, 42f, 44f, 44f, 44f, 58f, 64f, CONTENT_W - 451f)
-        val headers = listOf("Ders", "Soru", "Doğru", "Yanlış", "Boş", "Net", "Sınıf Ort.", "Başarı %")
-        y = drawTableRow(canvas, MARGIN, y, 22f, colWidths, headers, isHeader = true, bgColor = NAVY)
+        val secTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = NAVY
+            textSize = 10.2f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+
+        // 3) SINIF KARŞILAŞTIRMASI, DERECE, YÜZDELİK DİLİM & PUAN DAĞILIMI
+        if (hasClassStats) {
+            canvas.drawText("SINIF KARŞILAŞTIRMASI & BAŞARI DAĞILIMI (${report.participantCount} ÖĞRENCİ)", MARGIN, y, secTitlePaint)
+            y += 6f
+
+            // Üst Karşılaştırma Şeridi: Yüzdelik Dilim + Ort. Farkı + Sınıf Ort / Ortanca / En Yük / En Düş
+            val compBoxH = 38f
+            val compRect = RectF(MARGIN, y, PAGE_W - MARGIN, y + compBoxH)
+            canvas.drawRoundRect(compRect, 7f, 7f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = SOFT_BG })
+            canvas.drawRoundRect(compRect, 7f, 7f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = BORDER; style = Paint.Style.STROKE; strokeWidth = 0.7f
+            })
+
+            val scoreDelta = OpticalExamAnalyticsEngine.round2(eval.score100 - report.avgScore100)
+            val deltaSign = if (scoreDelta >= 0.0) "+" else ""
+            val deltaColor = if (scoreDelta >= 0.0) EMERALD else ROSE
+            val pctText = if (standing != null && standing.percentile > 0.0) {
+                "İlk %${standing.percentile.toInt().coerceAtLeast(1)}"
+            } else {
+                "—"
+            }
+            val medianVal = if (report.medianScore100 > 0.0) report.medianScore100 else report.avgScore100
+
+            val benchCols = listOf(
+                Triple("Yüzdelik Dilim", pctText, VIOLET),
+                Triple("Ort. Farkı", "$deltaSign${OpticalExamAnalyticsEngine.formatDecimalTr(scoreDelta, 1)}", deltaColor),
+                Triple("Sınıf Ort.", OpticalExamAnalyticsEngine.formatDecimalTr(report.avgScore100, 1), NAVY),
+                Triple("Ortanca", OpticalExamAnalyticsEngine.formatDecimalTr(medianVal, 1), SLATE),
+                Triple("En Yüksek", OpticalExamAnalyticsEngine.formatDecimalTr(report.highestScore100, 1), EMERALD),
+                Triple("En Düşük", OpticalExamAnalyticsEngine.formatDecimalTr(report.lowestScore100, 1), ROSE)
+            )
+            val colSpan = CONTENT_W / benchCols.size
+            benchCols.forEachIndexed { idx, (lbl, valTxt, clr) ->
+                val cx = MARGIN + colSpan * (idx + 0.5f)
+                if (idx > 0) {
+                    val divX = MARGIN + colSpan * idx
+                    canvas.drawLine(divX, y + 6f, divX, y + compBoxH - 6f, Paint().apply { color = BORDER; strokeWidth = 0.6f })
+                }
+                canvas.drawText(
+                    valTxt, cx, y + 17.5f,
+                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = clr; textSize = 10.2f; textAlign = Paint.Align.CENTER
+                        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                    }
+                )
+                canvas.drawText(
+                    lbl, cx, y + 30f,
+                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = SLATE; textSize = 7.0f; textAlign = Paint.Align.CENTER
+                        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                    }
+                )
+            }
+            y += compBoxH + 6f
+
+            // Çoklu şube varsa şube sırası bandı
+            if (report.sectionSummaries.size > 1 && standing != null && standing.sectionLabel.isNotBlank() && standing.sectionRank > 0) {
+                val secInfo = report.sectionSummaries.firstOrNull { it.sectionLabel.equals(standing.sectionLabel, ignoreCase = true) }
+                val secRect = RectF(MARGIN, y, PAGE_W - MARGIN, y + 18f)
+                canvas.drawRoundRect(secRect, 5f, 5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFE6FFFA.toInt() })
+                canvas.drawRoundRect(secRect, 5f, 5f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = TURQUOISE; style = Paint.Style.STROKE; strokeWidth = 0.55f
+                })
+                canvas.drawText(
+                    "Şube ${standing.sectionLabel} Sırası: ${standing.sectionRank} / ${standing.sectionParticipantCount}",
+                    secRect.left + 8f, secRect.top + 12.2f,
+                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = NAVY; textSize = 7.9f; typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                    }
+                )
+                if (secInfo != null) {
+                    canvas.drawText(
+                        "Şube Ort: ${OpticalExamAnalyticsEngine.formatDecimalTr(secInfo.avgScore100, 1)}",
+                        secRect.right - 8f, secRect.top + 12.2f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = TURQUOISE; textSize = 7.9f; textAlign = Paint.Align.RIGHT
+                            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                        }
+                    )
+                }
+                y += 23f
+            }
+
+            // 4 Puan Dilimi & "Öğrencimiz Burada"
+            if (report.scoreBuckets.isNotEmpty()) {
+                val studentBucketKey = when {
+                    eval.score100 >= 85.0 -> "85-100"
+                    eval.score100 >= 70.0 -> "70-84"
+                    eval.score100 >= 50.0 -> "50-69"
+                    else -> "0-49"
+                }
+                val buckets = listOf(
+                    Triple("85-100", "Pekiyi", EMERALD),
+                    Triple("70-84", "İyi", BLUE),
+                    Triple("50-69", "Orta", AMBER),
+                    Triple("0-49", "Destek", ROSE)
+                )
+                val bGap = 6f
+                val bW = (CONTENT_W - bGap * 3) / 4f
+                val bH = 34f
+                buckets.forEachIndexed { idx, (key, lbl, clr) ->
+                    val bx = MARGIN + idx * (bW + bGap)
+                    val bRect = RectF(bx, y, bx + bW, y + bH)
+                    val isHere = key == studentBucketKey
+                    val cnt = report.scoreBuckets[key] ?: 0
+                    val bgColor = if (isHere) {
+                        Color.argb(30, Color.red(clr), Color.green(clr), Color.blue(clr))
+                    } else SOFT_BG
+                    canvas.drawRoundRect(bRect, 6f, 6f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = bgColor })
+                    canvas.drawRoundRect(bRect, 6f, 6f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = if (isHere) clr else BORDER
+                        style = Paint.Style.STROKE
+                        strokeWidth = if (isHere) 1.4f else 0.65f
+                    })
+                    canvas.drawText(
+                        "$cnt kişi ($key)", bRect.centerX(), bRect.top + 13.5f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = if (isHere) clr else TEXT_DARK
+                            textSize = 8.0f; textAlign = Paint.Align.CENTER
+                            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                        }
+                    )
+                    canvas.drawText(
+                        if (isHere) "★ Öğrencimiz Burada" else lbl,
+                        bRect.centerX(), bRect.top + 26.5f,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = if (isHere) clr else SLATE
+                            textSize = if (isHere) 7.1f else 7.2f
+                            textAlign = Paint.Align.CENTER
+                            typeface = Typeface.create(Typeface.SANS_SERIF, if (isHere) Typeface.BOLD else Typeface.NORMAL)
+                        }
+                    )
+                }
+                y += bH + 12f
+            }
+        }
+
+        // 4) DERS BAZLI PERFORMANS, GÖRSEL ÇUBUKLAR & KOÇLUK KARTLARI
+        canvas.drawText("DERS BAZLI PERFORMANS & SINIF KARŞILAŞTIRMASI", MARGIN, y, secTitlePaint)
+        y += 6f
+
+        if (eval.subjectScores.size >= 2 && insights.strongestSubject != null) {
+            val coachGap = 8f
+            val hasFocus = insights.focusSubject != null
+            val leftW = if (hasFocus) (CONTENT_W - coachGap) / 2f else CONTENT_W
+            val coachH = 30f
+
+            val strongRect = RectF(MARGIN, y, MARGIN + leftW, y + coachH)
+            canvas.drawRoundRect(strongRect, 6f, 6f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = GREEN_SOFT })
+            canvas.drawRoundRect(strongRect, 6f, 6f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = EMERALD; style = Paint.Style.STROKE; strokeWidth = 0.7f
+            })
+            val st = insights.strongestSubject
+            canvas.drawText(
+                "EN GÜÇLÜ DERS: ${st.subjectName}",
+                strongRect.left + 8f, strongRect.top + 12.5f,
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = 0xFF047857.toInt(); textSize = 7.4f; typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                }
+            )
+            canvas.drawText(
+                "%${OpticalExamAnalyticsEngine.formatDecimalTr(st.scorePercent, 1)} Başarı  •  ${OpticalExamAnalyticsEngine.formatDecimalTr(st.net, 2)} Net (${st.correct}D ${st.wrong}Y ${st.blank}B)",
+                strongRect.left + 8f, strongRect.top + 23.5f,
+                Paint(Paint.ANTI_ALIAS_FLAG).apply { color = TEXT_DARK; textSize = 7.6f }
+            )
+
+            insights.focusSubject?.let { foc ->
+                val focusRect = RectF(MARGIN + leftW + coachGap, y, PAGE_W - MARGIN, y + coachH)
+                canvas.drawRoundRect(focusRect, 6f, 6f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = AMBER_SOFT })
+                canvas.drawRoundRect(focusRect, 6f, 6f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = AMBER; style = Paint.Style.STROKE; strokeWidth = 0.7f
+                })
+                canvas.drawText(
+                    "GELİŞİM ALANI: ${foc.subjectName}",
+                    focusRect.left + 8f, focusRect.top + 12.5f,
+                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = 0xFFB45309.toInt(); textSize = 7.4f; typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                    }
+                )
+                canvas.drawText(
+                    "%${OpticalExamAnalyticsEngine.formatDecimalTr(foc.scorePercent, 1)} Başarı  •  ${foc.wrong + foc.blank} eksik soru (tekrarla hızlı gelişim)",
+                    focusRect.left + 8f, focusRect.top + 23.5f,
+                    Paint(Paint.ANTI_ALIAS_FLAG).apply { color = TEXT_DARK; textSize = 7.6f }
+                )
+            }
+            y += coachH + 6f
+        }
+
+        val colWidths = floatArrayOf(118f, 30f, 28f, 28f, 28f, 44f, 46f, 46f, 44f, CONTENT_W - 412f)
+        val headers = listOf("Ders", "Soru", "D", "Y", "B", "Net", "Snf Ort.", "En Yük.", "Fark", "Başarı % (Öğr. vs Snf)")
+        y = drawTableRow(canvas, MARGIN, y, 19f, colWidths, headers, isHeader = true, bgColor = NAVY)
 
         eval.subjectScores.forEachIndexed { idx, ss ->
-            val classAvgNet = report.subjectSummaries.firstOrNull { it.subjectId == ss.subjectId }?.avgNet ?: 0.0
-            val rowVals = listOf(
-                ss.subjectName,
-                ss.questionCount.toString(),
-                ss.correct.toString(),
-                ss.wrong.toString(),
-                ss.blank.toString(),
-                OpticalExamAnalyticsEngine.formatDecimalTr(ss.net, 2),
-                OpticalExamAnalyticsEngine.formatDecimalTr(classAvgNet, 2),
-                "%${OpticalExamAnalyticsEngine.formatDecimalTr(ss.scorePercent, 1)}"
-            )
-            y = drawTableRow(
-                canvas, MARGIN, y, 21f, colWidths, rowVals,
-                isHeader = false,
+            val summary = report.subjectSummaries.firstOrNull { it.subjectId == ss.subjectId }
+            val classAvgNet = summary?.avgNet ?: ss.net
+            val classAvgPct = summary?.successPercent ?: ss.scorePercent
+            val highestSubjNet = summary?.highestNet?.takeIf { it > 0.0 } ?: ss.net
+            val netDiff = OpticalExamAnalyticsEngine.round2(ss.net - classAvgNet)
+            val diffText = if (hasClassStats) {
+                val sign = if (netDiff >= 0.0) "+" else ""
+                "$sign${OpticalExamAnalyticsEngine.formatDecimalTr(netDiff, 1)}"
+            } else "—"
+
+            y = drawSubjectComparisonRowWithBars(
+                canvas = canvas,
+                startX = MARGIN,
+                y = y,
+                height = 24f,
+                colWidths = colWidths,
+                subjectName = ss.subjectName,
+                questionCount = ss.questionCount,
+                correct = ss.correct,
+                wrong = ss.wrong,
+                blank = ss.blank,
+                studentNet = ss.net,
+                classAvgNet = if (hasClassStats) classAvgNet else null,
+                highestNet = if (hasClassStats) highestSubjNet else null,
+                diffText = diffText,
+                diffPositive = netDiff >= 0.0,
+                studentPercent = ss.scorePercent,
+                classAvgPercent = if (hasClassStats) classAvgPct else null,
                 bgColor = if (idx % 2 == 1) SOFT_BG else Color.WHITE
             )
         }
 
-        // Soru Bazlı Cevap Anahtarı & Öğrenci Cevapları Tablosu
-        y += 18f
-        darkBold.textSize = 11f
-        canvas.drawText("SORU BAZLI CEVAP KARŞILAŞTIRMASI", MARGIN, y, darkBold)
-        y += 6f
-        y = drawAnswerComparisonLegend(canvas, MARGIN, y)
-        y += 8f
+        // 5) KİŞİSEL ÇALIŞMA & TEKRAR ÖZETİ (ZORLUK PERFORMANSI + DİKKAT HATALARI + TEKRAR SORU LİSTESİ)
+        y += 12f
+        if (y + 52f < PAGE_H - 44f) {
+            canvas.drawText("KİŞİSEL SORU ANALİZİ & ÇALIŞMA REHBERİ", MARGIN, y, secTitlePaint)
+            y += 6f
 
-        val chipW = 33.2f
-        val chipH = 28f
-        val chipGap = 2.3f
-        val perLine = ((CONTENT_W + chipGap) / (chipW + chipGap)).toInt().coerceAtLeast(10)
+            val boxLeft = MARGIN
+            val boxRight = PAGE_W - MARGIN
+            val innerTextW = CONTENT_W - 18f
+            val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = TEXT_DARK; textSize = 8.0f }
+            val boldLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = NAVY; textSize = 8.1f; typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            }
 
-        val subjTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = CRIMSON
-            textSize = 8.8f
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            val guideParagraphs = buildList<Pair<String, String>> {
+                if (insights.challengingTotalCount > 0) {
+                    val label = insights.challengingQuestionsLabel.ifBlank { "Zorlayıcı Sorularda" }
+                    add("$label:" to "${insights.challengingHitCount} / ${insights.challengingTotalCount} soruda doğru yanıt verildi.")
+                }
+                if (insights.quickWinMissedQuestions.isNotEmpty()) {
+                    val quickList = insights.quickWinMissedQuestions.joinToString(" • ") { q ->
+                        val pct = q.classSuccessPercent?.toInt() ?: 0
+                        "${q.subjectName} ${q.questionNumber}. soru (Sınıf %$pct)"
+                    }
+                    add("Öncelikli Tekrar (Hızlı Net Artışı):" to "Sınıfın yarıdan fazlasının doğru yaptığı ancak kaçırılan sorular → $quickList")
+                }
+                if (insights.missedQuestionsBySubject.isEmpty()) {
+                    add("Tekrar Durumu:" to "Tebrikler! Sınavdaki tüm sorular eksiksiz doğru yanıtlandı.")
+                } else {
+                    val missedText = insights.missedQuestionsBySubject.joinToString("   |   ") { (sName, nums) ->
+                        "$sName: ${nums.joinToString(", ")}"
+                    }
+                    add("Kitapçıktan Tekrar Edilecek Sorular:" to missedText)
+                }
+                if (eval.totalInvalidDouble > 0) {
+                    add("Optik İşaretleme Notu:" to "${eval.totalInvalidDouble} soruda çift şık işaretlendiği için geçersiz sayılmıştır.")
+                }
+            }
+
+            // Gerekli yüksekliği dinamik hesapla
+            val renderedBlocks = mutableListOf<Pair<String, List<String>>>()
+            var neededH = 12f
+            guideParagraphs.forEach { (heading, text) ->
+                val wrapped = wrapTextToLines(text, bodyPaint, innerTextW, maxLines = 4)
+                renderedBlocks.add(heading to wrapped)
+                neededH += 11f + wrapped.size * 10.5f + 5f
+            }
+            val maxAvailH = (PAGE_H - 44f - y).coerceAtLeast(48f)
+            val boxH = neededH.coerceAtMost(maxAvailH)
+            val guideRect = RectF(boxLeft, y, boxRight, y + boxH)
+            canvas.drawRoundRect(guideRect, 8f, 8f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = SOFT_BG })
+            canvas.drawRoundRect(guideRect, 8f, 8f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = BORDER; style = Paint.Style.STROKE; strokeWidth = 0.75f
+            })
+            canvas.drawRoundRect(
+                RectF(boxLeft, y, boxLeft + 4f, y + boxH),
+                4f, 4f,
+                Paint(Paint.ANTI_ALIAS_FLAG).apply { color = TURQUOISE }
+            )
+
+            var gy = y + 14f
+            renderedBlocks.forEach { (heading, lines) ->
+                if (gy + 12f > guideRect.bottom - 6f) return@forEach
+                canvas.drawText(heading, boxLeft + 10f, gy, boldLabelPaint)
+                gy += 11f
+                lines.forEach { line ->
+                    if (gy + 8f <= guideRect.bottom - 4f) {
+                        canvas.drawText(line, boxLeft + 10f, gy, bodyPaint)
+                        gy += 10.5f
+                    }
+                }
+                gy += 4f
+            }
         }
-        val chipNumPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = SLATE
-            textSize = 6.3f
+
+        val pageFooterRight = if (isBatchExport) {
+            "Öğrenci Sayfa $studentPageNumber/$studentTotalPages • Belge $globalPageNumber/$totalPdfPages"
+        } else {
+            "Sayfa $studentPageNumber / $studentTotalPages"
+        }
+        drawFooter(canvas, "BİRİZ Optik Değerlendirme • ${classRoom.teacherName}", pageFooterRight)
+    }
+
+    private fun drawStudentQuestionAnalysisPage(
+        canvas: Canvas,
+        classRoom: ClassRoom,
+        report: OpticalClassEvaluationReport,
+        eval: OpticalStudentEvaluation,
+        chunks: List<IndividualQuestionSubjectChunk>,
+        studentPageNumber: Int,
+        studentTotalPages: Int,
+        globalPageNumber: Int,
+        totalPdfPages: Int,
+        isBatchExport: Boolean,
+        isContinuationPage: Boolean
+    ) {
+        val exam = report.exam
+        canvas.drawColor(Color.WHITE)
+
+        // Üst Kompakt Başlık Bandı
+        val headerRect = RectF(MARGIN, MARGIN, PAGE_W - MARGIN, MARGIN + 50f)
+        canvas.drawRoundRect(headerRect, 9f, 9f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = NAVY })
+        canvas.drawText(
+            if (isContinuationPage) "SORU BAZLI DETAY ANALİZİ & OPTİK CEVAP KARNESİ (DEVAM)"
+            else "SORU BAZLI DETAY ANALİZİ & OPTİK CEVAP KARNESİ",
+            headerRect.left + 12f, headerRect.top + 18f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xFF5EEAD4.toInt(); textSize = 8.0f
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            }
+        )
+        val subLine = "${eval.result.studentName} (${eval.result.booklet} Kitapçığı)  •  ${exam.title}"
+        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE; textSize = 10.5f; typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        canvas.drawText(truncateText(subLine, titlePaint, CONTENT_W - 110f), headerRect.left + 12f, headerRect.top + 36f, titlePaint)
+        canvas.drawText(
+            "Puan: ${OpticalExamAnalyticsEngine.formatDecimalTr(eval.score100, 1)}",
+            headerRect.right - 12f, headerRect.top + 30f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE; textSize = 9.5f; textAlign = Paint.Align.RIGHT
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            }
+        )
+
+        var y = headerRect.bottom + 8f
+        if (!isContinuationPage) {
+            y = drawAnswerComparisonLegend(canvas, MARGIN, y) + 8f
+        } else {
+            y += 2f
+        }
+
+        val colGap = 11f
+        val halfW = (CONTENT_W - colGap) / 2f
+        // 260f içinde: Soru(24) + Anahtar(30) + Öğrenci(54) + Durum(44) + Snf%(36) + Zorluk(rest)
+        val pairCols = floatArrayOf(24f, 30f, 54f, 44f, 36f, halfW - 188f)
+        val pairHeaders = listOf("Soru", "Doğru", "Öğrenci", "Durum", "Snf %", "Zorluk")
+
+        chunks.forEachIndexed { idx, chunk ->
+            if (idx > 0) y += 11f
+
+            // Ders Başlık Şeridi
+            val barRect = RectF(MARGIN, y, PAGE_W - MARGIN, y + 22f)
+            canvas.drawRoundRect(barRect, 5f, 5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = SOFT_BG })
+            canvas.drawRoundRect(barRect, 5f, 5f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = BORDER; style = Paint.Style.STROKE; strokeWidth = 0.65f
+            })
+            canvas.drawRoundRect(
+                RectF(MARGIN, y, MARGIN + 4f, y + 22f),
+                3f, 3f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = CRIMSON }
+            )
+
+            val subjTitle = buildString {
+                append(chunk.subjectName.uppercase(Locale("tr", "TR")))
+                chunk.questionRangeLabel?.let { append(" ($it)") }
+                if (chunk.isContinuation) append(" — Devam")
+            }
+            canvas.drawText(
+                subjTitle,
+                barRect.left + 10f,
+                barRect.top + 14.5f,
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = NAVY; textSize = 8.9f; typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                }
+            )
+
+            val rightSummary = buildString {
+                chunk.subjectScore?.let { ss ->
+                    append("${ss.correct}D ${ss.wrong}Y ${ss.blank}B • Net ${OpticalExamAnalyticsEngine.formatDecimalTr(ss.net, 1)} (%${ss.scorePercent.toInt()})")
+                }
+                chunk.classAvgPercent?.takeIf { report.participantCount > 1 }?.let { avg ->
+                    if (isNotEmpty()) append(" • ")
+                    append("Snf Ort %${avg.toInt()}")
+                }
+            }
+            if (rightSummary.isNotBlank()) {
+                canvas.drawText(
+                    rightSummary,
+                    barRect.right - 8f,
+                    barRect.top + 14.2f,
+                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = SLATE; textSize = 7.7f; textAlign = Paint.Align.RIGHT
+                        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                    }
+                )
+            }
+            y += 22f
+
+            // Sol & Sağ Sütun Tablo Başlıkları
+            val leftStart = MARGIN
+            val rightStart = MARGIN + halfW + colGap
+            val splitIdx = (chunk.rows.size + 1) / 2
+            val leftList = chunk.rows.subList(0, splitIdx)
+            val rightList = chunk.rows.subList(splitIdx, chunk.rows.size)
+
+            drawCompactTableHeaderRow(canvas, leftStart, y, 17f, pairCols, pairHeaders)
+            if (rightList.isNotEmpty()) {
+                drawCompactTableHeaderRow(canvas, rightStart, y, 17f, pairCols, pairHeaders)
+            }
+            y += 17f
+
+            for (rIdx in leftList.indices) {
+                val leftRow = leftList[rIdx]
+                drawIndividualQuestionRowCell(
+                    canvas = canvas,
+                    startX = leftStart,
+                    y = y,
+                    height = 17.5f,
+                    colWidths = pairCols,
+                    row = leftRow,
+                    alternate = rIdx % 2 == 1
+                )
+                rightList.getOrNull(rIdx)?.let { rightRow ->
+                    drawIndividualQuestionRowCell(
+                        canvas = canvas,
+                        startX = rightStart,
+                        y = y,
+                        height = 17.5f,
+                        colWidths = pairCols,
+                        row = rightRow,
+                        alternate = rIdx % 2 == 1
+                    )
+                }
+                y += 17.5f
+            }
+        }
+
+        val pageFooterRight = if (isBatchExport) {
+            "Öğrenci Sayfa $studentPageNumber/$studentTotalPages • Belge $globalPageNumber/$totalPdfPages"
+        } else {
+            "Sayfa $studentPageNumber / $studentTotalPages"
+        }
+        drawFooter(canvas, "BİRİZ Optik Değerlendirme • ${classRoom.teacherName}", pageFooterRight)
+    }
+
+    private fun drawSubjectComparisonRowWithBars(
+        canvas: Canvas,
+        startX: Float,
+        y: Float,
+        height: Float,
+        colWidths: FloatArray,
+        subjectName: String,
+        questionCount: Int,
+        correct: Int,
+        wrong: Int,
+        blank: Int,
+        studentNet: Double,
+        classAvgNet: Double?,
+        highestNet: Double?,
+        diffText: String,
+        diffPositive: Boolean,
+        studentPercent: Double,
+        classAvgPercent: Double?,
+        bgColor: Int
+    ): Float {
+        val totalW = colWidths.sum()
+        canvas.drawRect(startX, y, startX + totalW, y + height, Paint().apply { color = bgColor })
+        val borderPaint = Paint().apply { color = BORDER; style = Paint.Style.STROKE; strokeWidth = 0.6f }
+        canvas.drawRect(startX, y, startX + totalW, y + height, borderPaint)
+
+        val cells = listOf(
+            subjectName,
+            questionCount.toString(),
+            correct.toString(),
+            wrong.toString(),
+            blank.toString(),
+            OpticalExamAnalyticsEngine.formatDecimalTr(studentNet, 2),
+            classAvgNet?.let { OpticalExamAnalyticsEngine.formatDecimalTr(it, 2) } ?: "—",
+            highestNet?.let { OpticalExamAnalyticsEngine.formatDecimalTr(it, 1) } ?: "—",
+            diffText
+        )
+
+        var x = startX
+        val baseline = y + height * 0.5f + 2.6f
+        for (idx in 0 until colWidths.lastIndex) {
+            val w = colWidths[idx]
+            if (idx > 0) canvas.drawLine(x, y, x, y + height, borderPaint)
+            val txt = cells[idx]
+            val txtColor = when (idx) {
+                2 -> EMERALD
+                3 -> ROSE
+                8 -> if (txt == "—") SLATE else if (diffPositive) EMERALD else ROSE
+                else -> TEXT_DARK
+            }
+            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = txtColor
+                textSize = if (idx == 0) 7.9f else 7.7f
+                typeface = Typeface.create(
+                    Typeface.SANS_SERIF,
+                    if (idx == 0 || idx == 5 || idx == 8) Typeface.BOLD else Typeface.NORMAL
+                )
+            }
+            val clean = truncateText(txt, p, w - 5f)
+            if (idx == 0) {
+                p.textAlign = Paint.Align.LEFT
+                canvas.drawText(clean, x + 4f, baseline, p)
+            } else {
+                p.textAlign = Paint.Align.CENTER
+                canvas.drawText(clean, x + w * 0.5f, baseline, p)
+            }
+            x += w
+        }
+
+        // Son Sütun: Başarı % + Çift Karşılaştırma Çubuğu (Öğrenci vs Sınıf Ort.)
+        val lastW = colWidths.last()
+        canvas.drawLine(x, y, x, y + height, borderPaint)
+        val stuColor = when {
+            studentPercent >= 85.0 -> EMERALD
+            studentPercent >= 70.0 -> BLUE
+            studentPercent >= 50.0 -> AMBER
+            else -> ROSE
+        }
+        val pctLabel = if (classAvgPercent != null) {
+            "Öğr %${studentPercent.toInt()} / Snf %${classAvgPercent.toInt()}"
+        } else {
+            "%${OpticalExamAnalyticsEngine.formatDecimalTr(studentPercent, 1)}"
+        }
+        canvas.drawText(
+            pctLabel,
+            x + 5f,
+            y + 9.2f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = TEXT_DARK
+                textSize = 6.8f
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            }
+        )
+
+        val barLeft = x + 5f
+        val barRight = x + lastW - 5f
+        val barW = (barRight - barLeft).coerceAtLeast(10f)
+        val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFE2E8F0.toInt() }
+
+        // Öğrenci çubuğu
+        val stuBarRect = RectF(barLeft, y + 12.2f, barRight, y + 16.0f)
+        canvas.drawRoundRect(stuBarRect, 2f, 2f, trackPaint)
+        val stuFillW = ((studentPercent / 100.0).coerceIn(0.0, 1.0) * barW).toFloat()
+        if (stuFillW > 0f) {
+            canvas.drawRoundRect(
+                RectF(barLeft, stuBarRect.top, barLeft + stuFillW, stuBarRect.bottom),
+                2f, 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = stuColor }
+            )
+        }
+
+        // Sınıf Ort. çubuğu (varsa)
+        if (classAvgPercent != null) {
+            val clsBarRect = RectF(barLeft, y + 17.8f, barRight, y + 20.8f)
+            canvas.drawRoundRect(clsBarRect, 1.5f, 1.5f, trackPaint)
+            val clsFillW = ((classAvgPercent / 100.0).coerceIn(0.0, 1.0) * barW).toFloat()
+            if (clsFillW > 0f) {
+                canvas.drawRoundRect(
+                    RectF(barLeft, clsBarRect.top, barLeft + clsFillW, clsBarRect.bottom),
+                    1.5f, 1.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = AMBER }
+                )
+            }
+        }
+
+        return y + height
+    }
+
+    private fun drawCompactTableHeaderRow(
+        canvas: Canvas,
+        startX: Float,
+        y: Float,
+        height: Float,
+        colWidths: FloatArray,
+        headers: List<String>
+    ) {
+        val totalW = colWidths.sum()
+        canvas.drawRect(startX, y, startX + totalW, y + height, Paint().apply { color = NAVY })
+        val borderPaint = Paint().apply { color = 0xFF334155.toInt(); style = Paint.Style.STROKE; strokeWidth = 0.5f }
+        canvas.drawRect(startX, y, startX + totalW, y + height, borderPaint)
+
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 7.1f
             textAlign = Paint.Align.CENTER
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
-        val emeraldDark = 0xFF047857.toInt()
-        val amberSoft = 0xFFFFFBEB.toInt()
-
-        exam.subjects.forEach { subj ->
-            if (y > PAGE_H - 72f) return@forEach
-            val subjHeaderText = if (exam.isContinuousMiniExam && exam.subjects.size > 1) {
-                "${subj.name.uppercase(Locale("tr", "TR"))} (${exam.subjectQuestionRangeLabel(subj.id)})"
-            } else {
-                subj.name.uppercase(Locale("tr", "TR"))
-            }
-            canvas.drawText(subjHeaderText, MARGIN, y + 8f, subjTitlePaint)
-            y += 12f
-            val key = exam.answerKeyFor(eval.result.booklet, subj.id)
-            val ans = eval.result.answersBySubject[subj.id].orEmpty()
-
-            for (i in 0 until subj.questionCount) {
-                val col = i % perLine
-                if (i > 0 && col == 0) {
-                    y += chipH + 3f
-                    if (y > PAGE_H - 56f) break
-                }
-                val cx1 = MARGIN + col * (chipW + chipGap)
-                val r = RectF(cx1, y, cx1 + chipW, y + chipH)
-                val expected = key.getOrElse(i) { "" }
-                val given = ans.getOrElse(i) { "" }
-                val isCorrect = expected.isNotEmpty() && given == expected
-                val isBlank = given.isEmpty()
-                val isDouble = given == OpticalExamAnalyticsEngine.DOUBLE_MARK_TOKEN
-
-                val bg = when {
-                    isCorrect -> GREEN_SOFT
-                    isBlank -> SOFT_BG
-                    isDouble -> amberSoft
-                    expected.isEmpty() -> SOFT_BG
-                    else -> RED_SOFT
-                }
-                val borderTint = when {
-                    isCorrect -> EMERALD
-                    isBlank -> SLATE
-                    isDouble -> AMBER
-                    expected.isEmpty() -> SLATE
-                    else -> ROSE
-                }
-                canvas.drawRoundRect(r, 4f, 4f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = bg })
-                canvas.drawRoundRect(r, 4f, 4f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = borderTint; style = Paint.Style.STROKE; strokeWidth = 0.65f
-                })
-                canvas.drawText("${exam.displayQuestionNumber(subj.id, i)}", r.centerX(), r.top + 8.8f, chipNumPaint)
-
-                val ansBaseline = r.top + 22.0f
-                when {
-                    isCorrect -> {
-                        val okPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                            color = emeraldDark
-                            textSize = 8.2f
-                            textAlign = Paint.Align.CENTER
-                            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-                        }
-                        canvas.drawText("✓ $given", r.centerX(), ansBaseline, okPaint)
-                    }
-                    isBlank -> {
-                        if (expected.isNotEmpty()) {
-                            drawStrikethroughArrowAnswer(
-                                canvas = canvas,
-                                centerX = r.centerX(),
-                                baselineY = ansBaseline,
-                                leftText = "Boş",
-                                leftColor = SLATE,
-                                leftStrikethrough = false,
-                                leftSize = 6.2f,
-                                rightText = expected,
-                                rightColor = emeraldDark,
-                                rightSize = 7.8f
-                            )
-                        } else {
-                            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                                color = SLATE
-                                textSize = 6.8f
-                                textAlign = Paint.Align.CENTER
-                                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-                            }
-                            canvas.drawText("Boş", r.centerX(), ansBaseline, p)
-                        }
-                    }
-                    isDouble -> {
-                        if (expected.isNotEmpty()) {
-                            drawStrikethroughArrowAnswer(
-                                canvas = canvas,
-                                centerX = r.centerX(),
-                                baselineY = ansBaseline,
-                                leftText = "Çift",
-                                leftColor = AMBER,
-                                leftStrikethrough = true,
-                                leftSize = 5.9f,
-                                rightText = expected,
-                                rightColor = emeraldDark,
-                                rightSize = 7.6f
-                            )
-                        } else {
-                            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                                color = AMBER
-                                textSize = 6.6f
-                                textAlign = Paint.Align.CENTER
-                                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-                            }
-                            canvas.drawText("Çift", r.centerX(), ansBaseline, p)
-                        }
-                    }
-                    expected.isEmpty() -> {
-                        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                            color = SLATE
-                            textSize = 7.8f
-                            textAlign = Paint.Align.CENTER
-                            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-                        }
-                        canvas.drawText(given, r.centerX(), ansBaseline, p)
-                    }
-                    else -> {
-                        drawStrikethroughArrowAnswer(
-                            canvas = canvas,
-                            centerX = r.centerX(),
-                            baselineY = ansBaseline,
-                            leftText = given,
-                            leftColor = ROSE,
-                            leftStrikethrough = true,
-                            leftSize = 7.8f,
-                            rightText = expected,
-                            rightColor = emeraldDark,
-                            rightSize = 8.2f
-                        )
-                    }
-                }
-            }
-            y += chipH + 10f
+        var x = startX
+        val baseline = y + height * 0.5f + 2.4f
+        colWidths.forEachIndexed { idx, w ->
+            if (idx > 0) canvas.drawLine(x, y, x, y + height, borderPaint)
+            canvas.drawText(headers.getOrElse(idx) { "" }, x + w * 0.5f, baseline, p)
+            x += w
         }
+    }
 
-        // Alt bilgi
-        drawFooter(canvas, "BİRİZ Optik Değerlendirme • ${classRoom.teacherName}", "Sayfa $pageNumber / $totalPages")
+    private fun drawIndividualQuestionRowCell(
+        canvas: Canvas,
+        startX: Float,
+        y: Float,
+        height: Float,
+        colWidths: FloatArray,
+        row: OpticalIndividualQuestionRow,
+        alternate: Boolean
+    ) {
+        val totalW = colWidths.sum()
+        val emeraldDark = 0xFF047857.toInt()
+        val rowBg = when (row.outcome) {
+            OpticalQuestionOutcome.CORRECT -> if (alternate) 0xFFE6F9F0.toInt() else GREEN_SOFT
+            OpticalQuestionOutcome.WRONG -> if (alternate) 0xFFFEE2E2.toInt() else RED_SOFT
+            OpticalQuestionOutcome.DOUBLE_MARKED -> AMBER_SOFT
+            OpticalQuestionOutcome.BLANK, OpticalQuestionOutcome.NO_KEY -> if (alternate) SOFT_BG else Color.WHITE
+        }
+        canvas.drawRect(startX, y, startX + totalW, y + height, Paint().apply { color = rowBg })
+        val borderPaint = Paint().apply { color = BORDER; style = Paint.Style.STROKE; strokeWidth = 0.5f }
+        canvas.drawRect(startX, y, startX + totalW, y + height, borderPaint)
+
+        val baseline = y + height * 0.5f + 2.4f
+        var x = startX
+
+        // 0: Soru No
+        val w0 = colWidths[0]
+        canvas.drawText(
+            "${row.questionNumber}.",
+            x + w0 * 0.5f,
+            baseline,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = TEXT_DARK; textSize = 7.4f; textAlign = Paint.Align.CENTER
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            }
+        )
+        x += w0
+
+        // 1: Doğru Cevap Anahtarı
+        val w1 = colWidths[1]
+        canvas.drawLine(x, y, x, y + height, borderPaint)
+        canvas.drawText(
+            row.expectedChoice.ifBlank { "—" },
+            x + w1 * 0.5f,
+            baseline,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = NAVY; textSize = 7.8f; textAlign = Paint.Align.CENTER
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            }
+        )
+        x += w1
+
+        // 2: Öğrenci Cevabı (✓ A veya B̶ → A veya Boş → A)
+        val w2 = colWidths[2]
+        canvas.drawLine(x, y, x, y + height, borderPaint)
+        val ansCx = x + w2 * 0.5f
+        when (row.outcome) {
+            OpticalQuestionOutcome.CORRECT -> {
+                canvas.drawText(
+                    "✓ ${row.givenChoice}",
+                    ansCx,
+                    baseline,
+                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = emeraldDark; textSize = 7.6f; textAlign = Paint.Align.CENTER
+                        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                    }
+                )
+            }
+            OpticalQuestionOutcome.WRONG -> {
+                drawStrikethroughArrowAnswer(
+                    canvas = canvas,
+                    centerX = ansCx,
+                    baselineY = baseline,
+                    leftText = row.givenChoice,
+                    leftColor = ROSE,
+                    leftStrikethrough = true,
+                    leftSize = 7.3f,
+                    rightText = row.expectedChoice,
+                    rightColor = emeraldDark,
+                    rightSize = 7.6f
+                )
+            }
+            OpticalQuestionOutcome.DOUBLE_MARKED -> {
+                if (row.expectedChoice.isNotEmpty()) {
+                    drawStrikethroughArrowAnswer(
+                        canvas = canvas,
+                        centerX = ansCx,
+                        baselineY = baseline,
+                        leftText = "Çift",
+                        leftColor = AMBER,
+                        leftStrikethrough = true,
+                        leftSize = 6.2f,
+                        rightText = row.expectedChoice,
+                        rightColor = emeraldDark,
+                        rightSize = 7.2f
+                    )
+                } else {
+                    canvas.drawText(
+                        "Çift", ansCx, baseline,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = AMBER; textSize = 6.8f; textAlign = Paint.Align.CENTER
+                            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                        }
+                    )
+                }
+            }
+            OpticalQuestionOutcome.BLANK -> {
+                if (row.expectedChoice.isNotEmpty()) {
+                    drawStrikethroughArrowAnswer(
+                        canvas = canvas,
+                        centerX = ansCx,
+                        baselineY = baseline,
+                        leftText = "Boş",
+                        leftColor = SLATE,
+                        leftStrikethrough = false,
+                        leftSize = 6.3f,
+                        rightText = row.expectedChoice,
+                        rightColor = emeraldDark,
+                        rightSize = 7.3f
+                    )
+                } else {
+                    canvas.drawText(
+                        "Boş", ansCx, baseline,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = SLATE; textSize = 6.8f; textAlign = Paint.Align.CENTER
+                            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                        }
+                    )
+                }
+            }
+            OpticalQuestionOutcome.NO_KEY -> {
+                canvas.drawText(
+                    row.givenChoice.ifBlank { "—" },
+                    ansCx,
+                    baseline,
+                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = SLATE; textSize = 7.2f; textAlign = Paint.Align.CENTER
+                    }
+                )
+            }
+        }
+        x += w2
+
+        // 3: Durum
+        val w3 = colWidths[3]
+        canvas.drawLine(x, y, x, y + height, borderPaint)
+        val statusColor = when (row.outcome) {
+            OpticalQuestionOutcome.CORRECT -> emeraldDark
+            OpticalQuestionOutcome.WRONG -> ROSE
+            OpticalQuestionOutcome.DOUBLE_MARKED -> AMBER
+            OpticalQuestionOutcome.BLANK, OpticalQuestionOutcome.NO_KEY -> SLATE
+        }
+        canvas.drawText(
+            row.outcome.shortBadge,
+            x + w3 * 0.5f,
+            baseline,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = statusColor; textSize = 6.9f; textAlign = Paint.Align.CENTER
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            }
+        )
+        x += w3
+
+        // 4: Sınıf %
+        val w4 = colWidths[4]
+        canvas.drawLine(x, y, x, y + height, borderPaint)
+        val pctTxt = row.classSuccessPercent?.let { "%${it.toInt()}" } ?: "—"
+        canvas.drawText(
+            pctTxt,
+            x + w4 * 0.5f,
+            baseline,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = SLATE; textSize = 7.1f; textAlign = Paint.Align.CENTER
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            }
+        )
+        x += w4
+
+        // 5: Zorluk Derecesi
+        val w5 = colWidths[5]
+        canvas.drawLine(x, y, x, y + height, borderPaint)
+        val diffTxt = row.difficulty?.label ?: "—"
+        val diffColor = when (row.difficulty) {
+            OpticalQuestionDifficulty.VERY_HARD -> ROSE
+            OpticalQuestionDifficulty.HARD -> 0xFFC2410C.toInt()
+            OpticalQuestionDifficulty.MEDIUM -> AMBER
+            OpticalQuestionDifficulty.EASY -> BLUE
+            OpticalQuestionDifficulty.VERY_EASY -> EMERALD
+            null -> SLATE
+        }
+        val diffPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = diffColor; textSize = 6.7f; textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.SANS_SERIF, if (row.difficulty != null) Typeface.BOLD else Typeface.NORMAL)
+        }
+        canvas.drawText(truncateText(diffTxt, diffPaint, w5 - 4f), x + w5 * 0.5f, baseline, diffPaint)
+    }
+
+    private fun wrapTextToLines(
+        raw: String,
+        paint: Paint,
+        maxWidth: Float,
+        maxLines: Int = 6
+    ): List<String> {
+        val clean = raw.trim()
+        if (clean.isEmpty()) return emptyList()
+        val words = clean.split(Regex("\\s+"))
+        val lines = mutableListOf<String>()
+        var current = StringBuilder()
+
+        for (word in words) {
+            val candidate = if (current.isEmpty()) word else "$current $word"
+            if (paint.measureText(candidate) <= maxWidth) {
+                current = StringBuilder(candidate)
+            } else {
+                if (current.isNotEmpty()) {
+                    lines.add(current.toString())
+                    if (lines.size >= maxLines) {
+                        lines[lines.lastIndex] = truncateText("${lines.last()} …", paint, maxWidth)
+                        return lines
+                    }
+                    current = StringBuilder(word)
+                } else {
+                    lines.add(truncateText(word, paint, maxWidth))
+                    if (lines.size >= maxLines) return lines
+                    current = StringBuilder()
+                }
+            }
+        }
+        if (current.isNotEmpty() && lines.size < maxLines) {
+            lines.add(current.toString())
+        }
+        return lines
+    }
+
+    private fun truncateText(raw: String, paint: Paint, maxW: Float): String {
+        if (paint.measureText(raw) <= maxW) return raw
+        var clean = raw
+        while (clean.length > 1 && paint.measureText("$clean…") > maxW) {
+            clean = clean.dropLast(1)
+        }
+        return if (clean.length < raw.length) "$clean…" else clean
     }
 
     /**
@@ -938,7 +1843,21 @@ object OpticalReportPdfGenerator {
             rightSize = 7.6f
         )
         x = blankRect.right + 5f
-        canvas.drawText("Boş (Doğrusu A)", x, baseline, labelPaint)
+        val blankLabel = "Boş (Doğrusu A)"
+        canvas.drawText(blankLabel, x, baseline, labelPaint)
+
+        val rightNotePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = SLATE
+            textSize = 6.9f
+            textAlign = Paint.Align.RIGHT
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.ITALIC)
+        }
+        canvas.drawText(
+            "Snf %: Sınıf Doğru Oranı • Zorluk: Madde Güçlüğü",
+            PAGE_W - MARGIN,
+            baseline,
+            rightNotePaint
+        )
 
         return topY + pillH
     }
