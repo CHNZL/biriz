@@ -75,6 +75,8 @@ object StarRewardPersistenceHelper {
     const val MAX_RECENT_PARENT_STARS = 5
     const val MAX_EXTRA_APPLIED_STAR_IDS = 10
     private const val SUMMARY_SYNC_DEBOUNCE_MS = 1_200L
+    private const val BULK_SUMMARY_SYNC_DEBOUNCE_MS = 12_000L
+    private const val BULK_INCREMENT_THRESHOLD = 3
     const val SUMMARY_BOOTSTRAP_TTL_MS = 24L * 60L * 60_000L
     const val FULL_STARS_RECONCILE_INTERVAL_MS = 7L * 24L * 60L * 60_000L
     const val DELTA_STARS_OVERLAP_MS = 24L * 60L * 60_000L
@@ -505,9 +507,11 @@ object StarRewardPersistenceHelper {
             synchronized(bucket) { bucket.addAll(cleanChanged) }
         }
 
+        val useBulkDebounce = cleanChanged == null ||
+            (pendingClassSummaryStudentTargets[classId]?.let { synchronized(it) { it.size } } ?: 0) > BULK_INCREMENT_THRESHOLD
         starSummaryDebounceJobs[classId]?.cancel()
         starSummaryDebounceJobs[classId] = syncScope.launch {
-            delay(SUMMARY_SYNC_DEBOUNCE_MS)
+            delay(if (useBulkDebounce) BULK_SUMMARY_SYNC_DEBOUNCE_MS else SUMMARY_SYNC_DEBOUNCE_MS)
             val forceFull = pendingClassSummaryFullOverwrite.remove(classId) == true
             val targetedIds = pendingClassSummaryStudentTargets[classId]?.let { bucket ->
                 synchronized(bucket) {
@@ -1071,13 +1075,14 @@ object StarRewardPersistenceHelper {
         val pendingSet = pendingStudentSummaryTargets.computeIfAbsent(classId) {
             java.util.Collections.synchronizedSet(mutableSetOf())
         }
-        synchronized(pendingSet) {
+        val pendingCount = synchronized(pendingSet) {
             pendingSet.addAll(candidateIds)
+            pendingSet.size
         }
 
         studentSummaryDebounceJobs[classId]?.cancel()
         studentSummaryDebounceJobs[classId] = syncScope.launch {
-            delay(SUMMARY_SYNC_DEBOUNCE_MS)
+            delay(if (pendingCount > BULK_INCREMENT_THRESHOLD) BULK_SUMMARY_SYNC_DEBOUNCE_MS else SUMMARY_SYNC_DEBOUNCE_MS)
             val idsToSync = synchronized(pendingSet) {
                 val copy = pendingSet.toSet()
                 pendingSet.clear()
@@ -1285,8 +1290,14 @@ object StarRewardPersistenceHelper {
             }
 
             // Eşzamanlı veli kayıtları yakalandıysa yerel önbelleği ve meta/stars_summary toplamını eşitle
+            // (triggerSummarySync=false ile kendi kendini tekrar tetikleyen özet döngüsünü önle!)
             if (discoveredUnseenRecords.isNotEmpty()) {
-                mergeExistingCloudStarRecordsLocally(appCtx, classId, discoveredUnseenRecords)
+                mergeExistingCloudStarRecordsLocally(
+                    context = appCtx,
+                    classId = classId,
+                    cloudRecords = discoveredUnseenRecords,
+                    triggerSummarySync = false
+                )
                 if (reconciledTotalOverrides.isNotEmpty()) {
                     try {
                         val metaRef = db.collection("classrooms").document(classId)
@@ -1509,18 +1520,27 @@ object StarRewardPersistenceHelper {
         }
     }
 
+    internal fun shouldUseBulkSummaryBatchIncrement(
+        targetStudentCount: Int,
+        explicitBulkFlag: Boolean
+    ): Boolean = explicitBulkFlag || targetStudentCount > BULK_INCREMENT_THRESHOLD
+
     /**
      * Veli/öğretmen yıldız eklemelerinde `student_star_summaries/{sid}` ve `meta/stars_summary`
      * özetlerini güvenilir (1 geçici yeniden denemeli) ve atomik olarak günceller.
-     * [alreadySyncedStudentSummaries] içinde bulunan öğrenciler için `student_star_summaries/{sid}`
-     * zaten aynı transaction içinde yazıldığından ikinci kez TX açmaz; yalnızca `meta/stars_summary`
-     * toplamını günceller.
+     * - Toplu dağıtımda (ör. Yılbaşı hediye paylaşımı, >3 öğrenci veya [useBatchIncrementForBulk] = true)
+     *   sıralı N adet `runTransaction` yerine **0 okumalı tek `WriteBatch` + `FieldValue.increment`**
+     *   kullanarak işlem çakışması ve yeniden deneme kota patlamasını tamamen ortadan kaldırır.
+     * - [alreadySyncedStudentSummaries] içinde bulunan öğrenciler için `student_star_summaries/{sid}`
+     *   zaten aynı transaction içinde yazıldığından ikinci kez TX açmaz; yalnızca `meta/stars_summary`
+     *   toplamını günceller.
      */
     private suspend fun applyAtomicStarSummaryDeltaSuspend(
         context: Context,
         classId: String,
         newRecords: List<StarRewardRecord>,
-        alreadySyncedStudentSummaries: Map<String, StudentStarSummary> = emptyMap()
+        alreadySyncedStudentSummaries: Map<String, StudentStarSummary> = emptyMap(),
+        useBatchIncrementForBulk: Boolean = false
     ) {
         if (classId.isBlank() || classId == "default") return
         val appCtx = context.applicationContext ?: context
@@ -1535,6 +1555,114 @@ object StarRewardPersistenceHelper {
             .collection(META_COLLECTION).document(META_STARS_SUMMARY_DOC)
         val nowMs = System.currentTimeMillis()
         val metaUpdates = LinkedHashMap<String, Any>()
+        val unSyncedTargets = allTargetSids.filter { alreadySyncedStudentSummaries[it] == null && byStudent[it].orEmpty().isNotEmpty() }
+        val useBulkBatchIncrement = shouldUseBulkSummaryBatchIncrement(unSyncedTargets.size, useBatchIncrementForBulk)
+
+        if (useBulkBatchIncrement) {
+            if (com.example.util.FirestoreQuotaGuard.isForegroundCoolingDown()) return
+            // Önceden senkronlanmış öğrenciler (varsa)
+            allTargetSids.forEach { sid ->
+                val preSynced = alreadySyncedStudentSummaries[sid] ?: return@forEach
+                saveStudentStarSummaryLocal(appCtx, classId, preSynced)
+                saveConfirmedStudentSummarySignature(appCtx, classId, sid, computeStudentSummarySignature(preSynced, nowMs))
+                val localClassTotals = loadClassStarTotalsSummary(appCtx, classId).toMutableMap()
+                if (localClassTotals.isNotEmpty()) {
+                    localClassTotals[sid] = preSynced.totalStars
+                    saveClassStarTotalsSummaryLocal(appCtx, classId, localClassTotals)
+                }
+                if (!sid.contains('.')) {
+                    metaUpdates["totals.$sid"] = preSynced.totalStars
+                }
+            }
+
+            // Yerel önbellekleri anında güncelle ve tek WriteBatch yüklerini hazırla (0 TX okuması, 0 retry!)
+            val localClassTotals = loadClassStarTotalsSummary(appCtx, classId).toMutableMap()
+            val pendingBatchEntries = mutableListOf<Pair<String, Map<String, Any>>>()
+            unSyncedTargets.forEach { sid ->
+                val recs = byStudent[sid].orEmpty()
+                val validRecs = recs.filter {
+                    it.id.isNotBlank() &&
+                        com.example.data.model.GiftEventEngine.isValidStarDelta(it.id, it.categoryId, it.starCount)
+                }.distinctBy { it.id.trim() }
+                if (validRecs.isEmpty()) return@forEach
+
+                val localExisting = loadStudentStarSummary(appCtx, classId, sid)
+                if (localExisting != null) {
+                    val localUpdated = applyIdempotentStarDeltaToSummary(localExisting, validRecs, nowMs)
+                    saveStudentStarSummaryLocal(appCtx, classId, localUpdated)
+                    if (localClassTotals.isNotEmpty()) {
+                        localClassTotals[sid] = localUpdated.totalStars
+                    }
+                }
+
+                val deltaStars = validRecs.sumOf { it.starCount }
+                val catDeltas = LinkedHashMap<String, Int>()
+                validRecs.forEach { rec ->
+                    if (rec.starCount > 0) {
+                        val catLabel = rec.categoryName.trim().ifBlank { "Genel" }
+                        catDeltas[catLabel] = (catDeltas[catLabel] ?: 0) + rec.starCount
+                    }
+                }
+                val summaryPatch = LinkedHashMap<String, Any>(5)
+                if (deltaStars != 0) {
+                    summaryPatch["totalStars"] = FieldValue.increment(deltaStars.toLong())
+                }
+                summaryPatch["totalRecords"] = FieldValue.increment(validRecs.size.toLong())
+                if (catDeltas.isNotEmpty()) {
+                    summaryPatch["categoryTotals"] = catDeltas.mapValues { FieldValue.increment(it.value.toLong()) }
+                }
+                summaryPatch["updatedAt"] = nowMs
+                pendingBatchEntries.add(sid to summaryPatch)
+
+                if (deltaStars != 0 && !sid.contains('.')) {
+                    metaUpdates["totals.$sid"] = FieldValue.increment(deltaStars.toLong())
+                }
+            }
+            if (localClassTotals.isNotEmpty()) {
+                saveClassStarTotalsSummaryLocal(appCtx, classId, localClassTotals)
+            }
+
+            val summariesColl = db.collection("classrooms").document(classId)
+                .collection(STUDENT_STAR_SUMMARIES_COLLECTION)
+            for (chunk in pendingBatchEntries.chunked(400)) {
+                try {
+                    val batch = db.batch()
+                    chunk.forEach { (sid, patch) ->
+                        batch.set(summariesColl.document(sid), patch, SetOptions.merge())
+                    }
+                    batch.commit().await()
+                } catch (e: Exception) {
+                    if (com.example.util.FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                        com.example.util.FirestoreQuotaGuard.recordQuotaExceeded(
+                            appCtx,
+                            "Stars.bulkSummaryIncrement:$classId",
+                            classId,
+                            DOMAIN_STARS
+                        )
+                        return
+                    }
+                    Log.w(TAG, "Bulk summary increment batch error for $classId: ${e.message}")
+                    break
+                }
+            }
+
+            if (metaUpdates.isNotEmpty()) {
+                metaUpdates["updatedAt"] = System.currentTimeMillis()
+                try {
+                    metaDocRef.update(metaUpdates).await()
+                } catch (e: Exception) {
+                    if (com.example.util.FirestoreQuotaGuard.isQuotaExceededError(e)) {
+                        com.example.util.FirestoreQuotaGuard.recordQuotaExceeded(
+                            appCtx,
+                            "Stars.bulkMetaIncrement:$classId",
+                            classId,
+                            DOMAIN_STARS
+                        )
+                    }
+                }
+            }
+            return
+        }
 
         for (sid in allTargetSids) {
             val preSynced = alreadySyncedStudentSummaries[sid]
@@ -1982,7 +2110,8 @@ object StarRewardPersistenceHelper {
         context: Context,
         classId: String,
         uploadedRecords: List<StarRewardRecord>,
-        alreadySyncedStudentSummaries: Map<String, StudentStarSummary> = emptyMap()
+        alreadySyncedStudentSummaries: Map<String, StudentStarSummary> = emptyMap(),
+        skipActivityPulse: Boolean = false
     ): List<StarRewardRecord> {
         if (uploadedRecords.isEmpty() && alreadySyncedStudentSummaries.isEmpty()) return loadStarRecords(context, classId)
         val appCtx = context.applicationContext ?: context
@@ -1993,7 +2122,7 @@ object StarRewardPersistenceHelper {
         current.sortByDescending { it.timestamp }
         saveStarRecords(appCtx, classId, current)
         removePendingOutboxIds(appCtx, classId, newIds)
-        if (classId.isNotBlank() && classId != "default") {
+        if (!skipActivityPulse && classId.isNotBlank() && classId != "default") {
             com.example.util.ClassActivityPulseHelper.markActivity(
                 appCtx,
                 classId,
@@ -2034,7 +2163,8 @@ object StarRewardPersistenceHelper {
     fun mergeExistingCloudStarRecordsLocally(
         context: Context,
         classId: String,
-        cloudRecords: List<StarRewardRecord>
+        cloudRecords: List<StarRewardRecord>,
+        triggerSummarySync: Boolean = true
     ): List<StarRewardRecord> {
         if (cloudRecords.isEmpty()) return loadStarRecords(context, classId)
         val appCtx = context.applicationContext ?: context
@@ -2045,7 +2175,7 @@ object StarRewardPersistenceHelper {
         current.sortByDescending { it.timestamp }
         saveStarRecords(appCtx, classId, current)
         removePendingOutboxIds(appCtx, classId, newIds)
-        if (hasAuthoritativeFullStarCacheForClass(appCtx, classId)) {
+        if (triggerSummarySync && hasAuthoritativeFullStarCacheForClass(appCtx, classId)) {
             val affectedIds = cloudRecords.map { it.studentId.trim() }.filter { it.isNotBlank() }.toSet()
             scheduleClassStarsSummarySync(appCtx, classId, current, changedStudentIds = affectedIds)
             scheduleStudentStarSummariesSync(appCtx, classId, current, affectedIds)
@@ -2096,15 +2226,25 @@ object StarRewardPersistenceHelper {
     suspend fun addStarRecordsAndAwait(
         context: Context,
         classId: String,
-        newRecords: List<StarRewardRecord>
+        newRecords: List<StarRewardRecord>,
+        useBatchIncrementForBulk: Boolean = false,
+        skipActivityPulse: Boolean = false
     ): Boolean {
-        return addStarRecordsAndAwaitResult(context, classId, newRecords).success
+        return addStarRecordsAndAwaitResult(
+            context = context,
+            classId = classId,
+            newRecords = newRecords,
+            useBatchIncrementForBulk = useBatchIncrementForBulk,
+            skipActivityPulse = skipActivityPulse
+        ).success
     }
 
     suspend fun addStarRecordsAndAwaitResult(
         context: Context,
         classId: String,
-        newRecords: List<StarRewardRecord>
+        newRecords: List<StarRewardRecord>,
+        useBatchIncrementForBulk: Boolean = false,
+        skipActivityPulse: Boolean = false
     ): StarBatchUploadResult {
         if (newRecords.isEmpty()) return StarBatchUploadResult(success = true, uploadedCount = 0)
         val appCtx = context.applicationContext ?: context
@@ -2161,15 +2301,22 @@ object StarRewardPersistenceHelper {
             }
 
             if (uploadedSuccessfully.isNotEmpty()) {
-                com.example.util.ClassActivityPulseHelper.markActivity(
-                    appCtx,
-                    classId,
-                    com.example.util.ActivityPulseDomain.STARS
-                )
+                if (!skipActivityPulse) {
+                    com.example.util.ClassActivityPulseHelper.markActivity(
+                        appCtx,
+                        classId,
+                        com.example.util.ActivityPulseDomain.STARS
+                    )
+                }
                 val affectedIds = uploadedSuccessfully.map { it.studentId.trim() }.filter { it.isNotBlank() }.toSet()
                 val hasAuthoritativeFullStars = hasAuthoritativeFullStarCacheForClass(appCtx, classId)
                 if (!hasAuthoritativeFullStars) {
-                    applyAtomicStarSummaryDeltaSuspend(appCtx, classId, uploadedSuccessfully)
+                    applyAtomicStarSummaryDeltaSuspend(
+                        context = appCtx,
+                        classId = classId,
+                        newRecords = uploadedSuccessfully,
+                        useBatchIncrementForBulk = useBatchIncrementForBulk
+                    )
                 } else {
                     scheduleClassStarsSummarySync(appCtx, classId, current, changedStudentIds = affectedIds)
                     scheduleStudentStarSummariesSync(appCtx, classId, current, affectedIds)

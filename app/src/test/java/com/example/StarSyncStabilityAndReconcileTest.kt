@@ -241,4 +241,13 @@ class StarSyncStabilityAndReconcileTest {
         )
         assertTrue(after.isEmpty())
     }
+
+    @Test
+    fun shouldUseBulkSummaryBatchIncrement_switchesToBatchForBulkOrExplicitGiftWrites() {
+        assertFalse(StarRewardPersistenceHelper.shouldUseBulkSummaryBatchIncrement(targetStudentCount = 1, explicitBulkFlag = false))
+        assertFalse(StarRewardPersistenceHelper.shouldUseBulkSummaryBatchIncrement(targetStudentCount = 3, explicitBulkFlag = false))
+        assertTrue(StarRewardPersistenceHelper.shouldUseBulkSummaryBatchIncrement(targetStudentCount = 4, explicitBulkFlag = false))
+        assertTrue(StarRewardPersistenceHelper.shouldUseBulkSummaryBatchIncrement(targetStudentCount = 29, explicitBulkFlag = false))
+        assertTrue(StarRewardPersistenceHelper.shouldUseBulkSummaryBatchIncrement(targetStudentCount = 1, explicitBulkFlag = true))
+    }
 }

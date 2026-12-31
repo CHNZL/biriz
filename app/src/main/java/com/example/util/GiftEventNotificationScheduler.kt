@@ -34,11 +34,12 @@ class GiftEventRevealWorker(
         if (classId.isBlank() || expectedCampaignId.isBlank()) return Result.success()
 
         val linkedIds = linkedIdsCsv.split(",").map { it.trim() }.filter { it.isNotBlank() }
-        // Sunucudan 1 belgelik güncel durumu kontrol et (öğretmen son anda kapattıysa bildirim atma!)
+        // Sunucudan 1 belgelik güncel durumu kontrol et (az önce ön planda çekildiyse önbellekten kullan)
         val config = GiftEventPersistenceHelper.fetchConfigIfStale(
             context = applicationContext,
             classId = classId,
-            force = true
+            force = false,
+            ttlMs = 2L * 60_000L
         ) ?: GiftEventPersistenceHelper.loadConfigLocal(applicationContext, classId)
             ?: return Result.success()
 

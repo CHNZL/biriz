@@ -393,7 +393,7 @@ fun ParentGiftEventSubScreen(
                 classId = classId,
                 campaignId = config.campaignId,
                 studentId = student.id,
-                force = (initialClaim?.isOpened != true)
+                force = false
             )
             if (fresh != null) {
                 claim = fresh

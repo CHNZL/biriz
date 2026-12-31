@@ -465,6 +465,9 @@ object GiftEventPersistenceHelper {
             return BoxOpenResult(false, message = "Lütfen 4 hediye kutusundan birini seçin.")
         }
         val appCtx = context.applicationContext ?: context
+        if (FirestoreQuotaGuard.isForegroundCoolingDown()) {
+            return BoxOpenResult(false, message = FirestoreQuotaGuard.QUOTA_USER_MESSAGE)
+        }
         val db = getFirestore(appCtx)
             ?: return BoxOpenResult(false, message = "Bulut bağlantısı şu an kullanılamıyor.")
 
@@ -597,7 +600,8 @@ object GiftEventPersistenceHelper {
                     context = appCtx,
                     classId = classId,
                     uploadedRecords = listOf(outcome.starRecord),
-                    alreadySyncedStudentSummaries = outcome.updatedStudentSummary?.let { mapOf(it.studentId to it) } ?: emptyMap()
+                    alreadySyncedStudentSummaries = outcome.updatedStudentSummary?.let { mapOf(it.studentId to it) } ?: emptyMap(),
+                    skipActivityPulse = true
                 )
             } else {
                 StarRewardPersistenceHelper.mergeExistingCloudStarRecordsLocally(
@@ -645,6 +649,9 @@ object GiftEventPersistenceHelper {
         val classmateIds = classmates.map { it.id }
 
         val appCtx = context.applicationContext ?: context
+        if (FirestoreQuotaGuard.isForegroundCoolingDown()) {
+            return PeerGiftSendResult(false, message = FirestoreQuotaGuard.QUOTA_USER_MESSAGE)
+        }
         val db = getFirestore(appCtx)
             ?: return PeerGiftSendResult(false, message = "Bulut bağlantısı şu an kullanılamıyor.")
 
@@ -718,9 +725,16 @@ object GiftEventPersistenceHelper {
                 timestampMs = nowMs
             )
 
-            // Tek toplu batch ile yıldız kayıtlarını yaz (maksimum kota tasarrufu!)
+            // Tek toplu batch ile yıldız kayıtlarını yaz; özet güncellemelerini TX yerine 0-okumalı
+            // FieldValue.increment WriteBatch ile yap ve activity_pulse fırtınasını önle (bildirimler FCM'den gidiyor).
             if (peerStarRecords.isNotEmpty()) {
-                StarRewardPersistenceHelper.addStarRecordsAndAwait(appCtx, classId, peerStarRecords)
+                StarRewardPersistenceHelper.addStarRecordsAndAwait(
+                    context = appCtx,
+                    classId = classId,
+                    newRecords = peerStarRecords,
+                    useBatchIncrementForBulk = true,
+                    skipActivityPulse = true
+                )
             }
 
             // Sessiz tek-öğrenci test modunda DEĞİLSE alıcı arkadaşlara nazik FCM bildirimi gönder
