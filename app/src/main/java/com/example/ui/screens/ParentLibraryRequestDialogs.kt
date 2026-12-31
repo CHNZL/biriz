@@ -92,7 +92,11 @@ internal fun ParentAddBookRequestDialog(
     onDismiss: () -> Unit,
     onSubmit: (bookName: String, author: String, pageCount: Int, startDateMs: Long) -> Unit
 ) {
-    val todayDateStr = remember { SimpleDateFormat("dd.MM.yyyy", Locale("tr")).format(Date()) }
+    val todayMs = remember { System.currentTimeMillis() }
+    val minStartDateMs = remember(todayMs) {
+        LibraryRequestPersistenceHelper.subtractOneCalendarMonthStart(todayMs)
+    }
+    val todayDateStr = remember(todayMs) { SimpleDateFormat("dd.MM.yyyy", Locale("tr")).format(Date(todayMs)) }
     var bookName by remember { mutableStateOf("") }
     var author by remember { mutableStateOf("") }
     var pageCountStr by remember { mutableStateOf("") }
@@ -133,7 +137,7 @@ internal fun ParentAddBookRequestDialog(
             bookName = matchedBook?.name ?: bookName
         )
     }
-    val validation = remember(student.id, bookName, author, effectivePageCount, startDateMs, classBooks, existingRequests) {
+    val validation = remember(student.id, bookName, author, effectivePageCount, startDateMs, classBooks, existingRequests, todayMs) {
         if (startDateMs == null) {
             null
         } else {
@@ -144,7 +148,8 @@ internal fun ParentAddBookRequestDialog(
                 enteredPageCount = effectivePageCount,
                 startDateMs = startDateMs,
                 classBooks = classBooks,
-                existingRequests = existingRequests
+                existingRequests = existingRequests,
+                nowMs = todayMs
             )
         }
     }
@@ -407,11 +412,25 @@ internal fun ParentAddBookRequestDialog(
                             label = "Başlama Tarihi *",
                             dateStr = startDateStr,
                             onDateChange = { startDateStr = it },
-                            isDarkTheme = isDarkTheme
+                            isDarkTheme = isDarkTheme,
+                            minDateMs = minStartDateMs,
+                            maxDateMs = todayMs
                         )
 
+                        val startDateError = remember(startDateMs, minStartDateMs, todayMs) {
+                            when {
+                                startDateMs == null -> "Geçerli bir tarih seçin (gg.aa.yyyy)."
+                                LibraryRequestPersistenceHelper.normalizeCalendarDayStart(startDateMs) >
+                                    LibraryRequestPersistenceHelper.normalizeCalendarDayStart(todayMs) ->
+                                    "Başlama tarihi bugünden ileri bir tarih olamaz."
+                                LibraryRequestPersistenceHelper.normalizeCalendarDayStart(startDateMs) <
+                                    minStartDateMs ->
+                                    "Başlama tarihi bugünden en fazla 1 ay önce olabilir."
+                                else -> null
+                            }
+                        }
                         val showError = when {
-                            startDateMs == null -> "Geçerli bir tarih seçin (gg.aa.yyyy)."
+                            startDateError != null -> startDateError
                             bookName.isNotBlank() && validation != null && !validation.isValid &&
                                 (matchedBook != null || pageCountStr.isNotBlank()) -> validation.errorMessage
                             else -> null
@@ -495,18 +514,20 @@ internal fun ParentFinishBookRequestDialog(
     onSubmit: (endDateMs: Long) -> Unit
 ) {
     val dateFmt = remember { SimpleDateFormat("dd.MM.yyyy", Locale("tr")) }
-    val todayDateStr = remember { dateFmt.format(Date()) }
+    val todayMs = remember { System.currentTimeMillis() }
+    val todayDateStr = remember(todayMs) { dateFmt.format(Date(todayMs)) }
     var endDateStr by remember { mutableStateOf(todayDateStr) }
 
     val endDateMs = remember(endDateStr) { parseTurkishDateToMillis(endDateStr) }
-    val validation = remember(student.id, book.id, startDateMs, endDateMs, existingRequests) {
+    val validation = remember(student.id, book.id, startDateMs, endDateMs, existingRequests, todayMs) {
         if (endDateMs == null) null else {
             LibraryRequestPersistenceHelper.validateFinishBookRequest(
                 studentId = student.id,
                 book = book,
                 startDateMs = startDateMs,
                 endDateMs = endDateMs,
-                existingRequests = existingRequests
+                existingRequests = existingRequests,
+                nowMs = todayMs
             )
         }
     }
@@ -628,7 +649,9 @@ internal fun ParentFinishBookRequestDialog(
                             label = "Bitiş Tarihi *",
                             dateStr = endDateStr,
                             onDateChange = { endDateStr = it },
-                            isDarkTheme = isDarkTheme
+                            isDarkTheme = isDarkTheme,
+                            minDateMs = startDateMs.takeIf { it > 0L },
+                            maxDateMs = todayMs
                         )
 
                         val errorText = when {

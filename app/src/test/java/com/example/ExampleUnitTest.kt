@@ -4613,7 +4613,8 @@ class ExampleUnitTest {
       enteredPageCount = 999,
       startDateMs = startMs,
       classBooks = classBooks,
-      existingRequests = emptyList()
+      existingRequests = emptyList(),
+      nowMs = startMs
     )
     assertTrue(lockedRes.isValid)
     assertEquals("book_kp", lockedRes.matchedExistingBook?.id)
@@ -4628,7 +4629,8 @@ class ExampleUnitTest {
       enteredPageCount = 85,
       startDateMs = startMs,
       classBooks = classBooks,
-      existingRequests = emptyList()
+      existingRequests = emptyList(),
+      nowMs = startMs
     )
     assertFalse(alreadyReadingRes.isValid)
     assertTrue(alreadyReadingRes.errorMessage!!.contains("zaten okumaktadır"))
@@ -4652,7 +4654,8 @@ class ExampleUnitTest {
       enteredPageCount = 184,
       startDateMs = startMs,
       classBooks = classBooks,
-      existingRequests = listOf(existingPendingStart)
+      existingRequests = listOf(existingPendingStart),
+      nowMs = startMs
     )
     assertFalse(dupStartRes.isValid)
     assertTrue(dupStartRes.errorMessage!!.contains("bekleyen"))
@@ -4665,32 +4668,108 @@ class ExampleUnitTest {
       enteredPageCount = 240,
       startDateMs = startMs,
       classBooks = classBooks,
-      existingRequests = emptyList()
+      existingRequests = emptyList(),
+      nowMs = startMs
     )
     assertTrue(brandNewRes.isValid)
     assertNull(brandNewRes.matchedExistingBook)
     assertEquals(240, brandNewRes.resolvedPageCount)
 
-    // 6. Kitap Bitti doğrulaması: bitiş tarihi başlama tarihinden önce olamaz
+    // 5b. Başlama tarihi yalnızca [bugün - 1 ay, bugün] aralığında olabilir
+    val oneMonthAgoMs = helper.subtractOneCalendarMonthStart(startMs)
+    val startFutureRes = helper.validateStartBookRequest(
+      studentId = "s1",
+      rawBookName = "momo",
+      rawAuthor = "michael ende",
+      enteredPageCount = 240,
+      startDateMs = startMs + dayMs,
+      classBooks = classBooks,
+      existingRequests = emptyList(),
+      nowMs = startMs
+    )
+    assertFalse(startFutureRes.isValid)
+    assertTrue(startFutureRes.errorMessage!!.contains("ileri"))
+
+    val startTooOldRes = helper.validateStartBookRequest(
+      studentId = "s1",
+      rawBookName = "momo",
+      rawAuthor = "michael ende",
+      enteredPageCount = 240,
+      startDateMs = oneMonthAgoMs - dayMs,
+      classBooks = classBooks,
+      existingRequests = emptyList(),
+      nowMs = startMs
+    )
+    assertFalse(startTooOldRes.isValid)
+    assertTrue(startTooOldRes.errorMessage!!.contains("1 ay"))
+
+    val startExactOneMonthRes = helper.validateStartBookRequest(
+      studentId = "s1",
+      rawBookName = "momo",
+      rawAuthor = "michael ende",
+      enteredPageCount = 240,
+      startDateMs = oneMonthAgoMs,
+      classBooks = classBooks,
+      existingRequests = emptyList(),
+      nowMs = startMs
+    )
+    assertTrue(startExactOneMonthRes.isValid)
+
+    // 6. Kitap Bitti doğrulaması: bitiş tarihi yalnızca [başlama günü, bugün] aralığında olabilir
+    val fixedNowMs = startMs + 3 * dayMs
     val invalidFinishBeforeStart = helper.validateFinishBookRequest(
       studentId = "s1",
       book = bookReadByS1,
       startDateMs = startMs,
       endDateMs = startMs - 2 * dayMs,
-      existingRequests = emptyList()
+      existingRequests = emptyList(),
+      nowMs = fixedNowMs
     )
     assertFalse(invalidFinishBeforeStart.isValid)
     assertTrue(invalidFinishBeforeStart.errorMessage!!.contains("önce olamaz"))
 
-    // Aynı gün veya sonraki gün geçerli olmalı
+    // İleri tarih (yarın ve sonrası) engellenmeli
+    val invalidFinishFuture = helper.validateFinishBookRequest(
+      studentId = "s1",
+      book = bookReadByS1,
+      startDateMs = startMs,
+      endDateMs = fixedNowMs + dayMs,
+      existingRequests = emptyList(),
+      nowMs = fixedNowMs
+    )
+    assertFalse(invalidFinishFuture.isValid)
+    assertTrue(invalidFinishFuture.errorMessage!!.contains("ileri"))
+
+    // Başlama günü, ara gün ve bugün geçerli olmalı
     val validFinishSameDay = helper.validateFinishBookRequest(
       studentId = "s1",
       book = bookReadByS1,
       startDateMs = startMs,
       endDateMs = startMs,
-      existingRequests = emptyList()
+      existingRequests = emptyList(),
+      nowMs = fixedNowMs
     )
     assertTrue(validFinishSameDay.isValid)
+
+    val validFinishToday = helper.validateFinishBookRequest(
+      studentId = "s1",
+      book = bookReadByS1,
+      startDateMs = startMs,
+      endDateMs = fixedNowMs,
+      existingRequests = emptyList(),
+      nowMs = fixedNowMs
+    )
+    assertTrue(validFinishToday.isValid)
+
+    val validFinishMiddleDay = helper.validateFinishBookRequest(
+      studentId = "s1",
+      book = bookReadByS1,
+      startDateMs = startMs,
+      endDateMs = startMs + dayMs,
+      existingRequests = emptyList(),
+      nowMs = fixedNowMs
+    )
+    assertTrue(validFinishMiddleDay.isValid)
 
     // Aynı kitap için bekleyen bitirme talebi varsa mükerrer talep engellenmeli
     val pendingFinishReq = com.example.data.model.LibraryBookRequest(

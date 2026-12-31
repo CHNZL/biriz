@@ -173,6 +173,34 @@ object LibraryRequestPersistenceHelper {
     }
 
     /**
+     * Takvim günü sonunu (23:59:59.999) döndürerek DatePicker üst sınırlarında bugünün seçilebilmesini sağlar.
+     */
+    fun normalizeCalendarDayEnd(millis: Long): Long {
+        if (millis <= 0L) return 0L
+        val cal = Calendar.getInstance().apply {
+            timeInMillis = millis
+            set(Calendar.HOUR_OF_DAY, 23)
+            set(Calendar.MINUTE, 59)
+            set(Calendar.SECOND, 59)
+            set(Calendar.MILLISECOND, 999)
+        }
+        return cal.timeInMillis
+    }
+
+    /**
+     * Verilen tarihten 1 takvim ayı öncesinin gün başlangıcını (00:00:00.000) döndürür.
+     * Ay uzunlukları (28/29/30/31) Calendar.MONTH tarafından otomatik yönetilir.
+     */
+    fun subtractOneCalendarMonthStart(millis: Long): Long {
+        if (millis <= 0L) return 0L
+        val cal = Calendar.getInstance().apply {
+            timeInMillis = normalizeCalendarDayStart(millis)
+            add(Calendar.MONTH, -1)
+        }
+        return normalizeCalendarDayStart(cal.timeInMillis)
+    }
+
+    /**
      * Veli tarafından gönderilecek kitap ekleme / okumaya başlama talebini doğrular.
      * Kitap sınıf kütüphanesinde kayıtlıysa kitap adı, yazar ve sayfa sayısı kütüphanedeki kayıttan kilitli olarak alınır.
      */
@@ -183,7 +211,8 @@ object LibraryRequestPersistenceHelper {
         enteredPageCount: Int,
         startDateMs: Long,
         classBooks: List<Book>,
-        existingRequests: List<LibraryBookRequest>
+        existingRequests: List<LibraryBookRequest>,
+        nowMs: Long = System.currentTimeMillis()
     ): StartBookRequestValidation {
         if (studentId.isBlank()) {
             return StartBookRequestValidation(false, "Öğrenci bilgisi bulunamadı.")
@@ -194,6 +223,15 @@ object LibraryRequestPersistenceHelper {
         }
         if (startDateMs <= 0L) {
             return StartBookRequestValidation(false, "Lütfen geçerli bir başlama tarihi seçin.")
+        }
+        val startDayStartMs = normalizeCalendarDayStart(startDateMs)
+        val todayDayStartMs = normalizeCalendarDayStart(nowMs)
+        val minStartDayStartMs = subtractOneCalendarMonthStart(todayDayStartMs)
+        if (startDayStartMs > todayDayStartMs) {
+            return StartBookRequestValidation(false, "Başlama tarihi bugünden ileri bir tarih olamaz.")
+        }
+        if (startDayStartMs < minStartDayStartMs) {
+            return StartBookRequestValidation(false, "Başlama tarihi bugünden en fazla 1 ay önce olabilir.")
         }
 
         val matched = findMatchingLibraryBook(classBooks, trimmedName)
@@ -262,7 +300,8 @@ object LibraryRequestPersistenceHelper {
         book: Book,
         startDateMs: Long,
         endDateMs: Long,
-        existingRequests: List<LibraryBookRequest>
+        existingRequests: List<LibraryBookRequest>,
+        nowMs: Long = System.currentTimeMillis()
     ): FinishBookRequestValidation {
         if (studentId.isBlank() || book.id.isBlank()) {
             return FinishBookRequestValidation(false, "Kitap veya öğrenci bilgisi eksik.")
@@ -270,7 +309,12 @@ object LibraryRequestPersistenceHelper {
         if (endDateMs <= 0L) {
             return FinishBookRequestValidation(false, "Lütfen geçerli bir bitiş tarihi seçin.")
         }
-        if (startDateMs > 0L && normalizeCalendarDayStart(endDateMs) < normalizeCalendarDayStart(startDateMs)) {
+        val endDayStartMs = normalizeCalendarDayStart(endDateMs)
+        val todayDayStartMs = normalizeCalendarDayStart(nowMs)
+        if (endDayStartMs > todayDayStartMs) {
+            return FinishBookRequestValidation(false, "Bitiş tarihi bugünden ileri bir tarih olamaz.")
+        }
+        if (startDateMs > 0L && endDayStartMs < normalizeCalendarDayStart(startDateMs)) {
             return FinishBookRequestValidation(false, "Bitiş tarihi, okumaya başlama tarihinden önce olamaz.")
         }
 
@@ -764,7 +808,8 @@ object LibraryRequestPersistenceHelper {
 
                 val resolvedBookId: String
                 val resolvedPageCount: Int
-                val startMs = if (request.startDate > 0L) request.startDate else nowMs
+                val rawStartMs = if (request.startDate > 0L) request.startDate else nowMs
+                val startMs = if (rawStartMs > normalizeCalendarDayEnd(nowMs)) nowMs else rawStartMs
                 val startStr = SimpleDateFormat("dd.MM.yyyy", Locale("tr")).format(Date(startMs))
 
                 if (existingBook != null) {
@@ -850,7 +895,15 @@ object LibraryRequestPersistenceHelper {
                     )
                 }
 
-                val finishMs = request.endDate?.takeIf { it > 0L } ?: nowMs
+                val rawFinishMs = request.endDate?.takeIf { it > 0L } ?: nowMs
+                val todayEndMs = normalizeCalendarDayEnd(nowMs)
+                val finishMs = when {
+                    rawFinishMs > todayEndMs -> nowMs
+                    request.startDate > 0L &&
+                        normalizeCalendarDayStart(rawFinishMs) < normalizeCalendarDayStart(request.startDate) ->
+                        minOf(request.startDate, nowMs)
+                    else -> rawFinishMs
+                }
                 val earnedStars = LibraryPersistenceHelper.returnBook(
                     context = context,
                     classRoomId = classId,

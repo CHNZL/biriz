@@ -231,7 +231,7 @@ object AppUserGuideContent {
                 ),
                 GuideFeatureItem(
                     heading = "Veli ve Öğrenci Kitap İşaretleme",
-                    description = "Öğrenciler ve veliler, Kitaplık bölümünden okudukları kitapları 'Bitti' olarak işaretleyip bitirme tarihini girebilir, yeni başladıkları kitapları ekleyebilir veya öğretmen onayına talep gönderebilir."
+                    description = "Öğrenciler ve veliler, Kitaplık bölümünden okudukları kitapları 'Bitti' olarak işaretleyip bitirme tarihini girebilir (yalnızca okumaya başlama tarihi ile bugün dahil arasındaki günler seçilebilir; ileri tarihli giriş engellenir), yeni başladıkları kitapları ekleyebilir (başlama tarihi bugünden en fazla 1 ay önce olabilir; ileri tarih seçilemez) veya öğretmen onayına talep gönderebilir."
                 ),
                 GuideFeatureItem(
                     heading = "Tekrar Okuma ve İlk Okuma Yıldız Kuralı",

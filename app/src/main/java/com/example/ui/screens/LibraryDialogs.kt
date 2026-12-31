@@ -182,23 +182,61 @@ internal fun BirizDatePickerField(
     dateStr: String,
     onDateChange: (String) -> Unit,
     isDarkTheme: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    minDateMs: Long? = null,
+    maxDateMs: Long? = null
 ) {
     val context = LocalContext.current
-    val todayStr = remember { SimpleDateFormat("dd.MM.yyyy", Locale("tr")).format(Date()) }
-    val yesterdayStr = remember {
-        val cal = Calendar.getInstance()
-        cal.add(Calendar.DAY_OF_MONTH, -1)
-        SimpleDateFormat("dd.MM.yyyy", Locale("tr")).format(cal.time)
+    val todayStartMs = remember {
+        LibraryRequestPersistenceHelper.normalizeCalendarDayStart(System.currentTimeMillis())
     }
+    val todayStr = remember(todayStartMs) { SimpleDateFormat("dd.MM.yyyy", Locale("tr")).format(Date(todayStartMs)) }
+    val yesterdayStartMs = remember(todayStartMs) {
+        val cal = Calendar.getInstance().apply {
+            timeInMillis = todayStartMs
+            add(Calendar.DAY_OF_MONTH, -1)
+        }
+        LibraryRequestPersistenceHelper.normalizeCalendarDayStart(cal.timeInMillis)
+    }
+    val yesterdayStr = remember(yesterdayStartMs) {
+        SimpleDateFormat("dd.MM.yyyy", Locale("tr")).format(Date(yesterdayStartMs))
+    }
+
+    val normalizedMinStartMs = remember(minDateMs) {
+        minDateMs?.takeIf { it > 0L }?.let { LibraryRequestPersistenceHelper.normalizeCalendarDayStart(it) }
+    }
+    val normalizedMaxStartMs = remember(maxDateMs) {
+        maxDateMs?.takeIf { it > 0L }?.let { LibraryRequestPersistenceHelper.normalizeCalendarDayStart(it) }
+    }
+    val normalizedMaxEndMs = remember(maxDateMs) {
+        maxDateMs?.takeIf { it > 0L }?.let { LibraryRequestPersistenceHelper.normalizeCalendarDayEnd(it) }
+    }
+    val effectiveMinStartMs = remember(normalizedMinStartMs, normalizedMaxStartMs) {
+        if (normalizedMinStartMs != null && normalizedMaxStartMs != null && normalizedMinStartMs > normalizedMaxStartMs) {
+            normalizedMaxStartMs
+        } else {
+            normalizedMinStartMs
+        }
+    }
+
+    val isTodayAllowed = (effectiveMinStartMs == null || todayStartMs >= effectiveMinStartMs) &&
+        (normalizedMaxStartMs == null || todayStartMs <= normalizedMaxStartMs)
+    val isYesterdayAllowed = (effectiveMinStartMs == null || yesterdayStartMs >= effectiveMinStartMs) &&
+        (normalizedMaxStartMs == null || yesterdayStartMs <= normalizedMaxStartMs)
 
     val openCalendar = {
         val cal = Calendar.getInstance()
         try {
-            val parsed = SimpleDateFormat("dd.MM.yyyy", Locale("tr")).parse(dateStr)
+            val parsed = SimpleDateFormat("dd.MM.yyyy", Locale("tr")).apply { isLenient = false }.parse(dateStr)
             if (parsed != null) cal.time = parsed
         } catch (_: Exception) {}
-        android.app.DatePickerDialog(
+        if (effectiveMinStartMs != null && cal.timeInMillis < effectiveMinStartMs) {
+            cal.timeInMillis = effectiveMinStartMs
+        }
+        if (normalizedMaxEndMs != null && cal.timeInMillis > normalizedMaxEndMs) {
+            cal.timeInMillis = normalizedMaxEndMs
+        }
+        val dialog = android.app.DatePickerDialog(
             context,
             { _, year, month, dayOfMonth ->
                 val selectedCal = Calendar.getInstance()
@@ -208,7 +246,10 @@ internal fun BirizDatePickerField(
             cal.get(Calendar.YEAR),
             cal.get(Calendar.MONTH),
             cal.get(Calendar.DAY_OF_MONTH)
-        ).show()
+        )
+        effectiveMinStartMs?.let { dialog.datePicker.minDate = it }
+        normalizedMaxEndMs?.let { dialog.datePicker.maxDate = it }
+        dialog.show()
     }
 
     val accent = if (isDarkTheme) CommDesignTokens.Turquoise else CommDesignTokens.OceanTeal
@@ -246,22 +287,26 @@ internal fun BirizDatePickerField(
             val isToday = dateStr == todayStr
             val isYesterday = dateStr == yesterdayStr
 
-            CommFilterPill(
-                label = "Bugün",
-                selected = isToday,
-                isDark = isDarkTheme,
-                accentColor = accent,
-                onClick = { onDateChange(todayStr) },
-                modifier = Modifier.weight(1f)
-            )
-            CommFilterPill(
-                label = "Dün",
-                selected = isYesterday,
-                isDark = isDarkTheme,
-                accentColor = accent,
-                onClick = { onDateChange(yesterdayStr) },
-                modifier = Modifier.weight(1f)
-            )
+            if (isTodayAllowed) {
+                CommFilterPill(
+                    label = "Bugün",
+                    selected = isToday,
+                    isDark = isDarkTheme,
+                    accentColor = accent,
+                    onClick = { onDateChange(todayStr) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            if (isYesterdayAllowed) {
+                CommFilterPill(
+                    label = "Dün",
+                    selected = isYesterday,
+                    isDark = isDarkTheme,
+                    accentColor = accent,
+                    onClick = { onDateChange(yesterdayStr) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
             Surface(
                 onClick = openCalendar,
                 shape = RoundedCornerShape(22.dp),
