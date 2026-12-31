@@ -34,6 +34,11 @@ on:
         required: false
         type: string
         default: ''
+      publish_at:
+        description: 'Planlı Yayın Tarihi/Saati (Türkiye saati • Örn: 2027-01-01 11:00 • Boşsa hemen yayınlanır)'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: write
@@ -61,6 +66,16 @@ jobs:
             echo "build_channel=test" >> "$GITHUB_OUTPUT"
             echo "🧪 Mod: SADECE TEST APK (Kullanıcılara güncelleme bildirimi GİTMEYECEK)"
           fi
+
+      - name: Planlı Yayın Tarihini Doğrula
+        id: schedule
+        if: steps.channel.outputs.is_public_release == 'true'
+        env:
+          PUBLISH_AT_INPUT: ${{ github.event.inputs.publish_at }}
+        run: |
+          python3 scripts/publish_scheduled_releases.py parse \
+            --value "${PUBLISH_AT_INPUT}" \
+            --github-output "$GITHUB_OUTPUT"
 
       - name: JDK 21 Kurulumu
         uses: actions/setup-java@v4
@@ -174,23 +189,42 @@ jobs:
               --manual-notes "${{ github.event.inputs.release_notes }}" \
               --mandatory "${{ github.event.inputs.mandatory_update }}" \
               --min-version "${{ github.event.inputs.min_supported_version }}" \
-              --mandatory-reason "${{ github.event.inputs.mandatory_reason }}"
+              --mandatory-reason "${{ github.event.inputs.mandatory_reason }}" \
+              --publish-at "${{ steps.schedule.outputs.publish_at_utc }}" \
+              --publish-at-label "${{ steps.schedule.outputs.publish_at_tr }}"
             cat release-output/version.json
           else
             cp "${APK_SRC}" "release-output/Biriz-TEST-v${VERSION_NAME}.apk"
           fi
 
-      - name: GitHub Sürümü (Release) Oluştur ve Herkese Yayınla
+      - name: GitHub Sürümü (Release) Oluştur (Hemen Yayınla veya Planlı Taslak)
+        id: create_release
         if: steps.channel.outputs.is_public_release == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PUBLISH_AT_UTC: ${{ steps.schedule.outputs.publish_at_utc }}
         run: |
+          CREATE_DRAFT=false
+          if [ -n "${PUBLISH_AT_UTC}" ]; then
+            TARGET_EPOCH=$(date -u -d "${PUBLISH_AT_UTC}" +%s)
+            NOW_EPOCH=$(date -u +%s)
+            if [ "${TARGET_EPOCH}" -gt "$((NOW_EPOCH + 30))" ]; then
+              CREATE_DRAFT=true
+            fi
+          fi
+          echo "created_as_draft=${CREATE_DRAFT}" >> "$GITHUB_OUTPUT"
+          DRAFT_FLAG=""
+          if [ "${CREATE_DRAFT}" = "true" ]; then
+            DRAFT_FLAG="--draft"
+            echo "🗓️ Taslak (Draft) oluşturuluyor — zamanı gelince otomatik yayınlanacak."
+          fi
           gh release create "v${{ env.VERSION_NAME }}" \
             release-output/Biriz.apk \
             "release-output/Biriz-v${{ env.VERSION_NAME }}.apk" \
             release-output/version.json \
             --title "BİRİZ v${{ env.VERSION_NAME }}" \
-            --notes-file release-notes.md
+            --notes-file release-notes.md \
+            ${DRAFT_FLAG}
 
       - name: Test APK Dosyasını İndirilebilir Artifact Olarak Sakla
         if: steps.channel.outputs.is_public_release != 'true'
@@ -211,15 +245,27 @@ jobs:
       - name: İşlem Özetini Yazdır
         run: |
           if [ "${{ steps.channel.outputs.is_public_release }}" = "true" ]; then
-            {
-              echo "## 🚀 BİRİZ v${VERSION_NAME} Herkese Yayınlandı!"
-              echo ""
-              echo "- **Sürüm:** \`v${VERSION_NAME}\` (Yapı \`#${VERSION_CODE}\`)"
-              echo "- **Durum:** Tüm öğretmen ve veli cihazlarına yeni sürüm bildirimi açıldı."
-              POLICY_SUMMARY=$(cat release-output/policy-summary.txt 2>/dev/null || echo "Standart Yayın")
-              echo "- **Güncelleme Politikası:** ${POLICY_SUMMARY}"
-              echo "- **Release Sayfası:** https://github.com/${{ github.repository }}/releases/tag/v${VERSION_NAME}"
-            } >> "$GITHUB_STEP_SUMMARY"
+            POLICY_SUMMARY=$(cat release-output/policy-summary.txt 2>/dev/null || echo "Standart Yayın")
+            if [ "${{ steps.create_release.outputs.created_as_draft }}" = "true" ]; then
+              {
+                echo "## 🗓️ BİRİZ v${VERSION_NAME} Planlı Taslak Olarak Hazırlandı!"
+                echo ""
+                echo "- **Sürüm:** \`v${VERSION_NAME}\` (Yapı \`#${VERSION_CODE}\`)"
+                echo "- **Planlanan Yayın:** ${{ steps.schedule.outputs.publish_at_tr }}"
+                echo "- **Durum:** Taslak (Draft) — yayın saati gelene kadar kullanıcılara bildirim **GİTMEYECEK**."
+                echo "- **Güncelleme Politikası:** ${POLICY_SUMMARY}"
+                echo "- **Taslak Sayfası:** https://github.com/${{ github.repository }}/releases"
+              } >> "$GITHUB_STEP_SUMMARY"
+            else
+              {
+                echo "## 🚀 BİRİZ v${VERSION_NAME} Herkese Yayınlandı!"
+                echo ""
+                echo "- **Sürüm:** \`v${VERSION_NAME}\` (Yapı \`#${VERSION_CODE}\`)"
+                echo "- **Durum:** Tüm öğretmen ve veli cihazlarına yeni sürüm bildirimi açıldı."
+                echo "- **Güncelleme Politikası:** ${POLICY_SUMMARY}"
+                echo "- **Release Sayfası:** https://github.com/${{ github.repository }}/releases/tag/v${VERSION_NAME}"
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
           else
             {
               echo "## 🧪 BİRİZ Test APK Hazır — Kullanıcılara Bildirim GÖNDERİLMEDİ"

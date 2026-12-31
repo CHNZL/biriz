@@ -822,6 +822,8 @@ def main() -> None:
     parser.add_argument("--mandatory", default="false")
     parser.add_argument("--min-version", default="")
     parser.add_argument("--mandatory-reason", default="")
+    parser.add_argument("--publish-at", default="")
+    parser.add_argument("--publish-at-label", default="")
     args = parser.parse_args()
 
     prev_tag = get_previous_tag()
@@ -962,6 +964,15 @@ def main() -> None:
         }
         policy_comment = f"\n<!-- biriz-update-policy:{json.dumps(policy_obj, ensure_ascii=False, separators=(',', ':'))} -->\n"
 
+    publish_at_utc = str(args.publish_at or "").strip()
+    publish_at_label = str(args.publish_at_label or "").strip()
+    publish_comment = f"\n<!-- biriz-publish-at:{publish_at_utc} -->\n" if publish_at_utc else ""
+    if publish_at_utc and publish_at_label:
+        (out_dir / "policy-summary.txt").write_text(
+            f"{policy_summary} • Planlı yayın: {publish_at_label}\n",
+            encoding="utf-8",
+        )
+
     notes_md = (
         f"### 🚀 BİRİZ v{args.version_name} — {title}\n"
         f"{mandatory_banner}\n"
@@ -972,6 +983,7 @@ def main() -> None:
         f"- **Sürümlü APK:** [Biriz-v{args.version_name}.apk](https://github.com/{args.repo}/releases/download/v{args.version_name}/Biriz-v{args.version_name}.apk)\n\n"
         f"*Uygulamayı açtığınızda üst çubuktan tek dokunuşla indirip kurabilirsiniz.*\n"
         f"{policy_comment}"
+        f"{publish_comment}"
     )
     Path(args.notes_file).write_text(notes_md, encoding="utf-8")
 
